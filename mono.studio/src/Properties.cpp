@@ -1576,7 +1576,7 @@ namespace studio {
 
 						// **A picker for the handful of properties that name
 						// content, and a plain field for every other `Name`.**
-						// `Mesh`, `TextureID`, `Texture`, `SoundId` and `Image`
+						// `MeshId`, `ColorMap`, `Texture`, `SoundId` and `Image`
 						// take a string a publisher wrote - rule 4 - and getting
 						// one wrong has no visible failure: an unknown mesh draws
 						// the missing-mesh marker, which is also what a mesh that
@@ -1655,7 +1655,7 @@ namespace studio {
 						break;
 
 					case PropertyType::Reference:
-						wrote = DrawReference(store, changed.Reference);
+						wrote = DrawReference(store, changed.Reference, descriptor->ReferenceClass);
 						break;
 
 					case PropertyType::NumberRange: {

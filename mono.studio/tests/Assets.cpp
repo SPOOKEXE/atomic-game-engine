@@ -75,26 +75,13 @@ TEST_CASE("asset publication signs with the effective publisher and refuses bad 
 
 TEST_CASE("a picker is offered exactly on the properties that name content", "[studio][assets]") {
 	SECTION("the properties that name content are the ones that get a picker") {
-		// **Both spellings of both aliases, which is what this case is really
-		// for.** `Visual::Mesh` is bound as `BasePart.Mesh` *and* as
-		// `MeshPart.MeshId`; `SurfaceAppearance::ColourMap` as `BasePart.ColorMap`
-		// *and* as `MeshPart.TextureID`. The first version of the table had one of
-		// each pair, so selecting a `MeshPart` - the whole reason the picker
-		// exists - showed a plain text field on the two names it actually
-		// displays. An alias is a row, because a person picks whichever name their
-		// class shows them.
 		CHECK(ContentKindOfProperty("MeshId") == AssetKind::Mesh);
-		CHECK(ContentKindOfProperty("TextureID") == AssetKind::Texture);
+		CHECK(ContentKindOfProperty("ColorMap") == AssetKind::Texture);
 		CHECK(ContentKindOfProperty("NormalMap") == AssetKind::Texture);
 		CHECK(ContentKindOfProperty("RoughnessMap") == AssetKind::Texture);
 		CHECK(ContentKindOfProperty("MetalnessMap") == AssetKind::Texture);
 
-		// **The aliases are gone with the properties they named.** `BasePart.Mesh`
-		// and `BasePart.ColorMap` were removed at v0.10 - geometry from a file is
-		// not something a plain `Part` has - so a row for either would be a picker
-		// offered on a property no class declares.
 		CHECK(ContentKindOfProperty("Mesh") == AssetKind::Unknown);
-		CHECK(ContentKindOfProperty("ColorMap") == AssetKind::Unknown);
 
 		// **One row covers `ParticleEmitter`, `Beam` and `Trail`**, which is the
 		// point of keying on the property rather than the class: three classes,

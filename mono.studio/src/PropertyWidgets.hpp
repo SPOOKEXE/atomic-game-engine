@@ -48,7 +48,13 @@ namespace studio {
 	// automatically generated mesh LOD's retained-triangle fraction.
 	bool IsAutomaticLodRatioProperty(std::string_view spelling);
 	float StepFor(float value);
-	bool DrawReference(const engine::ecs::Store &store, engine::ecs::Entity &reference);
+	// Picks an instance from the world. A valid `referenceClass` offers only
+	// instances of that class, since the property refuses any other.
+	bool DrawReference(
+		const engine::ecs::Store &store,
+		engine::ecs::Entity &reference,
+		engine::core::Name referenceClass = {}
+	);
 	bool DrawTransform(engine::core::CFrame &frame);
 	bool DrawSchemaValue(
 		const engine::ecs::Store &store,

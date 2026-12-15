@@ -1157,9 +1157,9 @@ TEST_CASE(
 		});
 		universe.Enter(secondWorld, [&](Store &store) {
 			reusedAnchor = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "old");
-			selected = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "selected");
+			selected = store.CreateInstance(engine::ecs::Classes::Find(Name("Material")), "selected");
 			target = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "target");
-			REQUIRE(store.SetProperty(selected, Name("TextureID"), &asset, sizeof(asset)));
+			REQUIRE(store.SetProperty(selected, Name("ColorMap"), &asset, sizeof(asset)));
 		});
 		REQUIRE(oldAnchor == reusedAnchor);
 		bool extraViewport = false;
@@ -1196,8 +1196,8 @@ TEST_CASE(
 			selected = store.CreateInstance(engine::ecs::Classes::Find(Name("Folder")), "selected");
 		});
 		universe.Enter(oldWorld, [&](Store &store) {
-			const Entity image = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "image");
-			REQUIRE(store.SetProperty(image, Name("TextureID"), &asset, sizeof(asset)));
+			const Entity image = store.CreateInstance(engine::ecs::Classes::Find(Name("Material")), "image");
+			REQUIRE(store.SetProperty(image, Name("ColorMap"), &asset, sizeof(asset)));
 		});
 		const auto stale = studio::ToolsProbe::ScanGallery(editor, asset);
 		REQUIRE(stale.World == oldWorld);
@@ -1212,8 +1212,8 @@ TEST_CASE(
 			REQUIRE(replacement == oldWorld);
 			universe.Enter(replacement, [&](Store &store) {
 				const Entity image =
-					store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")), "replacement");
-				REQUIRE(store.SetProperty(image, Name("TextureID"), &asset, sizeof(asset)));
+					store.CreateInstance(engine::ecs::Classes::Find(Name("Material")), "replacement");
+				REQUIRE(store.SetProperty(image, Name("ColorMap"), &asset, sizeof(asset)));
 			});
 			studio::ToolsProbe::SelectInWorld(editor, selectedWorld, selected);
 			studio::ToolsProbe::SelectGalleryEntry(editor, stale);

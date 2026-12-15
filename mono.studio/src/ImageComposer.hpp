@@ -8,6 +8,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/imagegraph/Document.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <array>
 #include <filesystem>
@@ -20,6 +21,8 @@
 #include <vector>
 
 namespace studio {
+	class CommandLog;
+
 	// The canvas is an ang graph over a native image document: node ids are the
 	// document's node ids and params hold its properties.
 	// Builds an editor graph from a validated image graph document.
@@ -254,6 +257,37 @@ namespace studio {
 		// Property value written by the assignment.
 		engine::game::PropertyValue After{};
 	};
+	// Where a Composer output goes for a selection, and what had to be made first.
+	struct ImageComposerTargets {
+		// The instances holding the slot, each once. A Material map of a selected
+		// part is a slot of the Material it wears.
+		std::vector<engine::ecs::Entity> Instances;
+		// A Material made for the selected parts that wore none, else null.
+		engine::ecs::Entity Material{};
+		// The `PartMaterials` folder, when it had to be made, else null.
+		engine::ecs::Entity Folder{};
+		// `MaterialInstance` on each part pointed at that Material.
+		std::vector<ImageComposerWrite> Bindings;
+	};
+	// The image slots every selected instance can fill. A part offers the maps of
+	// the Material it wears or would be given.
+	std::vector<std::string>
+	ImageComposerSlots(const engine::ecs::Store &, std::span<const engine::ecs::Entity>);
+	// Finds the instances holding one slot, giving the parts that wear no Material
+	// one new Material between them. Changes nothing on failure.
+	bool ResolveImageComposerTargets(
+		engine::ecs::Store &,
+		std::span<const engine::ecs::Entity>,
+		engine::core::Name property,
+		ImageComposerTargets &,
+		std::string &failure
+	);
+	// Takes back what `ResolveImageComposerTargets` made.
+	void RevertImageComposerTargets(engine::ecs::Store &, const ImageComposerTargets &);
+	// Records what `ResolveImageComposerTargets` made, after the maps are written.
+	void RecordImageComposerTargets(
+		CommandLog &, engine::ecs::Store &, engine::world::WorldId, const ImageComposerTargets &
+	);
 	// Writes a texture name or `imagegraph://` reference into one image slot on every instance, all or none.
 	bool ApplyImageComposerStatic(
 		engine::ecs::Store &,

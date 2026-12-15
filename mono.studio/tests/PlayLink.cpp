@@ -55,6 +55,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -557,6 +558,8 @@ TEST_CASE(
 				mapContent[index] = engine::scene::EditableImageContentName(store, imageEntity);
 			}
 
+			// A server writes no maps onto a part until it is asked to.
+			(void)engine::scene::ResolveMaterials(store);
 			for (const char *partName : {"DefaultPbr", "CoolStonePbr", "FillStonePbr", "WarmStonePbr"}) {
 				const Entity meshEntity =
 					store.FindFirstChild(sharedAssets, std::string(partName) + "_ReliefMesh");
@@ -2686,7 +2689,11 @@ WalkTunnelsPortal(bool gpu, bool authorityVisual = false, bool diagonal = true, 
 			store.SetParent(panel, engine::scene::WorkspaceOf(store));
 			store.GetMutable<engine::scene::Collider>(panel)->Trigger = true;
 			store.GetMutable<engine::scene::Visual>(panel)->Tint = engine::core::Color3{1.0f, .02f, .8f};
-			store.GetMutable<engine::scene::SurfaceAppearance>(panel)->ColourMap = Name("walk-white");
+			const Entity white = store.CreateInstance(engine::scene::MaterialClass(), "WalkWhite");
+			const Name map("walk-white");
+			REQUIRE(store.SetProperty(white, Name("ColorMap"), &map, sizeof(map)));
+			REQUIRE(store.SetParent(white, store.FindFirstRoot("ReplicatedStorage")));
+			REQUIRE(store.SetProperty(panel, Name("MaterialInstance"), &white, sizeof(white)));
 		});
 	}
 

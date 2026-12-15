@@ -51,29 +51,11 @@ namespace studio {
 			AssetKind Kind;
 		};
 
-		// **Both spellings of every aliased property, and the aliases are why
-		// this list was wrong the first time.** `Visual::Mesh` is bound twice -
-		// as `BasePart.Mesh` and as `MeshPart.MeshId`, Roblox's name - and
-		// `SurfaceAppearance::ColourMap` is bound twice as `BasePart.ColorMap`
-		// and `MeshPart.TextureID`. The first version of this table had one of
-		// each pair, so selecting a `MeshPart` showed a picker on the two
-		// spellings nobody uses and a bare text field on the two they do.
-		//
-		// That is the exact cost `Assets.hpp` warns about, and it landed on the
-		// most obvious property in the editor. The rule it leaves behind: an
-		// alias is a row here too, because a person picks whichever name their
-		// class shows them.
 		static constexpr Row ROWS[] = {
-			// **`MeshPart.MeshId` and `MeshPart.TextureID`, and no aliases.**
-			// These were declared on `BasePart` as `Mesh` and `ColorMap` too,
-			// and the pair of spellings is what made this table's own warning
-			// come true: the first version had one of each, so selecting a
-			// `MeshPart` showed a plain text field on the two names it displays.
-			// v0.10 removed the aliases - geometry from a file is not something
-			// a plain `Part` has - so there is one name for each and no way for
-			// the halves to drift.
 			{"MeshId", AssetKind::Mesh},
-			{"TextureID", AssetKind::Texture},
+
+			// The maps of a `Material`.
+			{"ColorMap", AssetKind::Texture},
 			{"NormalMap", AssetKind::Texture},
 			{"RoughnessMap", AssetKind::Texture},
 			{"MetalnessMap", AssetKind::Texture},
@@ -81,6 +63,8 @@ namespace studio {
 			{"HeightMap", AssetKind::Texture},
 			{"EmissiveMap", AssetKind::Texture},
 			{"PackedPbrMap", AssetKind::Texture},
+
+			// The extra textures a custom shader reads, on a part or its `Material`.
 			{"MaterialTexture0", AssetKind::Texture},
 			{"MaterialTexture1", AssetKind::Texture},
 

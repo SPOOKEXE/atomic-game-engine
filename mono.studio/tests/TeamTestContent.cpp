@@ -239,6 +239,15 @@ TEST_CASE(
 		floorAt.Vector3 = {0.0f, -0.5f, 0.0f};
 		REQUIRE(Set(world, floor, "Position", floorAt));
 
+		// The crates share one Material, kept where the clients receive it.
+		const ecs::Entity wood =
+			world.CreateInstance(ecs::Classes::Find(core::Name("Material")), "CrateWood");
+		REQUIRE(world.SetParent(wood, world.FindFirstRoot("ReplicatedStorage")));
+		REQUIRE(SetText(world, wood, "ColorMap", "props/crate.atex"));
+		game::PropertyValue worn;
+		worn.Type = ecs::PropertyType::Reference;
+		worn.Reference = wood;
+
 		// One on each side of the spawn, so the camera faces one whichever
 		// way the character spawned.
 		const std::array<core::Vector3, 4> places{{{0, 1.5f, -7}, {0, 1.5f, 7}, {-7, 1.5f, 0}, {7, 1.5f, 0}}};
@@ -248,7 +257,7 @@ TEST_CASE(
 			REQUIRE(crate != ecs::NULL_ENTITY);
 			REQUIRE(world.SetParent(crate, scene::WorkspaceOf(world)));
 			REQUIRE(SetText(world, crate, "MeshId", "props/crate.amesh"));
-			REQUIRE(SetText(world, crate, "TextureID", "props/crate.atex"));
+			REQUIRE(Set(world, crate, "MaterialInstance", worn));
 			game::PropertyValue anchored;
 			anchored.Type = ecs::PropertyType::Bool;
 			anchored.Bool = true;

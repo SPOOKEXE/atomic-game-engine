@@ -365,14 +365,7 @@ namespace studio {
 		if (Universe != nullptr && SelectionWorld.IsValid() &&
 			AuthorityOf(SelectionWorld) == EditAuthority::Authoritative) {
 			Universe->Enter(SelectionWorld, [&](engine::ecs::Store &store) {
-				for (const auto &group : BuildPropertySelection(store, Selection))
-					if (group.Applicable == Selection.size())
-						for (const auto &row : group.Rows)
-							if (row.Descriptor->Writable &&
-								row.Descriptor->Type == engine::ecs::PropertyType::Name &&
-								ContentKindOfProperty(group.Owner, row.Descriptor->Spelling) ==
-									engine::assets::AssetKind::Texture)
-								host.ImageSlots.emplace_back(row.Descriptor->Spelling);
+				host.ImageSlots = ImageComposerSlots(store, Selection);
 			});
 			host.Apply = [this](std::vector<ImageComposerAssignment> assignments) {
 				ComposerApply = {SelectionWorld, Selection, std::move(assignments)};

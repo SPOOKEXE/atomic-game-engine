@@ -7,7 +7,8 @@ namespace studio {
 	// baked `.atex` written straight into the slot; a dynamic one is a published
 	// live graph output, served through a new ImageGraph controller.
 	struct ImageComposerAssignment {
-		// Image property on every selected instance, such as `NormalMap`.
+		// Image property of every selected instance, such as `Image`. A map such as
+		// `NormalMap` goes to the Material a selected part wears.
 		engine::core::Name Property{};
 		// Value written as is (static: a texture or an `imagegraph://` reference),
 		// or the `.aimagegraph` asset name a new controller serves (dynamic).

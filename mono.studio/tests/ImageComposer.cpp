@@ -756,9 +756,9 @@ TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio
 		CHECK(state.Outputs.size() == 4);
 		CHECK(state.Parameters.size() == 4);
 		studio::ImageComposerHost host;
-		for (const char *output : {"TextureID", "NormalMap"}) {
-			state.SelectedOutput = output;
-			INFO(output << ": " << state.Error);
+		for (const auto &output : document.Outputs) {
+			state.SelectedOutput = output.Name;
+			INFO(output.Name << ": " << state.Error);
 			REQUIRE(studio::RefreshImageComposer(state, host));
 			CHECK(state.Preview.Width == 512);
 			CHECK(state.Preview.Height == 512);
@@ -887,15 +887,17 @@ TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio
 		REQUIRE(studio::LoadImageComposerDocument(state, document, diagnostic));
 		studio::ImageComposerHost host;
 		host.Meshes = QuadMesh;
-		for (const char *output : {"TextureID", "EmissiveMap", "NormalMap", "RoughnessMap"}) {
-			INFO(output);
-			state.SelectedOutput = output;
+		REQUIRE(document.Outputs.size() == 4);
+		for (const auto &output : document.Outputs) {
+			INFO(output.Name);
+			state.SelectedOutput = output.Name;
 			if (!studio::RefreshImageComposer(state, host)) FAIL(state.Error);
 			CHECK(state.Preview.Width == 256);
 			CHECK(state.Preview.Height == 256);
 		}
-		// The spin input turns the rune's centre, so the colour output changes.
-		state.SelectedOutput = "TextureID";
+		// The spin input turns the rune's centre, so the colour output, the first,
+		// changes.
+		state.SelectedOutput = document.Outputs.front().Name;
 		REQUIRE(studio::RefreshImageComposer(state, host));
 		const auto still = state.Preview.Pixels;
 		auto spin = std::find_if(state.Parameters.begin(), state.Parameters.end(), [](const auto &parameter) {
@@ -918,7 +920,7 @@ TEST_CASE("composer graphs exchange with image slots, PBR sets and ImageGraphs",
 		const auto solid = state.Graph.Nodes().front().Id;
 		Number(state.Graph, solid, "width", 2);
 		Number(state.Graph, solid, "height", 2);
-		REQUIRE(studio::SetImageComposerOutput(state, "TextureID", solid));
+		REQUIRE(studio::SetImageComposerOutput(state, "ColorMap", solid));
 		REQUIRE(studio::SetImageComposerOutput(state, "NormalMap", solid));
 		REQUIRE(studio::SetImageComposerOutput(state, "unrelated", solid));
 		studio::ImageComposerHost host;
@@ -927,7 +929,7 @@ TEST_CASE("composer graphs exchange with image slots, PBR sets and ImageGraphs",
 		host.Register = [&](std::span<const std::byte>, const std::string &name) {
 			registered.push_back(name);
 		};
-		host.ImageSlots = {"TextureID", "NormalMap", "RoughnessMap"};
+		host.ImageSlots = {"ColorMap", "NormalMap", "RoughnessMap"};
 		std::vector<studio::ImageComposerAssignment> applied;
 		host.Apply = [&](std::vector<studio::ImageComposerAssignment> assignments) {
 			applied = std::move(assignments);
@@ -944,11 +946,11 @@ TEST_CASE("composer graphs exchange with image slots, PBR sets and ImageGraphs",
 		REQUIRE(studio::ApplyImageComposerSet(state, host));
 		CHECK(state.SelectedOutput == selected);
 		REQUIRE(applied.size() == 2);
-		CHECK(applied[0].Property == engine::core::Name("TextureID"));
-		CHECK(applied[0].Graph == engine::core::Name("brick_TextureID.atex"));
+		CHECK(applied[0].Property == engine::core::Name("ColorMap"));
+		CHECK(applied[0].Graph == engine::core::Name("brick_ColorMap.atex"));
 		CHECK(applied[0].Static);
 		CHECK(applied[1].Graph == engine::core::Name("brick_NormalMap.atex"));
-		CHECK(registered == std::vector<std::string>{"brick_TextureID.atex", "brick_NormalMap.atex"});
+		CHECK(registered == std::vector<std::string>{"brick_ColorMap.atex", "brick_NormalMap.atex"});
 		// Dynamic mode needs a current live publication.
 		state.StaticApply = false;
 		CHECK_FALSE(studio::ApplyImageComposerSet(state, host));

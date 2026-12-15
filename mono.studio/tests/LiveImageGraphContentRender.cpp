@@ -169,12 +169,15 @@ material.Anchored = true
 material.Size = Vector3.new(2, 2, 1)
 material.CFrame = CFrame.new(-2.5, 0, 0)
 material.Color = Color3.new(1, 0, 1)
-material.TextureID = image
-material.EmissiveMap = image
 material.EmissiveTint = Color3.new(1, 0, 1)
 material.EmissiveStrength = 1
 material.RenderFeatureEnableMask = 4
 material.Parent = workspace
+local look = Instance.new("Material")
+look.ColorMap = image
+look.EmissiveMap = image
+look.Parent = game:GetService("ReplicatedStorage")
+material.MaterialInstance = look
 
 local sky = Instance.new("SkyboxTextures")
 sky.Front = image

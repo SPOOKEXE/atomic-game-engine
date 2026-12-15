@@ -4,6 +4,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/scene/materials/Materials.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <studio/Assets.hpp>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
+#include <studio/PartMaterials.hpp>
 #include <type_traits>
 
 namespace studio {
@@ -93,6 +95,146 @@ namespace studio {
 			}
 			return true;
 		}
+	}
+
+	std::vector<std::string>
+	ImageComposerSlots(const engine::ecs::Store &store, std::span<const engine::ecs::Entity> instances) {
+		using namespace engine;
+		const auto add = [](std::vector<std::string> &slots, ecs::ClassId klass, bool mapsOnly, bool noMaps) {
+			for (const auto &field : ecs::Classes::Describe(klass).Properties)
+				if (field.Writable && field.Type == ecs::PropertyType::Name &&
+					ContentKindOfProperty(klass, field.Spelling) == assets::AssetKind::Texture &&
+					!(IsMaterialMap(field.Spelling) ? noMaps : mapsOnly))
+					slots.emplace_back(field.Spelling);
+		};
+		std::vector<std::string> common;
+		bool first = true;
+		for (const auto instance : instances) {
+			const auto klass = store.ClassOf(instance);
+			if (!klass.IsValid()) return {};
+			const bool wears = WearsMaterial(store, instance);
+			std::vector<std::string> slots;
+			if (wears) add(slots, scene::MaterialClass(), true, false);
+			add(slots, klass, false, wears);
+			if (first)
+				common = std::move(slots);
+			else
+				std::erase_if(common, [&](const std::string &slot) {
+					return std::find(slots.begin(), slots.end(), slot) == slots.end();
+				});
+			first = false;
+		}
+		return common;
+	}
+
+	namespace {
+		const engine::ecs::PropertyDescriptor *
+		MaterialInstanceOf(const engine::ecs::Store &store, engine::ecs::Entity part) {
+			for (const auto &field : store.PropertiesOf(part))
+				if (field.Spelling == "MaterialInstance") return &field;
+			return nullptr;
+		}
+	}
+
+	bool ResolveImageComposerTargets(
+		engine::ecs::Store &store,
+		std::span<const engine::ecs::Entity> instances,
+		engine::core::Name property,
+		ImageComposerTargets &out,
+		std::string &failure
+	) {
+		using namespace engine;
+		ImageComposerTargets targets;
+		const auto add = [&](ecs::Entity target) {
+			if (std::find(targets.Instances.begin(), targets.Instances.end(), target) ==
+				targets.Instances.end())
+				targets.Instances.push_back(target);
+		};
+		std::vector<ecs::Entity> bare;
+		for (const auto instance : instances) {
+			if (!store.Alive(instance)) {
+				failure = "selection no longer exists";
+				return false;
+			}
+			if (!IsMaterialMap(property.Text()) || !WearsMaterial(store, instance)) {
+				add(instance);
+				continue;
+			}
+			const auto *visual = store.Get<scene::Visual>(instance);
+			if (visual != nullptr && visual->Locked) {
+				failure = "selection has no editable image slot";
+				return false;
+			}
+			const ecs::Entity material = scene::MaterialOf(store, instance);
+			if (material != ecs::NULL_ENTITY)
+				add(material);
+			else
+				bare.push_back(instance);
+		}
+		if (bare.empty()) {
+			out = std::move(targets);
+			return true;
+		}
+
+		const auto folder = EnsurePartMaterialsFolder(store);
+		if (folder.Created) targets.Folder = folder.Folder;
+		const std::string base(store.InstanceNameOf(bare.front()).Text());
+		std::string name = base;
+		for (size_t suffix = 2; store.FindFirstChild(folder.Folder, name) != ecs::NULL_ENTITY; ++suffix)
+			name = base + " " + std::to_string(suffix);
+		targets.Material = store.CreateInstance(scene::MaterialClass(), name);
+		bool made = targets.Material != ecs::NULL_ENTITY && store.SetParent(targets.Material, folder.Folder);
+		for (const auto part : bare) {
+			if (!made) break;
+			const auto &field = *MaterialInstanceOf(store, part);
+			ImageComposerWrite write{.Instance = part};
+			made = game::ReadProperty(store, part, field, write.Before);
+			write.After.Type = ecs::PropertyType::Reference;
+			write.After.Reference = targets.Material;
+			made = made && game::WriteAuthoredProperty(store, part, field, write.After);
+			if (made) targets.Bindings.push_back(std::move(write));
+		}
+		if (!made) {
+			RevertImageComposerTargets(store, targets);
+			failure = "could not make a Material for the selection";
+			return false;
+		}
+		add(targets.Material);
+		out = std::move(targets);
+		return true;
+	}
+
+	void RevertImageComposerTargets(engine::ecs::Store &store, const ImageComposerTargets &targets) {
+		for (const auto &write : targets.Bindings)
+			if (const auto *field = MaterialInstanceOf(store, write.Instance))
+				(void)engine::game::WriteAuthoredProperty(store, write.Instance, *field, write.Before);
+		if (targets.Material != engine::ecs::NULL_ENTITY) store.DestroyInstance(targets.Material);
+		if (targets.Folder != engine::ecs::NULL_ENTITY) store.DestroyInstance(targets.Folder);
+	}
+
+	void RecordImageComposerTargets(
+		CommandLog &commands,
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		const ImageComposerTargets &targets
+	) {
+		if (targets.Material == engine::ecs::NULL_ENTITY) return;
+		// A new folder's document already holds the Material, so one create covers
+		// both. Tracking the Material first keeps its identity through a redo.
+		(void)commands.Track(world, targets.Material);
+		if (targets.Folder != engine::ecs::NULL_ENTITY)
+			commands.RecordCreate(store, world, targets.Folder, "Create PartMaterials");
+		else
+			commands.RecordCreate(store, world, targets.Material, "Create Material");
+		for (const auto &write : targets.Bindings)
+			commands.RecordProperty(
+				world,
+				write.Instance,
+				engine::core::Name("MaterialInstance"),
+				write.Before,
+				write.After,
+				"Set MaterialInstance"
+			);
 	}
 
 	bool ImageComposerNumericSlot(std::string_view property) {
@@ -370,16 +512,21 @@ namespace studio {
 			// slots and removes the controllers the earlier ones made.
 			struct Applied {
 				engine::core::Name Property;
+				ImageComposerTargets Targets{};
 				engine::ecs::Entity Created = engine::ecs::NULL_ENTITY;
 				std::vector<ImageComposerWrite> Writes{};
 			};
 			std::vector<Applied> applied;
 			for (const auto &assignment : request.Assignments) {
 				Applied step{.Property = assignment.Property};
+				accepted = ResolveImageComposerTargets(
+					store, request.Instances, assignment.Property, step.Targets, failure
+				);
+				if (!accepted) break;
 				if (assignment.Static)
 					accepted = ApplyImageComposerStatic(
 						store,
-						request.Instances,
+						step.Targets.Instances,
 						assignment.Property,
 						assignment.Graph,
 						true,
@@ -394,7 +541,7 @@ namespace studio {
 					);
 					accepted = ApplyImageComposerSelection(
 						store,
-						request.Instances,
+						step.Targets.Instances,
 						assignment.Property,
 						assignment.Graph,
 						assignment.Output,
@@ -405,7 +552,10 @@ namespace studio {
 						failure
 					);
 				}
-				if (!accepted) break;
+				if (!accepted) {
+					RevertImageComposerTargets(store, step.Targets);
+					break;
+				}
 				applied.push_back(std::move(step));
 			}
 			if (!accepted) {
@@ -423,11 +573,13 @@ namespace studio {
 							);
 					}
 					if (step->Created != engine::ecs::NULL_ENTITY) store.DestroyInstance(step->Created);
+					RevertImageComposerTargets(store, step->Targets);
 				}
 				return;
 			}
 			if (Commands == nullptr) return;
 			for (const auto &step : applied) {
+				RecordImageComposerTargets(*Commands, store, request.World, step.Targets);
 				if (step.Created != engine::ecs::NULL_ENTITY)
 					Commands->RecordCreate(store, request.World, step.Created, "Create ImageGraph");
 				for (const auto &write : step.Writes)

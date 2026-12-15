@@ -147,7 +147,7 @@ namespace studio {
 		return 0.5f;
 	}
 
-	bool DrawReference(const Store &store, Entity &reference) {
+	bool DrawReference(const Store &store, Entity &reference, Name referenceClass) {
 		const std::string preview = reference == NULL_ENTITY ? "(none)" : store.GetFullName(reference);
 		if (!ImGui::BeginCombo("##value", preview.empty() ? "(missing)" : preview.c_str())) return false;
 		bool changed = false;
@@ -155,11 +155,14 @@ namespace studio {
 			reference = NULL_ENTITY;
 			changed = true;
 		}
+		const engine::ecs::ClassId wanted =
+			referenceClass.IsValid() ? engine::ecs::Classes::Find(referenceClass) : engine::ecs::ClassId{};
 		std::vector<Entity> candidates;
 		store.EachRoot([&](Entity root) { candidates.push_back(root); });
 		for (size_t index = 0; index < candidates.size(); ++index) {
 			const Entity candidate = candidates[index];
 			store.EachChild(candidate, [&](Entity child) { candidates.push_back(child); });
+			if (wanted.IsValid() && !engine::ecs::Classes::IsA(store.ClassOf(candidate), wanted)) continue;
 			ImGui::PushID(std::to_string(candidate.Id).c_str());
 			if (ImGui::Selectable(store.GetFullName(candidate).c_str(), candidate == reference)) {
 				reference = candidate;

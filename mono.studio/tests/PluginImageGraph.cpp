@@ -27,7 +27,7 @@ namespace {
 
 	// The acceptance graph: a regionUV attribute of a Luau-built mesh drives voronoi
 	// pores, a ramp tints them and a multiply blend lays them over a base colour. The
-	// result is assigned to MeshPart.TextureID, the part's SurfaceAppearance colour map.
+	// result is the ColorMap of the Material the part wears.
 	constexpr const char *PLUGIN = R"LUAU(
 local mesh = Instance.new("EditableMesh")
 mesh.Name = "Body"
@@ -64,8 +64,12 @@ graph:SetGraphDocument(document)
 
 local part = Instance.new("MeshPart")
 part.Name = "Skinned"
-part.TextureID = graph:GetImage("albedo")
 part.Parent = workspace
+local skin = Instance.new("Material")
+skin.Name = "SkinMaterial"
+skin.ColorMap = graph:GetImage("albedo")
+skin.Parent = game:GetService("ReplicatedStorage")
+part.MaterialInstance = skin
 
 local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, true, false, 900, 500, 400, 300)
 local widget = plugin:CreateDockWidgetPluginGui("SkinGraph", info)
