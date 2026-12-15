@@ -60,8 +60,9 @@ namespace engine::physics {
 		core::Vector3 Tangent[2];
 		float StaticFriction = 0.0f;
 		float DynamicFriction = 0.0f;
-		// A touch with no friction at all: nothing holds it across its surface.
-		bool Slick = false;
+		// A touch only predicted, not made: as stiff every way, since nothing
+		// yet says what holds it across its surface.
+		bool Predicted = false;
 		// The mass the pair presents, which every penalty starts from.
 		float Mass = 0.0f;
 		// Lever arms from each body's centre to each point.
@@ -87,6 +88,8 @@ namespace engine::physics {
 		float Penalty[LANES] = {};
 		// How fast each point was parting when the step began.
 		float Lead[LANES] = {};
+		// How fast each point was sliding when the step began.
+		float Slid[LANES] = {};
 		// The speed a load is measured against here, metres per second. See
 		// `SOLVER_LOAD_SPEED`.
 		float LoadSpeed = 0.0f;

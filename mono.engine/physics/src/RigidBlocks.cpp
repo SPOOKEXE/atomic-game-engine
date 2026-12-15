@@ -30,8 +30,16 @@ namespace engine::physics {
 		// Keeps a square root away from zero without moving a real length.
 		constexpr float TINY_SQUARED = 1e-20f;
 
+		// A slide at least this fast when the step began is one friction may not
+		// hold, metres per second. Slower ones, a pile settling, are held as
+		// firmly as they press.
+		constexpr float FAST_SLIDE = 1.0f;
+
 		// Below this sine two directions are one line.
 		constexpr float PARALLEL = 1e-3f;
+
+		// Below this sine a lever lies along its touch's normal.
+		constexpr float ROUND = 0.1f;
 
 		// The normal equations of one body.
 		struct System {
@@ -51,11 +59,19 @@ namespace engine::physics {
 			return (v[0] + v[1]) + (v[2] + v[3]);
 		}
 
-		// Each lane's impulse at the present velocities.
+		static float Sum4(Four v) {
+			float lanes[LANES];
+			v.Store(lanes);
+			return Sum(lanes);
+		}
+
+		// Each lane's impulse at the present velocities, and how stiff it is
+		// across the surface.
 		struct Response {
 			Four Normal;
 			Four First;
 			Four Second;
+			Four Across;
 		};
 
 		static Response Respond(const ContactBlock &c, const BlockVelocity &a, const BlockVelocity &b) {
@@ -91,7 +107,20 @@ namespace engine::physics {
 			const Four squared = first * first + second * second;
 			const Four length = Four::Sqrt(squared + all(TINY_SQUARED));
 			const Four scale = Four::WhereOver(squared, most * most, most / length, all(1.0f));
-			return {normal, first * scale, second * scale};
+			// How stiff a lane is across. One that presses holds nothing across
+			// when it has no friction. One whose friction could not stop the
+			// fast slide it began the step with is as stiff as stops that slide
+			// with what friction has: asked of the slide the sweeps pass through,
+			// a ball a wall turns back would look held at the turn, and grip the
+			// floor under it. An open lane stays as stiff as along the normal: it
+			// may close within the sweep, and a body let move freely across then
+			// would already be sliding when it did.
+			const Four slid = row(c.Slid);
+			const Four slips = Four::WhereOver(share * slid, most, most / Four::Max(slid, all(TINY_SQUARED)), k);
+			const bool slick = c.StaticFriction == 0.0f && c.DynamicFriction == 0.0f;
+			const Four held = slick ? zero : Four::WhereOver(slid, all(FAST_SLIDE), slips, k);
+			const Four across = Four::WhereOver(normal, zero, held, k);
+			return {normal, first * scale, second * scale, across};
 		}
 
 		// The angular impulse on B that resists the pair rolling or spinning,
@@ -104,13 +133,44 @@ namespace engine::physics {
 			return length > most ? wanted * (most / length) : wanted;
 		}
 
+		// Adds a stiffness `weight` along `n` on each lane, to the body's motion,
+		// and through each lever cross n, `cx` `cy` `cz`, to its turning.
+		static void AddAlong(Four weight, const Vector3 &n, Four cx, Four cy, Four cz, System &s) {
+			const Four vx = weight * cx, vy = weight * cy, vz = weight * cz;
+			float arm[LANES], turn[LANES], rest[LANES];
+			Four::Sums(vx, vy, vz, vx * cx).Store(arm);
+			Four::Sums(vy * cy, vz * cz, vx * cy, vx * cz).Store(turn);
+			Four::Sums(vy * cz, Four::Of(0.0f), Four::Of(0.0f), Four::Of(0.0f)).Store(rest);
+			const float way[3] = {n.X, n.Y, n.Z};
+			const float along = Sum4(weight);
+			s.Ll[0] += along * n.X * n.X;
+			s.Ll[1] += along * n.Y * n.Y;
+			s.Ll[2] += along * n.Z * n.Z;
+			s.Ll[3] += along * n.X * n.Y;
+			s.Ll[4] += along * n.X * n.Z;
+			s.Ll[5] += along * n.Y * n.Z;
+			// Angular rows by linear columns: lever cross n, times n.
+			for (size_t row = 0; row < 3; row++)
+				for (size_t column = 0; column < 3; column++)
+					s.Al[row * 3 + column] += arm[row] * way[column];
+			s.Aa[0] += arm[3];
+			s.Aa[1] += turn[0];
+			s.Aa[2] += turn[1];
+			s.Aa[3] += turn[2];
+			s.Aa[4] += turn[3];
+			s.Aa[5] += rest[0];
+		}
+
 		// Adds one contact's pull on a body, and its stiffness. The stiffness is
 		// the same in all three directions and stays when a point is open or
 		// sliding: leaving it out lets a light body dive through a point that
-		// closes again within the same iteration. With `exact`, a slick contact
-		// is stiff along its normal only: stiff across, a ball on a slick floor
-		// would turn a wall's push into spin and lift. Returns whether the
-		// stiffness was the same in all three directions.
+		// closes again within the same iteration. With `exact`, a made round
+		// touch, one whose lever lies along its normal, is that stiff along the
+		// normal and only `Response::Across` across it: at full stiffness, a
+		// ball on a floor it slides over would turn a wall's push into spin,
+		// the spin into a dive, and the floor's answer to the dive into
+		// friction that grips. A flat touch's other points hold it from
+		// tipping. Returns whether the stiffness stayed the same every way.
 		static bool
 		Accumulate(const ContactBlock &c, bool second, const Response &r, System &s, bool exact) {
 			const float (&lever)[3][LANES] = second ? c.LeverB : c.LeverA;
@@ -121,9 +181,13 @@ namespace engine::physics {
 			const Four fx = push(c.Normal.X, c.Tangent[0].X, c.Tangent[1].X);
 			const Four fy = push(c.Normal.Y, c.Tangent[0].Y, c.Tangent[1].Y);
 			const Four fz = push(c.Normal.Z, c.Tangent[0].Z, c.Tangent[1].Z);
-			const bool slick = exact && c.Slick;
+			const bool follows = exact && !c.Predicted;
 			const Four penalty = Four::Load(c.Penalty);
-			const Four k = slick ? Four::Of(0.0f) : penalty;
+			const Four ux = Four::Of(c.Normal.X), uy = Four::Of(c.Normal.Y), uz = Four::Of(c.Normal.Z);
+			const Four cx = ry * uz - rz * uy, cy = rz * ux - rx * uz, cz = rx * uy - ry * ux;
+			const Four off = cx * cx + cy * cy + cz * cz;
+			const Four reach = Four::Of(ROUND * ROUND) * (rx * rx + ry * ry + rz * rz);
+			const Four k = follows ? Four::WhereOver(off, reach, penalty, r.Across) : penalty;
 			const Four kx = k * rx, ky = k * ry, kz = k * rz;
 			const Four xx = kx * rx, yy = ky * ry, zz = kz * rz;
 			// Four sums at a time: the pushes, the stiffness with its arms, and the
@@ -155,35 +219,9 @@ namespace engine::physics {
 			s.Aa[3] -= turns[3];
 			s.Aa[4] -= rest[2];
 			s.Aa[5] -= rest[3];
-			if (!slick) return true;
-
-			// One row along the normal on each lane, turning by lever cross normal.
-			const Vector3 n = c.Normal;
-			const Four cx = ry * Four::Of(n.Z) - rz * Four::Of(n.Y);
-			const Four cy = rz * Four::Of(n.X) - rx * Four::Of(n.Z);
-			const Four cz = rx * Four::Of(n.Y) - ry * Four::Of(n.X);
-			const Four px = penalty * cx, py = penalty * cy, pz = penalty * cz;
-			float along[LANES], turn[LANES], across[LANES];
-			Four::Sums(penalty, px, py, pz).Store(along);
-			Four::Sums(px * cx, py * cy, pz * cz, px * cy).Store(turn);
-			Four::Sums(px * cz, py * cz, Four::Of(0.0f), Four::Of(0.0f)).Store(across);
-			const float normal[3] = {n.X, n.Y, n.Z};
-			s.Ll[0] += along[0] * n.X * n.X;
-			s.Ll[1] += along[0] * n.Y * n.Y;
-			s.Ll[2] += along[0] * n.Z * n.Z;
-			s.Ll[3] += along[0] * n.X * n.Y;
-			s.Ll[4] += along[0] * n.X * n.Z;
-			s.Ll[5] += along[0] * n.Y * n.Z;
-			for (size_t row = 0; row < 3; row++)
-				for (size_t column = 0; column < 3; column++)
-					s.Al[row * 3 + column] += along[1 + row] * normal[column];
-			s.Aa[0] += turn[0];
-			s.Aa[1] += turn[1];
-			s.Aa[2] += turn[2];
-			s.Aa[3] += turn[3];
-			s.Aa[4] += across[0];
-			s.Aa[5] += across[1];
-			return along[0] == 0.0f;
+			// Along the normal it is at full stiffness.
+			if (follows) AddAlong(penalty - k, c.Normal, cx, cy, cz, s);
+			return !follows || Sum4(penalty - k) == 0.0f;
 		}
 
 		static void AccumulateRoll(

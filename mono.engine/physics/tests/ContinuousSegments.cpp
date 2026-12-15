@@ -703,37 +703,52 @@ TEST_CASE("a rally along the floor keeps its speed and its height", "[physics][c
 }
 
 // Each step the sweep stops the ball at a wall it then bounces off, with the
-// slick floor under it. The floor holds only along its normal, so the wall's
-// push neither lifts the ball nor spins it.
-TEST_CASE("a swept ball on a slick floor bounces off walls without lift", "[physics][ccd]") {
-	World world;
-	const Surface lively{0.0f, 1.0f};
-	(void)world.Fixed(Box({30.0f, 1.0f, 40.0f}), CFrame{Vector3{0.0f, -1.0f, 0.0f}}, lively);
-	for (const float side : {-1.0f, 1.0f})
-		(void)world.Fixed(Box({0.05f, 0.5f, 1.0f}), CFrame{Vector3{16.0f + side * 1.25f, 0.5f, 2.0f}}, lively);
-	const Entity ball = world.Body(
-		Ball(0.2f),
-		CFrame{Vector3{16.0f, 0.1995f, 2.0f}},
-		Motion{{240.0f, 0.0f, 0.0f}, {}},
-		CollisionDetection::Swept,
-		lively
-	);
-	float slowest = 1000.0f, lifted = 0.0f, spun = 0.0f, furthest = 0.0f, highest = 0.0f;
-	for (int step = 0; step < 60; step++) {
-		world.Rows.GetMutable<Motion>(ball)->Linear.Y -= 9.81f / 60.0f;
-		world.Run(1);
-		const Vector3 at = world.Frame(ball).Position;
-		const Motion moving = world.Moving(ball);
-		slowest = std::min(slowest, std::abs(moving.Linear.X));
-		lifted = std::max(lifted, std::abs(moving.Linear.Y));
-		spun = std::max(spun, moving.Angular.Magnitude());
-		furthest = std::max(furthest, std::abs(at.X - 16.0f));
-		highest = std::max(highest, at.Y);
+// floor under it sliding by at 240 m/s. However much friction there is, the
+// wall's push neither lifts the ball nor gives it energy.
+TEST_CASE("a swept ball on a floor bounces off walls without lift or gain", "[physics][ccd]") {
+	for (const float friction : {0.0f, 0.25f, 0.5f, 0.75f, 0.9f, 1.0f}) {
+		INFO("friction " << friction);
+		World world;
+		const Surface lively{friction, 1.0f};
+		(void)world.Fixed(Box({30.0f, 1.0f, 40.0f}), CFrame{Vector3{0.0f, -1.0f, 0.0f}}, lively);
+		for (const float side : {-1.0f, 1.0f})
+			(void)world.Fixed(
+				Box({0.05f, 0.5f, 1.0f}), CFrame{Vector3{16.0f + side * 1.25f, 0.5f, 2.0f}}, lively
+			);
+		const Entity ball = world.Body(
+			Ball(0.2f),
+			CFrame{Vector3{16.0f, 0.1995f, 2.0f}},
+			Motion{{240.0f, 0.0f, 0.0f}, {}},
+			CollisionDetection::Swept,
+			lively
+		);
+		// Energy per kilogram. A solid ball turns with 0.4 r squared per kilogram.
+		const auto energy = [&] {
+			const Motion moving = world.Moving(ball);
+			return 0.5f * moving.Linear.MagnitudeSquared() +
+				   0.5f * 0.016f * moving.Angular.MagnitudeSquared() + 9.81f * world.Frame(ball).Position.Y;
+		};
+		const float start = energy();
+		float most = 0.0f, slowest = 1000.0f, lifted = 0.0f, spun = 0.0f, furthest = 0.0f, highest = 0.0f;
+		for (int step = 0; step < 60; step++) {
+			world.Rows.GetMutable<Motion>(ball)->Linear.Y -= 9.81f / 60.0f;
+			world.Run(1);
+			const Vector3 at = world.Frame(ball).Position;
+			const Motion moving = world.Moving(ball);
+			most = std::max(most, energy());
+			slowest = std::min(slowest, std::abs(moving.Linear.X));
+			lifted = std::max(lifted, moving.Linear.Y);
+			spun = std::max(spun, moving.Angular.Magnitude());
+			furthest = std::max(furthest, std::abs(at.X - 16.0f));
+			highest = std::max(highest, at.Y);
+		}
+		CHECK(most < start * 1.0001f);
+		CHECK(slowest > 235.0f);
+		CHECK(lifted < 0.01f);
+		// With no friction nothing turns it.
+		if (friction == 0.0f) CHECK(spun < 0.01f);
+		// The sweep stops it within a millimetre or two of each wall.
+		CHECK(furthest < 1.002f);
+		CHECK(highest < 0.2005f);
 	}
-	CHECK(slowest == Approx(240.0f).epsilon(0.0001));
-	CHECK(lifted < 0.01f);
-	CHECK(spun < 0.01f);
-	// The sweep stops it within a millimetre or two of each wall.
-	CHECK(furthest < 1.002f);
-	CHECK(highest < 0.2005f);
 }

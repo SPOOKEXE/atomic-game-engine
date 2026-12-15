@@ -247,7 +247,7 @@ namespace engine::physics {
 			ContactTangentBasis(manifold.Normal, c.Tangent[0], c.Tangent[1]);
 			c.StaticFriction = response.StaticFriction;
 			c.DynamicFriction = response.DynamicFriction;
-			c.Slick = !speculative && c.StaticFriction == 0.0f && c.DynamicFriction == 0.0f;
+			c.Predicted = speculative;
 			c.Rolling = response.RollingResistance;
 			for (size_t axis = 0; axis < 2; axis++)
 				c.TangentBias[axis] = -response.TangentVelocity.Dot(c.Tangent[axis]);
@@ -277,6 +277,9 @@ namespace engine::physics {
 				// body the sweep stopped has none: its pose is the impact.
 				const float lead = ((cameB + turnedB.Cross(rb)) - (cameA + turnedA.Cross(ra))).Dot(c.Normal);
 				c.Lead[i] = (vb - va).Dot(c.Normal);
+				const float slipS = (vb - va).Dot(c.Tangent[0]) + c.TangentBias[0];
+				const float slipT = (vb - va).Dot(c.Tangent[1]) + c.TangentBias[1];
+				c.Slid[i] = std::sqrt(slipS * slipS + slipT * slipT);
 				const float gap = point.Separation > 0.0f ? point.Separation : -point.Penetration;
 				// Overlap from before this step is held, not undone: undoing it
 				// here would leave the bodies with that speed.
