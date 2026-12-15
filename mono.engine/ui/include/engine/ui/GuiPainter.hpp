@@ -3,11 +3,10 @@
 // Drawing an engine `gui::DrawList` with Dear ImGui's rasteriser.
 //
 // **This module and `gui` are still not the same thing, and this file is the
-// seam rather than a merge.** `ui/AGENTS.md` says the one thing the two share
-// is the glyph atlas: four faces are vendored here, and a second rasteriser
-// over the same four files would be two answers to what a glyph looks like. So
-// the engine's own widget tree compiles to a flat list at L7, and this draws
-// that list through the atlas that already exists.
+// seam rather than a merge.** `ui/AGENTS.md` says the two share validated font
+// bytes and shaped glyph positions, so there is one answer to where a glyph
+// goes. The engine's own widget tree compiles to a flat list at L7, and this
+// draws that list through Dear ImGui's atlas.
 //
 // It takes a `gui::DrawList` and an `ImDrawList` and nothing else - no store,
 // no class table, no tree. That is what makes it replaceable: the batched quad
