@@ -148,6 +148,12 @@ namespace engine::physics {
 		Add(stats.Persistent, VectorBytes(RigidNodes));
 		Add(stats.Persistent, VectorBytes(TouchingLast));
 		Add(stats.Persistent, VectorBytes(TouchingNow));
+		const SleepGroups &sleep = (*Solver).Sleep;
+		Add(stats.Persistent,
+			{sleep.Slots.Size() * (sizeof(uint64_t) + sizeof(uint32_t)), sleep.Slots.RetainedBytes()});
+		Add(stats.Persistent, {sleep.Pairs.LiveBytes(), sleep.Pairs.RetainedBytes()});
+		for (const std::vector<uint32_t> &runs : sleep.VacantPoints)
+			Add(stats.Persistent, VectorBytes(runs));
 		const RestingTouches &rest = (*Solver).Rest;
 		Add(stats.Persistent, {rest.Pairs.LiveBytes(), rest.Pairs.RetainedBytes()});
 		Add(stats.Persistent, VectorBytes(rest.Touches));
@@ -165,52 +171,41 @@ namespace engine::physics {
 	}
 
 	bool PhysicsWorld::Sleeping(ecs::Entity part) const {
-		const ecs::Entity entity = RestingOwner(part);
-		// The list is kept sorted by entity so this is a binary search rather
-		// than a walk, and so that carrying it from one tick to the next is a
-		// merge. A hash map would answer the same question and would also make
-		// the tick's iteration order the allocator's, which §2.4 refuses.
-		const RestingBody probe{entity, 0.0f, false};
-		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), probe);
-		return found != RestingList.end() && found->Owner == entity && found->Asleep;
+		return (*Solver).Sleep.Sleeper(RestingOwner(part)) != nullptr;
 	}
 
 	bool PhysicsWorld::Wake(ecs::Entity part) {
 		const ecs::Entity entity = RestingOwner(part);
-		const RestingBody probe{entity, 0.0f, false};
-		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), probe);
-		if (found == RestingList.end() || found->Owner != entity) {
-			return false;
-		}
-
-		const bool was = found->Asleep;
-		// The bodies it slept with wake when the next step begins.
-		if (was) {
-			(*Solver).Sleep.Disturb(found->Island);
-			(*Solver).Rest.Released.push_back(part);
+		RigidSolverState &solver = *Solver;
+		if (const RestingBody *row = solver.Sleep.Sleeper(entity)) {
+			// The bodies it slept with wake when the next step begins.
+			solver.Sleep.Disturb(row->Island);
+			solver.Sleep.Lift(entity);
+			solver.Rest.Released.push_back(part);
 			Woken.push_back(entity);
+			return true;
 		}
-
-		// **Erased rather than reset in place**, which keeps the list's
-		// invariant trivially: it is sorted by owner and holds only bodies with
+		// **Erased rather than reset in place**: the list holds only bodies with
 		// rest accumulated, so a body with none has no row. The next tick that
 		// finds it still puts it back.
-		RestingList.erase(found);
-		return was;
+		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), RestingBody{entity});
+		if (found != RestingList.end() && found->Owner == entity) RestingList.erase(found);
+		return false;
 	}
 
 	bool PhysicsWorld::Sleep(ecs::Entity part) {
 		const ecs::Entity entity = RestingOwner(part);
-		const RestingBody probe{entity, 0.0f, false};
-		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), probe);
+		SleepGroups &sleep = (*Solver).Sleep;
+		if (sleep.Sleeper(entity) != nullptr) return false;
+		RestingBody body{entity};
+		const auto found = std::lower_bound(RestingList.begin(), RestingList.end(), body);
 		if (found != RestingList.end() && found->Owner == entity) {
-			const bool wasAwake = !found->Asleep;
-			if (wasAwake) found->Island = 0;
-			found->Asleep = true;
-			found->RestingSeconds = 0.0f;
-			return wasAwake;
+			body = *found;
+			body.Island = 0;
+			body.RestingSeconds = 0.0f;
+			RestingList.erase(found);
 		}
-		RestingList.insert(found, RestingBody{entity, 0.0f, true});
+		sleep.Lay(body);
 		return true;
 	}
 
@@ -237,11 +232,11 @@ namespace engine::physics {
 	}
 
 	size_t PhysicsWorld::SleepingBodies() const {
-		size_t count = 0;
-		for (const RestingBody &body : RestingList) {
-			count += body.Asleep ? 1 : 0;
-		}
-		return count;
+		return (*Solver).Sleep.Slots.Size();
+	}
+
+	std::span<const RestingBody> PhysicsWorld::Sleepers() const {
+		return (*Solver).Sleep.Bodies;
 	}
 
 	bool PhysicsWorld::RigidlyConnected(ecs::Entity first, ecs::Entity second) const {

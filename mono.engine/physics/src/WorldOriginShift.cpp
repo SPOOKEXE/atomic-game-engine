@@ -1,5 +1,6 @@
 #include "JointsInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -20,6 +21,8 @@ namespace engine::physics {
 			 {&PipelineInternals::ImpulseCache(*world), &PipelineInternals::ImpulseNext(*world)})
 			for (ContactImpulse &impulse : *cache)
 				impulse.Position = impulse.Position + delta;
+		for (DormantPoint &held : PipelineInternals::Solver(*world).Sleep.Points)
+			held.Point.Position = held.Point.Position + delta;
 		// The rebuild compares each sleeper's support with what it was, so
 		// what it was moves too, and nothing wakes for the shift alone.
 		for (PlacedCollider &placed : PipelineInternals::StaticShapes(*world))

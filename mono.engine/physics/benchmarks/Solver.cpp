@@ -191,8 +191,7 @@ namespace solver_bench {
 				scene.Bodies.push_back(box);
 				if (column < sleepingColumns) {
 					scene.World->Remove<Motion>(box);
-					PipelineInternals::Resting(*scene.World->ResourceMutable<PhysicsWorld>())
-						.push_back(RestingBody{box, 0.5f, true});
+					scene.World->ResourceMutable<PhysicsWorld>()->Sleep(box);
 				}
 			}
 		}

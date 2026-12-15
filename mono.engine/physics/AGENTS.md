@@ -591,10 +591,13 @@ decision:
   body drops out of `IntegrateMotion`'s query and out of the dynamic half of the
   broad phase, with the components that already exist. It is genuinely static
   for as long as it sleeps, which is also true physically.
-- **How long a body has been still lives in `PhysicsWorld::RestingList`**, keyed
-  by entity and sorted by it. That is per-world state in the store, not a
-  module-scope vector, so rule 2 holds; `PhysicsWorld::Sleeping` is the one
-  reader outside the solver and exists for a debug view.
+- **How long an awake body has been still lives in `PhysicsWorld::RestingList`**,
+  sorted by entity. Once asleep its row moves to `SleepGroups`
+  (`src/Islands.hpp`), found by id and listed by the set it sleeps in. **No step
+  walks the sleepers**: a pass over all of them, or over the contacts they sleep
+  with, is refused outside a surface table change and a gather of the whole
+  static set. `PhysicsWorld::Sleeping` is the one reader outside the solver and
+  exists for a debug view.
 
 Two consequences a reviewer should hold to. A body that fell asleep on static
 geometry produces no candidate pair at all, so `Publish` does not report that

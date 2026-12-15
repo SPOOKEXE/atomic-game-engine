@@ -44,15 +44,18 @@ namespace engine::physics {
 					store.Set(part, motion);
 			};
 			give(body.Owner);
-			for (RigidAssembly &assembly : set.List) {
-				if (assembly.Root != body.Owner || !assembly.Movable) continue;
-				assembly.Linear = motion.Linear;
-				for (uint32_t at = 1; at < assembly.MemberCount; at++)
-					give(set.Members[assembly.FirstMember + at].Part);
-			}
+			const auto found = std::lower_bound(
+				set.List.begin(), set.List.end(), body.Owner, [](const RigidAssembly &entry, Entity root) {
+					return entry.Root.Id < root.Id;
+				}
+			);
+			if (found == set.List.end() || found->Root != body.Owner || !found->Movable) return;
+			found->Linear = motion.Linear;
+			for (uint32_t at = 1; at < found->MemberCount; at++)
+				give(set.Members[found->FirstMember + at].Part);
 		}
 
-		// Takes the contacts of `groups`, sorted, out of the store of them. Their
+		// Takes the contacts of `groups`, sorted, out of the sets. Their
 		// impulses join the cache, and with `solving` they join the manifolds of
 		// the step under way.
 		void Recall(
@@ -66,49 +69,35 @@ namespace engine::physics {
 				ContactResponse Response;
 			};
 			std::vector<Recalled> woken;
-			size_t kept = 0;
-			uint32_t keptPoints = 0;
-			for (size_t at = 0; at < sleep.Contacts.size(); at++) {
-				DormantContact contact = sleep.Contacts[at];
-				const uint32_t group = sleep.Find(contact.Group);
-				if (!std::binary_search(groups.begin(), groups.end(), group)) {
-					std::copy_n(
-						sleep.Points.begin() + contact.FirstPoint,
-						contact.PointCount,
-						sleep.Points.begin() + keptPoints
-					);
-					contact.FirstPoint = keptPoints;
-					keptPoints += contact.PointCount;
-					sleep.Contacts[kept++] = contact;
-					continue;
-				}
+			for (const uint32_t group : groups) {
 				// The cache is read as if the last step had written it.
 				const float since = sleep.Delta[group];
 				const float scale = since > 0.0f && state.LastDelta > 0.0f ? state.LastDelta / since : 1.0f;
-				ContactManifold manifold;
-				manifold.A = contact.A;
-				manifold.B = contact.B;
-				manifold.Normal = contact.Normal;
-				manifold.PointCount = static_cast<uint8_t>(contact.PointCount);
-				for (uint32_t point = 0; point < contact.PointCount; point++) {
-					const DormantPoint &held = sleep.Points[contact.FirstPoint + point];
-					manifold.Points[point] = held.Point;
-					cache.push_back(
-						ContactImpulse{
-							contact.A,
-							contact.B,
-							held.Point.Feature,
-							held.Normal * scale,
-							{held.Tangent[0] * scale, held.Tangent[1] * scale},
-							0.0f,
-							held.Point.Position
-						}
-					);
-				}
-				woken.push_back(Recalled{manifold, contact.Response});
+				sleep.Release(group, [&](uint32_t slot) {
+					const DormantContact &contact = sleep.Contacts[slot];
+					ContactManifold manifold;
+					manifold.A = sleep.Pairs.A(slot);
+					manifold.B = sleep.Pairs.B(slot);
+					manifold.Normal = contact.Normal;
+					manifold.PointCount = static_cast<uint8_t>(contact.PointCount);
+					for (uint32_t point = 0; point < contact.PointCount; point++) {
+						const DormantPoint &held = sleep.Points[contact.FirstPoint + point];
+						manifold.Points[point] = held.Point;
+						cache.push_back(
+							ContactImpulse{
+								manifold.A,
+								manifold.B,
+								held.Point.Feature,
+								held.Normal * scale,
+								{held.Tangent[0] * scale, held.Tangent[1] * scale},
+								0.0f,
+								held.Point.Position
+							}
+						);
+					}
+					if (solving) woken.push_back(Recalled{manifold, contact.Response});
+				});
 			}
-			sleep.Contacts.resize(kept);
-			sleep.Points.resize(keptPoints);
 			std::stable_sort(cache.begin() + static_cast<std::ptrdiff_t>(cached), cache.end());
 			std::inplace_merge(
 				cache.begin(), cache.begin() + static_cast<std::ptrdiff_t>(cached), cache.end()
@@ -160,6 +149,17 @@ namespace engine::physics {
 			}
 		}
 
+		// Puts a list at the end of another through the links `next` gives.
+		template <class Next>
+		void Append(SleepGroups::List &list, Next &&next, const SleepGroups::List &added) {
+			if (added.First == SleepGroups::NONE) return;
+			if (list.First == SleepGroups::NONE)
+				list.First = added.First;
+			else
+				next(list.Last) = added.First;
+			list.Last = added.Last;
+		}
+
 		// Wakes every body of `groups`, sorted, and every one in `alone`, sorted.
 		void Wake(
 			ecs::Store &store,
@@ -171,26 +171,32 @@ namespace engine::physics {
 			PhysicsWorld &world = *scope.World;
 			RigidSolverState &state = PipelineInternals::Solver(world);
 			SleepGroups &sleep = state.Sleep;
-			std::vector<RestingBody> &resting = PipelineInternals::Resting(world);
-			ChargePhysicsWork(scope, PhysicsWorkStage::Solver, resting.size());
+			std::vector<RestingBody> waking;
+			for (const uint32_t group : groups)
+				sleep.LiftAll(group, waking);
+			for (const Entity body : alone) {
+				const RestingBody *row = sleep.Sleeper(body);
+				if (row == nullptr) continue;
+				waking.push_back(*row);
+				sleep.Lift(body);
+			}
+			std::sort(waking.begin(), waking.end());
+			// The rows of two sets end up among each other, and each body's step
+			// length is its set's.
 			const float delta = PhysicsStepSeconds(store);
-			size_t next = 0;
-			for (RestingBody &body : resting) {
-				while (next < alone.size() && alone[next].Id < body.Owner.Id)
-					next++;
-				if (!body.Asleep) continue;
-				const uint32_t group = body.Island == 0 ? 0 : sleep.Find(body.Island);
-				const bool named = next < alone.size() && alone[next] == body.Owner;
-				if (!named && (group == 0 || !std::binary_search(groups.begin(), groups.end(), group)))
-					continue;
-				const float since = sleep.Delta[group];
+			std::erase_if(waking, [&store](const RestingBody &body) { return !store.Alive(body.Owner); });
+			for (RestingBody &body : waking) {
+				const float since = sleep.Delta[sleep.Find(body.Island)];
 				body.Asleep = false;
 				body.Island = 0;
 				body.RestingSeconds = 0.0f;
-				if (!store.Alive(body.Owner)) continue;
 				Resume(store, state.Assemblies, body, since > 0.0f ? delta / since : 1.0f);
 				if (roused != nullptr) roused->push_back(body.Owner);
 			}
+			std::vector<RestingBody> &resting = PipelineInternals::Resting(world);
+			const auto held = static_cast<std::ptrdiff_t>(resting.size());
+			resting.insert(resting.end(), waking.begin(), waking.end());
+			std::inplace_merge(resting.begin(), resting.begin() + held, resting.end());
 			for (const uint32_t group : groups)
 				sleep.Delta[group] = RETIRED;
 			sleep.Live -= groups.size();
@@ -201,6 +207,8 @@ namespace engine::physics {
 		const uint32_t id = static_cast<uint32_t>(Merged.size());
 		Merged.push_back(id);
 		Delta.push_back(delta);
+		BodiesOf.emplace_back();
+		ContactsOf.emplace_back();
 		Live++;
 		return id;
 	}
@@ -216,14 +224,93 @@ namespace engine::physics {
 		second = Find(second);
 		if (first == second) return first;
 		// The older into the newer, whose step length is the present one.
-		const uint32_t newer = std::max(first, second);
-		Merged[std::min(first, second)] = newer;
+		const uint32_t newer = std::max(first, second), older = std::min(first, second);
+		Merged[older] = newer;
+		islands::Append(
+			BodiesOf[newer], [this](uint32_t slot) -> uint32_t & { return NextBody[slot]; }, BodiesOf[older]
+		);
+		islands::Append(
+			ContactsOf[newer],
+			[this](uint32_t slot) -> uint32_t & { return Contacts[slot].Next; },
+			ContactsOf[older]
+		);
+		BodiesOf[older] = ContactsOf[older] = List{};
 		Live--;
 		return newer;
 	}
 
 	void SleepGroups::Disturb(uint32_t group) {
 		if (group != 0) Waking.push_back(Find(group));
+	}
+
+	const RestingBody *SleepGroups::Sleeper(ecs::Entity body) const {
+		const uint32_t slot = Slots.Find(body.Id);
+		return slot == NONE ? nullptr : &Bodies[slot];
+	}
+
+	void SleepGroups::Lay(const RestingBody &body) {
+		uint32_t slot = static_cast<uint32_t>(Bodies.size());
+		if (VacantBodies.empty()) {
+			Bodies.emplace_back();
+			NextBody.push_back(NONE);
+		} else {
+			slot = VacantBodies.back();
+			VacantBodies.pop_back();
+		}
+		Bodies[slot] = body;
+		Bodies[slot].Asleep = true;
+		Bodies[slot].Island = Find(body.Island);
+		NextBody[slot] = NONE;
+		Slots.Set(body.Owner.Id, slot);
+		if (body.Island != 0)
+			islands::Append(
+				BodiesOf[Bodies[slot].Island],
+				[this](uint32_t at) -> uint32_t & { return NextBody[at]; },
+				List{slot, slot}
+			);
+	}
+
+	bool SleepGroups::Lift(ecs::Entity body) {
+		const uint32_t slot = Slots.Find(body.Id);
+		if (slot == NONE) return false;
+		Slots.Erase(body.Id);
+		// One with a set is still in its list.
+		if (Bodies[slot].Island == 0) VacantBodies.push_back(slot);
+		Bodies[slot] = RestingBody{};
+		return true;
+	}
+
+	void SleepGroups::LiftAll(uint32_t group, std::vector<RestingBody> &bodies) {
+		for (uint32_t slot = BodiesOf[group].First; slot != NONE; slot = NextBody[slot]) {
+			if (Bodies[slot].Owner != ecs::NULL_ENTITY) {
+				bodies.push_back(Bodies[slot]);
+				Slots.Erase(Bodies[slot].Owner.Id);
+				Bodies[slot] = RestingBody{};
+			}
+			VacantBodies.push_back(slot);
+		}
+		BodiesOf[group] = List{};
+	}
+
+	std::span<DormantPoint> SleepGroups::Keep(
+		uint32_t group, const ContactManifold &manifold, uint32_t points, const ContactResponse &response
+	) {
+		uint32_t first = static_cast<uint32_t>(Points.size());
+		if (points != 0 && !VacantPoints[points].empty()) {
+			first = VacantPoints[points].back();
+			VacantPoints[points].pop_back();
+		} else {
+			Points.resize(Points.size() + points);
+		}
+		const uint32_t slot = Pairs.Add(manifold.A, manifold.B);
+		if (slot >= Contacts.size()) Contacts.resize(slot + size_t{1});
+		Contacts[slot] = DormantContact{manifold.Normal, first, points, group, NONE, response};
+		islands::Append(
+			ContactsOf[group],
+			[this](uint32_t at) -> uint32_t & { return Contacts[at].Next; },
+			List{slot, slot}
+		);
+		return {Points.data() + first, points};
 	}
 
 	void RouseIslands(ecs::Store &store, const PhysicsScope &scope) {
@@ -252,16 +339,13 @@ namespace engine::physics {
 		std::sort(named.begin(), named.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
 		named.erase(std::unique(named.begin(), named.end()), named.end());
 		std::vector<uint32_t> groups;
-		const std::vector<RestingBody> &resting = PipelineInternals::Resting(*scope.World);
 		for (const ecs::Entity body : named) {
-			const auto found = std::lower_bound(resting.begin(), resting.end(), RestingBody{body});
-			if (found != resting.end() && found->Owner == body && found->Asleep && found->Island != 0)
-				groups.push_back(state.Sleep.Find(found->Island));
+			const RestingBody *row = state.Sleep.Sleeper(body);
+			if (row != nullptr && row->Island != 0) groups.push_back(state.Sleep.Find(row->Island));
 		}
 		std::sort(groups.begin(), groups.end());
 		groups.erase(std::unique(groups.begin(), groups.end()), groups.end());
 		if (!groups.empty()) {
-			ChargePhysicsWork(scope, PhysicsWorkStage::Solver, state.Sleep.Contacts.size());
 			islands::Recall(*scope.World, state, groups, true);
 			islands::Reorder(*scope.World);
 		}
@@ -296,51 +380,66 @@ namespace engine::physics {
 				for (const uint32_t side :
 					 {state.ContactEdges[contact.Source].A, state.ContactEdges[contact.Source].B})
 					if (sleeping[side] != 0) group = state.Sleep.Join(group, sleeping[side]);
-				state.Sleep.Contacts.push_back(
-					DormantContact{
-						manifold.A,
-						manifold.B,
-						manifold.Normal,
-						static_cast<uint32_t>(state.Sleep.Points.size()),
-						contact.Points,
-						group,
-						responses.size() == touching.size() ? responses[index] : ContactResponse{}
-					}
+				const std::span<DormantPoint> kept = state.Sleep.Keep(
+					group,
+					manifold,
+					static_cast<uint32_t>(contact.Points),
+					responses.size() == touching.size() ? responses[index] : ContactResponse{}
 				);
 				for (uint32_t point = 0; point < contact.Points; point++)
-					state.Sleep.Points.push_back(
-						DormantPoint{
-							manifold.Points[point],
-							contact.NormalImpulse[point],
-							{contact.TangentImpulse[0][point], contact.TangentImpulse[1][point]}
-						}
-					);
+					kept[point] = DormantPoint{
+						manifold.Points[point],
+						contact.NormalImpulse[point],
+						{contact.TangentImpulse[0][point], contact.TangentImpulse[1][point]}
+					};
 			}
 			groups[island] = group;
 		}
 	}
 
-	void CompactIslands(PhysicsWorld &world, RigidSolverState &state) {
+	void CompactIslands(RigidSolverState &state) {
 		SleepGroups &sleep = state.Sleep;
 		if (sleep.Merged.size() < islands::SPARE_GROUPS + 2 * sleep.Live) return;
-		std::vector<uint32_t> renamed(sleep.Merged.size(), 0);
-		SleepGroups next;
-		const auto rename = [&](uint32_t group) {
-			const uint32_t stands = sleep.Find(group);
-			if (renamed[stands] == 0) renamed[stands] = next.Open(sleep.Delta[stands]);
-			return renamed[stands];
-		};
-		for (RestingBody &body : PipelineInternals::Resting(world))
-			if (body.Asleep && body.Island != 0) body.Island = rename(body.Island);
-		for (DormantContact &contact : sleep.Contacts)
-			contact.Group = rename(contact.Group);
 		std::erase_if(sleep.Waking, [&sleep](uint32_t group) {
 			return sleep.Delta[sleep.Find(group)] == islands::RETIRED;
 		});
 		for (uint32_t &group : sleep.Waking)
-			group = rename(group);
-		sleep.Merged = std::move(next.Merged);
-		sleep.Delta = std::move(next.Delta);
-		sleep.Live = next.Live;
+			group = sleep.Find(group);
+		// In id order, so the newer of two stays the newer.
+		std::vector<uint32_t> renamed(sleep.Merged.size(), 0);
+		uint32_t next = 1;
+		for (uint32_t group = 1; group < sleep.Merged.size(); group++) {
+			if (sleep.Merged[group] != group || sleep.Delta[group] == islands::RETIRED) continue;
+			renamed[group] = next;
+			sleep.Merged[next] = next;
+			sleep.Delta[next] = sleep.Delta[group];
+			sleep.BodiesOf[next] = sleep.BodiesOf[group];
+			sleep.ContactsOf[next] = sleep.ContactsOf[group];
+			for (uint32_t slot = sleep.BodiesOf[next].First; slot != SleepGroups::NONE;
+				 slot = sleep.NextBody[slot])
+				sleep.Bodies[slot].Island = next;
+			for (uint32_t slot = sleep.ContactsOf[next].First; slot != SleepGroups::NONE;
+				 slot = sleep.Contacts[slot].Next)
+				sleep.Contacts[slot].Group = next;
+			next++;
+		}
+		sleep.Merged.resize(next);
+		sleep.Delta.resize(next);
+		sleep.BodiesOf.resize(next);
+		sleep.ContactsOf.resize(next);
+		for (uint32_t &group : sleep.Waking)
+			group = renamed[group];
+		sleep.Live = next - 1;
+	}
+
+	void SweepSleepers(const ecs::Store &store, RigidSolverState &state) {
+		SleepGroups &sleep = state.Sleep;
+		if (sleep.Slots.Size() == 0) return;
+		for (const RestingBody &body : sleep.Bodies) {
+			const ecs::Entity owner = body.Owner;
+			if (owner == ecs::NULL_ENTITY || store.Alive(owner)) continue;
+			sleep.Disturb(body.Island);
+			sleep.Lift(owner);
+		}
 	}
 }

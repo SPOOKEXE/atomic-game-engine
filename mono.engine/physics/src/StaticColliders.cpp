@@ -62,6 +62,14 @@ namespace engine::physics {
 			//
 			// @return Whether it came or went.
 			bool Edit(ecs::Entity entity) {
+				// What a destroyed sleeper was asleep with may have been leaning on it.
+				if (!Store.Alive(entity)) {
+					SleepGroups &sleep = PipelineInternals::Solver(World).Sleep;
+					if (const RestingBody *row = sleep.Sleeper(entity)) {
+						sleep.Disturb(row->Island);
+						sleep.Lift(entity);
+					}
+				}
 				const uint32_t slot = Slots.Find(entity.Id);
 				const auto *transform = Store.Get<scene::Transform>(entity);
 				const auto *collider = Store.Get<scene::Collider>(entity);
@@ -200,14 +208,10 @@ namespace engine::physics {
 
 		void WatchSleepers(PhysicsWorld &world, std::vector<WatchedEntry> &watched) {
 			watched.clear();
-			const std::vector<RestingBody> &resting = PipelineInternals::Resting(world);
-			const bool asleep = std::any_of(resting.begin(), resting.end(), [](const RestingBody &body) {
-				return body.Asleep;
-			});
-			if (!asleep) return;
+			if (world.SleepingBodies() == 0) return;
 			std::vector<ecs::Entity> owners;
-			for (const RestingBody &body : resting)
-				if (body.Asleep) owners.push_back(body.Owner);
+			for (const RestingBody &body : world.Sleepers())
+				if (body.Owner != ecs::NULL_ENTITY) owners.push_back(body.Owner);
 			for (const CandidatePair &pair : PipelineInternals::TouchingLast(world)) {
 				owners.push_back(pair.A);
 				owners.push_back(pair.B);
@@ -409,6 +413,7 @@ namespace engine::physics {
 			}
 		}
 		if (whole) {
+			SweepSleepers(store, PipelineInternals::Solver(world));
 			statics::GatherAll(editor, expected);
 			PipelineInternals::StaticChangeVersion(world) = store.ChangeVersion();
 			PipelineInternals::Solver(world).Rest.ReleasedAll = true;

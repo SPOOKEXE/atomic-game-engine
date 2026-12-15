@@ -1,5 +1,6 @@
 // Islands fall asleep whole and wake whole, in the step that disturbs them.
 
+#include "RigidSolverState.hpp"
 #include "fixtures/ConstraintWorld.hpp"
 
 #include <engine/physics/BodyMotion.hpp>
@@ -8,6 +9,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <map>
+#include <random>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.sleep")
@@ -141,4 +146,92 @@ TEST_CASE("what a sleeper leans on wakes it by leaving", "[physics][sleep]") {
 		yard.Step(10.0f);
 		CHECK(yard.Awake(chain) == chain.size());
 	}
+}
+
+TEST_CASE("sleeping sets keep their bodies and contacts through joins and renumbering", "[physics][sleep]") {
+	// The table against a plain one that names each set by one of its bodies.
+	struct Plain {
+		std::set<uint64_t> Bodies;
+		std::multiset<float> Contacts;
+	};
+	physics::RigidSolverState state;
+	physics::SleepGroups &sleep = state.Sleep;
+	std::map<uint64_t, Plain> sets;
+	std::mt19937 random(7);
+	const auto pick = [&](size_t below) { return random() % below; };
+	uint64_t next = 1;
+	size_t renumbered = 0;
+	for (int turn = 0; turn < 12000; turn++) {
+		const size_t action = sets.size() < 8 ? 1 : pick(10);
+		const size_t ids = sleep.Merged.size();
+		auto chosen = sets.begin();
+		if (!sets.empty()) std::advance(chosen, pick(sets.size()));
+		const auto groupOf = [&](const Plain &set) {
+			return sleep.Find(sleep.Sleeper(ecs::Entity{*set.Bodies.begin()})->Island);
+		};
+		if (action < 4) {
+			// Some bodies fall asleep, now and then against a set that sleeps.
+			Plain made;
+			uint32_t group = sleep.Open(1.0f / 60.0f);
+			if (action == 0 && !sets.empty()) {
+				group = sleep.Join(group, groupOf(chosen->second));
+				made = chosen->second;
+				sets.erase(chosen);
+			}
+			for (size_t count = 1 + pick(4); count > 0; count--) {
+				const ecs::Entity body{next++};
+				physics::RestingBody row{body};
+				row.Island = group;
+				sleep.Lay(row);
+				made.Bodies.insert(body.Id);
+				physics::ContactManifold manifold;
+				manifold.A = body;
+				manifold.B = ecs::Entity{1'000'000};
+				const uint32_t points = static_cast<uint32_t>(pick(5));
+				const auto kept = sleep.Keep(group, manifold, points, {});
+				for (physics::DormantPoint &point : kept) {
+					point.Normal = static_cast<float>(random() % 1000);
+					made.Contacts.insert(point.Normal);
+				}
+			}
+			sets.emplace(*made.Bodies.begin(), made);
+		} else if (action < 8) {
+			// One wakes whole.
+			const uint32_t group = groupOf(chosen->second);
+			std::vector<physics::RestingBody> bodies;
+			std::multiset<float> found;
+			sleep.Release(group, [&](uint32_t slot) {
+				const physics::DormantContact &contact = sleep.Contacts[slot];
+				for (uint32_t at = 0; at < contact.PointCount; at++)
+					found.insert(sleep.Points[contact.FirstPoint + at].Normal);
+			});
+			sleep.LiftAll(group, bodies);
+			sleep.Delta[group] = -1.0f;
+			sleep.Live--;
+			std::set<uint64_t> named;
+			for (const physics::RestingBody &body : bodies)
+				named.insert(body.Owner.Id);
+			REQUIRE(named == chosen->second.Bodies);
+			REQUIRE(found == chosen->second.Contacts);
+			sets.erase(chosen);
+		} else if (chosen->second.Bodies.size() > 1) {
+			// One body is taken out and its set sleeps on.
+			const uint64_t last = *chosen->second.Bodies.rbegin();
+			REQUIRE(sleep.Lift(ecs::Entity{last}));
+			CHECK_FALSE(sleep.Lift(ecs::Entity{last}));
+			chosen->second.Bodies.erase(last);
+		}
+		physics::CompactIslands(state);
+		renumbered += sleep.Merged.size() < ids;
+	}
+	CHECK(renumbered >= 1);
+	size_t bodies = 0, contacts = 0;
+	for (const auto &[first, set] : sets)
+		bodies += set.Bodies.size();
+	sleep.Pairs.Each(ecs::Entity{1'000'000}, [&](uint32_t) { contacts++; });
+	CHECK(sleep.Slots.Size() == bodies);
+	CHECK(contacts == sleep.Pairs.Size());
+	CHECK(sleep.Live == sets.size());
+	// Slots are used again, so the table is the size of its busiest moment.
+	CHECK(sleep.Bodies.size() < next / 4);
 }

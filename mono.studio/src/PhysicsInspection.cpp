@@ -557,9 +557,12 @@ namespace studio {
 					if ((at & bit) == 0) line(corners[at], corners[at | bit], colour);
 		};
 
-		if (wants.Sleep && world != nullptr)
+		if (wants.Sleep && world != nullptr) {
 			for (const engine::physics::RestingBody &body : world->RestingBodies())
-				outline(body.Owner, body.Asleep ? IslandColour(body.Island) : AWAKE);
+				outline(body.Owner, AWAKE);
+			for (const engine::physics::RestingBody &body : world->Sleepers())
+				if (body.Owner != engine::ecs::NULL_ENTITY) outline(body.Owner, IslandColour(body.Island));
+		}
 
 		if (wants.Assemblies && world != nullptr)
 			store.Query<const engine::scene::Transform>().With<engine::scene::Simulated>().Each(

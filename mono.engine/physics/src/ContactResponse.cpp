@@ -262,8 +262,9 @@ namespace engine::physics {
 		if (surfaces == rules.Source) return;
 		rules.Compile(surfaces);
 		std::vector<ecs::Entity> asleep;
-		for (const RestingBody &body : PipelineInternals::Resting(*scope.World))
-			if (body.Asleep) asleep.push_back(body.Owner);
+		for (const RestingBody &body : scope.World->Sleepers())
+			if (body.Owner != ecs::NULL_ENTITY) asleep.push_back(body.Owner);
+		std::sort(asleep.begin(), asleep.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
 		for (const ecs::Entity body : asleep)
 			if (store.Alive(body)) SetSleeping(store, body, false);
 	}

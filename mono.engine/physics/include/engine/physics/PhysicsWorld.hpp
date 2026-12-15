@@ -810,11 +810,15 @@ namespace engine::physics {
 		//         drives down.
 		size_t SleepingBodies() const;
 
-		// Every body the sleep pass tracks, by entity id: whether it is asleep
-		// and the sleeping set it wakes with. For debug views.
+		// The awake bodies that have begun to rest, by entity id, and the bodies
+		// asleep with the set each wakes with, in no order and with gaps whose
+		// owner is null. For debug views.
+		//@{
 		std::span<const RestingBody> RestingBodies() const {
 			return RestingList;
 		}
+		std::span<const RestingBody> Sleepers() const;
+		//@}
 
 		// How many pairs touch and have no event, because neither part moves.
 		size_t RestingPairs() const;
@@ -1174,15 +1178,10 @@ namespace engine::physics {
 		// The body whose rest speaks for `entity`: its assembly's root, or itself.
 		ecs::Entity RestingOwner(ecs::Entity entity) const;
 
-		// Which bodies have been still, and for how long.
-		//
-		// **The one thing here that outlives a tick's contacts.** A body that
-		// fell asleep on top of static geometry produces no candidate pair at
-		// all - both sides are anchored as far as the broad phase is concerned
-		// - so it is not gathered, and an entry rebuilt from this tick's bodies
-		// would lose it and wake it for no reason. Entries for sleepers are
-		// carried; entries for awake bodies that stopped touching anything are
-		// not, because a body in mid-air is not resting.
+		// Which awake bodies have been still, and for how long, sorted by owner.
+		// One that stopped touching anything leaves, because a body in mid-air is
+		// not resting. One that falls asleep goes to `SleepGroups`, where no step
+		// visits it.
 		std::vector<RestingBody> RestingList;
 		std::vector<RestingBody> RestingNext;
 

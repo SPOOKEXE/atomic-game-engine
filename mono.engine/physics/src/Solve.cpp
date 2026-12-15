@@ -604,8 +604,8 @@ namespace engine::physics {
 			}
 
 			// Bodies and the resting list are both sorted by owner, so one merge
-			// says which are asleep, and what last step's constraints did to the
-			// rest.
+			// says what last step's constraints did to the ones awake. A body that
+			// is in neither the list nor a sleeping set was not resting.
 			const std::vector<RestingBody> &resting = PipelineInternals::Resting(*world);
 			const float scale = state.LastDelta > 0.0f ? delta / state.LastDelta : 1.0f;
 			state.Sleeping.assign(bodies.size(), 0);
@@ -616,14 +616,13 @@ namespace engine::physics {
 				state.Held[at] = body.LinearVelocity;
 				while (cursor < resting.size() && resting[cursor].Owner.Id < body.Owner.Id)
 					cursor++;
-				if (!body.Movable || cursor == resting.size() || resting[cursor].Owner != body.Owner)
-					continue;
-				const RestingBody &entry = resting[cursor];
-				body.Asleep = entry.Asleep;
-				if (entry.Asleep)
-					state.Sleeping[at] = state.Sleep.Find(entry.Island);
-				else
-					state.Held[at] = body.LinearVelocity + entry.LastChange * scale;
+				if (!body.Movable) continue;
+				if (cursor < resting.size() && resting[cursor].Owner == body.Owner) {
+					state.Held[at] = body.LinearVelocity + resting[cursor].LastChange * scale;
+				} else if (const RestingBody *row = state.Sleep.Sleeper(body.Owner)) {
+					body.Asleep = true;
+					state.Sleeping[at] = state.Sleep.Find(row->Island);
+				}
 			}
 		}
 
@@ -1127,8 +1126,9 @@ namespace engine::physics {
 							// One a fixed hit stopped stays at its impact along the
 							// hit. Across it, what pushes it out of an overlap is owed
 							// whole, and the share of the step it came is redone.
-							const core::Vector3 owed = blocks.Velocities[slot].Linear - blocks.Kept[slot].Linear +
-													   share.Of(blocks.Kept[slot].Linear - body.LinearVelocity);
+							const core::Vector3 owed =
+								blocks.Velocities[slot].Linear - blocks.Kept[slot].Linear +
+								share.Of(blocks.Kept[slot].Linear - body.LinearVelocity);
 							body.CorrectionLinear = owed - share.Bend * share.Bend.Dot(owed);
 						} else if (spent > 0.0f) {
 							// What pushes it out of an overlap is owed whole, and
@@ -1136,8 +1136,7 @@ namespace engine::physics {
 							const BlockVelocity &kept = blocks.Kept[slot];
 							const BlockVelocity &pushed = blocks.Velocities[slot];
 							body.CorrectionLinear =
-								pushed.Linear - kept.Linear +
-								share.Of(kept.Linear - body.LinearVelocity);
+								pushed.Linear - kept.Linear + share.Of(kept.Linear - body.LinearVelocity);
 							body.CorrectionAngular =
 								pushed.Angular - kept.Angular + (kept.Angular - body.AngularVelocity) * spent;
 						}
@@ -1267,8 +1266,7 @@ namespace engine::physics {
 					while (cursor < resting.size() && resting[cursor].Owner.Id < body.Owner.Id)
 						cursor++;
 					// Woken this step: it has to settle all over again.
-					const bool known = cursor < resting.size() && resting[cursor].Owner == body.Owner &&
-									   !resting[cursor].Asleep;
+					const bool known = cursor < resting.size() && resting[cursor].Owner == body.Owner;
 					const float rest =
 						settled(body) ? (known ? resting[cursor].RestingSeconds : 0.0f) + delta : 0.0f;
 					if (float *least = islandOf(body)) *least = std::min(*least, rest);
@@ -1282,15 +1280,10 @@ namespace engine::physics {
 			const auto carryUntil = [&](uint64_t limit) {
 				while (carried < resting.size() && resting[carried].Owner.Id < limit) {
 					const RestingBody &existing = resting[carried];
-					// A sleeper keeps its entry, and so does a parked body, which was
-					// not simulated and so cannot have stopped resting.
-					const bool alive = store.Alive(existing.Owner);
-					if ((existing.Asleep || PhysicsBodyParked(window, existing.Owner)) && alive) {
+					// A parked body was not simulated and so cannot have stopped
+					// resting.
+					if (PhysicsBodyParked(window, existing.Owner) && store.Alive(existing.Owner))
 						restingNext.push_back(existing);
-					} else if (existing.Asleep) {
-						// What it was asleep with may have been leaning on it.
-						state.Sleep.Disturb(existing.Island);
-					}
 					carried++;
 				}
 			};
@@ -1311,41 +1304,42 @@ namespace engine::physics {
 					continue;
 				}
 
+				// Nothing woke it, so it sleeps on as it lay down.
+				if (body.Asleep) continue;
+
 				// Only a dynamic body sleeps. A kinematic one is moved by whoever
 				// owns it, and taking its `scene::Motion` away would stop that
 				// owner's writes from moving anything.
-				if (!body.Movable && !body.Asleep) {
+				if (!body.Movable) {
+					if (const RestingBody *row = state.Sleep.Sleeper(body.Owner)) {
+						state.Sleep.Disturb(row->Island);
+						state.Sleep.Lift(body.Owner);
+					}
 					continue;
 				}
 
-				// Woken this step: it has to settle all over again.
-				if (entry.Asleep && !body.Asleep) entry.RestingSeconds = 0.0f;
-				entry.Asleep = body.Asleep;
-				if (!entry.Asleep) {
-					entry.RestingSeconds = settled(body) ? entry.RestingSeconds + delta : 0.0f;
-					const uint32_t island = state.Order.Island[static_cast<size_t>(&body - bodies.data())];
-					entry.Island = island == BlockOrder::NONE ? 0 : state.IslandGroup[island];
-					entry.Asleep = island == BlockOrder::NONE ? entry.RestingSeconds >= SLEEP_SETTLE_SECONDS
-															  : entry.Island != 0;
-				}
-				// Publish runs after this merge. Keep the gathered body in sync with
-				// the authoritative entry so it can remove Motion without searching
-				// the resting list again.
+				const size_t index = static_cast<size_t>(&body - bodies.data());
+				entry.RestingSeconds = settled(body) ? entry.RestingSeconds + delta : 0.0f;
+				const uint32_t island = state.Order.Island[index];
+				entry.Island = island == BlockOrder::NONE ? 0 : state.IslandGroup[island];
+				entry.Asleep = island == BlockOrder::NONE ? entry.RestingSeconds >= SLEEP_SETTLE_SECONDS
+														  : entry.Island != 0;
+				const uint32_t slot = state.Order.Slot[index];
+				entry.LastLinear = body.LinearVelocity;
+				entry.LastChange = slot < state.Order.MovableSlots
+									   ? body.LinearVelocity - blocks.Inertias[slot].TargetLinear
+									   : core::Vector3{};
+				// Publish takes the `Motion` of a body marked asleep here.
 				body.Asleep = entry.Asleep;
-				if (body.Movable) {
-					const size_t index = static_cast<size_t>(&body - bodies.data());
-					const uint32_t slot = state.Order.Slot[index];
-					entry.LastLinear = body.LinearVelocity;
-					entry.LastChange = slot < state.Order.MovableSlots
-										   ? body.LinearVelocity - blocks.Inertias[slot].TargetLinear
-										   : core::Vector3{};
-				}
-				restingNext.push_back(entry);
+				if (entry.Asleep)
+					state.Sleep.Lay(entry);
+				else
+					restingNext.push_back(entry);
 			}
 			carryUntil(UINT64_MAX);
 
 			std::swap(resting, restingNext);
-			CompactIslands(*world, state);
+			CompactIslands(state);
 			PipelineInternals::Counters(*world).SleepingIslands = state.Sleep.Live;
 		}
 	}

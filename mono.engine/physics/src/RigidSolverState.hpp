@@ -185,6 +185,11 @@ namespace engine::physics {
 			visit(Sleep.Merged);
 			visit(Sleep.Delta);
 			visit(Sleep.Waking);
+			visit(Sleep.BodiesOf);
+			visit(Sleep.ContactsOf);
+			visit(Sleep.Bodies);
+			visit(Sleep.NextBody);
+			visit(Sleep.VacantBodies);
 			visit(Sleep.Contacts);
 			visit(Sleep.Points);
 			visit(Roused);

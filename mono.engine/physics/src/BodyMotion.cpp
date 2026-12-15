@@ -325,8 +325,10 @@ namespace engine::physics {
 		};
 		RigidSolverState &state = PipelineInternals::Solver(*world);
 		// What slept against it has lost what held it, even a wall's.
-		for (const DormantContact &contact : state.Sleep.Contacts)
-			if (moved(contact.A) || moved(contact.B)) state.Sleep.Disturb(contact.Group);
+		for (const ecs::Entity part : parts)
+			state.Sleep.Pairs.Each(part, [&state](uint32_t slot) {
+				state.Sleep.Disturb(state.Sleep.Contacts[slot].Group);
+			});
 		const auto touches = [&moved](const auto &entry) { return moved(entry.A) || moved(entry.B); };
 		std::erase_if(PipelineInternals::ImpulseCache(*world), touches);
 		std::erase_if(PipelineInternals::PersistentManifolds(*world), touches);
