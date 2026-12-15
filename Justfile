@@ -2884,6 +2884,15 @@ cloth-solver-bench samples="5":
     cmake --build --preset bench --target bench_deform
     ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-solvers --samples {{samples}}
 
+# What resting streaming cells, storing them and writing their records cost a
+# server, over a town of 1,024 cells.
+[group('bench')]
+[doc("Measure the streaming cell resting step and cell record writes.")]
+cell-simulation-bench samples="15":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.cellsimulation --samples {{samples}}
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]

@@ -213,8 +213,19 @@ Not measured: a sparse world with a million entities, portals, device memory by
 itself, and a link with real loss. Connection pressure is covered by
 `replication/tests/SpatialInterest.cpp`, not by a benchmark.
 
-Not measured for phases 6 to 8: the cost of the resting step and of writing
-records, and a cross-process travel into a stored cell.
+The resting step, `just cell-simulation-bench`, same town on cells of 32 m, a
+simulation range of 48 m and a leave range of 128 m. The load average was 170,
+so the leaving rows spread by more than their median:
+
+| Step, one `StepCellSimulation` and its four ticks | Time |
+|---|---|
+| 1,024 cells resting, nobody near | 0.18 ms |
+| A lease walking 4 m a step, cells waking and resting | 0.22 ms |
+| The same, 88 cells leaving and coming back in memory | 0.49 ms |
+| The same, written to records | 0.52 ms |
+| `RecordCell`, one cell of 16 instances, for each instance | 0.017 ms |
+
+Not measured for phases 6 to 8: a cross-process travel into a stored cell.
 
 This document does not introduce a second world model beside `world::Universe`, a
 second asset cache beside `delivery`, or a second replication protocol.
