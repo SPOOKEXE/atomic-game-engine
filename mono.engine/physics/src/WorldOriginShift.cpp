@@ -1,3 +1,4 @@
+#include "JointsInternal.hpp"
 #include "PipelineInternals.hpp"
 
 #include <engine/ecs/Store.hpp>
@@ -8,6 +9,11 @@
 namespace engine::physics {
 
 	void ShiftPhysicsOrigin(ecs::Store &store, const core::Vector3 &delta) {
+		// Joints pinned to the world. A `ViewportFrame` root's are pinned in
+		// its own coordinates, which stay.
+		if (JointState *joints = store.ResourceMutable<JointState>())
+			for (JointAnchor &anchor : joints->Anchors)
+				anchor.World.Position = anchor.World.Position + delta;
 		PhysicsWorld *world = store.ResourceMutable<PhysicsWorld>();
 		if (world == nullptr) return;
 		for (auto *cache :
