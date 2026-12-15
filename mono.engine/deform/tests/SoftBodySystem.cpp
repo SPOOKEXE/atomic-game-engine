@@ -13,6 +13,9 @@
 #include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/PosedMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
@@ -322,6 +325,36 @@ TEST_CASE("a MeshSoftBody under a plain part draws a split copy of the cube and 
 		if (std::abs(p.X) < 0.2f && std::abs(p.Z) < 0.2f && p.Y > 5.0f) lowestTop = std::min(lowestTop, p.Y);
 	// The top face's middle is pushed below where it was (6).
 	CHECK(lowestTop < 5.95f);
+}
+
+TEST_CASE("a drawn soft body wears its part's Material on its first frame", "[deform]") {
+	ecs::Store store("meshsoft.material");
+	scene::EnsureClassTree();
+	scene::RegisterSceneClasses();
+	const ecs::Entity material = store.CreateInstance(scene::MaterialClass());
+	store.GetMutable<scene::MaterialRef>(material)->ColourMap = core::Name("brick");
+	const ecs::Entity part = store.CreateInstance(scene::PartClass());
+	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
+	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
+	store.GetMutable<scene::Collider>(part)->Trigger = true;
+	store.Set(part, scene::MaterialBinding{material});
+	const ecs::Entity soft = store.CreateInstance(scene::MeshSoftBodyClass());
+	store.SetParent(soft, part);
+	const auto worn = [&] { return store.Get<scene::SurfaceAppearance>(soft)->ColourMap; };
+
+	// A server steps and draws nothing, so it resolves nothing it would send.
+	deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+	CHECK_FALSE(store.Get<scene::SurfaceAppearance>(part)->ColourMap.IsValid());
+
+	deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	CHECK(worn() == core::Name("brick"));
+	const uint64_t settled = store.ComponentChangeVersion<scene::SurfaceAppearance>();
+	deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	CHECK(store.ComponentChangeVersion<scene::SurfaceAppearance>() == settled);
+
+	store.Remove<scene::MaterialBinding>(part);
+	deform::StepSoftBodies(store, 1.0f / 60.0f, true);
+	CHECK_FALSE(worn().IsValid());
 }
 
 TEST_CASE("a MeshSoftBody under an EditableMesh part deforms it in place and springs back", "[deform]") {

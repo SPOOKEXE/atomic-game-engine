@@ -28,6 +28,7 @@
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
@@ -750,9 +751,12 @@ namespace engine::deform {
 						to->Mesh = mesh;
 						to->Fitted = fitted;
 					}
-				if (const scene::SurfaceAppearance *from = store.Get<scene::SurfaceAppearance>(look))
-					if (scene::SurfaceAppearance *to = store.GetMutable<scene::SurfaceAppearance>(body))
-						*to = *from;
+				// Only a difference is written: a write makes the next frame
+				// resolve every material again.
+				const scene::SurfaceAppearance *from = store.Get<scene::SurfaceAppearance>(look);
+				const scene::SurfaceAppearance *held = store.Get<scene::SurfaceAppearance>(body);
+				if (from != nullptr && held != nullptr && !(*held == *from))
+					*store.GetMutable<scene::SurfaceAppearance>(body) = *from;
 			}
 			const auto &topology = state.Topology;
 			std::vector<Vector3> positions = DrawnPositions(state);
@@ -1149,6 +1153,12 @@ namespace engine::deform {
 			}
 			it = alive ? std::next(it) : world.Bodies.erase(it);
 		}
+
+		// The look a body copies has to hold its Material's maps, which a row
+		// that just arrived or was just pointed at one does not yet.
+		const bool copiesLook =
+			std::ranges::any_of(jobs, [](const Job &job) { return job.Look != ecs::NULL_ENTITY; });
+		if (present && copiesLook) (void)scene::SyncMaterials(store);
 
 		// Plain bodies are readied in turn and solved side by side, then
 		// finished in turn. A body that can push parts, or that meets other
