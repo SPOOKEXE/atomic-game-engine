@@ -42,4 +42,16 @@ fi
 touch "$tmp/CMakeLists.txt"
 timeout 60 cmake --build "$build" >/dev/null
 cmake --build "$build" | grep -q 'no work to do' || { echo "ninja-lock-check FAILED - a regenerated tree built again"; exit 1; }
+# A log that holds one record twice, as two writers leave it, is mended by the
+# next build and stays mended.
+python3 - "$build/.ninja_deps" <<'PYTHON'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+size, = struct.unpack_from("<I", data, 16)
+open(sys.argv[1], "ab").write(data[16:20 + size])
+PYTHON
+cmake --build "$build" >/dev/null 2>&1
+touch "$tmp/src/shared.hpp"
+cmake --build "$build" >/dev/null 2>&1
+cmake --build "$build" 2>&1 | grep -q 'no work to do' || { echo "ninja-lock-check FAILED - a damaged log was not mended"; exit 1; }
 echo "ninja-lock-check ok"

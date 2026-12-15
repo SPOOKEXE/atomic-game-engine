@@ -56,6 +56,11 @@ endif()
 # the tools. The wrapper looks for a Ninja of this tree among its ancestors. With
 # one there, a tool runs without the lock, as CMake means it to: that Ninja reads
 # the logs again once the regeneration ends.
+#
+# A damaged log does not mend by itself. Ninja cuts it after the bad record and
+# not before it, so each build stops reading there, compiles everything recorded
+# later and appends it behind the same bad record. `-t recompact` writes a clean
+# log, so a build whose log does not load runs that first.
 get_filename_component(_mono_ninja_name "${MONO_REAL_NINJA}" NAME)
 file(WRITE "${_mono_ninja_wrapper}"
 "#!/bin/sh
@@ -92,7 +97,17 @@ while [ \"$pid\" -gt 1 ] && [ -r /proc/$pid/status ]; do
 	pid=$parent
 done
 \"${MONO_FLOCK}\" -n \"$tree/.ninja.lock\" true || echo \"ninja: waiting for another build of $tree\" >&2
-exec \"${MONO_FLOCK}\" \"$tree/.ninja.lock\" \"${MONO_REAL_NINJA}\" \"$@\"
+exec 9>\"$tree/.ninja.lock\"
+\"${MONO_FLOCK}\" 9
+if [ -z \"$tool\" ] && [ -f \"$tree/.ninja_deps\" ]; then
+	case $(\"${MONO_REAL_NINJA}\" -C \"$tree\" -t deps none 2>&1) in
+	*recovering*)
+		echo \"ninja: rewriting the damaged dependency log of $tree\" >&2
+		\"${MONO_REAL_NINJA}\" -C \"$tree\" -t recompact >/dev/null 2>&1
+		;;
+	esac
+fi
+exec \"${MONO_REAL_NINJA}\" \"$@\"
 ")
 file(CHMOD "${_mono_ninja_wrapper}" PERMISSIONS
 	OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
