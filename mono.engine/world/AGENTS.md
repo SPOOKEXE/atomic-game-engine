@@ -179,6 +179,22 @@ world keeps its host. Rules to hold to:
   at-most-once and the checkpoint never held those messages, so keeping them
   would replay a sender's past into a world that has gone back in time.
 
+## A shard is an ordinary world, and only a driver's Begin makes it tick
+
+`Driver::Distribute` runs one world as several: `Town`, `Town~1` and so on. The
+driver keeps the only `CellTable` that counts. Each Begin names every shard a
+host runs, with a grant number that is never used twice and the table revision.
+`TickExchangeHost` refuses the whole Begin when either is not the one it holds,
+when it has no table for it, or when a shard it runs is missing.
+
+- A shard is opened by its first Begin and not by its grant, because only then is
+  it known what it owns.
+- A host loses a shard only by losing its link. What was still queued on a closed
+  link is dropped unread.
+- Every shard answers with a digest of what it loaded. One that differs is closed,
+  because the same handle would name two things.
+- While one shard has no host, the others go on ticking.
+
 ## A checkpoint is opaque, whole and bounded
 
 `Universe::SaveWorld` writes one world and `Universe::LoadWorld` reads it. The

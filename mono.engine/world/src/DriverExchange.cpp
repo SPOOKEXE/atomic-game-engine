@@ -1,3 +1,4 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/world/Driver.hpp>
@@ -9,6 +10,87 @@
 #include <thread>
 
 namespace engine::world {
+	bool Driver::Distribute(const CellTable &table, ShardOpener opener) {
+		if (!Settings_.CoordinateHostTicks || table.Revision() == 0 || TableOf(table.World()) != nullptr)
+			return false;
+		DistributedWorld &world = Distributed.emplace_back();
+		world.Table = table;
+		for (uint32_t shard = 0; shard < table.ShardCount(); shard++)
+			world.Shards.emplace_back().World = table.NameOf(shard);
+		LocalExchange.SetShardOpener(std::move(opener));
+		return true;
+	}
+
+	const CellTable *Driver::TableOf(core::Name world) const {
+		for (const DistributedWorld &distributed : Distributed)
+			if (distributed.Table.ShardOf(world)) return &distributed.Table;
+		return nullptr;
+	}
+
+	std::vector<Driver::ShardPlace> Driver::Shards() const {
+		std::vector<ShardPlace> places;
+		for (const DistributedWorld &world : Distributed)
+			for (const GrantedShard &shard : world.Shards)
+				places.push_back({shard.World, shard.Host, shard.Run});
+		return places;
+	}
+
+	void Driver::StampShards(const HostStatus *host, TickExchangeCommand &command) {
+		for (DistributedWorld &world : Distributed) {
+			bool needsTable = false;
+			bool stamped = false;
+			for (GrantedShard &shard : world.Shards) {
+				const WorldId id = Universe_.Find(shard.World);
+				if (!id.IsValid() || Universe_.IsRemote(id) != (host != nullptr) ||
+					(host != nullptr && Universe_.HostOf(id) != host->Name)) {
+					continue;
+				}
+				const core::Name name = host == nullptr ? core::Name{} : host->Name;
+				const uint32_t process = host == nullptr ? 0 : host->ProcessIndex;
+				const uint32_t restarts = host == nullptr ? 0 : host->Restarts;
+				// Another process than the one that had it, so another grant.
+				if (shard.Run == 0 || shard.Host != name || shard.ProcessIndex != process ||
+					shard.Restarts != restarts) {
+					shard = {shard.World, name, process, restarts, ++ShardRuns, 0};
+				}
+				needsTable = needsTable || shard.Told != world.Table.Revision();
+				stamped = true;
+				command.Shards.push_back(
+					{std::string(shard.World.Text()), shard.Run, world.Table.Revision()}
+				);
+			}
+			if (!stamped || !needsTable) continue;
+			core::ByteWriter writer;
+			world.Table.Write(writer);
+			command.Tables.push_back(writer.TakeBytes());
+		}
+	}
+
+	bool Driver::SettleShards(const TickExchangeCommand &command, const TickExchangeResult &result) {
+		if (result.Shards.size() != command.Shards.size()) return false;
+		for (size_t at = 0; at < command.Shards.size(); at++) {
+			const ShardStamp &stamp = command.Shards[at];
+			const ShardAnswer &answer = result.Shards[at];
+			if (answer.World != stamp.World || answer.Run != stamp.Run) return false;
+			for (DistributedWorld &world : Distributed) {
+				const auto number = world.Table.ShardOf(core::Name(stamp.World));
+				if (!number) continue;
+				// The same handle has to name the same thing in all of them.
+				if (world.Authored.value_or(answer.Authored) != answer.Authored) {
+					ENGINE_ERROR(
+						"shard '{}' loaded something else than the others, so it cannot be run. Its host "
+						"needs the same game and the same build.",
+						stamp.World
+					);
+					return false;
+				}
+				world.Authored = answer.Authored;
+				world.Shards[*number].Told = stamp.Revision;
+			}
+		}
+		return true;
+	}
+
 	bool Driver::TickHosts(float frameSeconds, double now) {
 		ENGINE_PROFILE("driver tick exchange");
 		if (!std::isfinite(Settings_.TickExchangeSeconds) || Settings_.TickExchangeSeconds <= 0 ||
@@ -23,6 +105,7 @@ namespace engine::world {
 			bool Waiting = false;
 		};
 		std::vector<Participant> participants(1);
+		StampShards(nullptr, participants[0].Command);
 		for (const auto &host : Supervisor_.Hosts()) {
 			// Retired worlds answer Unavailable through the directory below. Their
 			// failure must not freeze unrelated surviving worlds indefinitely.
@@ -43,6 +126,7 @@ namespace engine::world {
 			if (!host.Linked || !host.Ready || host.State != HostState::Running) return false;
 			participants.emplace_back();
 			participants.back().Host = host.Name;
+			StampShards(&host, participants.back().Command);
 		}
 		const auto started = std::chrono::steady_clock::now();
 		const auto deadline = started + std::chrono::duration<double>(Settings_.TickExchangeSeconds);
@@ -140,7 +224,29 @@ namespace engine::world {
 			ENGINE_WARN("driver cancelled host exchange frame {} round {}", frame, round);
 			return false;
 		};
-		if (!phase(TickExchangeOperation::Begin)) return cancel();
+		if (!phase(TickExchangeOperation::Begin)) {
+			// A host that does not agree on what it runs is started again, because
+			// asking it once more would fail every tick for everybody.
+			for (size_t at = 1; at < participants.size(); ++at) {
+				const auto &participant = participants[at];
+				if (participant.Command.Shards.empty() || participant.Result.Frame != frame ||
+					participant.Result.Success)
+					continue;
+				ENGINE_ERROR("host '{}' refused its shards and is closed.", participant.Host.Text());
+				Supervisor_.CloseLink(participant.Host);
+			}
+			return cancel();
+		}
+		bool settled = true;
+		for (auto &participant : participants) {
+			if (!SettleShards(participant.Command, participant.Result)) {
+				settled = false;
+				if (participant.Host.IsValid()) Supervisor_.CloseLink(participant.Host);
+			}
+			participant.Command.Shards.clear();
+			participant.Command.Tables.clear();
+		}
+		if (!settled) return cancel();
 		uint32_t rounds = 0;
 		for (const auto &participant : participants)
 			rounds = std::max(rounds, participant.Result.Rounds);

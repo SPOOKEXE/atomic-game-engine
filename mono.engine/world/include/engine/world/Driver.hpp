@@ -271,6 +271,34 @@ namespace engine::world {
 		// phase-controlled hosts. The resolver runs only on this driver.
 		void SetFixedStepBarrier(FixedStepBarrierCallbacks callbacks);
 
+		// Runs one world as several shards, each owning some of its cells.
+		//
+		// Every world `table` names has to be in the universe before the first
+		// tick, here or on a host. A shard is stepped by the same commands in both
+		// cases. While the host of one is being replaced, the others go on.
+		//
+		// @param table  Who owns what. The driver keeps it and is the only writer.
+		// @param opener Opens the shards this process holds. A host needs its own,
+		//               given to `TickExchangeHost::SetShardOpener`.
+		// @return False without `DriverSettings::CoordinateHostTicks`, or for a
+		//         world that is distributed already.
+		bool Distribute(const CellTable &table, ShardOpener opener);
+
+		// The table of a distributed world, or null.
+		const CellTable *TableOf(core::Name world) const;
+
+		// One shard and where it runs.
+		struct ShardPlace {
+			core::Name World;
+			// The host, or an invalid name for this process.
+			core::Name Host;
+			// The grant it runs under. Zero before its first tick.
+			uint64_t Run = 0;
+		};
+
+		// Every shard of every distributed world, in order of world and shard.
+		std::vector<ShardPlace> Shards() const;
+
 		// Services presentation links without ticking worlds or touching their
 		// simulation mailboxes. Authenticated directories update endpoint discovery;
 		// disconnected or replaced links retire their presentation sessions.
@@ -336,6 +364,28 @@ namespace engine::world {
 			std::vector<uint32_t> Refused;
 		};
 
+		// One shard, and which run of which host its grant is for.
+		struct GrantedShard {
+			core::Name World;
+			core::Name Host;
+			uint32_t ProcessIndex = 0;
+			uint32_t Restarts = 0;
+			uint64_t Run = 0;
+			// The table revision that host was told.
+			uint64_t Told = 0;
+		};
+		struct DistributedWorld {
+			CellTable Table;
+			std::vector<GrantedShard> Shards;
+			// What the first shard to answer had loaded.
+			std::optional<uint64_t> Authored;
+		};
+
+		// Adds the shards a host runs to its Begin, with the tables it lacks.
+		void StampShards(const HostStatus *host, TickExchangeCommand &command);
+		// Checks what a host answered for them.
+		bool SettleShards(const TickExchangeCommand &command, const TickExchangeResult &result);
+
 		void RegisterUnplaced(const std::vector<WorldSettings> &remote);
 		void PlaceWorlds(double now);
 		void NotePlacementChanges(double now);
@@ -357,6 +407,8 @@ namespace engine::world {
 		DriverStatistics Stats;
 		uint64_t ObservedPresentationDrops = 0;
 		uint64_t ExchangeFrame = 0;
+		std::vector<DistributedWorld> Distributed;
+		uint64_t ShardRuns = 0;
 		FixedStepBarrierCallbacks Barrier;
 
 		std::function<std::optional<WorldSettings>(core::Name)> Provider;

@@ -1,6 +1,14 @@
 #pragma once
 
+#include <engine/core/Name.hpp>
+#include <engine/world/CellTable.hpp>
 #include <engine/world/TickExchange.hpp>
+#include <engine/world/World.hpp>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace engine::world {
 	class Universe;
@@ -20,6 +28,38 @@ namespace engine::world {
 		Cancel
 	};
 
+	// One shard of a distributed world, as the Begin of a tick names it.
+	struct ShardStamp {
+		// The shard's own world, such as `Town~1`.
+		std::string World;
+		// Which grant of it this is. Never used twice, so a host that was replaced
+		// and came back holds a number nobody asks for.
+		uint64_t Run = 0;
+		// The revision of the cell table the tick runs under.
+		uint64_t Revision = 0;
+
+		bool operator==(const ShardStamp &) const = default;
+	};
+
+	// What a host says about each shard it was asked to run.
+	struct ShardAnswer {
+		std::string World;
+		uint64_t Run = 0;
+		// What the shard loaded, as `ShardOpener` digested it. Every shard of a
+		// world has to answer the same.
+		uint64_t Authored = 0;
+
+		bool operator==(const ShardAnswer &) const = default;
+	};
+
+	// Makes a local world one shard of a table: drops what it does not own, closes
+	// its borders and starts its scripts. Called on the driver thread between
+	// ticks, the first time and whenever the table has changed.
+	//
+	// @return A digest of what was loaded, or nothing to refuse the shard.
+	using ShardOpener =
+		std::function<std::optional<uint64_t>(WorldId world, const CellTable &table, uint32_t shard)>;
+
 	// One driver-owned phase command. Frame is monotonic for this host link;
 	// Round starts at zero. Only Serve carries requests and Apply carries replies.
 	struct TickExchangeCommand {
@@ -31,6 +71,10 @@ namespace engine::world {
 		uint32_t Round = 0;
 		// Wall-frame duration charged to the exchange frame.
 		float FrameSeconds = 0;
+		// Every shard the host has to run, supplied only by Begin.
+		std::vector<ShardStamp> Shards;
+		// Encoded cell tables the host has not been given yet, only with Begin.
+		std::vector<std::vector<std::byte>> Tables;
 		// Requests supplied only for the Serve operation.
 		std::vector<TickExchangeRequest> Requests;
 		// Replies supplied only for the Apply operation.
@@ -51,6 +95,8 @@ namespace engine::world {
 		bool Success = false;
 		// Completed rounds at the end of this operation.
 		uint32_t Rounds = 0;
+		// One answer for each stamp of a Begin, in its order.
+		std::vector<ShardAnswer> Shards;
 		// Requests collected during the Collect operation.
 		std::vector<TickExchangeRequest> Requests;
 		// Replies produced during the Serve operation.
@@ -87,6 +133,9 @@ namespace engine::world {
 		// Installs the local halves of an opaque fixed-step barrier. Resolve
 		// remains on the driver, which is the only owner of all worlds' records.
 		void SetFixedStepBarrier(FixedStepBarrierCallbacks callbacks);
+		// Installs what turns a world into a shard. Without one, a Begin that names
+		// a shard is refused.
+		void SetShardOpener(ShardOpener opener);
 
 	  private:
 		enum class Phase : uint8_t {
@@ -98,7 +147,24 @@ namespace engine::world {
 			BarrierCollected,
 			BarrierResolved
 		};
+		// A shard this host runs, and the grant it runs it under.
+		struct HeldShard {
+			core::Name World;
+			WorldId Id;
+			uint64_t Run = 0;
+			uint64_t Revision = 0;
+			uint64_t Authored = 0;
+		};
+		// Checks a Begin against what is held, and opens what is new in it.
+		//
+		// @return False when the tick is not for this host as it is. Then nothing
+		//         may be simulated.
+		bool AcceptShards(const TickExchangeCommand &command, std::vector<ShardAnswer> &answers);
+
 		Universe &Worlds;
+		ShardOpener Opener;
+		std::vector<CellTable> Tables;
+		std::vector<HeldShard> Shards;
 		Phase Stage = Phase::Idle;
 		uint64_t LastFrame = 0;
 		uint64_t ActiveFrame = 0;
