@@ -5,6 +5,8 @@
 // candidate pairs, but only if the ordered contact output and simulation state
 // remain identical. The preflight checks those outputs before any timings run.
 
+#include "HookNumbers.hpp"
+
 #include <engine/core/Random.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -28,8 +30,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "HookNumbers.hpp"
 
 // Private: the Solve rows empty the resting list, as the solver suite does.
 #include "PipelineInternals.hpp"

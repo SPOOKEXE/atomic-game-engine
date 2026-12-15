@@ -522,7 +522,9 @@ namespace studio {
 				for (int axis = 0; axis < 3; axis++) {
 					const float radius = std::sqrt(std::max(body.Inertia[axis], 0.0f) / body.Mass);
 					if (std::isfinite(radius))
-						line(body.Centre - Unit(axis) * radius, body.Centre + Unit(axis) * radius, AXES[axis]);
+						line(
+							body.Centre - Unit(axis) * radius, body.Centre + Unit(axis) * radius, AXES[axis]
+						);
 				}
 			}
 
@@ -570,7 +572,8 @@ namespace studio {
 					if (!near(placed.Frame.Position)) return;
 					const Entity root = world->RigidAssemblyRoot(part);
 					if (root == engine::ecs::NULL_ENTITY || root == part) return;
-					if (const auto *top = store.Alive(root) ? store.Get<engine::scene::Transform>(root) : nullptr)
+					if (const auto *top =
+							store.Alive(root) ? store.Get<engine::scene::Transform>(root) : nullptr)
 						line(placed.Frame.Position, top->Frame.Position, ASSEMBLY);
 				}
 			);
@@ -581,7 +584,8 @@ namespace studio {
 					if (body.Detection != engine::scene::CollisionDetection::Discrete)
 						outline(
 							part,
-							body.Detection == engine::scene::CollisionDetection::Continuous ? CONTINUOUS : SWEPT
+							body.Detection == engine::scene::CollisionDetection::Continuous ? CONTINUOUS
+																							: SWEPT
 						);
 				}
 			);
@@ -595,7 +599,12 @@ namespace studio {
 			store.Query<const engine::scene::Collider>().With<engine::scene::Simulated>().Each(
 				[&](Entity part, const engine::scene::Collider &) {
 					const Entity owner = engine::scene::NetworkOwnerOf(store, part);
-					outline(part, owner == engine::ecs::NULL_ENTITY ? IDLE : IslandColour(static_cast<uint32_t>(owner.Id ^ (owner.Id >> 32))));
+					outline(
+						part,
+						owner == engine::ecs::NULL_ENTITY
+							? IDLE
+							: IslandColour(static_cast<uint32_t>(owner.Id ^ (owner.Id >> 32)))
+					);
 				}
 			);
 		return lines;
@@ -631,7 +640,8 @@ namespace studio {
 			const engine::physics::ContactPush &push = pushes[nearest[index].second];
 			Vector3 middle;
 			for (uint8_t at = 0; at < manifold.PointCount; at++)
-				middle = middle + manifold.Points[at].Position * (1.0f / static_cast<float>(manifold.PointCount));
+				middle =
+					middle + manifold.Points[at].Position * (1.0f / static_cast<float>(manifold.PointCount));
 			char numbers[64];
 			std::snprintf(
 				numbers, sizeof(numbers), "  %.2f N s  friction %.2f", push.Normal, push.DynamicFriction
@@ -663,7 +673,8 @@ namespace studio {
 			if (motion == engine::scene::ConstraintMotion::Locked) return false;
 			const engine::scene::ConstraintActuator actuator =
 				angular ? joint.AngularActuator : joint.LinearActuator;
-			return joint.Stiffness > 0.0f || (axis == 0 && actuator == engine::scene::ConstraintActuator::Servo);
+			return joint.Stiffness > 0.0f ||
+				   (axis == 0 && actuator == engine::scene::ConstraintActuator::Servo);
 		}
 
 		// The turn of `Target` about X, from where it takes Y.
@@ -673,7 +684,8 @@ namespace studio {
 		}
 	}
 
-	std::vector<ConstraintHandle> ConstraintHandles(const engine::scene::Constraint &joint, const CFrame &frame) {
+	std::vector<ConstraintHandle>
+	ConstraintHandles(const engine::scene::Constraint &joint, const CFrame &frame) {
 		using engine::scene::ConstraintActuator;
 		using engine::scene::ConstraintMotion;
 		std::vector<ConstraintHandle> handles;
@@ -713,7 +725,13 @@ namespace studio {
 			if (Driven(joint, false, axis)) {
 				const Vector3 along = frame.VectorToWorldSpace(Unit(axis));
 				handles.push_back(
-					{HandleKind::Target, axis, false, false, frame.Position + along * offsets[axis], along, offsets[axis]}
+					{HandleKind::Target,
+					 axis,
+					 false,
+					 false,
+					 frame.Position + along * offsets[axis],
+					 along,
+					 offsets[axis]}
 				);
 			}
 		if (Driven(joint, true, 0)) {
@@ -775,37 +793,39 @@ namespace studio {
 		if (!std::isfinite(value) || handle.Axis >= 3) return std::nullopt;
 		engine::scene::Constraint edited = joint;
 		switch (handle.Kind) {
-			case HandleKind::Limit: {
-				float *lower = handle.Angular ? edited.AngularLower : edited.LinearLower;
-				float *upper = handle.Angular ? edited.AngularUpper : edited.LinearUpper;
-				if (handle.Angular) value = std::clamp(value, -HALF_TURN, HALF_TURN);
-				if (handle.Upper)
-					upper[handle.Axis] = std::max(value, lower[handle.Axis]);
-				else
-					lower[handle.Axis] = std::min(value, upper[handle.Axis]);
-				break;
+		case HandleKind::Limit: {
+			float *lower = handle.Angular ? edited.AngularLower : edited.LinearLower;
+			float *upper = handle.Angular ? edited.AngularUpper : edited.LinearUpper;
+			if (handle.Angular) value = std::clamp(value, -HALF_TURN, HALF_TURN);
+			if (handle.Upper)
+				upper[handle.Axis] = std::max(value, lower[handle.Axis]);
+			else
+				lower[handle.Axis] = std::min(value, upper[handle.Axis]);
+			break;
+		}
+		case HandleKind::Target:
+			if (handle.Angular) {
+				edited.Target = CFrame(joint.Target.Position) *
+								CFrame::FromAxisAngle(Unit(0), std::clamp(value, -HALF_TURN, HALF_TURN));
+			} else {
+				Vector3 &at = edited.Target.Position;
+				at = Vector3{
+					handle.Axis == 0 ? value : at.X,
+					handle.Axis == 1 ? value : at.Y,
+					handle.Axis == 2 ? value : at.Z
+				};
 			}
-			case HandleKind::Target:
-				if (handle.Angular) {
-					edited.Target = CFrame(joint.Target.Position) *
-									CFrame::FromAxisAngle(Unit(0), std::clamp(value, -HALF_TURN, HALF_TURN));
-				} else {
-					Vector3 &at = edited.Target.Position;
-					at = Vector3{
-						handle.Axis == 0 ? value : at.X, handle.Axis == 1 ? value : at.Y, handle.Axis == 2 ? value : at.Z
-					};
-				}
-				break;
-			case HandleKind::Speed:
-				(handle.Angular ? edited.AngularVelocity : edited.LinearVelocity) = value;
-				break;
-			case HandleKind::BreakForce:
-			case HandleKind::BreakTorque: {
-				const float load = std::pow(10.0f, std::clamp(value, 0.0f, BREAK_DECADES)) - 1.0f;
-				(handle.Kind == HandleKind::BreakTorque ? edited.BreakTorque : edited.BreakForce) =
-					std::max(load, 0.0f);
-				break;
-			}
+			break;
+		case HandleKind::Speed:
+			(handle.Angular ? edited.AngularVelocity : edited.LinearVelocity) = value;
+			break;
+		case HandleKind::BreakForce:
+		case HandleKind::BreakTorque: {
+			const float load = std::pow(10.0f, std::clamp(value, 0.0f, BREAK_DECADES)) - 1.0f;
+			(handle.Kind == HandleKind::BreakTorque ? edited.BreakTorque : edited.BreakForce) =
+				std::max(load, 0.0f);
+			break;
+		}
 		}
 		return edited;
 	}
@@ -831,9 +851,8 @@ namespace studio {
 		return local * CFrame::FromAxisAngle(Unit(handle.Axis), amount);
 	}
 
-	std::vector<Entity> ConnectParts(
-		engine::ecs::Store &store, Entity first, Entity second, engine::ecs::ClassId klass
-	) {
+	std::vector<Entity>
+	ConnectParts(engine::ecs::Store &store, Entity first, Entity second, engine::ecs::ClassId klass) {
 		using engine::ecs::Classes;
 		const engine::ecs::ClassId constraint = Classes::Find(engine::core::Name("Constraint"));
 		const engine::ecs::ClassId weld = Classes::Find(engine::core::Name("WeldConstraint"));

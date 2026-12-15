@@ -116,7 +116,8 @@ namespace engine::physics {
 			// may close within the sweep, and a body let move freely across then
 			// would already be sliding when it did.
 			const Four slid = row(c.Slid);
-			const Four slips = Four::WhereOver(share * slid, most, most / Four::Max(slid, all(TINY_SQUARED)), k);
+			const Four slips =
+				Four::WhereOver(share * slid, most, most / Four::Max(slid, all(TINY_SQUARED)), k);
 			const bool slick = c.StaticFriction == 0.0f && c.DynamicFriction == 0.0f;
 			const Four held = slick ? zero : Four::WhereOver(slid, all(FAST_SLIDE), slips, k);
 			const Four across = Four::WhereOver(normal, zero, held, k);
@@ -171,8 +172,7 @@ namespace engine::physics {
 		// the spin into a dive, and the floor's answer to the dive into
 		// friction that grips. A flat touch's other points hold it from
 		// tipping. Returns whether the stiffness stayed the same every way.
-		static bool
-		Accumulate(const ContactBlock &c, bool second, const Response &r, System &s, bool exact) {
+		static bool Accumulate(const ContactBlock &c, bool second, const Response &r, System &s, bool exact) {
 			const float (&lever)[3][LANES] = second ? c.LeverB : c.LeverA;
 			const Four rx = Four::Load(lever[0]), ry = Four::Load(lever[1]), rz = Four::Load(lever[2]);
 			const auto push = [&](float normal, float first, float other) {

@@ -101,9 +101,7 @@ TEST_CASE("a delivered mesh is split when a collider asks for it", "[scene][comp
 	CHECK(held->FindCompound(missing) == nullptr);
 
 	// A new mesh under the name takes the old hulls with it.
-	store.ResourceMutable<CollisionShapes>()->SetMesh(
-		corner, Soup(concave_fixture::Box({1, 1, 1}))
-	);
+	store.ResourceMutable<CollisionShapes>()->SetMesh(corner, Soup(concave_fixture::Box({1, 1, 1})));
 	CHECK(CollisionShapesOf(store)->FindCompound(corner) == nullptr);
 	CHECK(RefreshCompoundShapes(store) == 1);
 	CHECK(CollisionShapesOf(store)->FindCompound(corner)->Hulls.size() == 1);

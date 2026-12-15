@@ -37,8 +37,8 @@
 #include <engine/game/RootMotion.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
-#include <engine/game/ViewerLocale.hpp>
 #include <engine/game/ToolActivation.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/net/Endpoint.hpp>
@@ -56,9 +56,9 @@
 #include <engine/scene/Awake.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -1263,8 +1263,8 @@ namespace server {
 			}
 
 			// Restore state, then install the systems for this executable.
-			const bool restored =
-				Replayer_->Restore(Worlds(), [this](engine::world::Universe &into, engine::world::WorldId id) {
+			const bool restored = Replayer_->Restore(
+				Worlds(), [this](engine::world::Universe &into, engine::world::WorldId id) {
 					const double physicsTickRate = into.SettingsOf(id).PhysicsTickRate;
 					into.Enter(id, [&](engine::ecs::Store &store, engine::ecs::Scheduler &systems) {
 						engine::scene::RegisterSceneClasses();
@@ -1272,7 +1272,8 @@ namespace server {
 						PrepareSimulation(store, systems, physicsTickRate, Settings.CellSpill);
 						InstallCollisionShapes(store);
 					});
-				});
+				}
+			);
 
 			if (!restored) {
 				ENGINE_ERROR("the recording's snapshot could not be restored");
@@ -2322,117 +2323,117 @@ namespace server {
 			ReplyToAdmission(client, engine::game::EncodePortalSession(response));
 		};
 
-		Replication->OnUserMessage(
-			[this, admitFresh](engine::replication::ClientId client, std::span<const std::byte> payload) {
-				if (ReceivePlayerPresentation(client, payload)) return;
-				engine::script::RemoteEventMessage remote;
-				if (engine::script::DecodeRemoteEvent(payload, remote)) {
-					const auto assigned = Players.find(client.Index);
-					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
-					const engine::ecs::Entity sender = assigned->second.Instance;
-					Worlds().Enter(PrimaryWorld, [this, payload, sender](engine::ecs::Store &) {
-						if (engine::script::Runtime *runtime = RuntimeOf(PrimaryWorld); runtime != nullptr) {
-							if (!runtime->DeliverRemoteEvent(payload, sender)) {
-								ENGINE_WARN("server: refused RemoteEvent payload");
-							}
+		Replication->OnUserMessage([this, admitFresh](
+									   engine::replication::ClientId client,
+									   std::span<const std::byte> payload
+								   ) {
+			if (ReceivePlayerPresentation(client, payload)) return;
+			engine::script::RemoteEventMessage remote;
+			if (engine::script::DecodeRemoteEvent(payload, remote)) {
+				const auto assigned = Players.find(client.Index);
+				if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+				const engine::ecs::Entity sender = assigned->second.Instance;
+				Worlds().Enter(PrimaryWorld, [this, payload, sender](engine::ecs::Store &) {
+					if (engine::script::Runtime *runtime = RuntimeOf(PrimaryWorld); runtime != nullptr) {
+						if (!runtime->DeliverRemoteEvent(payload, sender)) {
+							ENGINE_WARN("server: refused RemoteEvent payload");
 						}
-					});
-					return;
-				}
-				engine::game::PortalSessionMessage admission;
-				if (engine::game::DecodePortalSession(payload, admission)) {
-					if (admission.Kind == engine::game::PortalSessionKind::Fresh) {
-						admitFresh(client, admission.Attempt);
-					} else if (admission.Kind == engine::game::PortalSessionKind::Proceed ||
-							   admission.Kind == engine::game::PortalSessionKind::Refused) {
-						ProceedThroughPortal(client, admission);
-					} else if (admission.Kind == engine::game::PortalSessionKind::Resume ||
-							   admission.Kind == engine::game::PortalSessionKind::Commit) {
-						ResumePortalSession(client, admission);
-					} else {
-						engine::game::PortalSessionMessage refusal;
-						refusal.Kind = engine::game::PortalSessionKind::Refused;
-						refusal.Attempt = admission.Attempt;
-						refusal.Diagnostic = "portal session request is not available";
-						ReplyToAdmission(client, engine::game::EncodePortalSession(refusal));
 					}
-					return;
-				}
-				if (std::string locale; engine::game::DecodeViewerLocale(payload, locale)) {
-					const auto assigned = Players.find(client.Index);
-					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
-					Worlds().Enter(
-						PrimaryWorld, [player = assigned->second.Instance, &locale](engine::ecs::Store &store) {
-							(void)engine::scene::SetPlayerLocale(store, player, locale);
-						}
-					);
-					return;
-				}
-				engine::script::TextChatSendRequest chat;
-				if (engine::game::DecodeTextChatSend(payload, chat)) {
-					// The sender is the player this connection owns, never a name
-					// in the payload. Fan-out happens with the motion samples.
-					const auto assigned = Players.find(client.Index);
-					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
-					const engine::ecs::Entity sender = assigned->second.Instance;
-					Worlds().Enter(PrimaryWorld, [sender, &chat](engine::ecs::Store &store) {
-						engine::script::ReachTextChat(store).Fanout = true;
-						(void)engine::script::SubmitTextChat(store, sender, chat.Channel, chat.Text);
-					});
-					return;
-				}
-				engine::scene::ToolActivationRequest use;
-				if (engine::game::DecodeToolActivation(payload, use)) {
-					const auto assigned = Players.find(client.Index);
-					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
-					Worlds().Enter(
-						PrimaryWorld, [sender = assigned->second.Instance, &use](engine::ecs::Store &store) {
-							(void)engine::scene::AcceptToolActivation(store, sender, use);
-						}
-					);
-					return;
-				}
-				if (std::vector<engine::physics::LimbPose> pose; engine::game::DecodeLimbPose(payload, pose)) {
-					const auto assigned = Players.find(client.Index);
-					if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
-					Worlds().Enter(
-						PrimaryWorld, [player = assigned->second.Instance, &pose](engine::ecs::Store &store) {
-							const auto *rig = store.Get<engine::scene::Character>(
-								engine::scene::CharacterOf(store, player)
-							);
-							if (rig != nullptr) (void)engine::physics::ReportLimbPose(store, rig->Humanoid, pose);
-						}
-					);
-					return;
-				}
-				engine::game::TeleportClaim claim;
-				if (engine::game::DecodeTeleportClaim(payload, claim)) {
-					ClaimTeleport(client, claim);
-					return;
-				}
-				if (!payload.empty() &&
-					payload.front() == static_cast<std::byte>(engine::game::PlayMessage::TeleportRequest)) {
-					const auto assigned = Players.find(client.Index);
-					const bool owns =
-						assigned != Players.end() && assigned->second.Generation == client.Generation;
-					std::optional<std::vector<std::byte>> reply;
-					Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
-						reply = engine::game::AnswerTeleportRequest(
-							RuntimeOf(PrimaryWorld),
-							store,
-							owns ? assigned->second.Instance : engine::ecs::NULL_ENTITY,
-							payload
-						);
-					});
-					if (reply) (void)Replication->SendTo(client, *reply, PollNow);
-					return;
-				}
-
-				if (ContentLink != nullptr) {
-					ContentLink->Receive(client, payload, PollNow);
-				}
+				});
+				return;
 			}
-		);
+			engine::game::PortalSessionMessage admission;
+			if (engine::game::DecodePortalSession(payload, admission)) {
+				if (admission.Kind == engine::game::PortalSessionKind::Fresh) {
+					admitFresh(client, admission.Attempt);
+				} else if (admission.Kind == engine::game::PortalSessionKind::Proceed ||
+						   admission.Kind == engine::game::PortalSessionKind::Refused) {
+					ProceedThroughPortal(client, admission);
+				} else if (admission.Kind == engine::game::PortalSessionKind::Resume ||
+						   admission.Kind == engine::game::PortalSessionKind::Commit) {
+					ResumePortalSession(client, admission);
+				} else {
+					engine::game::PortalSessionMessage refusal;
+					refusal.Kind = engine::game::PortalSessionKind::Refused;
+					refusal.Attempt = admission.Attempt;
+					refusal.Diagnostic = "portal session request is not available";
+					ReplyToAdmission(client, engine::game::EncodePortalSession(refusal));
+				}
+				return;
+			}
+			if (std::string locale; engine::game::DecodeViewerLocale(payload, locale)) {
+				const auto assigned = Players.find(client.Index);
+				if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+				Worlds().Enter(
+					PrimaryWorld, [player = assigned->second.Instance, &locale](engine::ecs::Store &store) {
+						(void)engine::scene::SetPlayerLocale(store, player, locale);
+					}
+				);
+				return;
+			}
+			engine::script::TextChatSendRequest chat;
+			if (engine::game::DecodeTextChatSend(payload, chat)) {
+				// The sender is the player this connection owns, never a name
+				// in the payload. Fan-out happens with the motion samples.
+				const auto assigned = Players.find(client.Index);
+				if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+				const engine::ecs::Entity sender = assigned->second.Instance;
+				Worlds().Enter(PrimaryWorld, [sender, &chat](engine::ecs::Store &store) {
+					engine::script::ReachTextChat(store).Fanout = true;
+					(void)engine::script::SubmitTextChat(store, sender, chat.Channel, chat.Text);
+				});
+				return;
+			}
+			engine::scene::ToolActivationRequest use;
+			if (engine::game::DecodeToolActivation(payload, use)) {
+				const auto assigned = Players.find(client.Index);
+				if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+				Worlds().Enter(
+					PrimaryWorld, [sender = assigned->second.Instance, &use](engine::ecs::Store &store) {
+						(void)engine::scene::AcceptToolActivation(store, sender, use);
+					}
+				);
+				return;
+			}
+			if (std::vector<engine::physics::LimbPose> pose; engine::game::DecodeLimbPose(payload, pose)) {
+				const auto assigned = Players.find(client.Index);
+				if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
+				Worlds().Enter(
+					PrimaryWorld, [player = assigned->second.Instance, &pose](engine::ecs::Store &store) {
+						const auto *rig =
+							store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, player));
+						if (rig != nullptr) (void)engine::physics::ReportLimbPose(store, rig->Humanoid, pose);
+					}
+				);
+				return;
+			}
+			engine::game::TeleportClaim claim;
+			if (engine::game::DecodeTeleportClaim(payload, claim)) {
+				ClaimTeleport(client, claim);
+				return;
+			}
+			if (!payload.empty() &&
+				payload.front() == static_cast<std::byte>(engine::game::PlayMessage::TeleportRequest)) {
+				const auto assigned = Players.find(client.Index);
+				const bool owns =
+					assigned != Players.end() && assigned->second.Generation == client.Generation;
+				std::optional<std::vector<std::byte>> reply;
+				Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store) {
+					reply = engine::game::AnswerTeleportRequest(
+						RuntimeOf(PrimaryWorld),
+						store,
+						owns ? assigned->second.Instance : engine::ecs::NULL_ENTITY,
+						payload
+					);
+				});
+				if (reply) (void)Replication->SendTo(client, *reply, PollNow);
+				return;
+			}
+
+			if (ContentLink != nullptr) {
+				ContentLink->Receive(client, payload, PollNow);
+			}
+		});
 
 		Replication->OnAdmitted([this](engine::replication::ClientId client) {
 			// Apply the world delay before the join notice and first snapshot are
@@ -4833,9 +4834,8 @@ namespace server {
 				}
 				const bool linked = ServiceLink();
 				engine::core::FrameGraph::EndFrame();
-				if (!linked ||
-					(Settings.Seconds > 0.0 &&
-					 static_cast<double>(tickStarted - started) / 1e9 >= Settings.Seconds)) {
+				if (!linked || (Settings.Seconds > 0.0 &&
+								static_cast<double>(tickStarted - started) / 1e9 >= Settings.Seconds)) {
 					break;
 				}
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));

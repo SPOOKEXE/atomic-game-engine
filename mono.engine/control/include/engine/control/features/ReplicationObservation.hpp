@@ -118,7 +118,8 @@ namespace engine::control {
 				"replication_observation_poll",
 				"Polls up to 256 completed replication exchange metadata records for one world. A world "
 				"records only while somebody reads it: the first call turns recording on and returns "
-				"`was_recording: false`. Pass `subscribe: false` to turn it off; disconnecting does the same. "
+				"`was_recording: false`. Pass `subscribe: false` to turn it off; disconnecting does the "
+				"same. "
 				"Each record identifies its hook, world, authority, client generation, baseline, tick and "
 				"exchange round. Unavailable fields are null. Wire payloads and private component rows are "
 				"never "
@@ -143,10 +144,9 @@ namespace engine::control {
 						{"additionalProperties", false}
 					};
 				},
-				[session,
-				 &universe,
-				 &observations,
-				 worldName = std::move(worldName)](const json &arguments, std::string &failure) -> json {
+				[session, &universe, &observations, worldName = std::move(worldName)](
+					const json &arguments, std::string &failure
+				) -> json {
 					if (!arguments.is_object()) {
 						failure = "validation_failed: arguments must be an object";
 						return nullptr;

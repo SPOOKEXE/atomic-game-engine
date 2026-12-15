@@ -233,7 +233,9 @@ namespace engine::spatial {
 			const Node &other = Nodes[right];
 			const float now = SurfaceArea(one.Bounds) + SurfaceArea(other.Bounds);
 			offer(now - joined(one.Left, other.Left) - joined(one.Right, other.Right), one.Right, other.Left);
-			offer(now - joined(one.Left, other.Right) - joined(one.Right, other.Left), one.Right, other.Right);
+			offer(
+				now - joined(one.Left, other.Right) - joined(one.Right, other.Left), one.Right, other.Right
+			);
 		}
 		if (first == INVALID_NODE) return;
 

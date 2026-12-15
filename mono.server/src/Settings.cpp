@@ -186,9 +186,7 @@ namespace server {
 					defaults.AcceptHostsPort,
 					"TCP port hosts on other machines join on, or -1 to accept none"
 				);
-				built.Text(
-					"server.join", defaults.JoinAddress, "host:port of the driver to join as a host"
-				);
+				built.Text("server.join", defaults.JoinAddress, "host:port of the driver to join as a host");
 				built.Text(
 					"server.host-key",
 					defaults.HostKey,
@@ -385,11 +383,13 @@ namespace server {
 		options.JoinAddress = std::string(Flag("server.join").Text());
 		options.HostKey = std::string(Flag("server.host-key").Text());
 		options.HostAddress = std::string(Flag("server.host-address").Text());
-		options.GatherHosts = static_cast<uint32_t>(std::max<int64_t>(1, Flag("server.gather-hosts").Integer()));
+		options.GatherHosts =
+			static_cast<uint32_t>(std::max<int64_t>(1, Flag("server.gather-hosts").Integer()));
 		options.SpawnHostsAfterSeconds = Flag("server.spawn-hosts-after").Number();
 		options.CheckpointSeconds = Flag("server.checkpoint-seconds").Number();
 		options.CellSpill.Root = std::filesystem::path(Flag("server.cell-spill-directory").Text());
-		options.CellSpill.MaximumBytes = engine::world::CellSpillBytes(Flag("server.cell-spill-megabytes").Integer());
+		options.CellSpill.MaximumBytes =
+			engine::world::CellSpillBytes(Flag("server.cell-spill-megabytes").Integer());
 		options.Processes = static_cast<uint32_t>(Flag("server.processes").Integer());
 		options.AssetsDirectory = std::filesystem::path(Flag("server.assets-directory").Text());
 		const Flag dataStoreProvider("server.datastore-provider");

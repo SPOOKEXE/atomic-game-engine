@@ -105,11 +105,10 @@ namespace engine::world {
 	void Supervisor::QueueRestart(Entry &entry) {
 		entry.Grants.clear();
 		entry.Assembling.clear();
-		const bool saved = std::any_of(
-			entry.Plan.Worlds.begin(), entry.Plan.Worlds.end(), [this](core::Name world) {
+		const bool saved =
+			std::any_of(entry.Plan.Worlds.begin(), entry.Plan.Worlds.end(), [this](core::Name world) {
 				return Saved.contains(world);
-			}
-		);
+			});
 		if (!saved && !entry.AwaitsGrants) {
 			return;
 		}
@@ -223,7 +222,10 @@ namespace engine::world {
 				saved->second.RunningSince = now;
 			}
 			ENGINE_INFO(
-				"host '{}' holds world '{}' from tick {}", entry.Plan.Name.Text(), frame.World.Text(), frame.Tick
+				"host '{}' holds world '{}' from tick {}",
+				entry.Plan.Name.Text(),
+				frame.World.Text(),
+				frame.Tick
 			);
 			return;
 		}

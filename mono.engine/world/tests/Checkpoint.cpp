@@ -150,8 +150,10 @@ TEST_CASE("one world leaves a universe and comes back in another", "[world][chec
 	// The clock came with it: both write the same bytes now.
 	ByteWriter again;
 	REQUIRE(target.SaveWorld(back, again));
-	CHECK(std::vector(again.Bytes().begin(), again.Bytes().end()) ==
-		  std::vector(writer.Bytes().begin(), writer.Bytes().end()));
+	CHECK(
+		std::vector(again.Bytes().begin(), again.Bytes().end()) ==
+		std::vector(writer.Bytes().begin(), writer.Bytes().end())
+	);
 
 	// Refused without leaving anything behind: a name already here, a name that
 	// is not the one asked for, and bytes cut short.

@@ -31,7 +31,6 @@ namespace engine::game {
 	// @param error Receives the reason.
 	// @return A digest of every handle that was loaded, which is the same on every
 	//         shard of one world. Nothing when refused. The world is as it was then.
-	std::optional<uint64_t> OpenWorldShard(
-		ecs::Store &store, const world::CellTable &table, uint32_t shard, std::string &error
-	);
+	std::optional<uint64_t>
+	OpenWorldShard(ecs::Store &store, const world::CellTable &table, uint32_t shard, std::string &error);
 }

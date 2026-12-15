@@ -337,7 +337,9 @@ TEST_CASE("the overlay draws wheels on the ground and the limbs a ragdoll would 
 	CHECK(count({.Ragdolls = true}) == 0);
 }
 
-TEST_CASE("target, speed and break handles edit their fields, and attachments move and turn", "[studio][physics]") {
+TEST_CASE(
+	"target, speed and break handles edit their fields, and attachments move and turn", "[studio][physics]"
+) {
 	Yard yard;
 	Store &world = yard.World;
 	const Entity beam = yard.Box("Beam", {0, 6, 0}, {1, 1, 1}, true);
@@ -349,8 +351,8 @@ TEST_CASE("target, speed and break handles edit their fields, and attachments mo
 	joint.LinearActuator = ConstraintActuator::Motor;
 	joint.AngularActuator = ConstraintActuator::Servo;
 	joint.Stiffness = 100.0f;
-	joint.Target = engine::core::CFrame(Vector3{2, 0, 0}) *
-				   engine::core::CFrame::FromAxisAngle(Vector3::XAxis, 0.5f);
+	joint.Target =
+		engine::core::CFrame(Vector3{2, 0, 0}) * engine::core::CFrame::FromAxisAngle(Vector3::XAxis, 0.5f);
 	joint.LinearVelocity = 3.0f;
 	joint.AngularVelocity = -1.0f;
 	joint.BreakForce = 999.0f;
@@ -399,8 +401,8 @@ TEST_CASE("target, speed and break handles edit their fields, and attachments mo
 	// along its own axis; the ring turns it about one.
 	const std::vector<AttachmentHandle> points = AttachmentHandles(frame);
 	REQUIRE(points.size() == 6);
-	const engine::core::CFrame local =
-		engine::core::CFrame(Vector3{0, 0.5f, 0}) * engine::core::CFrame::FromAxisAngle(Vector3::ZAxis, 1.5707963f);
+	const engine::core::CFrame local = engine::core::CFrame(Vector3{0, 0.5f, 0}) *
+									   engine::core::CFrame::FromAxisAngle(Vector3::ZAxis, 1.5707963f);
 	const auto moved = MovedAttachment(local, points[0], 2.0f);
 	REQUIRE(moved.has_value());
 	// Its X axis points along the part's Y after a quarter turn about Z.
@@ -409,7 +411,10 @@ TEST_CASE("target, speed and break handles edit their fields, and attachments mo
 	const auto aimed = MovedAttachment(local, points[5], 1.5707963f);
 	REQUIRE(aimed.has_value());
 	CHECK(aimed->Position.Y == Catch::Approx(0.5f));
-	CHECK((aimed->VectorToWorldSpace(Vector3::XAxis) - local.VectorToWorldSpace(Vector3::XAxis)).Magnitude() > 1.0f);
+	CHECK(
+		(aimed->VectorToWorldSpace(Vector3::XAxis) - local.VectorToWorldSpace(Vector3::XAxis)).Magnitude() >
+		1.0f
+	);
 	CHECK_FALSE(MovedAttachment(local, points[1], std::numeric_limits<float>::quiet_NaN()).has_value());
 }
 
@@ -443,7 +448,9 @@ TEST_CASE("connecting two parts makes a joint and the attachments it needs", "[s
 	CHECK(ConnectParts(world, left, right, klass("Part")).empty());
 }
 
-TEST_CASE("the overlay shows inertia, assembly roots, swept bodies, triggers and owners", "[studio][physics]") {
+TEST_CASE(
+	"the overlay shows inertia, assembly roots, swept bodies, triggers and owners", "[studio][physics]"
+) {
 	Yard yard;
 	Store &world = yard.World;
 	yard.Box("Floor", {0, -0.5f, 0}, {40, 1, 40}, true);
@@ -473,7 +480,8 @@ TEST_CASE("the overlay shows inertia, assembly roots, swept bodies, triggers and
 	const auto colours = [&](Vector3 middle) {
 		std::vector<uint32_t> found;
 		for (const OverlayLine &line : PhysicsOverlayLines(world, {.Owners = true}, middle, 1.0f, 1000))
-			if (std::find(found.begin(), found.end(), line.Colour) == found.end()) found.push_back(line.Colour);
+			if (std::find(found.begin(), found.end(), line.Colour) == found.end())
+				found.push_back(line.Colour);
 		return found;
 	};
 	CHECK(count({.Owners = true}) == 3 * 12);

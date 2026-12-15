@@ -64,13 +64,13 @@ namespace engine::scene {
 			{"Throttle", "Read-only, on the server: the throttle asked for, -1 reverse to 1 forwards."},
 			{"Brake", "Read-only, on the server: the brake asked for, 0 to 1."},
 			{"Handbrake", "Read-only, on the server: whether the handbrake is pulled."},
-			{"Driver",
-			 "Read-only, on the server: who has the wheel: None, Player, Script, Bot or Replay."},
+			{"Driver", "Read-only, on the server: who has the wheel: None, Player, Script, Bot or Replay."},
 		};
 
 		constexpr ecs::PropertyDoc WHEEL_DOCS[] = {
 			{"MaxSteerAngle",
-			 "How far the wheel's axle turns at full steering, in degrees; the inner wheel turns a little more "
+			 "How far the wheel's axle turns at full steering, in degrees; the inner wheel turns a little "
+			 "more "
 			 "and the outer a little less. Negative turns it the other way."},
 			{"DriveShare", "How much of the vehicle's DriveTorque reaches this wheel, 0 to 1."},
 			{"BrakeShare", "How much of the vehicle's BrakeTorque reaches this wheel, 0 to 1."},
@@ -154,9 +154,8 @@ namespace engine::scene {
 				RowProperty<VehicleController, Value, [](const VehicleController &) { return Value{}; }>(
 					name
 				);
-			property.Reads = &ComponentSet::Intern(
-				{Components::Of<VehicleController>(), Components::Of<VehicleIntent>()}
-			);
+			property.Reads =
+				&ComponentSet::Intern({Components::Of<VehicleController>(), Components::Of<VehicleIntent>()});
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) {
 				*static_cast<Value *>(out) = VehicleCommandOf(store, instance).*Member;
 				return store.Has<VehicleController>(instance);
@@ -205,8 +204,8 @@ namespace engine::scene {
 
 	uint32_t GrantVehicleDriver(ecs::Store &store, ecs::Entity controller, ecs::Entity player) {
 		VehicleIntent *intent = WritableIntent(store, controller);
-		if (intent == nullptr || (intent->Kind == DriverKind::Player && intent->Holder != player &&
-								  store.Alive(intent->Holder)))
+		if (intent == nullptr ||
+			(intent->Kind == DriverKind::Player && intent->Holder != player && store.Alive(intent->Holder)))
 			return 0;
 		WriteCommand(*intent, {});
 		return MoveLease(store, *intent, DriverKind::Player, player);

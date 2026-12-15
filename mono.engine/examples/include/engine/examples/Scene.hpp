@@ -86,9 +86,8 @@ namespace engine::examples {
 	// @param error  Filled in when this returns false.
 	// @param camera Set to the demo camera template, or null, when not null.
 	// @return `false` when the world refused the script instance.
-	bool MountScene(
-		ecs::Store &store, const std::string &path, std::string &error, ecs::Entity *camera = nullptr
-	);
+	bool
+	MountScene(ecs::Store &store, const std::string &path, std::string &error, ecs::Entity *camera = nullptr);
 
 	// Runs a scene script and schedules its heartbeat.
 	//

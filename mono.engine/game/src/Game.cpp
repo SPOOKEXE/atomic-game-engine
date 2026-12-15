@@ -1813,7 +1813,8 @@ namespace engine::game {
 		 "one text block.",
 		 true},
 		{"game.CellPartition",
-		 "What a partitioned world document still owes: the references into and out of the cells that are not "
+		 "What a partitioned world document still owes: the references into and out of the cells that are "
+		 "not "
 		 "loaded. Gone once every baked cell is back.",
 		 true},
 	};

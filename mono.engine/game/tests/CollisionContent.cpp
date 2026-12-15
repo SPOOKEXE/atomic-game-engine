@@ -427,9 +427,7 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 		const Name crate("props/crate.amesh");
 		const auto *mesh = republished.FindMesh(crate);
 		REQUIRE(mesh != nullptr);
-		republished.SetCompound(
-			crate, engine::collision::BuildCompoundHull(mesh->Vertices, mesh->Indices)
-		);
+		republished.SetCompound(crate, engine::collision::BuildCompoundHull(mesh->Vertices, mesh->Indices));
 		MergeCollisionShapes(session, republished);
 		REQUIRE(session.FindCompound(crate) != nullptr);
 		CHECK(session.FindCompound(crate)->Hulls.size() == 1);

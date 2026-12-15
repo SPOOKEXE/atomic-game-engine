@@ -52,7 +52,9 @@ TEST_CASE(
 	CHECK_FALSE(ConfigureBodyIdentityAuthority(store, 0x9876, 1));
 }
 
-TEST_CASE("characters a scene made before its world was hosted join the host's keys", "[scene][body-identity]") {
+TEST_CASE(
+	"characters a scene made before its world was hosted join the host's keys", "[scene][body-identity]"
+) {
 	RegisterSceneClasses();
 	Store store("body identity scene");
 	InstallServices(store);

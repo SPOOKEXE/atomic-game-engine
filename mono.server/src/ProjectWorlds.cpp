@@ -42,7 +42,9 @@ namespace server {
 			loaded = game::LoadGame(universe, opened->Entrypoint(), info, error);
 		}
 		if (!loaded || universe.Worlds().empty()) {
-			ENGINE_ERROR("--game '{}' failed: {}", path.string(), error.empty() ? "it holds no worlds" : error);
+			ENGINE_ERROR(
+				"--game '{}' failed: {}", path.string(), error.empty() ? "it holds no worlds" : error
+			);
 			return std::nullopt;
 		}
 		return opened;

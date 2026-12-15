@@ -100,12 +100,15 @@ namespace server {
 		if (joins) {
 			if (!IsHost() || Settings.HostName.starts_with(LOCAL_PREFIX)) {
 				ENGINE_ERROR(
-					"--join needs --host with a name for this host that does not start with '{}'", LOCAL_PREFIX
+					"--join needs --host with a name for this host that does not start with '{}'",
+					LOCAL_PREFIX
 				);
 				return false;
 			}
 			if (!Settings.HostWorlds.empty()) {
-				ENGINE_ERROR("a host that joins is given its worlds, so --join and --world exclude each other");
+				ENGINE_ERROR(
+					"a host that joins is given its worlds, so --join and --world exclude each other"
+				);
 				return false;
 			}
 			if (!Settings.HostAddress.empty() && !game::IsNumericAddress(Settings.HostAddress)) {
@@ -121,7 +124,9 @@ namespace server {
 			return false;
 		}
 		if (Settings.Worlds != 1 || Settings.RemoteWorlds.empty()) {
-			ENGINE_ERROR("--accept-hosts needs a --remote-world for each world the hosts run, and no --worlds");
+			ENGINE_ERROR(
+				"--accept-hosts needs a --remote-world for each world the hosts run, and no --worlds"
+			);
 			return false;
 		}
 		return true;
@@ -227,9 +232,7 @@ namespace server {
 		auto secret = *SecretOf(Settings.HostKey);
 		Gate = std::make_unique<orchestration::HostGate>(std::move(listener), secret, terms);
 		core::SecureWipe(secret);
-		ENGINE_INFO(
-			"accepting hosts on TCP port {} for {} world(s)", GatePort, Settings.RemoteWorlds.size()
-		);
+		ENGINE_INFO("accepting hosts on TCP port {} for {} world(s)", GatePort, Settings.RemoteWorlds.size());
 		return true;
 	}
 

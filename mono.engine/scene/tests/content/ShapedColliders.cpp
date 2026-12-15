@@ -49,7 +49,11 @@ namespace {
 	TEST_CASE("the kept lists of shaped colliders are what a walk finds", "[scene][collision]") {
 		RegisterSceneComponents();
 		const std::array geometries{
-			Name(), Name("editable-mesh://7"), Name("editable-mesh://12"), Name("rock.amesh"), Name("tree.amesh")
+			Name(),
+			Name("editable-mesh://7"),
+			Name("editable-mesh://12"),
+			Name("rock.amesh"),
+			Name("tree.amesh")
 		};
 		const std::array shapes{ShapeKind::Box, ShapeKind::Mesh, ShapeKind::Hull, ShapeKind::Compound};
 		// Once in a world that marks collider writes and once in one that does not.

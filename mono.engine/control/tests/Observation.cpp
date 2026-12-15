@@ -149,7 +149,8 @@ TEST_CASE(
 
 	engine::control::Surface listening("test", "listening");
 	engine::control::test::Install(
-		listening, std::array{engine::control::test::ReplicationObservation(universe, nullptr, queue, "observed")}
+		listening,
+		std::array{engine::control::test::ReplicationObservation(universe, nullptr, queue, "observed")}
 	);
 	queue.Record(
 		{.Hook = engine::replication::ReplicationHook::AuthorityRejected,
@@ -170,10 +171,9 @@ TEST_CASE(
 	// argument, the rest when the client leaves.
 	const auto enabled = [&universe](engine::core::HookFamily family) {
 		bool on = false;
-		universe.Enter(
-			universe.Find(engine::core::Name("observed")),
-			[&](engine::ecs::Store &store) { on = store.Hooks().Has(family); }
-		);
+		universe.Enter(universe.Find(engine::core::Name("observed")), [&](engine::ecs::Store &store) {
+			on = store.Hooks().Has(family);
+		});
 		return on;
 	};
 	CHECK(enabled(engine::core::HookFamily::Physics));

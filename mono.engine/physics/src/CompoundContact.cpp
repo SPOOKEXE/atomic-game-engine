@@ -149,8 +149,8 @@ namespace engine::physics {
 			const core::AABB &box =
 				piece == side.Count ? shape.Compound->Bounds : shape.Compound->Hulls[piece].Bounds;
 			const core::Vector3 middle = box.Centre();
-			side.Centres[piece] = shape.Frame.Position + side.Axes[0] * middle.X +
-								  side.Axes[1] * middle.Y + side.Axes[2] * middle.Z;
+			side.Centres[piece] = shape.Frame.Position + side.Axes[0] * middle.X + side.Axes[1] * middle.Y +
+								  side.Axes[2] * middle.Z;
 			side.Halves[piece] = box.Size() * 0.5f;
 		}
 	}
@@ -186,10 +186,10 @@ namespace engine::physics {
 			const core::Vector3 &size = Second.Halves[other];
 			const float sizes[3] = {size.X, size.Y, size.Z};
 			for (size_t axis = 0; axis < 3; axis++)
-				if (apart(offset.Dot(Second.Axes[axis]), sizes[axis] + reach[axis], along[axis + 3])) return true;
+				if (apart(offset.Dot(Second.Axes[axis]), sizes[axis] + reach[axis], along[axis + 3]))
+					return true;
 			for (size_t axis = 0; axis < 3; axis++) {
-				const float across =
-					size.X * Turn[axis][0] + size.Y * Turn[axis][1] + size.Z * Turn[axis][2];
+				const float across = size.X * Turn[axis][0] + size.Y * Turn[axis][1] + size.Z * Turn[axis][2];
 				if (apart(offset.Dot(First.Axes[axis]), half[axis] + across, along[axis])) return true;
 			}
 			return false;
@@ -260,8 +260,7 @@ namespace engine::physics {
 		const PieceBoxes boxes(first, second);
 		for (size_t i = 0; i < firstCount; i++) {
 			const ShapeInstance pieceA = PieceOf(first, firsts[i]);
-			const size_t secondCount =
-				boxes.Near(firsts[i], core::Vector3::Zero, CONTACT_TOLERANCE, seconds);
+			const size_t secondCount = boxes.Near(firsts[i], core::Vector3::Zero, CONTACT_TOLERANCE, seconds);
 			for (size_t j = 0; j < secondCount; j++) {
 				const ShapeInstance pieceB = PieceOf(second, seconds[j]);
 				PieceContact contact;

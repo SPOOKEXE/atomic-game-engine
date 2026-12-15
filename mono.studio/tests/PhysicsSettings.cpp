@@ -380,7 +380,9 @@ namespace {
 				for (const float x : {-2.0f, 2.0f}) {
 					const Entity part = engine::scene::MakePart(
 						store,
-						{.Frame = engine::core::CFrame(Vector3{x, 0, 0}), .Size = {1, 1, 1}, .Simulated = false}
+						{.Frame = engine::core::CFrame(Vector3{x, 0, 0}),
+						 .Size = {1, 1, 1},
+						 .Simulated = false}
 					);
 					REQUIRE(store.SetParent(part, workspace));
 					(x < 0 ? Left : Right) = part;
@@ -423,7 +425,9 @@ namespace {
 			Viewport(from, true);
 			REQUIRE(PhysicsPanelProbe::Dragging(Editor));
 			for (int step = 1; step <= 4; step++)
-				Viewport({from.x + (to.x - from.x) * step / 4.0f, from.y + (to.y - from.y) * step / 4.0f}, true);
+				Viewport(
+					{from.x + (to.x - from.x) * step / 4.0f, from.y + (to.y - from.y) * step / 4.0f}, true
+				);
 			Viewport(to, false);
 			REQUIRE_FALSE(PhysicsPanelProbe::Dragging(Editor));
 		}
@@ -434,7 +438,8 @@ namespace {
 		static ImGuiWindow *Open(const char *name) {
 			ImGuiWindow *window = ImGui::FindWindowByName(name);
 			// Dropdowns on one level share an id, and only the name tells them apart.
-			return window != nullptr && window->Active && std::string(window->Name) == name ? window : nullptr;
+			return window != nullptr && window->Active && std::string(window->Name) == name ? window
+																							: nullptr;
 		}
 		// Opens a dropdown: presses the first one, then slides along the bar.
 		ImGuiWindow *OpenMenu(const char *name) {
@@ -472,7 +477,8 @@ namespace {
 			const ImGuiWindow *insert = OpenMenu("Insert");
 			const float bottom = insert->Pos.y + insert->Size.y;
 			const float x = insert->Pos.x + 30.0f;
-			for (float y = insert->Pos.y + 8.0f; y < bottom && Open("Constraint###Menu_01") == nullptr; y += 6.0f)
+			for (float y = insert->Pos.y + 8.0f; y < bottom && Open("Constraint###Menu_01") == nullptr;
+				 y += 6.0f)
 				Menu({x, y});
 			const ImGuiWindow *submenu = Open("Constraint###Menu_01");
 			panelpicture::SavePanelPicture("physics-connect-menu");
@@ -483,7 +489,9 @@ namespace {
 	};
 }
 
-TEST_CASE("Insert > Constraint joins two parts in one undo step, and redo joins them again", "[studio][physics]") {
+TEST_CASE(
+	"Insert > Constraint joins two parts in one undo step, and redo joins them again", "[studio][physics]"
+) {
 	Bench bench;
 	studio::Editor &editor = bench.Editor;
 	const auto &log = PhysicsPanelProbe::Log(editor);
@@ -603,8 +611,7 @@ TEST_CASE("dragging a joint's or an attachment's handle is one undo step", "[stu
 	PhysicsPanelProbe::Select(editor, bench.World, {rebuiltAnchor});
 	const Vector3 tip = studio::AttachmentHandles(engine::core::CFrame(bench.At(rebuiltAnchor)))[0].Position;
 	bench.Drag(
-		PhysicsPanelProbe::OnScreen(editor, tip),
-		PhysicsPanelProbe::OnScreen(editor, tip + Vector3{1, 0, 0})
+		PhysicsPanelProbe::OnScreen(editor, tip), PhysicsPanelProbe::OnScreen(editor, tip + Vector3{1, 0, 0})
 	);
 	CHECK(bench.At(rebuiltAnchor).X == Catch::Approx(1.0f).margin(0.02));
 	CHECK(bench.At(rebuiltAnchor).Y == Catch::Approx(0.0f).margin(1e-4));

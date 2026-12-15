@@ -219,7 +219,8 @@ TEST_CASE("a late joiner on a weather clock replays to the same particles", "[ga
 }
 
 TEST_CASE(
-	"debris round a tornado follows its foot and its wind alike on every machine", "[game][particles][weather]"
+	"debris round a tornado follows its foot and its wind alike on every machine",
+	"[game][particles][weather]"
 ) {
 	Register();
 	const auto build = [](ecs::Store &store, ecs::Scheduler &scheduler, float response, float density) {
@@ -286,8 +287,8 @@ TEST_CASE(
 	CHECK(x > 10);
 	CHECK(x < 38);
 	// Carried debris swirls: it leaves the line the box travels along.
-	const auto drifted = mean(early, &scene::PhysicalParticle::Position) -
-						 mean(calm, &scene::PhysicalParticle::Position);
+	const auto drifted =
+		mean(early, &scene::PhysicalParticle::Position) - mean(calm, &scene::PhysicalParticle::Position);
 	CHECK(core::Vector3{drifted.X, 0, drifted.Z}.Magnitude() > 10);
 	// No loose material, no debris.
 	CHECK(Particles(clean).empty());

@@ -944,10 +944,11 @@ namespace engine::render {
 					return *world.Scene;
 				}
 			if (rays.Worlds.size() >= MOST_WORLDS) {
-				const auto oldest =
-					std::min_element(rays.Worlds.begin(), rays.Worlds.end(), [](const auto &a, const auto &b) {
+				const auto oldest = std::min_element(
+					rays.Worlds.begin(), rays.Worlds.end(), [](const auto &a, const auto &b) {
 						return a.LastUsed < b.LastUsed;
-					});
+					}
+				);
 				oldest->Scene->Release(state.Device);
 				rays.Worlds.erase(oldest);
 			}

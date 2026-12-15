@@ -47,7 +47,8 @@ namespace engine::control {
 		surface.Add(
 			Tool{
 				"physics_observation_hooks",
-				"Lists the stable physics stage hook names, the fields each one's records carry, and how many "
+				"Lists the stable physics stage hook names, the fields each one's records carry, and how "
+				"many "
 				"completed records a world keeps.",
 				[] { return json{{"type", "object"}, {"additionalProperties", false}}; },
 				[](const json &arguments, std::string &failure) -> json {
@@ -72,10 +73,12 @@ namespace engine::control {
 		surface.Add(
 			Tool{
 				"physics_observation_records",
-				"Returns the newest completed physics stage records for one factory-owned world, for Workspace "
+				"Returns the newest completed physics stage records for one factory-owned world, for "
+				"Workspace "
 				"(root 0) and every ViewportFrame with physics. A world "
 				"records only while somebody reads it: the first call turns recording on and returns "
-				"`was_recording: false`, and later calls return what steps since then produced. Pass `subscribe: "
+				"`was_recording: false`, and later calls return what steps since then produced. Pass "
+				"`subscribe: "
 				"false` to turn it off; disconnecting does the same. Unavailable fields are null. "
 				"The read cannot change physics state.",
 				[] {

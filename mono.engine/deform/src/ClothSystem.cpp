@@ -818,7 +818,9 @@ namespace engine::deform {
 				if (store.Get<scene::ClothAnchor>(e)) pieces.Anchors.push_back(e);
 			});
 			for (std::vector<ecs::Entity> *list : {&pieces.Lattices, &pieces.Seams, &pieces.Anchors})
-				std::sort(list->begin(), list->end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+				std::sort(list->begin(), list->end(), [](ecs::Entity a, ecs::Entity b) {
+					return a.Id < b.Id;
+				});
 			return pieces;
 		}
 

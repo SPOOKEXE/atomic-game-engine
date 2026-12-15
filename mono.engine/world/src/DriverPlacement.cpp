@@ -25,9 +25,7 @@ namespace engine::world {
 			Universe_.CreateRemote(settings, core::Name(UNPLACED), &status);
 			if (status != WorldStatus::Ok) {
 				ENGINE_ERROR(
-					"driver: could not register remote world '{}': {}",
-					settings.Name.Text(),
-					Describe(status)
+					"driver: could not register remote world '{}': {}", settings.Name.Text(), Describe(status)
 				);
 				continue;
 			}
@@ -121,8 +119,8 @@ namespace engine::world {
 	std::vector<PlacementHost> Driver::CandidatesFor(const PlacedWorld &world) const {
 		std::vector<PlacementHost> candidates;
 		for (const HostStatus &host : Supervisor_.Hosts()) {
-			const bool refused =
-				std::find(world.Refused.begin(), world.Refused.end(), host.ProcessIndex) != world.Refused.end();
+			const bool refused = std::find(world.Refused.begin(), world.Refused.end(), host.ProcessIndex) !=
+								 world.Refused.end();
 
 			// An on-demand host ends when its own world empties, so it is nowhere
 			// to keep another one.
@@ -134,9 +132,10 @@ namespace engine::world {
 			candidate.Worlds = static_cast<uint32_t>(host.Worlds.size());
 			candidate.Capacity = host.Joined ? host.Capacity : std::max(Settings_.Hosts.WorldsPerHost, 1u);
 			candidate.Milliseconds = host.Milliseconds;
-			candidate.Exclusive = std::any_of(host.Worlds.begin(), host.Worlds.end(), [this](core::Name held) {
-				return Universe_.SettingsOf(Universe_.Find(held)).IsolationLevel == Isolation::Dedicated;
-			});
+			candidate.Exclusive =
+				std::any_of(host.Worlds.begin(), host.Worlds.end(), [this](core::Name held) {
+					return Universe_.SettingsOf(Universe_.Find(held)).IsolationLevel == Isolation::Dedicated;
+				});
 		}
 		return candidates;
 	}

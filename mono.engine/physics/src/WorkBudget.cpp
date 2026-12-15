@@ -315,8 +315,7 @@ namespace engine::physics {
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
 			// Bodies in storage are never integrated, so they take no quota. Those
 			// in a resting cell take none either and are parked.
-			budget.Windowed =
-				store.Query<const scene::Motion, const scene::Suspended>().Count() != 0;
+			budget.Windowed = store.Query<const scene::Motion, const scene::Suspended>().Count() != 0;
 			store.Query<const scene::Motion, const scene::Transform>()
 				.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
 				.Each([&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
@@ -645,9 +644,9 @@ namespace engine::physics {
 			if (wantsHull && points > share / points) FailPhysicsWork(store, PhysicsWorkStage::EditableMesh);
 			const uint64_t triangles = mesh.Indices.size() / 3;
 			// Balanced median partitions visit each triangle once per tree level.
-			const uint64_t cost =
-				(wantsHull ? points * points : 0) + (wantsCompound ? COMPOUND_SPLIT_WORK : 0) + points +
-				triangles * (std::bit_width(triangles) + 8);
+			const uint64_t cost = (wantsHull ? points * points : 0) +
+								  (wantsCompound ? COMPOUND_SPLIT_WORK : 0) + points +
+								  triangles * (std::bit_width(triangles) + 8);
 			// One mesh that can never fit is a refusal; one that does not fit
 			// beside this tick's other bakes waits for a later tick.
 			if (cost > share) FailPhysicsWork(store, PhysicsWorkStage::EditableMesh);

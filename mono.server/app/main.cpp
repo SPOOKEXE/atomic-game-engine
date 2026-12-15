@@ -430,15 +430,14 @@ int main(int argc, char **argv) {
 	if (const auto split = arguments.Get("split-world")) options.SplitWorld = std::string(*split);
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
-	options.AcceptHostsPort =
-		static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));
+	options.AcceptHostsPort = static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));
 	if (auto driver = arguments.Get("join")) options.JoinAddress = std::string(*driver);
 	if (auto key = arguments.Get("host-key")) options.HostKey = std::string(*key);
 	if (auto address = arguments.Get("host-address")) options.HostAddress = std::string(*address);
-	options.GatherHosts =
-		static_cast<uint32_t>(std::max<int64_t>(1, arguments.GetInteger("gather-hosts", options.GatherHosts)));
-	options.SpawnHostsAfterSeconds =
-		arguments.GetNumber("spawn-hosts-after", options.SpawnHostsAfterSeconds);
+	options.GatherHosts = static_cast<uint32_t>(
+		std::max<int64_t>(1, arguments.GetInteger("gather-hosts", options.GatherHosts))
+	);
+	options.SpawnHostsAfterSeconds = arguments.GetNumber("spawn-hosts-after", options.SpawnHostsAfterSeconds);
 	options.CheckpointSeconds = arguments.GetNumber("checkpoint-seconds", options.CheckpointSeconds);
 	if (const auto root = arguments.Get("cell-spill-directory"))
 		options.CellSpill.Root = std::filesystem::path(*root);

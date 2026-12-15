@@ -47,9 +47,8 @@ namespace {
 		}
 
 		Entity Box(const Vector3 &at, const Vector3 &size, float mass, bool anchored) {
-			const Entity part = scene::MakePart(
-				Store, {.Frame = core::CFrame{at}, .Size = size, .Simulated = !anchored}
-			);
+			const Entity part =
+				scene::MakePart(Store, {.Frame = core::CFrame{at}, .Size = size, .Simulated = !anchored});
 			Store.GetMutable<scene::RigidBody>(part)->Mass = mass;
 			REQUIRE(Store.SetParent(part, Workspace));
 			return part;

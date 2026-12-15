@@ -15,12 +15,12 @@
 #include <engine/scene/Constraints.hpp>
 
 #include <cmath>
-#include <utility>
 #include <imgui.h>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
 #include <studio/PhysicsInspection.hpp>
 #include <studio/Viewports.hpp>
+#include <utility>
 
 namespace studio {
 	namespace {
@@ -44,11 +44,15 @@ namespace studio {
 		// How a handle is drawn: by what it edits.
 		uint32_t HandleColour(const ConstraintHandle &handle) {
 			switch (handle.Kind) {
-				case HandleKind::Limit: return IM_COL32(240, 90, 240, 255);
-				case HandleKind::Target: return IM_COL32(60, 220, 255, 255);
-				case HandleKind::Speed: return IM_COL32(80, 255, 120, 255);
-				case HandleKind::BreakForce:
-				case HandleKind::BreakTorque: return IM_COL32(255, 70, 70, 255);
+			case HandleKind::Limit:
+				return IM_COL32(240, 90, 240, 255);
+			case HandleKind::Target:
+				return IM_COL32(60, 220, 255, 255);
+			case HandleKind::Speed:
+				return IM_COL32(80, 255, 120, 255);
+			case HandleKind::BreakForce:
+			case HandleKind::BreakTorque:
+				return IM_COL32(255, 70, 70, 255);
 			}
 			return IM_COL32(255, 255, 255, 255);
 		}
@@ -89,7 +93,9 @@ namespace studio {
 		for (const OverlayLabel &label : labels) {
 			glm::vec2 at{};
 			if (panel.WorldToPanel(label.At, at))
-				list->AddText(ImVec2(at.x + 8.0f, at.y - 6.0f), IM_COL32(255, 255, 255, 255), label.Text.c_str());
+				list->AddText(
+					ImVec2(at.x + 8.0f, at.y - 6.0f), IM_COL32(255, 255, 255, 255), label.Text.c_str()
+				);
 		}
 	}
 
@@ -100,7 +106,8 @@ namespace studio {
 		Universe->Enter(drag.World, [&](engine::ecs::Store &store) {
 			if (!store.Alive(drag.Target)) return;
 			if (drag.Point) {
-				if (const auto *point = store.Get<engine::scene::Attachment>(drag.Target)) after = BytesOf(*point);
+				if (const auto *point = store.Get<engine::scene::Attachment>(drag.Target))
+					after = BytesOf(*point);
 			} else if (const auto *joint = store.Get<engine::scene::Constraint>(drag.Target)) {
 				after = BytesOf(*joint);
 			}
@@ -236,14 +243,14 @@ namespace studio {
 				panel.WorldToPanel(HandleDrag.Position + HandleDrag.Direction, to)) {
 				const glm::vec2 way = to - from;
 				const float unit = std::sqrt(way.x * way.x + way.y * way.y);
-				const float along =
-					unit < 1.0f
-						? 0.0f
-						: ((mouse.x - HandleDrag.Mouse[0]) * way.x + (mouse.y - HandleDrag.Mouse[1]) * way.y) /
-							  unit;
+				const float along = unit < 1.0f ? 0.0f
+												: ((mouse.x - HandleDrag.Mouse[0]) * way.x +
+												   (mouse.y - HandleDrag.Mouse[1]) * way.y) /
+													  unit;
 				const float delta = HandleDragDelta(along, unit);
 				if (HandleDrag.Point) {
-					if (const auto moved = MovedAttachment(HandleDrag.Start, points[at - joints.size()], delta)) {
+					if (const auto moved =
+							MovedAttachment(HandleDrag.Start, points[at - joints.size()], delta)) {
 						Attachment placed = *store.Get<Attachment>(point);
 						placed.Frame = *moved;
 						store.Set(point, placed);

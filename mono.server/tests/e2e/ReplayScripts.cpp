@@ -125,16 +125,15 @@ end
 		std::vector<std::string> bodies;
 		for (const engine::world::WorldId id : host.Worlds().Worlds()) {
 			host.Worlds().Enter(id, [&](Store &store) {
-				store.Each<const engine::scene::Transform>(
-					[&](Entity entity, const engine::scene::Transform &placed) {
-						const auto &at = placed.Frame.Position;
-						bodies.push_back(
-							std::string(store.Name()) + " " + store.GetFullName(entity) + " " +
-							std::to_string(entity.Id) + " at " + std::to_string(at.X) + ", " +
-							std::to_string(at.Y) + ", " + std::to_string(at.Z)
-						);
-					}
-				);
+				store.Each<const engine::scene::Transform>([&](Entity entity,
+															   const engine::scene::Transform &placed) {
+					const auto &at = placed.Frame.Position;
+					bodies.push_back(
+						std::string(store.Name()) + " " + store.GetFullName(entity) + " " +
+						std::to_string(entity.Id) + " at " + std::to_string(at.X) + ", " +
+						std::to_string(at.Y) + ", " + std::to_string(at.Z)
+					);
+				});
 			});
 		}
 		return bodies;
@@ -217,8 +216,7 @@ TEST_CASE("a recorded script scene with joints replays to the same world", "[ser
 	// A replay that ends anywhere else says so. The fingerprint is the last
 	// thing in the file.
 	bytes.back() = static_cast<char>(bytes.back() ^ 1);
-	std::ofstream(source, std::ios::binary)
-		.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+	std::ofstream(source, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 	{
 		server::Server host;
 		server::Options options;

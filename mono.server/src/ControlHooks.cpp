@@ -137,7 +137,11 @@ namespace server {
 				  .Limits = {{"records", engine::replication::ReplicationObservations::MAXIMUM_RECORDS}}},
 				 [context](engine::control::HookRegistration &) {
 					 engine::control::AddReplicationObservationTools(
-						 context.Surface, context.Universe, context.Session, context.Records, context.PrimaryWorld
+						 context.Surface,
+						 context.Universe,
+						 context.Session,
+						 context.Records,
+						 context.PrimaryWorld
 					 );
 				 },
 				 &ReplicationObservationControlHook}

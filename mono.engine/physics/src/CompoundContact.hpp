@@ -69,7 +69,7 @@ namespace engine::physics {
 	// both sets, which rejects far more of a turned ring or bowl than world boxes
 	// do. A shape that is not a compound is one piece in its world box.
 	class PieceBoxes {
-	public:
+	  public:
 		PieceBoxes(const ShapeInstance &first, const ShapeInstance &second);
 
 		// The pieces of `second` that piece `piece` of `first` may come within
@@ -77,11 +77,9 @@ namespace engine::physics {
 		//
 		// @param out Where the piece indices go. `MAXIMUM_COMPOUND_HULLS` is enough.
 		// @return How many were written.
-		size_t Near(
-			uint32_t piece, const core::Vector3 &travel, float margin, std::span<uint32_t> out
-		) const;
+		size_t Near(uint32_t piece, const core::Vector3 &travel, float margin, std::span<uint32_t> out) const;
 
-	private:
+	  private:
 		struct Side {
 			std::array<core::Vector3, 3> Axes;
 			// One box a piece, then the box of the whole shape at `Count`.

@@ -86,9 +86,7 @@ namespace {
 			engine::physics::RegisterPhysicsSystems(Systems);
 			CollisionShapes shapes;
 			const auto add = [&shapes](std::string_view name, const concave_fixture::Mesh &mesh) {
-				shapes.SetMesh(
-					Name(name), engine::collision::BuildTriangleMesh(mesh.Vertices, mesh.Indices)
-				);
+				shapes.SetMesh(Name(name), engine::collision::BuildTriangleMesh(mesh.Vertices, mesh.Indices));
 			};
 			add("ring", concave_fixture::Torus(RING, TUBE));
 			add("bowl", concave_fixture::Bowl(BOWL, WALL));
@@ -111,8 +109,8 @@ namespace {
 			Collider collider;
 			collider.Shape = ShapeKind::Compound;
 			collider.Geometry = Name(mesh);
-			collider.Extent = mesh == "ring" ? Vector3{RING + TUBE, TUBE, RING + TUBE}
-											 : Vector3{BOWL, BOWL * 0.5f, BOWL};
+			collider.Extent =
+				mesh == "ring" ? Vector3{RING + TUBE, TUBE, RING + TUBE} : Vector3{BOWL, BOWL * 0.5f, BOWL};
 			const Entity part = Place(collider, at, anchored);
 			(void)engine::scene::RefreshCompoundShapes(Rows);
 			return part;
@@ -133,9 +131,7 @@ namespace {
 
 		void Run(int ticks, float gravity = GRAVITY) {
 			for (int tick = 0; tick < ticks; tick++) {
-				Rows.Each<Motion>([gravity](Entity, Motion &motion) {
-					motion.Linear.Y -= gravity / 60.0f;
-				});
+				Rows.Each<Motion>([gravity](Entity, Motion &motion) { motion.Linear.Y -= gravity / 60.0f; });
 				Systems.Tick(Rows, 1.0f / 60.0f);
 			}
 		}
@@ -208,9 +204,8 @@ TEST_CASE("linked rings hold each other and do not pass through", "[physics][com
 	// One ring is held upright with its axis along Z. The other hangs from it,
 	// turned a quarter about Y.
 	const Entity held = world.Prop("ring", CFrame::Angles(QUARTER_TURN, 0.0f, 0.0f), true);
-	const Entity hung = world.Prop(
-		"ring", CFrame(Vector3{0.0f, -1.2f, 0.0f}) * CFrame::Angles(0.0f, 0.0f, QUARTER_TURN)
-	);
+	const Entity hung =
+		world.Prop("ring", CFrame(Vector3{0.0f, -1.2f, 0.0f}) * CFrame::Angles(0.0f, 0.0f, QUARTER_TURN));
 	REQUIRE(Linked(world.At(held), world.At(hung)));
 	world.Run(300);
 	CHECK(Linked(world.At(held), world.At(hung)));
@@ -267,17 +262,15 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		for (int step = 0; step < 16; step++) {
 			CAPTURE(step);
 			const float turn = 2.0f * std::numbers::pi_v<float> * float(step) / 16.0f;
-			const auto hit =
-				Raycast(store, Ray{at(std::cos(turn), 5.0f, std::sin(turn)), down}, 10.0f);
+			const auto hit = Raycast(store, Ray{at(std::cos(turn), 5.0f, std::sin(turn)), down}, 10.0f);
 			REQUIRE(hit.has_value());
 			CHECK(hit->Owner == ring);
 			CHECK_THAT(hit->Distance, WithinAbs(5.0f - TUBE, FIT));
 			CHECK(hit->Normal.Dot(down) < -0.7f);
 		}
 		// From inside the hole outward: the inner wall, not zero.
-		const auto inner = Raycast(
-			store, Ray{at(0.0f, 0.0f, 0.0f), frame.VectorToWorldSpace(Vector3::XAxis)}, 10.0f
-		);
+		const auto inner =
+			Raycast(store, Ray{at(0.0f, 0.0f, 0.0f), frame.VectorToWorldSpace(Vector3::XAxis)}, 10.0f);
 		REQUIRE(inner.has_value());
 		CHECK_THAT(inner->Distance, WithinAbs(RING - TUBE, FIT));
 		// Past the ring, and stopped short of it.
@@ -297,9 +290,7 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		const CFrame above = CFrame(at(0.0f, 3.0f, 0.0f)) * rotation;
 		Collider moving;
 		moving.Extent = Vector3{0.3f, 0.3f, 0.3f};
-		CHECK(
-			engine::physics::OverlapOrientedBox(store, frame, moving.Extent, {}, found).Written == 0
-		);
+		CHECK(engine::physics::OverlapOrientedBox(store, frame, moving.Extent, {}, found).Written == 0);
 		auto sweep = engine::physics::SweepPlacement(store, moving, above, down * 6.0f, {});
 		CHECK(sweep.Complete);
 		CHECK_FALSE(sweep.Hit);
@@ -322,9 +313,8 @@ TEST_CASE("queries see the hole in a ring", "[physics][compounds]") {
 		const CFrame start{Vector3{0.0f, 4.0f, 0.0f}};
 		const Vector3 drop{0.0f, -4.0f, 0.0f};
 		CHECK_FALSE(engine::physics::SweepPlacement(posts.Rows, hoop, start, drop, {}).Hit);
-		const auto off = engine::physics::SweepPlacement(
-			posts.Rows, hoop, CFrame{Vector3{0.8f, 4.0f, 0.0f}}, drop, {}
-		);
+		const auto off =
+			engine::physics::SweepPlacement(posts.Rows, hoop, CFrame{Vector3{0.8f, 4.0f, 0.0f}}, drop, {});
 		REQUIRE(off.Hit);
 		CHECK_THAT(off.Fraction * 4.0f, WithinAbs(2.0f - TUBE, FIT));
 	}
@@ -489,9 +479,7 @@ TEST_CASE("a concave prop weighs and turns as its hulls do", "[physics][compound
 	CHECK((world.At(bowl).PointToWorldSpace(centre) - centre).Magnitude() < 0.01f);
 	CHECK(world.At(bowl).Position.Magnitude() > 0.1f);
 	const float moment = 3.0f * (RING * RING + 0.75f * TUBE * TUBE);
-	CHECK_THAT(
-		world.Rows.Get<Motion>(ring)->Angular.Y, Catch::Matchers::WithinRel(6.0f / moment, 0.05f)
-	);
+	CHECK_THAT(world.Rows.Get<Motion>(ring)->Angular.Y, Catch::Matchers::WithinRel(6.0f / moment, 0.05f));
 
 	// Set down on its side, a bowl rolls back onto its base.
 	World floor;

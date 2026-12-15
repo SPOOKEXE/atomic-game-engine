@@ -131,7 +131,8 @@ namespace server {
 					};
 					if (record.Timed()) row["stage_nanoseconds"] = record.StageNanoseconds;
 					for (const auto &field : engine::physics::PhysicsFieldsOf(record.Boundary))
-						if (const auto value = record.Value(field.Field)) row[std::string(field.Name)] = *value;
+						if (const auto value = record.Value(field.Field))
+							row[std::string(field.Name)] = *value;
 					Out << row.dump() << '\n';
 				}
 			});
