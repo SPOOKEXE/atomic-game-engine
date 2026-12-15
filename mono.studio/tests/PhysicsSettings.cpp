@@ -3,6 +3,7 @@
 
 #include "PanelPicture.hpp"
 
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -43,6 +44,13 @@ namespace studio {
 		}
 		static CommandLog &Log(Editor &editor) {
 			return *editor.Commands;
+		}
+		static void OpenProfiler(Editor &editor, engine::world::WorldId world) {
+			editor.Active = world;
+			editor.ShowPhysicsSolver = true;
+		}
+		static void DrawProfiler(Editor &editor) {
+			editor.DrawPhysicsSolver();
 		}
 	};
 }
@@ -123,7 +131,7 @@ TEST_CASE("the collision group matrix edits the world and undoes", "[studio][phy
 		// A table settles its header and column sizes over its first frames.
 		for (int settle = 0; settle < 3; settle++)
 			for (int settle = 0; settle < 3; settle++)
-			panelpicture::Frame(draw);
+				panelpicture::Frame(draw);
 		const ImGuiTable *table = panelpicture::TableOf(3 + count);
 		REQUIRE(table != nullptr);
 		return panelpicture::CellOf(*table, column, rowsFromEnd);
@@ -260,4 +268,43 @@ TEST_CASE("surfaces and contact rules are edited in their tabs", "[studio][physi
 	CHECK(surfaces().Rules[0].Second == Name("Ice"));
 	panelpicture::Click(draw, cell(13, 12));
 	CHECK(surfaces().Rows.empty());
+}
+
+TEST_CASE(
+	"the profiler's live tabs list a world's problems and select what is clicked", "[studio][physics]"
+) {
+	PanelJobs jobs;
+	panelpicture::Context context({900.0f, 360.0f});
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	const auto world = editor.Universe->Create({.Name = Name("studio.physics-profiler")});
+	PhysicsPanelProbe::OpenProfiler(editor, world);
+	Entity weld;
+	editor.Universe->Enter(world, [&](Store &store) {
+		const Entity workspace = engine::scene::InstallServices(store);
+		weld = store.CreateInstance(engine::ecs::Classes::Find(Name("WeldConstraint")), "Unfinished");
+		REQUIRE(store.SetParent(weld, workspace));
+	});
+
+	const auto draw = [&] { PhysicsPanelProbe::DrawProfiler(editor); };
+	// The tab bar settles its tab widths over its first frames.
+	for (int settle = 0; settle < 3; settle++)
+		panelpicture::Frame(draw);
+	panelpicture::Click(draw, panelpicture::TabAt("Problems"));
+	for (int settle = 0; settle < 3; settle++)
+		panelpicture::Frame(draw);
+	panelpicture::SavePanelPicture("physics-problems");
+	const ImGuiTable *table = panelpicture::TableOf(2);
+	REQUIRE(table != nullptr);
+	CHECK_FALSE(editor.IsSelected(weld));
+	panelpicture::Click(draw, panelpicture::CellOf(*table, 0, 0));
+	CHECK(editor.IsSelected(weld));
+
+	// The other tabs draw an empty world without complaint.
+	for (const char *tab : {"Contacts", "Joints", "Destruction"}) {
+		panelpicture::Click(draw, panelpicture::TabAt(tab));
+		panelpicture::Frame(draw);
+	}
 }

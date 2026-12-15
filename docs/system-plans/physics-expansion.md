@@ -888,6 +888,9 @@ Studio adds editing and diagnostics over the same ECS rows:
 
 - done: collision groups and their matrix, surfaces and contact rules, in the Physics
   Settings panel
+- done: the Physics Profiler's Contacts, Joints, Destruction and Problems tabs:
+  pairs touching, what each joint carries against its break limits, pieces let
+  go and refused, and the problems below; a row selects its instance
 - constraint creation tools and attachment gizmos
 - axis, limit, target, motor, and break-threshold handles
 - collider shape, centre of mass, inertia, and assembly-root overlays
@@ -904,6 +907,11 @@ Live simulation diagnostics are read-only. Editing a running world's structure
 uses a queued fixed-tick transaction and clearly marks the point at which it
 takes effect. Expensive overlays update only when visible and use cached data
 until the physics revision changes.
+
+The Problems tab lists today: joints without an attachment or with one that is
+not on a part, welds missing a part, limits whose lower end is above the upper,
+actuators without a force or torque cap, break limits that are negative or not
+finite, break groups over the world's limits, and all 32 collision groups taken.
 
 Studio validates missing attachments, cross-world endpoints, contradictory
 rigid cycles, invalid limits, unbounded motors, unsupported CCD shapes, collision
@@ -1036,8 +1044,11 @@ Done: impact and stress reports, baked breakable content with its bounds, and
 script access, as in "Destruction seam". `just physics-contact-policy-bench`
 measures contact reports and rules; it has only been run on a loaded machine,
 and its rows varied by more than the differences between them, so no table is
-given yet. Open: the Studio views of contacts, joints and islands, overlays and
-pre-play validation.
+given yet. The Physics Profiler shows contacts, joints, destruction and the
+problem list. Open: viewport overlays (contact points, joint axes and limits,
+centre of mass, sleeping and islands), gizmos, and the checks the problem list
+does not make yet: rigid cycles, unsupported continuous-collision shapes and
+ragdoll self-collision.
 
 ## Focused test plan
 
