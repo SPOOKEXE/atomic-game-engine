@@ -50,13 +50,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.examples.scene")
@@ -1148,6 +1151,20 @@ namespace {
 		return chunk;
 	}
 
+	// The textures repainted at four texels a stud, by chunk coordinate.
+	std::map<std::pair<int, int>, const engine::scene::EditableImage *> DetailedTerrainImages(Store &store) {
+		std::map<std::pair<int, int>, const engine::scene::EditableImage *> found;
+		store.Each<const engine::scene::EditableImage>([&](Entity entity,
+														   const engine::scene::EditableImage &image) {
+			int cx = 0;
+			int cz = 0;
+			if (image.Width != 260) return;
+			const std::string name(store.InstanceNameOf(entity).Text());
+			if (std::sscanf(name.c_str(), "TerrainTexture_%d_%d", &cx, &cz) == 2) found[{cx, cz}] = &image;
+		});
+		return found;
+	}
+
 	// Ticks until the scene has finished building, or gives up.
 	//
 	// **The scene builds a chunk a frame rather than all of them before the
@@ -1325,7 +1342,10 @@ TEST_CASE("the planet is a pure function of its seed and tick", "[examples][scen
 	CHECK(first == second);
 }
 
-TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][scene]") {
+TEST_CASE(
+	"the terrain scene builds a coloured heightfield whose chunks agree along their seams",
+	"[examples][scene]"
+) {
 	const StagedAssets assets;
 
 	Store store("terrain");
@@ -1343,6 +1363,41 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	constexpr size_t CHUNKS = 49;
 	BuildTerrain(store, systems, CHUNKS);
 	CHECK(TerrainChunks(store) >= CHUNKS);
+
+	// Two neighbours compute their shared column from the same pure function,
+	// so its world height and its texel must match exactly on both sides. A
+	// crack or a colour step at a chunk edge fails here. Detail is painted only
+	// once the ring is built, so every texture here is still a base texture.
+	const TerrainChunk origin = FindTerrainChunk(store, 0, 0);
+	const TerrainChunk east = FindTerrainChunk(store, 1, 0);
+	const TerrainChunk south = FindTerrainChunk(store, 0, 1);
+	for (const TerrainChunk *chunk : {&origin, &east, &south}) {
+		REQUIRE(chunk->Mesh != nullptr);
+		REQUIRE(chunk->Image != nullptr);
+		REQUIRE(chunk->Mesh->Positions.size() == 65 * 65);
+		REQUIRE(chunk->Image->Width == 65);
+	}
+
+	const auto worldY = [](const TerrainChunk &chunk, size_t vertex) {
+		return chunk.Centre.Y + chunk.Mesh->Positions[vertex].Y;
+	};
+	const auto texel = [](const engine::scene::EditableImage &image, size_t column, size_t row) {
+		const size_t at = (row * image.Width + column) * 4;
+		return std::array<uint8_t, 4>{
+			image.Pixels[at], image.Pixels[at + 1], image.Pixels[at + 2], image.Pixels[at + 3]
+		};
+	};
+
+	for (size_t along = 0; along <= 64; along++) {
+		// The east edge of the origin is the west edge of its neighbour.
+		CHECK(worldY(origin, along * 65 + 64) == Approx(worldY(east, along * 65)).margin(1e-3));
+		CHECK(texel(*origin.Image, 64, along) == texel(*east.Image, 0, along));
+
+		// The south edge of the origin is the north edge of its neighbour.
+		CHECK(worldY(origin, 64 * 65 + along) == Approx(worldY(south, along)).margin(1e-3));
+		CHECK(texel(*origin.Image, along, 64) == texel(*south.Image, along, 0));
+	}
+	const std::vector<uint8_t> originBase = origin.Image->Pixels;
 
 	// **One `EditableMesh` per chunk and not one shared between them**, which is
 	// what makes each a `MeshPart` the frustum can reject on its own. A scene
@@ -1403,10 +1458,10 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	colours.erase(std::unique(colours.begin(), colours.end()), colours.end());
 	CHECK(colours.size() > 1000);
 
-	const Entity origin = InScene(store, "Terrain_0_0");
-	REQUIRE(origin != engine::ecs::NULL_ENTITY);
+	const Entity originPart = InScene(store, "Terrain_0_0");
+	REQUIRE(originPart != engine::ecs::NULL_ENTITY);
 	engine::scene::ResolveMaterials(store);
-	const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(origin);
+	const auto *appearance = store.Get<engine::scene::SurfaceAppearance>(originPart);
 	REQUIRE(appearance != nullptr);
 	const Entity originImage = InScene(store, "TerrainTexture_0_0");
 	REQUIRE(originImage != engine::ecs::NULL_ENTITY);
@@ -1433,82 +1488,29 @@ TEST_CASE("the terrain scene builds a coloured heightfield mesh", "[examples][sc
 	// whatever the relief adds.
 	REQUIRE(store.Resource<WorldBounds>() != nullptr);
 	CHECK(store.Resource<WorldBounds>()->HalfExtent > 200.0f);
-}
-
-TEST_CASE("terrain chunks agree along their seams", "[examples][scene]") {
-	const StagedAssets assets;
-	Store store("terrain.seams");
-	Scheduler systems;
-
-	std::string error;
-	REQUIRE(LoadSceneForViewer(store, systems, ExamplePath("Terrain.luau"), error));
-	BuildTerrain(store, systems, 49);
-
-	// Two neighbours compute their shared column from the same pure function,
-	// so its world height and its texel must match exactly on both sides. A
-	// crack or a colour step at a chunk edge fails here. Detail is painted only
-	// once the ring is built, so every texture here is still a base texture.
-	const TerrainChunk origin = FindTerrainChunk(store, 0, 0);
-	const TerrainChunk east = FindTerrainChunk(store, 1, 0);
-	const TerrainChunk south = FindTerrainChunk(store, 0, 1);
-	for (const TerrainChunk *chunk : {&origin, &east, &south}) {
-		REQUIRE(chunk->Mesh != nullptr);
-		REQUIRE(chunk->Image != nullptr);
-		REQUIRE(chunk->Mesh->Positions.size() == 65 * 65);
-		REQUIRE(chunk->Image->Width == 65);
-	}
-
-	const auto worldY = [](const TerrainChunk &chunk, size_t vertex) {
-		return chunk.Centre.Y + chunk.Mesh->Positions[vertex].Y;
-	};
-	const auto texel = [](const engine::scene::EditableImage &image, size_t column, size_t row) {
-		const size_t at = (row * image.Width + column) * 4;
-		return std::array<uint8_t, 4>{
-			image.Pixels[at], image.Pixels[at + 1], image.Pixels[at + 2], image.Pixels[at + 3]
-		};
-	};
-
-	for (size_t along = 0; along <= 64; along++) {
-		// The east edge of the origin is the west edge of its neighbour.
-		CHECK(worldY(origin, along * 65 + 64) == Approx(worldY(east, along * 65)).margin(1e-3));
-		CHECK(texel(*origin.Image, 64, along) == texel(*east.Image, 0, along));
-
-		// The south edge of the origin is the north edge of its neighbour.
-		CHECK(worldY(origin, 64 * 65 + along) == Approx(worldY(south, along)).margin(1e-3));
-		CHECK(texel(*origin.Image, along, 64) == texel(*south.Image, along, 0));
-	}
 
 	// The chunks near the subject are repainted at four texels a stud. Their
 	// texels sit on one world lattice of quarter studs, so a detailed chunk's
 	// last four columns are the same world points as its detailed neighbour's
 	// first four, and must hold the same colours.
-	const auto detailed = [&](int cx, int cz) {
-		const TerrainChunk chunk = FindTerrainChunk(store, cx, cz);
-		return chunk.Image != nullptr && chunk.Image->Width == 260 ? chunk.Image : nullptr;
-	};
-	const std::vector<uint8_t> originBase = origin.Image->Pixels;
 	bool eastPair = false;
 	bool southPair = false;
 	for (int tick = 0; tick < 600 && !(eastPair && southPair); tick++) {
 		systems.Tick(store, 1.0f / 60.0f);
-		for (int cz = -4; cz <= 4; cz++) {
-			for (int cx = -4; cx <= 8; cx++) {
-				const engine::scene::EditableImage *here = detailed(cx, cz);
-				if (here == nullptr) continue;
-				if (const engine::scene::EditableImage *right = detailed(cx + 1, cz);
-					right != nullptr && !eastPair) {
-					eastPair = true;
-					for (size_t row = 0; row < 260; row++)
-						for (size_t k = 0; k < 4; k++)
-							CHECK(texel(*here, 256 + k, row) == texel(*right, k, row));
-				}
-				if (const engine::scene::EditableImage *below = detailed(cx, cz + 1);
-					below != nullptr && !southPair) {
-					southPair = true;
-					for (size_t column = 0; column < 260; column++)
-						for (size_t k = 0; k < 4; k++)
-							CHECK(texel(*here, column, 256 + k) == texel(*below, column, k));
-				}
+		const auto detailed = DetailedTerrainImages(store);
+		for (const auto &[at, here] : detailed) {
+			const auto [cx, cz] = at;
+			if (const auto right = detailed.find({cx + 1, cz}); right != detailed.end() && !eastPair) {
+				eastPair = true;
+				for (size_t row = 0; row < 260; row++)
+					for (size_t k = 0; k < 4; k++)
+						CHECK(texel(*here, 256 + k, row) == texel(*right->second, k, row));
+			}
+			if (const auto below = detailed.find({cx, cz + 1}); below != detailed.end() && !southPair) {
+				southPair = true;
+				for (size_t column = 0; column < 260; column++)
+					for (size_t k = 0; k < 4; k++)
+						CHECK(texel(*here, column, 256 + k) == texel(*below->second, column, k));
 			}
 		}
 	}
@@ -1770,7 +1772,7 @@ TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]")
 	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]") {
+TEST_CASE("the magic scene draws its authored effects and craters the terrain", "[examples][scene]") {
 	const StagedAssets assets;
 
 	Store store("magic");
@@ -1816,10 +1818,42 @@ TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]
 	const size_t terrainBefore = CountNamed(store, "Voxels");
 	CHECK(terrainBefore > 500);
 
+	// **The drawn effects, before the first crater.** A spell can solve correctly
+	// and crater the terrain while it draws only a coloured cube, so the effects
+	// are asserted on their own. They are counted by class, because whether a
+	// particle is painted needs a GPU.
+	//
+	// Nothing is in the air at load: the first cast is deliberately delayed so
+	// the arena is standing before anything crosses it.
+	CHECK(CountOfClass(store, "ParticleEmitter") == 0);
+
+	// Long enough for the first lane to fire and its projectile to exist. The
+	// loop stops at the first frame that has emitters rather than running on,
+	// so a scene that got faster does not start failing.
+	size_t emitters = 0;
+	int tick = 0;
+	for (; tick < 60 * 8 && emitters == 0; tick++) {
+		systems.Tick(store, 1.0f / 60.0f);
+		emitters = CountOfClass(store, "ParticleEmitter");
+	}
+
+	// **Every one of these is a class `MagicRuntime` used to skip.** An authored
+	// emitter per `Presentation.Particle`, the muzzle tether, the ribbon behind
+	// the body and the blast light.
+	CHECK(emitters > 0);
+	CHECK(CountOfClass(store, "Beam") > 0);
+	CHECK(CountOfClass(store, "Trail") > 0);
+	CHECK(CountOfClass(store, "PointLight") > 0);
+
+	// The hang points the three above resolve through - one at the body's
+	// centre for the emitters and the beam, two a body apart for the trail,
+	// plus one per lane on the muzzle post.
+	CHECK(CountOfClass(store, "Attachment") > 5);
+
 	// A changed voxel mesh proves the spell reached the world.
 	size_t sampled = terrainBefore;
 	bool changed = false;
-	for (int tick = 0; tick < 60 * 8 && !changed; tick++) {
+	for (; tick < 60 * 8 && !changed; tick++) {
 		systems.Tick(store, 1.0f / 60.0f);
 		const size_t now = CountNamed(store, "Voxels");
 		if (now != sampled) {
@@ -1845,61 +1879,12 @@ TEST_CASE("the magic scene fires spells that crater terrain", "[examples][scene]
 	// leaves a part named for the outcome. Run on far enough for that to have
 	// happened - the loop above stops at the first changed voxel, which is one
 	// crater.
-	for (int tick = 0; tick < 60 * 25; tick++) {
+	for (int later = 0; later < 60 * 25; later++) {
 		systems.Tick(store, 1.0f / 60.0f);
 	}
 
 	CHECK(CountNamed(store, "TerrainCacheFresh") == 1);
 	CHECK(CountNamed(store, "TerrainCacheStale") == 0);
-}
-
-TEST_CASE("the magic scene draws the effects its presets author", "[examples][scene]") {
-	// **The assertion that would have caught the gap this case was written for.**
-	// `MagicRuntime` was written when the engine had `Part` and none of the
-	// classes an effect is made of, and it went on building only a `Part` after
-	// `effects` landed - so every spell in the demo solved correctly, cratered
-	// the terrain, and drew a coloured cube. The case above passes either way,
-	// because a crater is a fact about the data and not about what is drawn.
-	//
-	// Counted by class rather than asserted on a screenshot: whether a particle
-	// is *painted* needs a GPU and `mono.engine/examples/AGENTS.md` refuses to
-	// answer it with a mock. Whether the scene built the things a renderer would
-	// paint is a question about the world, and this is it.
-	const StagedAssets assets;
-
-	Store store("magic.effects");
-	Scheduler systems;
-
-	std::string error;
-	const bool loaded = LoadScene(store, systems, ExamplePath("Magic.luau"), error);
-	INFO(error);
-	REQUIRE(loaded);
-
-	// Nothing is in the air at load: the first cast is deliberately delayed so
-	// the arena is standing before anything crosses it.
-	CHECK(CountOfClass(store, "ParticleEmitter") == 0);
-
-	// Long enough for the first lane to fire and its projectile to exist. The
-	// loop stops at the first frame that has emitters rather than running on,
-	// so a scene that got faster does not start failing.
-	size_t emitters = 0;
-	for (int tick = 0; tick < 60 * 8 && emitters == 0; tick++) {
-		systems.Tick(store, 1.0f / 60.0f);
-		emitters = CountOfClass(store, "ParticleEmitter");
-	}
-
-	// **Every one of these is a class `MagicRuntime` used to skip.** An authored
-	// emitter per `Presentation.Particle`, the muzzle tether, the ribbon behind
-	// the body and the blast light.
-	CHECK(emitters > 0);
-	CHECK(CountOfClass(store, "Beam") > 0);
-	CHECK(CountOfClass(store, "Trail") > 0);
-	CHECK(CountOfClass(store, "PointLight") > 0);
-
-	// The hang points the three above resolve through - one at the body's
-	// centre for the emitters and the beam, two a body apart for the trail,
-	// plus one per lane on the muzzle post.
-	CHECK(CountOfClass(store, "Attachment") > 5);
 }
 
 // What the studio's `World -> New Scene from Example` menu is built from.
