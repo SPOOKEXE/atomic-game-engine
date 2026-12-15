@@ -1925,7 +1925,7 @@ declare extern type ContentService with
 	-- The sheets a mesh's own submeshes name, in submesh order.
 	--
 	-- **What a model is wearing, which nothing else can answer.** A `MeshPart`
-	-- naming no `TextureID` shows whatever each submesh recorded at bake time,
+	-- wearing no `ColorMap` shows whatever each submesh recorded at bake time,
 	-- and those names live inside the mesh file - so swapping a character's
 	-- outfit meant guessing, with no way to learn the current sheet and no name
 	-- to put back.
@@ -1936,7 +1936,7 @@ declare extern type ContentService with
 	-- none, and for a mesh this world has not been told about - the same two
 	-- answers `GetTriangleCount` folds into zero, for the same reason.
 	--
-	-- `TextureID` overrides *every* run at once, so naming one of several is a
+	-- A `Material`'s `ColorMap` overrides *every* run at once, so naming one of several is a
 	-- character wearing one sheet all over.
 	function GetMeshTextures(self, mesh: string): { string }
 
@@ -3981,7 +3981,7 @@ declare task: {
 					   "EditableImage's\n";
 				out << "\t-- RGBA8; nil when a graph source cannot resolve in this world.\n";
 				out << "\tfunction ReadImage(self, output: string?): buffer?\n";
-				out << "\t-- MeshPart UDIM set for one texture slot; nil or {} clears it.\n";
+				out << "\t-- Material UDIM set for one texture slot such as ColorMap; nil or {} clears it.\n";
 				out << "\tfunction SetTileTextures(self, slot: string, tiles: { [number]: string }?): ()\n";
 				out << "\t-- A value the part's shader declares with #pragma parameter; nil restores its "
 					   "default.\n";
@@ -7378,7 +7378,8 @@ declare const task: {
 					   "EditableImage's "
 					   "RGBA8; null when a graph source cannot resolve in this world. */\n";
 				out << "\tReadImage(output?: string): ArrayBuffer | null;\n";
-				out << "\t/** MeshPart UDIM set for one texture slot; null or {} clears it. */\n";
+				out << "\t/** Material UDIM set for one texture slot such as ColorMap; null or {} clears it. "
+					   "*/\n";
 				out << "\tSetTileTextures(slot: string, tiles: { [tile: number]: string } | null): void;\n";
 				out << "\t/** A value the part's shader declares with #pragma parameter; null restores its "
 					   "default. */\n";
