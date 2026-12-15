@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -82,20 +83,88 @@ namespace engine::game {
 		std::vector<std::byte> Bytes;
 		// The hash of `Bytes`, which is what the row records.
 		assets::ContentHash Root;
+		// What the row recorded before, or zero for a cell never baked.
+		assets::ContentHash Before;
 		// Instances in it.
 		uint32_t Instances = 0;
+	};
+
+	// A cell no bundle could be made for.
+	struct RefusedCell {
+		// The `StreamingCell` it belongs to.
+		ecs::Entity Row;
+		// Where the cell is.
+		world::CellCoordinate Coordinate;
+		// Which cell and why, as a person reads it.
+		std::string Why;
 	};
 
 	// What a bake produced.
 	struct CellBakeReport {
 		// One for each cell that holds something, in canonical name order.
 		std::vector<BakedCell> Cells;
+		// The cells that were refused, in the same order.
+		std::vector<RefusedCell> Refused;
 		// Every instance in every bundle.
 		uint64_t Instances = 0;
 		// Every encoded byte.
 		uint64_t Bytes = 0;
 		// Subtrees that stay in the always-loaded part because they have no cell.
 		uint64_t Unplaced = 0;
+	};
+
+	// Bakes one world a few cells at a time, for an editor that keeps drawing.
+	//
+	// Reads the tree once, when it is made, so the cells have to be declared
+	// before and the world left alone until `Finish`. Nothing is written to the
+	// world before `Finish`, so a baker that is dropped, or that refused a cell,
+	// leaves the last bake's names where they were.
+	class CellBaker {
+	  public:
+		// @param world     The world's name.
+		// @param catalogue As for `BakeCells`. Outlives this.
+		CellBaker(ecs::Store &store, std::string_view world, const assets::Manifest *catalogue = nullptr);
+		~CellBaker();
+		CellBaker(const CellBaker &) = delete;
+		CellBaker &operator=(const CellBaker &) = delete;
+
+		// Why this world cannot be baked at all, or empty.
+		const std::string &Refusal() const;
+
+		// Cells that hold something, and how many of them are encoded or refused.
+		//@{
+		size_t Total() const;
+		size_t Done() const;
+		//@}
+
+		// Encodes the next `cells` of them into the report.
+		void Advance(ecs::Store &store, size_t cells);
+
+		// Encodes one declared cell and puts it nowhere.
+		//
+		// @return False with `error` set when it is empty or may not be baked.
+		bool Encode(ecs::Store &store, ecs::Entity row, BakedCell &out, std::string &error);
+
+		// What has been baked so far.
+		const CellBakeReport &Report() const;
+
+		// Whether `Finish` would succeed.
+		//
+		// @return False with `error` set when cells are left or one was refused.
+		bool Complete(const ecs::Store &store, std::string &error) const;
+
+		// Writes each bundle's name and hash to its row, and takes them off the
+		// rows that hold nothing.
+		//
+		// @return As `Complete`, and then nothing is written.
+		bool Finish(ecs::Store &store, std::string &error);
+
+		// Gives up the report. Call it last.
+		CellBakeReport Take();
+
+	  private:
+		struct State;
+		std::unique_ptr<State> Held;
 	};
 
 	// Declares the world's cells and encodes a bundle for each occupied one.
@@ -107,6 +176,7 @@ namespace engine::game {
 	// @param world     The world's name.
 	// @param catalogue Where dependency roots are read from, or null to leave
 	//                  them out.
+	// @param out       Filled on a refusal too, with every cell that was refused.
 	// @param error     Which cell was refused and why.
 	bool BakeCells(
 		ecs::Store &store,

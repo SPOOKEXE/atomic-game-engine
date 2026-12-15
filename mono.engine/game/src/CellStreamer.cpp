@@ -1129,11 +1129,13 @@ namespace engine::game {
 			if (viewersBuildScenery && cell.Policy == world::CellPolicy::PresentationOnly && cell.IsBaked())
 				scenery.emplace_back(row, cell);
 		});
+		std::optional<CellBaker> baker;
+		if (!scenery.empty()) baker.emplace(store, place);
 		for (auto &[row, cell] : scenery) {
 			BakedCell baked;
 			std::string why;
 			const bool matches = source != nullptr && source->Knows(cell.Bundle.Text()) &&
-								 BakeCell(store, place, row, nullptr, baked, why) &&
+								 baker->Encode(store, row, baked, why) &&
 								 baked.Root.Digest == cell.Root;
 			if (matches) {
 				report.Scenery++;

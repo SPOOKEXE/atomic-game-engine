@@ -111,6 +111,68 @@ TEST_CASE("a bake writes one canonical bundle for each cell", "[game][streaming]
 	CHECK(town.World.Get<scene::StreamingCellDeclaration>(baked.Cells[1].Row)->Root == before);
 }
 
+TEST_CASE("a bake done a cell at a time is the same bake, and tells every refusal", "[game][streaming]") {
+	CellWorld town;
+	town.Populate();
+	std::string error;
+	CellBakeReport whole;
+	REQUIRE(BakeCells(town.World, "Town", nullptr, whole, error));
+	for (const BakedCell &cell : whole.Cells)
+		CHECK(cell.Before == assets::ContentHash{});
+	const auto rootOf = [&](size_t index) {
+		return town.World.Get<scene::StreamingCellDeclaration>(whole.Cells[index].Row)->Root;
+	};
+
+	// One edited cell, and its row keeps the old root until the last is done.
+	REQUIRE(town.Set(town.Near, "Transparency", 0.5f));
+	{
+		CellBaker baker(town.World, "Town");
+		CHECK(baker.Refusal().empty());
+		REQUIRE(baker.Total() == 3);
+		for (size_t done = 0; done < baker.Total(); done++) {
+			CHECK(baker.Done() == done);
+			CHECK_FALSE(baker.Finish(town.World, error));
+			baker.Advance(town.World, 1);
+		}
+		CHECK(rootOf(1) == whole.Cells[1].Root.Digest);
+		REQUIRE(baker.Finish(town.World, error));
+		const CellBakeReport sliced = baker.Take();
+		REQUIRE(sliced.Cells.size() == 3);
+		for (size_t at = 0; at < 3; at++) {
+			CHECK(sliced.Cells[at].Before == whole.Cells[at].Root);
+			CHECK((sliced.Cells[at].Root == whole.Cells[at].Root) == (at != 1));
+			CHECK(rootOf(at) == sliced.Cells[at].Root.Digest);
+		}
+		CellBakeReport again;
+		REQUIRE(BakeCells(town.World, "Town", nullptr, again, error));
+		for (size_t at = 0; at < 3; at++)
+			CHECK(again.Cells[at].Bytes == sliced.Cells[at].Bytes);
+	}
+
+	// Two cells refused: both are told, the third is baked, and no row changes.
+	const auto kept = rootOf(1);
+	REQUIRE(town.Set(town.Near, "Transparency", 0.75f));
+	for (const size_t at : {size_t{0}, size_t{2}})
+		REQUIRE(town.Set(whole.Cells[at].Row, "Policy", Name("PresentationOnly")));
+	CellBakeReport refused;
+	CHECK_FALSE(BakeCells(town.World, "Town", nullptr, refused, error));
+	REQUIRE(refused.Refused.size() == 2);
+	CHECK(refused.Refused[0].Row == whole.Cells[0].Row);
+	CHECK(refused.Refused[0].Coordinate == world::CellCoordinate{-1, 0, 0});
+	CHECK(refused.Refused[1].Why.find("Town/cell/2/0/0") != std::string::npos);
+	CHECK(error == refused.Refused[0].Why);
+	REQUIRE(refused.Cells.size() == 1);
+	CHECK(refused.Cells[0].Row == whole.Cells[1].Row);
+	CHECK(rootOf(1) == kept);
+
+	// A root that went while the bake ran is a refusal and no crash.
+	CellBaker late(town.World, "Town");
+	town.World.Destroy(town.Near);
+	late.Advance(town.World, late.Total());
+	CHECK(late.Report().Refused.size() == 3);
+	CHECK_FALSE(late.Finish(town.World, error));
+}
+
 TEST_CASE("a bake does not change the world it reads", "[game][streaming]") {
 	world::Universe universe;
 	const world::WorldId id = universe.Create({.Name = Name("Town")});

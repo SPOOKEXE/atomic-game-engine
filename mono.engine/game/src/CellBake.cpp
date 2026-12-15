@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <unordered_set>
 
 namespace engine::game {
@@ -226,44 +227,125 @@ namespace engine::game {
 		}
 	}
 
-	bool BakeCells(
-		Store &store,
-		std::string_view world,
-		const assets::Manifest *catalogue,
-		CellBakeReport &out,
-		std::string &error
-	) {
-		ENGINE_PROFILE_CAT("game.BakeCells", core::ProfileCategory::ECS);
-		RegisterGameClasses();
-		error.clear();
-		if (store.Resource<CellPartition>() != nullptr) {
-			error = "the world's cells have not been loaded, so there is nothing to bake";
-			return false;
-		}
-		CellBakeReport report;
-		report.Unplaced = scene::DeclareCells(store).Unplaced;
-		BakeSource source = ReadBakeSource(store, world, catalogue);
-		FindAnchors(source);
+	struct CellBaker::State {
+		// Owns what `Source` views.
+		std::string Name;
+		std::optional<BakeSource> Source;
+		std::unordered_map<uint64_t, uint32_t> Orders;
+		// Every declared cell in canonical name order, and those that hold
+		// something.
+		std::vector<Entity> Rows;
+		std::vector<Entity> Occupied;
+		size_t Done = 0;
+		CellBakeReport Report;
+		std::string Refusal;
+	};
 
+	CellBaker::CellBaker(Store &store, std::string_view world, const assets::Manifest *catalogue)
+		: Held(std::make_unique<State>()) {
+		RegisterGameClasses();
+		Held->Name = world;
+		if (store.Resource<CellPartition>() != nullptr) {
+			Held->Refusal = "the world's cells have not been loaded, so there is nothing to bake";
+			return;
+		}
+		Held->Source.emplace(ReadBakeSource(store, Held->Name, catalogue));
+		FindAnchors(*Held->Source);
 		scene::StreamingIndex index;
 		scene::BuildStreamingIndex(store, index);
-		if (index.Refused != 0) {
-			error = "two StreamingCell instances have the same Coordinate";
+		if (index.Refused != 0) Held->Refusal = "two StreamingCell instances have the same Coordinate";
+		for (size_t at = 0; at < index.Rows.size(); at++)
+			if (Held->Source->Roots.contains(index.Cells[at].Coordinate))
+				Held->Occupied.push_back(index.Rows[at]);
+		Held->Rows = std::move(index.Rows);
+	}
+
+	CellBaker::~CellBaker() = default;
+
+	const std::string &CellBaker::Refusal() const {
+		return Held->Refusal;
+	}
+
+	size_t CellBaker::Total() const {
+		return Held->Occupied.size();
+	}
+
+	size_t CellBaker::Done() const {
+		return Held->Done;
+	}
+
+	const CellBakeReport &CellBaker::Report() const {
+		return Held->Report;
+	}
+
+	bool CellBaker::Encode(Store &store, Entity row, BakedCell &out, std::string &error) {
+		if (!Held->Source) {
+			error = Held->Refusal;
 			return false;
 		}
-		std::unordered_map<uint64_t, uint32_t> orders;
-		for (const Entity row : index.Rows) {
-			const auto &declared = *store.Get<scene::StreamingCellDeclaration>(row);
-			if (!source.Roots.contains(declared.Coordinate)) continue;
+		if (!store.Alive(row) || !store.Has<scene::StreamingCellDeclaration>(row)) {
+			error = "that is not a StreamingCell";
+			return false;
+		}
+		const auto &declared = *store.Get<scene::StreamingCellDeclaration>(row);
+		if (const auto found = Held->Source->Roots.find(declared.Coordinate);
+			found != Held->Source->Roots.end())
+			for (const Entity root : found->second)
+				if (!store.Alive(root)) {
+					error = "the world changed while it was baked";
+					return false;
+				}
+		out.Before.Digest = declared.Root;
+		return EncodeCell(*Held->Source, row, Held->Orders, out, error);
+	}
+
+	void CellBaker::Advance(Store &store, size_t cells) {
+		ENGINE_PROFILE_CAT("game.BakeCells", core::ProfileCategory::ECS);
+		if (!Held->Refusal.empty()) return;
+		CellBakeReport &report = Held->Report;
+		for (; cells > 0 && Held->Done < Held->Occupied.size(); cells--) {
+			const Entity row = Held->Occupied[Held->Done++];
 			BakedCell cell;
-			if (!EncodeCell(source, row, orders, cell, error)) return false;
+			std::string why;
+			if (!Encode(store, row, cell, why)) {
+				const auto *declared =
+					store.Alive(row) ? store.Get<scene::StreamingCellDeclaration>(row) : nullptr;
+				report.Refused.push_back(
+					{row, declared != nullptr ? declared->Coordinate : CellCoordinate{}, std::move(why)}
+				);
+				continue;
+			}
 			report.Instances += cell.Instances;
 			report.Bytes += cell.Bytes.size();
 			report.Cells.push_back(std::move(cell));
 		}
+	}
 
+	bool CellBaker::Complete(const Store &store, std::string &error) const {
+		if (!Held->Refusal.empty()) {
+			error = Held->Refusal;
+			return false;
+		}
+		if (!Held->Report.Refused.empty()) {
+			error = Held->Report.Refused.front().Why;
+			return false;
+		}
+		if (Held->Done != Held->Occupied.size()) {
+			error = "the bake has not finished";
+			return false;
+		}
+		const bool stands = std::all_of(Held->Rows.begin(), Held->Rows.end(), [&](Entity row) {
+			return store.Alive(row) && store.Has<scene::StreamingCellDeclaration>(row);
+		});
+		if (!stands) error = "the world changed while it was baked";
+		return stands;
+	}
+
+	bool CellBaker::Finish(Store &store, std::string &error) {
+		if (!Complete(store, error)) return false;
+		const CellBakeReport &report = Held->Report;
 		size_t next = 0;
-		for (const Entity row : index.Rows) {
+		for (const Entity row : Held->Rows) {
 			scene::StreamingCellDeclaration declared = *store.Get<scene::StreamingCellDeclaration>(row);
 			const bool baked = next < report.Cells.size() && report.Cells[next].Row == row;
 			const core::Name bundle = baked ? core::Name(report.Cells[next].Content) : core::Name{};
@@ -274,8 +356,30 @@ namespace engine::game {
 			declared.Root = root;
 			store.Set(row, declared);
 		}
-		out = std::move(report);
 		return true;
+	}
+
+	CellBakeReport CellBaker::Take() {
+		return std::move(Held->Report);
+	}
+
+	bool BakeCells(
+		Store &store,
+		std::string_view world,
+		const assets::Manifest *catalogue,
+		CellBakeReport &out,
+		std::string &error
+	) {
+		RegisterGameClasses();
+		error.clear();
+		const bool whole = store.Resource<CellPartition>() == nullptr;
+		const uint64_t unplaced = whole ? scene::DeclareCells(store).Unplaced : 0;
+		CellBaker baker(store, world, catalogue);
+		baker.Advance(store, baker.Total());
+		const bool finished = baker.Finish(store, error);
+		out = baker.Take();
+		out.Unplaced = unplaced;
+		return finished;
 	}
 
 	bool BakeCell(
@@ -286,15 +390,8 @@ namespace engine::game {
 		BakedCell &out,
 		std::string &error
 	) {
-		RegisterGameClasses();
-		if (!store.Alive(row) || !store.Has<scene::StreamingCellDeclaration>(row)) {
-			error = "that is not a StreamingCell";
-			return false;
-		}
-		BakeSource source = ReadBakeSource(store, world, catalogue);
-		FindAnchors(source);
-		std::unordered_map<uint64_t, uint32_t> orders;
-		return EncodeCell(source, row, orders, out, error);
+		CellBaker baker(store, world, catalogue);
+		return baker.Encode(store, row, out, error);
 	}
 
 	bool WriteBakedCells(
