@@ -4,9 +4,9 @@
 // `ViewPreparation::Begin` works out how big each image has to be; these
 // functions turn that into device memory, keep it while it is the right size,
 // and retire it at a frame boundary rather than under a draw list that may
-// still name it. `render/AGENTS.md` carries what each pass may assume of them -
-// the shadow map's two usages, the surface pair, and why a portal level is
-// indexed by level *and* slot.
+// still name it. `render/AGENTS.md` carries what each pass may assume of them.
+// The shadow map needs both the sampler and the depth target usage: the shadow
+// pass writes it and every pass that shades reads it.
 
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
