@@ -243,9 +243,10 @@ load, which a host pays once at start.
 |---|---|---|
 | Entities held by one client | 25,600 | 704 |
 | Bytes to one client each tick | 22,400 | 611 |
-| Publish, for each client | 0.034 ms | 0.014 ms |
+| Publish, for each client | 0.012 ms | 0.008 ms |
 
-Choosing the cells of 100 clients out of 1,600 costs 0.3 ms a publish.
+Choosing the cells of 100 clients out of 1,600 costs 0.18 ms a publish. The two
+times are from the quiet machine of the tables further down.
 
 `StreamedTown.luau`, `release` preset, one server and one client in 640 by 360:
 
@@ -261,21 +262,95 @@ bytes. Ids a client never sees are free ids to it, so 36 entities out of 11,500
 were 243,539 bytes. Snapshots now write runs of equal slots, and the same join is
 129,374 bytes, of which 120,693 is script source.
 
-Not measured: a sparse world with a million entities, portals, device memory by
-itself, and a link with real loss. Connection pressure is covered by
-`replication/tests/SpatialInterest.cpp`, not by a benchmark.
+The tables below are from the `bench` preset with a load average of 2 to 6.
 
-The resting step, `just cell-simulation-bench`, same town on cells of 32 m, a
-simulation range of 48 m and a leave range of 128 m. The load average was 170,
-so the leaving rows spread by more than their median:
+**The resting step**, `just cell-simulation-bench`, the same town on cells of
+32 m, a simulation range of 48 m and a leave range of 128 m:
 
 | Step, one `StepCellSimulation` and its four ticks | Time |
 |---|---|
-| 1,024 cells resting, nobody near | 0.18 ms |
-| A lease walking 4 m a step, cells waking and resting | 0.22 ms |
-| The same, 88 cells leaving and coming back | 0.49 ms |
+| 1,024 cells resting, nobody near | 0.056 ms |
+| A lease walking 4 m a step, cells waking and resting | 0.060 ms |
+| The same, 88 cells leaving and coming back | 0.18 ms |
 
-Not measured for phases 6 to 8: a cross-process travel into a stored cell.
+**A sparse world**, `just sparse-world-bench`. Eight players walk in a few cells
+of a world of up to a million instances. A million takes 0.41 s to build, 0.29 s
+to declare and 557 MB.
+
+| Each look or publish | 63 thousand | 250 thousand | a million |
+|---|---|---|---|
+| `StepCellSimulation` and its four ticks | 0.023 ms | 0.094 ms | 0.45 ms |
+| The same, a part made and one dropped | 0.025 ms | 0.093 ms | 0.45 ms |
+| The same, four cells leaving | 0.58 ms | 1.9 ms | 7.8 ms |
+| `CellStreamer::Tick` | 0.012 ms | 0.055 ms | 0.25 ms |
+| Server cell interest, players walking | 0.015 ms | 0.031 ms | 0.080 ms |
+| The same, a part made and one dropped | 0.018 ms | 0.034 ms | 0.084 ms |
+| The same, a cell leaving or coming back | 0.048 ms | 0.065 ms | 0.12 ms |
+| The same, a group region moving | 0.12 ms | 0.45 ms | 1.8 ms |
+
+Before this bench a part made or lost, or a cell that left, made the server read
+every instance again: 142 ms at a million. The step that sends cells out of the
+world still walks every subtree root, which is the 7.8 ms.
+
+**A slow link with loss**, `just cells-over-link-bench`. A client walks through
+cells of 64 m with 16 rows of 128 bytes, 40 ms away each way, asking 1.5 s ahead.
+One row in 64 changes ten times a second. A cell is late when it is not whole at
+192 m. The session is the datagram one and not QUIC.
+
+| Link | Loss | Speed | Cells late | Median late | Time without a cell within 64 m | Range it shrank to |
+|---|---|---|---|---|---|---|
+| 4,000 kbit/s | 0 to 2% | 8 m/s | 0 | | 0 | 1 |
+| 4,000 kbit/s | 10% | 8 m/s | 0 | | 0 | 0.8 |
+| 4,000 kbit/s | 30% | 8 m/s | 76 | 9.3 s | 0 | 0.25 |
+| 4,000 kbit/s | 2% | 30 m/s | 0 | | 0 | 1 |
+| 1,000 kbit/s | 0% | 8 m/s | 46 | 5.2 s | 0 | 0.64 |
+| 1,000 kbit/s | 10% | 8 m/s | 40 | 10.4 s | 0 | 0.51 |
+| 1,000 kbit/s | 30% | 8 m/s | 28 | 16.4 s | 0.6% | 0.25 |
+| 1,000 kbit/s | 2% | 30 m/s | 108 | 3.9 s | 0 | 0.41 |
+| 1,000 kbit/s | 10% | 30 m/s | 110 | 4.5 s | 2.3% | 0.25 |
+
+What is far comes late and what is near comes in time, which is what the
+shrinking range is for. A link held under about 64 KB/s by `BytesPerTick` cannot
+join at all, because one snapshot chunk does not fit a tick of it.
+
+**Portals**, `just portal-interest-bench`. One camera with a range of 160 m over
+cells of 32 m, rooms 500 m apart. Without mouths it wants 192 cells.
+
+| Mouths in view | In the world | Far sides | Time | Cells wanted |
+|---|---|---|---|---|
+| 1 | 32 | 3 | 2.1 us | 586 |
+| 4 | 128 | 8 | 3.6 us | 905 |
+| 16 | 512 | 8 | 3.8 us | 1,526 |
+| 4 | 2,048 | 8 | 7.2 us | 905 |
+| 4 | 8,192 | 8 | 22 us | 905 |
+
+**Cold and warm**, `just cell-cache-bench`. A viewer in the middle of 1,024 cells
+waits for the 68 within 128 m. The store is a folder on the same disk, so there is
+no network in it, and the kernel has the files in memory.
+
+| Where the cells are | Time | Ticks | Longest tick |
+|---|---|---|---|
+| Cold, from the signed store, 0.5 MB | 10.4 ms | 25 | 1.4 ms |
+| A new program, from the disk cache | 10.0 ms | 18 | 1.5 ms |
+| The same program, after the cells were let go | 8.5 ms | 18 | 1.4 ms |
+| Back within the grace time | 0.01 ms | 1 | 0.01 ms |
+
+A live cell is the only decoded copy kept, so the last row is the warm decoded
+cache. This bench found that a publish put a world's cells in one download: the
+cold row was 35 ms with a tick of 27 ms, and the first cell brought all 5.3 MB.
+
+**Travel to another process**, `just cell-travel-bench`. A lobby teleports a
+player to a town in a host process, 60 ticks a second on one machine, with 512
+parts around the spawn.
+
+| The town's cells | Handoff | Claimed | Character and all parts | Together |
+|---|---|---|---|---|
+| Held | 100 ms | 66 ms | 783 ms | 950 ms |
+| On the host's disk | 100 ms | 67 ms | 783 ms | 950 ms |
+
+They are back before the first rows are sent, so the player cannot tell.
+
+Not measured: device memory by itself, and GPU residency by cell.
 
 This document does not introduce a second world model beside `world::Universe`, a
 second asset cache beside `delivery`, or a second replication protocol.
@@ -548,6 +623,10 @@ The bundle signature covers:
 
 Editor-only selection, viewport, fold state, and preview data do not affect the
 signature.
+
+A publish downloads cells in blocks of two by two by two (`CellBundleBlock`), and
+a group region alone. One cell each would be a round trip each, and a block is at
+most seven cells nobody asked for, which are the next ones somebody walks into.
 
 Repeated component and string data should use the existing package compression
 and dictionary path. A new bespoke compression stream would duplicate delivery
