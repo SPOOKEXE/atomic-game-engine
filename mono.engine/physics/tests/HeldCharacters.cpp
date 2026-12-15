@@ -16,6 +16,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <functional>
 
 TEST_SUITE_ID("engine.physics.held-characters")
@@ -135,4 +136,20 @@ TEST_CASE("nobody gets out into a wall", "[physics][seats]") {
 	gone.Tick(2);
 	CHECK(scene::HoldOf(gone.Store, gone.Humanoid) == nullptr);
 	CHECK(gone.Root().Y >= 2.4f);
+}
+
+TEST_CASE("out of a wide car is beside it, not on its roof", "[physics][seats]") {
+	Ride ride;
+	scene::Collider wide = *ride.Store.Get<scene::Collider>(ride.Built.Chassis);
+	wide.Extent = {2.5f, 0.3f, 2.5f};
+	ride.Store.Set(ride.Built.Chassis, wide);
+	REQUIRE(scene::Sit(ride.Store, ride.Seat, ride.Humanoid));
+	ride.Tick(30);
+	REQUIRE(scene::LeaveSeat(ride.Store, ride.Seat));
+	ride.Tick(1);
+	REQUIRE(scene::HoldOf(ride.Store, ride.Humanoid) == nullptr);
+	const Vector3 chassis = ride.Frame(ride.Built.Chassis).Position;
+	const Vector3 out = ride.Root() - chassis;
+	CHECK(std::hypot(out.X, out.Z) > 2.5f);
+	CHECK(out.Y < 2.0f);
 }

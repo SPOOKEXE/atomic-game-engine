@@ -40,13 +40,15 @@ namespace engine::physics {
 		// feet on the ground when `From` is lower than a standing middle.
 		float Lift = 0.0f;
 
-		// Whether to look beside `From` before above it.
+		// Whether to look beside `From` before above it: all round at one height,
+		// out to just clear of `Through`, before the next height up.
 		bool Aside = false;
 	};
 
 	// The nearest place the capsule of `root` fits upright, within about four
-	// metres of `search.From` and with nothing solid between the two, as the
-	// capsule's middle. The capsule is the one it has when nothing holds it.
+	// metres of `search.From`, or twelve beside a wide vehicle, and with nothing
+	// solid between the two, as the capsule's middle. The capsule is the one it
+	// has when nothing holds it.
 	//
 	// @return Nothing when there is no room, or the world was never prepared.
 	std::optional<core::CFrame>

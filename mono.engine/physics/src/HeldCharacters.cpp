@@ -23,9 +23,12 @@ namespace engine::physics {
 		using ecs::Entity;
 
 		// Where a place to stand is looked for, in metres from the start: rings of
-		// eight, at heights of half a metre.
+		// eight, at heights of half a metre. Each ring is tried at every height in
+		// turn, or out of a vehicle each height at every ring.
 		constexpr std::array<float, 4> RINGS{0.0f, 1.5f, 2.75f, 4.0f};
 		constexpr size_t RING_DIRECTIONS = 8;
+		// The farthest out of a vehicle a place beside it is looked for, in metres.
+		constexpr float FARTHEST_ASIDE = 12.0f;
 		constexpr size_t HEIGHTS = 8;
 		constexpr float HEIGHT_STEP = 0.5f;
 
@@ -117,24 +120,51 @@ namespace engine::physics {
 				return std::nullopt;
 			return at;
 		};
-		const auto ring = [&](float radius) -> std::optional<CFrame> {
-			for (size_t level = 0; level < HEIGHTS; level++) {
-				const float height = search.Lift + static_cast<float>(level) * HEIGHT_STEP;
-				// The left first, then round both ways from there.
-				for (size_t step = 0; step < (radius > 0.0f ? RING_DIRECTIONS : 1); step++) {
-					const float turn =
-						static_cast<float>(step % 2 == 0 ? step / 2 : RING_DIRECTIONS - step / 2 - 1);
-					const float angle = turn * 2.0f * 3.14159265f / static_cast<float>(RING_DIRECTIONS);
-					if (const auto at = fits({-radius * std::cos(angle), height, -radius * std::sin(angle)}))
-						return at;
-				}
+		const auto around = [&](float radius, size_t level) -> std::optional<CFrame> {
+			const float height = search.Lift + static_cast<float>(level) * HEIGHT_STEP;
+			// The left first, then round both ways from there.
+			for (size_t step = 0; step < (radius > 0.0f ? RING_DIRECTIONS : 1); step++) {
+				const float turn =
+					static_cast<float>(step % 2 == 0 ? step / 2 : RING_DIRECTIONS - step / 2 - 1);
+				const float angle = turn * 2.0f * 3.14159265f / static_cast<float>(RING_DIRECTIONS);
+				if (const auto at = fits({-radius * std::cos(angle), height, -radius * std::sin(angle)}))
+					return at;
 			}
 			return std::nullopt;
 		};
-		for (const float radius : RINGS)
-			if (!search.Aside || radius > 0.0f)
+		const auto ring = [&](float radius) -> std::optional<CFrame> {
+			for (size_t level = 0; level < HEIGHTS; level++)
+				if (const auto at = around(radius, level)) return at;
+			return std::nullopt;
+		};
+		if (!search.Aside) {
+			for (const float radius : RINGS)
 				if (const auto at = ring(radius)) return at;
-		return search.Aside ? ring(0.0f) : std::nullopt;
+			return std::nullopt;
+		}
+
+		// Out of a vehicle: beside it at the lowest height there is, the rings and
+		// then one just clear of the widest part of it, before its roof.
+		float reach = 0.0f;
+		for (const Entity part : search.Through) {
+			const auto *placed = store.Get<scene::Transform>(part);
+			const auto *shape = store.Get<scene::Collider>(part);
+			if (placed == nullptr || shape == nullptr) continue;
+			const Vector3 apart = placed->Frame.Position - start.Position;
+			reach = std::max(
+				reach,
+				std::hypot(apart.X, apart.Z) + std::hypot(shape->Extent.X, shape->Extent.Y, shape->Extent.Z)
+			);
+		}
+		reach = std::min(reach + std::max(capsule.Extent.X, capsule.Extent.Z), FARTHEST_ASIDE);
+		for (size_t level = 0; level < HEIGHTS; level++) {
+			for (const float radius : RINGS)
+				if (radius > 0.0f)
+					if (const auto at = around(radius, level)) return at;
+			if (reach > RINGS.back())
+				if (const auto at = around(reach, level)) return at;
+		}
+		return ring(0.0f);
 	}
 
 	size_t CarrySeated(ecs::Store &store) {
