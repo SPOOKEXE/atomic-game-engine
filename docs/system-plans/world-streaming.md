@@ -137,13 +137,17 @@ Decisions the build made that the sections below leave open:
   cells a publish still has to bake. Record path follows the edit camera, and
   Budget says the most cells and instances a walk along it wants at once, how
   many arrive together and where it passes `MaximumActiveCells`. Picking a cell
-  selects its members, and the overlay draws the nearest 512 cells coloured by
-  what they do.
+  selects its members. The overlay draws the nearest 512 cells coloured by what
+  they do, pinned ones thicker, everything the picked cell's contents touch, the
+  range at which each player loads and lets go, what wormholes show them, and
+  the box of every lease. In an edit world the player is the edit camera.
 - Split halves `CellSize` and Merge doubles it, because the grid is even. A
   cell's policy, simulation, priority and placeholder go to all eight cells it
   becomes, so a split and a merge give back what was there. A merge of cells set
   differently is refused. It is one undo step, and a world that was baked is
   baked again after it.
+- A bake and a publish first save the script tabs that are open. One that cannot
+  be saved stops them.
 - Rebake reads the tree once and then writes every cell's bundle over several
   frames, with progress and Cancel. Publishing uses the same baker and always
   bakes all. A bake writes nothing until every cell is encoded: files first,

@@ -362,6 +362,15 @@ TEST_CASE("a cell being edited in a running world is neither rested nor stored",
 	CHECK(rings[{70, 0, 0}] == engine::scene::CellRing::Resting);
 	REQUIRE(store.Resource<engine::scene::StreamingLeases>() != nullptr);
 	CHECK(store.Resource<engine::scene::StreamingLeases>()->Leases.size() == 1);
+	// The overlay draws its box and the world's own camera, not the edit eye.
+	const Vector3 eye{-300.0f, 5.0f, 5.0f};
+	const auto sources = studio::StreamingSourcesOf(store, true, eye);
+	REQUIRE(sources.size() == 2);
+	CHECK(sources[0].Kind == engine::world::InterestKind::StudioPreview);
+	CHECK_FALSE(sources[0].Position == eye);
+	CHECK(sources[0].HalfExtent == Vector3{});
+	CHECK(sources[1].Position == Vector3{505.0f, 5.0f, 5.0f});
+	CHECK(sources[1].HalfExtent.X > 4.0f);
 	// Let go of, it rests again and no lease is left.
 	rings = run(600, {});
 	CHECK(rings[{50, 0, 0}] == engine::scene::CellRing::Resting);
@@ -409,6 +418,14 @@ TEST_CASE("the wormhole preview counts the cells only a mouth asks for", "[studi
 	CHECK(cost.PeakExtraInstances == cost.PeakExtraCells);
 	CHECK(cost.PeakCells == 4 + cost.PeakExtraCells);
 	CHECK(cost.Where == path[0]);
+	// The overlay draws the player and the one far side it sees.
+	const auto sources = studio::StreamingSourcesOf(store, false, path[0]);
+	REQUIRE(sources.size() >= 2);
+	CHECK(sources[0].Position == path[0]);
+	CHECK(sources[0].EnterRange == 40.0f);
+	CHECK(std::ranges::count_if(sources, [](const engine::world::InterestSource &source) {
+			  return source.Kind == engine::world::InterestKind::Portal && source.EnterRange < 40.0f;
+		  }) >= 1);
 	issues = studio::ValidateStreaming(store);
 	CHECK(std::ranges::none_of(issues, [](const std::string &issue) {
 		return issue.find("wormhole") != std::string::npos;

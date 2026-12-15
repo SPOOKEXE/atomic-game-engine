@@ -1203,6 +1203,12 @@ namespace studio {
 		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
 		size_t cells = 0;
 		std::string refused;
+		// A bundle holds a cell's scripts as the world has them, so what is
+		// still only in an open tab goes in first.
+		if (!FlushExportBuffers()) {
+			AssetStatus = "nothing was published: a script could not be saved";
+			return false;
+		}
 		if (!BakeStreamedWorlds(*Universe, paths.Baked, cells, refused)) {
 			AssetStatus = "nothing was published: " + refused;
 			return false;

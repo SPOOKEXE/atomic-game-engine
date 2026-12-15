@@ -94,6 +94,20 @@ namespace studio {
 			return value;
 		}
 
+		// What a player standing at `at` asks for.
+		engine::world::InterestSource
+		PlayerAt(const engine::scene::StreamingSettings &settings, const Vector3 &at) {
+			engine::world::InterestSource body;
+			body.Name = Name("preview");
+			body.Kind = engine::world::InterestKind::Character;
+			body.Class = engine::world::CellPriority::Gameplay;
+			body.Position = at;
+			body.NearRange = settings.NearRange;
+			body.EnterRange = settings.StreamingRange;
+			body.LeaveRange = settings.LeaveRange;
+			return body;
+		}
+
 		// What an author may set on a cell, which a split and a merge keep.
 		struct CellChoices {
 			engine::world::CellPolicy Policy = engine::world::CellPolicy::Streamed;
@@ -568,6 +582,19 @@ namespace studio {
 		return budget;
 	}
 
+	std::vector<engine::world::InterestSource>
+	StreamingSourcesOf(const Store &store, bool running, const engine::core::Vector3 &eye) {
+		const engine::scene::StreamingSettings settings = engine::scene::StreamingSettingsOf(store);
+		std::vector<engine::world::InterestSource> sources;
+		if (running) {
+			engine::scene::AppendSimulationInterest(store, settings, true, sources);
+		} else {
+			sources.push_back(PlayerAt(settings, eye));
+			engine::scene::AppendPortalInterest(store, settings, 0, sources);
+		}
+		return sources;
+	}
+
 	StreamingPortalCost PreviewPortalCost(const Store &store, std::span<const engine::core::Vector3> path) {
 		using engine::world::DirectDemand;
 		StreamingPortalCost cost;
@@ -610,15 +637,7 @@ namespace studio {
 			const engine::core::Vector3 &at = path[point * path.size() / points];
 			if (!std::isfinite(at.X) || !std::isfinite(at.Y) || !std::isfinite(at.Z)) continue;
 			cost.Points++;
-			engine::world::InterestSource body;
-			body.Name = Name("preview");
-			body.Kind = engine::world::InterestKind::Character;
-			body.Class = engine::world::CellPriority::Gameplay;
-			body.Position = at;
-			body.NearRange = settings.NearRange;
-			body.EnterRange = settings.StreamingRange;
-			body.LeaveRange = settings.LeaveRange;
-			std::vector<engine::world::InterestSource> sources{body};
+			std::vector<engine::world::InterestSource> sources{PlayerAt(settings, at)};
 			engine::scene::PortalClosure closure;
 			engine::scene::AppendPortalInterest(store, settings, 0, sources, &closure);
 			const std::vector<uint8_t> here = resolve(std::span(sources).first(1));

@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 #include <string>
@@ -40,6 +41,58 @@ namespace studio {
 		constexpr size_t LISTED_REFUSALS = 12;
 
 		const ImVec4 PROBLEM{1.0f, 0.45f, 0.35f, 1.0f};
+
+		// Whoever asks for cells, drawn in one viewport.
+		constexpr size_t OVERLAY_SOURCES = 64;
+
+		// Draws the twelve edges of a box.
+		void DrawBox(
+			ImDrawList *list,
+			const PanelProjection &projection,
+			const engine::core::AABB &box,
+			ImU32 colour,
+			float thickness
+		) {
+			const Vector3 low = box.Minimum;
+			const Vector3 high = box.Maximum;
+			const auto corner = [&](int bits) {
+				return Vector3{
+					(bits & 1) != 0 ? high.X : low.X,
+					(bits & 2) != 0 ? high.Y : low.Y,
+					(bits & 4) != 0 ? high.Z : low.Z
+				};
+			};
+			for (int from = 0; from < 8; from++)
+				for (int axis = 1; axis < 8; axis <<= 1) {
+					if ((from & axis) != 0) continue;
+					glm::vec2 a{};
+					glm::vec2 b{};
+					if (projection.ProjectSegment(corner(from), corner(from | axis), a, b))
+						list->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), colour, thickness);
+				}
+		}
+
+		// Draws a level circle.
+		void DrawRange(
+			ImDrawList *list,
+			const PanelProjection &projection,
+			const Vector3 &centre,
+			float radius,
+			ImU32 colour
+		) {
+			constexpr int SEGMENTS = 48;
+			if (!(radius > 0.0f)) return;
+			const auto on = [&](int segment) {
+				const float angle = 6.2831853f * static_cast<float>(segment) / static_cast<float>(SEGMENTS);
+				return centre + Vector3{std::cos(angle) * radius, 0.0f, std::sin(angle) * radius};
+			};
+			for (int segment = 0; segment < SEGMENTS; segment++) {
+				glm::vec2 a{};
+				glm::vec2 b{};
+				if (projection.ProjectSegment(on(segment), on(segment + 1), a, b))
+					list->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), colour, 1.0f);
+			}
+		}
 
 		// Cells drawn in one viewport, nearest the eye first.
 		constexpr size_t OVERLAY_CELLS = 512;
@@ -469,7 +522,7 @@ namespace studio {
 				return resized.Refused.empty();
 			});
 		if ((rebake || compare) && authored && settings.Enabled && !panel.Bake &&
-			(!rebake || record("Declare cells", declareCells)))
+			(!rebake || (FlushExportBuffers() && record("Declare cells", declareCells))))
 			Universe->Enter(Active, [&](Store &store) {
 				if (!rebake) (void)engine::scene::AssignCells(store);
 				panel.Bake = BeginWorldBake(
@@ -511,37 +564,71 @@ namespace studio {
 		OverlaySlot &slot = Overlays[viewport];
 		ImDrawList *list = slot.List;
 		if (list == nullptr) return;
+		const engine::world::WorldId world = ViewportWorld(viewport);
+		const Vector3 eye = CameraFrame.Position;
 		std::vector<StreamingCellRow> rows;
 		StreamingCounters counters;
-		Universe->Enter(ViewportWorld(viewport), [&](Store &store) {
+		std::vector<engine::world::InterestSource> sources;
+		engine::world::CellGrid grid;
+		Universe->Enter(world, [&](Store &store) {
 			ReadStreamingCells(store, rows, counters);
+			sources = StreamingSourcesOf(store, IsRunning(world), eye);
+			grid = engine::scene::StreamingGridOf(store);
 		});
-		const Vector3 eye = CameraFrame.Position;
 		std::sort(rows.begin(), rows.end(), [&](const StreamingCellRow &a, const StreamingCellRow &b) {
 			return engine::world::DistanceSquaredTo(a.Bounds, eye) <
 				   engine::world::DistanceSquaredTo(b.Bounds, eye);
 		});
 		if (rows.size() > OVERLAY_CELLS) rows.resize(OVERLAY_CELLS);
-		const auto &picked = State->Streaming.Picked;
+		const StreamingPanel &panel = State->Streaming;
 		for (const StreamingCellRow &row : rows) {
-			const ImU32 colour = CellColour(row, picked == row.Declaration.Coordinate);
-			const Vector3 low = row.Bounds.Minimum;
-			const Vector3 high = row.Bounds.Maximum;
-			const auto corner = [&](int bits) {
-				return Vector3{
-					(bits & 1) != 0 ? high.X : low.X,
-					(bits & 2) != 0 ? high.Y : low.Y,
-					(bits & 4) != 0 ? high.Z : low.Z
-				};
-			};
-			for (int from = 0; from < 8; from++)
-				for (int axis = 1; axis < 8; axis <<= 1) {
-					if ((from & axis) != 0) continue;
-					glm::vec2 a{};
-					glm::vec2 b{};
-					if (projection.ProjectSegment(corner(from), corner(from | axis), a, b))
-						list->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), colour, 1.0f);
-				}
+			const bool picked = panel.Picked == row.Declaration.Coordinate;
+			// What may not be let go is drawn thicker.
+			const bool pinned = row.Residency.Pinned ||
+								std::ranges::binary_search(panel.Edited.Cells, row.Declaration.Coordinate);
+			DrawBox(list, projection, row.Bounds, CellColour(row, picked), pinned ? 3.0f : 1.0f);
+			const engine::world::CellSpan &reach = row.Declaration.Reach;
+			if (picked && reach.Count() > 1) {
+				// Everything the picked cell's contents touch.
+				engine::core::AABB touched = grid.BoundsOf(reach.Minimum);
+				touched.Maximum = grid.BoundsOf(reach.Maximum).Maximum;
+				DrawBox(list, projection, touched, IM_COL32(255, 255, 255, 200), 1.0f);
+			}
+		}
+
+		// Ranges lie on the floor of the cell each asks from, so one around the
+		// eye is not seen edge on.
+		if (sources.size() > OVERLAY_SOURCES) sources.resize(OVERLAY_SOURCES);
+		for (const engine::world::InterestSource &source : sources) {
+			const auto cell = grid.CoordinateOf(source.Position);
+			if (!cell) continue;
+			if (source.HalfExtent != Vector3{}) {
+				// A lease is the box it asks for.
+				DrawBox(
+					list,
+					projection,
+					{source.Position - source.HalfExtent, source.Position + source.HalfExtent},
+					IM_COL32(255, 120, 220, 200),
+					1.0f
+				);
+				continue;
+			}
+			const Vector3 floor{source.Position.X, grid.BoundsOf(*cell).Minimum.Y, source.Position.Z};
+			const bool through = source.Kind == engine::world::InterestKind::Portal;
+			DrawRange(
+				list,
+				projection,
+				floor,
+				source.EnterRange,
+				through ? IM_COL32(190, 110, 255, 220) : IM_COL32(255, 255, 255, 200)
+			);
+			DrawRange(
+				list,
+				projection,
+				floor,
+				source.LeaveRange,
+				through ? IM_COL32(190, 110, 255, 110) : IM_COL32(255, 255, 255, 90)
+			);
 		}
 	}
 }

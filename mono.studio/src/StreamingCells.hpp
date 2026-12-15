@@ -228,6 +228,12 @@ namespace studio {
 		engine::core::Vector3 Where;
 	};
 
+	// Who asks for cells, for the overlay: in a running world everybody the host
+	// counts (players, leases and windows), and in an edit world a player
+	// standing at `eye`, with the far sides of the wormholes each can see.
+	std::vector<engine::world::InterestSource>
+	StreamingSourcesOf(const engine::ecs::Store &store, bool running, const engine::core::Vector3 &eye);
+
 	// Asks what a client and the host would, without moving anything. A path
 	// longer than `PORTAL_POINTS` is looked at evenly.
 	StreamingPortalCost
