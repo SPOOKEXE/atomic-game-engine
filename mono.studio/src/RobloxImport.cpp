@@ -19,6 +19,8 @@
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -45,6 +47,7 @@
 #include <studio/Complete.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
+#include <studio/PartMaterials.hpp>
 #include <studio/RobloxImport.hpp>
 #include <studio/RojoSync.hpp>
 #include <tuple>
@@ -613,10 +616,13 @@ namespace studio {
 			std::string_view sourceClass, engine::ecs::ClassId classId, std::string_view propertyName
 		) {
 			// Roblox's `Content`-typed spellings since release 645. A MeshPart's
-			// texture is its `TextureID`; a Decal's, Texture's or particle's is
-			// its `Texture`.
+			// texture is its Material's `ColorMap`; a Decal's, Texture's or
+			// particle's is its own `Texture`.
 			if (propertyName == "MeshContent") return "MeshId";
-			if (propertyName == "TextureContent") return sourceClass == "MeshPart" ? "TextureID" : "Texture";
+			if (sourceClass == "MeshPart" &&
+				(propertyName == "TextureID" || propertyName == "TextureContent"))
+				return "ColorMap";
+			if (propertyName == "TextureContent") return "Texture";
 			if (propertyName == "ImageContent") return "Image";
 			if (sourceClass != "Sky") {
 				return propertyName;
@@ -635,12 +641,22 @@ namespace studio {
 		}
 
 		std::string_view SurfaceAppearancePropertyName(std::string_view propertyName) {
-			if (propertyName == "ColorMap" || propertyName == "ColorMapContent") return "TextureID";
+			if (propertyName == "ColorMap" || propertyName == "ColorMapContent") return "ColorMap";
 			if (propertyName == "NormalMapContent") return "NormalMap";
 			if (propertyName == "RoughnessMapContent") return "RoughnessMap";
 			if (propertyName == "MetalnessMapContent") return "MetalnessMap";
 			return propertyName == "Color" ? "SurfaceColor" : propertyName;
 		}
+
+		// The class that holds an imported property of a `classId` instance: a
+		// part's maps belong to the Material it wears.
+		engine::ecs::ClassId ImportedPropertyOwner(engine::ecs::ClassId classId, std::string_view name) {
+			return IsMaterialMap(name) && IsBasePart(classId) ? engine::scene::MaterialClass() : classId;
+		}
+
+		constexpr const char *SURFACE_APPEARANCE_NOTE =
+			"maps go to a Material shared by every part with the same maps, colour and alpha to the part; "
+			"material behaviour is approximated";
 
 		std::string ReplacementKey(std::string_view path, std::string_view property) {
 			return std::string(path) + '\n' + std::string(property);
@@ -944,6 +960,12 @@ namespace studio {
 			std::vector<PendingReference> PendingReferences;
 			// Set when the import was given a Roblox assets folder.
 			AssetLibrary *Assets = nullptr;
+			// One Material per distinct set of maps, by the maps' name ids, in
+			// the `PartMaterials` folder. `MaterialNames` is the last suffix
+			// given to each name, so finding a free one is not a search.
+			std::map<std::array<uint32_t, 8>, engine::ecs::Entity> Materials{};
+			std::unordered_map<std::string, size_t> MaterialNames{};
+			engine::ecs::Entity MaterialFolder = engine::ecs::NULL_ENTITY;
 		};
 
 		// `ResolveNode` and `UsesFolderFallback`, remembered per class name for
@@ -1069,6 +1091,51 @@ namespace studio {
 			state.Report.Properties++;
 		}
 
+		// The field of `maps` a Material map property writes.
+		engine::core::Name *MapField(engine::scene::MaterialRef &maps, std::string_view name) {
+			if (name == "ColorMap") return &maps.ColourMap;
+			if (name == "NormalMap") return &maps.NormalMap;
+			if (name == "RoughnessMap") return &maps.RoughnessMap;
+			if (name == "MetalnessMap") return &maps.MetalnessMap;
+			if (name == "OcclusionMap") return &maps.OcclusionMap;
+			if (name == "HeightMap") return &maps.HeightMap;
+			if (name == "EmissiveMap") return &maps.EmissiveMap;
+			return name == "PackedPbrMap" ? &maps.PackedPbrMap : nullptr;
+		}
+
+		bool HasMaps(const engine::scene::MaterialRef &maps) {
+			return maps.ColourMap.IsValid() || maps.NormalMap.IsValid() || maps.RoughnessMap.IsValid() ||
+				   maps.MetalnessMap.IsValid() || maps.OcclusionMap.IsValid() || maps.HeightMap.IsValid() ||
+				   maps.EmissiveMap.IsValid() || maps.PackedPbrMap.IsValid();
+		}
+
+		// Applies a source property to the imported part, or to the maps it will
+		// wear. The maps wait in `maps` until the part's children are read, since
+		// a SurfaceAppearance child adds to them.
+		void ApplyPartProperty(
+			BuildState &state,
+			const engine::bake::RobloxInstance &source,
+			std::string_view path,
+			engine::ecs::Entity instance,
+			const engine::bake::RobloxProperty &property,
+			std::string_view targetName,
+			engine::scene::MaterialRef &maps
+		) {
+			engine::core::Name *field = MapField(maps, targetName);
+			if (field == nullptr || !IsBasePart(state.Store.ClassOf(instance))) {
+				ApplyRobloxProperty(state, source, path, instance, property, targetName);
+				return;
+			}
+			if (property.Value.Kind() != RobloxValueKind::Text) {
+				SkipProperty(state, source, property, "source value type is incompatible");
+				return;
+			}
+			*field = engine::core::Name(
+				ApplyAssetMappings(state.Replacements, path, property.Name, property.Value.As<std::string>())
+			);
+			state.Report.Properties++;
+		}
+
 		std::string UniqueSourceKey(BuildState &state, const std::string &path) {
 			if (state.SourceKeys.insert(path).second) {
 				return path;
@@ -1126,6 +1193,47 @@ namespace studio {
 					return engine::game::WriteProperty(store, instance, descriptor, value);
 			}
 			return false;
+		}
+
+		// Points an imported part at the one Material holding its maps, made the
+		// first time a part needs that set and named after that part.
+		bool WearSharedMaterial(
+			BuildState &state,
+			engine::ecs::Entity part,
+			const engine::scene::MaterialRef &maps,
+			const std::string &name
+		) {
+			const std::array<uint32_t, 8> key{
+				maps.ColourMap.Id(),
+				maps.NormalMap.Id(),
+				maps.RoughnessMap.Id(),
+				maps.MetalnessMap.Id(),
+				maps.OcclusionMap.Id(),
+				maps.HeightMap.Id(),
+				maps.EmissiveMap.Id(),
+				maps.PackedPbrMap.Id()
+			};
+			engine::ecs::Entity &material = state.Materials[key];
+			if (material == engine::ecs::NULL_ENTITY) {
+				if (state.MaterialFolder == engine::ecs::NULL_ENTITY)
+					state.MaterialFolder = EnsurePartMaterialsFolder(state.Store).Folder;
+				size_t &suffix = state.MaterialNames[name];
+				std::string unique;
+				do
+					unique = suffix++ == 0 ? name : name + " " + std::to_string(suffix);
+				while (state.Store.FindFirstChild(state.MaterialFolder, unique) != engine::ecs::NULL_ENTITY);
+				material = state.Store.CreateInstance(engine::scene::MaterialClass(), unique);
+				if (material == engine::ecs::NULL_ENTITY) return false;
+				state.Store.Set(material, maps);
+				state.Store.SetParent(material, state.MaterialFolder);
+				state.Report.Materials++;
+			}
+			engine::game::PropertyValue worn;
+			worn.Type = PropertyType::Reference;
+			worn.Reference = material;
+			if (!SetEngineProperty(state.Store, part, "MaterialInstance", worn)) return false;
+			state.Report.MaterialParts++;
+			return true;
 		}
 
 		// Pixels per side of one material's block in the terrain palette. Wide
@@ -1208,13 +1316,12 @@ namespace studio {
 			engine::game::PropertyValue shape;
 			shape.Type = engine::ecs::PropertyType::Enum;
 			shape.Name = engine::core::Name("Mesh");
-			engine::game::PropertyValue texture;
-			texture.Type = engine::ecs::PropertyType::Name;
-			texture.Name = engine::scene::EditableImageContentName(state.Store, palette);
+			engine::scene::MaterialRef maps;
+			maps.ColourMap = engine::scene::EditableImageContentName(state.Store, palette);
 			// Water names no collision geometry: a default hull over its surface
 			// would cost points squared for a part that collides with nothing.
 			if (!SetEngineProperty(state.Store, built, "MeshId", content) ||
-				!SetEngineProperty(state.Store, built, "TextureID", texture) ||
+				!WearSharedMaterial(state, built, maps, "TerrainPalette") ||
 				(!water && (!SetEngineProperty(state.Store, built, "CollisionShape", shape) ||
 							!SetEngineProperty(state.Store, built, "CollisionGeometry", content)))) {
 				state.Report.Notes.push_back(partPath + ": terrain mesh could not be attached to its part");
@@ -1502,38 +1609,43 @@ namespace studio {
 			return name;
 		}
 
-		// Points each image slot of an imported instance that names a Roblox
-		// image at that image from the assets folder: a part's colour, normal,
-		// roughness and metalness maps (a SurfaceAppearance child has already
-		// been folded into them), a Decal's, Texture's, ParticleEmitter's,
-		// Beam's or Trail's texture, and an ImageLabel's or ImageButton's image.
-		// A slot whose image is not there keeps its asset id and draws without
-		// it.
-		void AttachTextures(BuildState &state, engine::ecs::Entity instance) {
+		// Points a slot naming a Roblox image at that image from the assets
+		// folder. A slot whose image is not there keeps its asset id and draws
+		// without it.
+		bool AttachTexture(BuildState &state, engine::core::Name &slot, bool colour) {
+			if (state.Assets == nullptr || !slot.IsValid()) return false;
+			const std::optional<uint64_t> id = RobloxAssetId(slot.Text());
+			if (!id) return false;
+			const engine::core::Name content = SharedImage(state, *id, colour);
+			if (!content.IsValid()) return false;
+			slot = content;
+			return true;
+		}
+
+		// Attaches the images an imported instance and its maps name: a part's
+		// colour, normal, roughness and metalness maps, a Decal's, Texture's,
+		// ParticleEmitter's, Beam's or Trail's texture, and an ImageLabel's or
+		// ImageButton's image.
+		void
+		AttachTextures(BuildState &state, engine::ecs::Entity instance, engine::scene::MaterialRef &maps) {
 			if (state.Assets == nullptr) return;
-			constexpr std::array<std::pair<std::string_view, bool>, 6> SLOTS{{
-				{"TextureID", true},
-				{"Texture", true},
-				{"Image", true},
-				{"NormalMap", false},
-				{"RoughnessMap", false},
-				{"MetalnessMap", false},
-			}};
-			for (const auto &[slot, colour] : SLOTS) {
-				engine::core::Name current;
-				if (!state.Store.GetProperty(
-						instance, engine::core::Name(std::string(slot)), &current, sizeof(current)
-					) ||
-					!current.IsValid())
-					continue;
-				const std::optional<uint64_t> id = RobloxAssetId(current.Text());
-				if (!id) continue;
+			for (const std::string_view slot : {"Texture", "Image"}) {
 				engine::game::PropertyValue content;
-				content.Type = engine::ecs::PropertyType::Name;
-				content.Name = SharedImage(state, *id, colour);
-				if (!content.Name.IsValid()) continue;
-				if (SetEngineProperty(state.Store, instance, slot, content)) state.Report.TextureSlots++;
+				content.Type = PropertyType::Name;
+				if (state.Store.GetProperty(
+						instance, engine::core::Name(slot), &content.Name, sizeof(content.Name)
+					) &&
+					AttachTexture(state, content.Name, true) &&
+					SetEngineProperty(state.Store, instance, slot, content))
+					state.Report.TextureSlots++;
 			}
+			for (const auto &[slot, colour] : {
+					 std::pair{&maps.ColourMap, true},
+					 std::pair{&maps.NormalMap, false},
+					 std::pair{&maps.RoughnessMap, false},
+					 std::pair{&maps.MetalnessMap, false},
+				 })
+				if (AttachTexture(state, *slot, colour)) state.Report.TextureSlots++;
 		}
 
 		// Rebuilds a Roblox terrain as surface meshes in a `TerrainMesh` model
@@ -1723,18 +1835,20 @@ namespace studio {
 			const engine::ecs::ClassId instanceClass = state.Store.ClassOf(instance);
 			const bool shaped = shape != nullptr &&
 								instanceClass == engine::ecs::Classes::Find(engine::core::Name("MeshPart"));
+			engine::scene::MaterialRef maps;
 			for (const engine::bake::RobloxProperty &property : node.Properties) {
 				if (&property == sourceProperty ||
 					ConsumedProperty(node, shaped ? shape : nullptr, property.Name)) {
 					continue;
 				}
-				ApplyRobloxProperty(
+				ApplyPartProperty(
 					state,
 					node,
 					path,
 					instance,
 					shaped ? ShapedProperty(*shape, property) : property,
-					ImportedPropertyName(node.ClassName, instanceClass, property.Name)
+					ImportedPropertyName(node.ClassName, instanceClass, property.Name),
+					maps
 				);
 			}
 			if (shaped) {
@@ -1768,13 +1882,14 @@ namespace studio {
 					for (const engine::bake::RobloxProperty &property : special->Properties) {
 						const bool mesh = property.Name == "MeshId" || property.Name == "MeshContent";
 						if (mesh || property.Name == "TextureId" || property.Name == "TextureContent") {
-							ApplyRobloxProperty(
+							ApplyPartProperty(
 								state,
 								*special,
 								specialPath,
 								instance,
 								property,
-								mesh ? "MeshId" : "TextureID"
+								mesh ? "MeshId" : "ColorMap",
+								maps
 							);
 						}
 					}
@@ -1832,10 +1947,7 @@ namespace studio {
 				if (child.ClassName == "SurfaceAppearance" && IsBasePart(instanceClass)) {
 					state.Report.Instances++;
 					AddSubstitution(
-						state.Substitutions,
-						"SurfaceAppearance",
-						engine::ecs::Classes::Describe(instanceClass).Name.Text(),
-						"surface properties were applied to the parent; material behaviour is approximated"
+						state.Substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE
 					);
 					for (const engine::bake::RobloxProperty &property : child.Properties) {
 						// Roblox lights a surface only where its EmissiveMaskContent
@@ -1850,13 +1962,14 @@ namespace studio {
 							);
 							continue;
 						}
-						ApplyRobloxProperty(
+						ApplyPartProperty(
 							state,
 							child,
 							childPath,
 							instance,
 							property,
-							SurfaceAppearancePropertyName(property.Name)
+							SurfaceAppearancePropertyName(property.Name),
+							maps
 						);
 					}
 					continue;
@@ -1881,7 +1994,9 @@ namespace studio {
 				}
 			}
 			// After the children: a SurfaceAppearance child has set the maps.
-			AttachTextures(state, instance);
+			AttachTextures(state, instance, maps);
+			if (HasMaps(maps) && !WearSharedMaterial(state, instance, maps, node.Name))
+				state.Report.Notes.push_back(path + ": its Material could not be made");
 			return instance;
 		}
 
@@ -2245,23 +2360,18 @@ namespace studio {
 				missingClasses[instance.ClassName]++;
 			}
 			if (surfaceAppearance) {
-				AddSubstitution(
-					substitutions,
-					"SurfaceAppearance",
-					engine::ecs::Classes::Describe(parentClass).Name.Text(),
-					"surface properties were applied to the parent; material behaviour is approximated"
-				);
+				AddSubstitution(substitutions, "SurfaceAppearance", "Material", SURFACE_APPEARANCE_NOTE);
 			}
 			if (classId.IsValid()) {
 				for (const engine::bake::RobloxProperty &property : instance.Properties) {
 					if (ConsumedProperty(instance, shape, property.Name)) {
 						continue;
 					}
-					const engine::ecs::PropertyDescriptor *descriptor = propertyNamed(
-						classId,
+					const std::string_view name =
 						surfaceAppearance ? SurfaceAppearancePropertyName(property.Name)
-										  : ImportedPropertyName(instance.ClassName, classId, property.Name)
-					);
+										  : ImportedPropertyName(instance.ClassName, classId, property.Name);
+					const engine::ecs::PropertyDescriptor *descriptor =
+						propertyNamed(ImportedPropertyOwner(classId, name), name);
 					if (descriptor == nullptr) {
 						AddGap(
 							missingProperties,
@@ -2923,6 +3033,12 @@ namespace studio {
 				"textures: " + std::to_string(import.Textures) + " images on " +
 				std::to_string(import.TextureSlots) + " slots, " +
 				std::to_string(import.TextureSlotsMissing) + " slots kept their Roblox asset"
+			);
+		}
+		if (import.Materials > 0) {
+			line(
+				"materials: " + std::to_string(import.Materials) + " shared by " +
+				std::to_string(import.MaterialParts) + " parts"
 			);
 		}
 		if (import.UnionMeshes + import.UnionBoxes > 0) {

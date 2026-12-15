@@ -147,8 +147,8 @@ namespace studio {
 		// file byte for byte. Each mesh becomes one EditableMesh, in an
 		// `ImportedMeshes` Folder in ReplicatedStorage, that every part naming
 		// it shares. Images saved as `<asset id>.png` or `.jpg` likewise become
-		// shared EditableImages in `ImportedTextures`, drawn by every colour,
-		// normal, roughness and metalness map and Decal or Texture naming them.
+		// shared EditableImages in `ImportedTextures`, drawn by every Material
+		// map, Decal and Texture naming them.
 		std::filesystem::path RobloxAssets;
 	};
 
@@ -198,6 +198,10 @@ namespace studio {
 		size_t Textures = 0;
 		size_t TextureSlots = 0;
 		size_t TextureSlotsMissing = 0;
+		// Materials made in ReplicatedStorage's `PartMaterials` folder, one for
+		// each distinct set of maps, and the parts wearing one.
+		size_t Materials = 0;
+		size_t MaterialParts = 0;
 		// Human-readable import notes.
 		std::vector<std::string> Notes;
 	};

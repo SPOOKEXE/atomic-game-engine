@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <span>
 #include <sstream>
 #include <string>
@@ -40,6 +41,14 @@ TEST_DEPENDS("engine.bake.robloxmodel")
 TEST_DEPENDS("engine.scene.part")
 
 namespace {
+	// The Material a part wears through `MaterialInstance`.
+	engine::ecs::Entity WornMaterial(const engine::ecs::Store &store, engine::ecs::Entity part) {
+		engine::ecs::Entity material;
+		REQUIRE(store.GetProperty(part, engine::core::Name("MaterialInstance"), &material, sizeof(material)));
+		REQUIRE(material != engine::ecs::NULL_ENTITY);
+		return material;
+	}
+
 	struct ScratchConfig {
 		std::filesystem::path Root = std::filesystem::temp_directory_path() / "atomic-roblox-import-test";
 
@@ -621,7 +630,8 @@ TEST_CASE("roblox smooth terrain decodes and becomes one mesh part", "[studio][r
 		const engine::ecs::Entity palette = store.FindFirstChild(meshes, "TerrainPalette");
 		REQUIRE(palette != engine::ecs::NULL_ENTITY);
 		engine::core::Name texture;
-		REQUIRE(store.GetProperty(water, engine::core::Name("TextureID"), &texture, sizeof(texture)));
+		const engine::ecs::Entity ground = WornMaterial(store, water);
+		REQUIRE(store.GetProperty(ground, engine::core::Name("ColorMap"), &texture, sizeof(texture)));
 		CHECK(texture == engine::scene::EditableImageContentName(store, palette));
 		const auto *image = store.Get<engine::scene::EditableImage>(palette);
 		REQUIRE(image != nullptr);
@@ -782,12 +792,12 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(collider->Extent == bounds->HalfExtent);
 		const auto readName = [&](std::string_view name) {
 			engine::core::Name value;
-			REQUIRE(
-				store.GetProperty(meshPart, engine::core::Name(std::string(name)), &value, sizeof(value))
-			);
+			REQUIRE(store.GetProperty(
+				WornMaterial(store, meshPart), engine::core::Name(std::string(name)), &value, sizeof(value)
+			));
 			return value;
 		};
-		CHECK(readName("TextureID") == engine::core::Name("colour.atex"));
+		CHECK(readName("ColorMap") == engine::core::Name("colour.atex"));
 		CHECK(readName("NormalMap") == engine::core::Name("normal.atex"));
 		CHECK(readName("RoughnessMap") == engine::core::Name("rough.atex"));
 		CHECK(readName("MetalnessMap") == engine::core::Name("metal.atex"));
@@ -800,6 +810,11 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(report.SkippedProperties[0].PropertyName == "Unsupported");
 		REQUIRE(report.Substitutions.size() == 2);
 		CHECK(report.Substitutions[1].SourceClass == "SurfaceAppearance");
+		CHECK(report.Substitutions[1].TargetClass == "Material");
+		// The analysis looks for the maps on the Material, not on the part.
+		const studio::RobloxImportAnalysis analysis = studio::AnalyzeRobloxImport(model);
+		REQUIRE(analysis.MissingProperties.size() == 1);
+		CHECK(analysis.MissingProperties[0].PropertyName == "Unsupported");
 	}
 
 	SECTION("roblox UI endpoints import without a folder fallback") {
@@ -1669,15 +1684,16 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 
 	const engine::ecs::Entity leaves = store.FindFirstRoot("Leaves");
 	engine::core::Name name;
-	REQUIRE(store.GetProperty(leaves, engine::core::Name("TextureID"), &name, sizeof(name)));
+	const engine::ecs::Entity material = WornMaterial(store, leaves);
+	REQUIRE(store.GetProperty(material, engine::core::Name("ColorMap"), &name, sizeof(name)));
 	CHECK(name == engine::scene::EditableImageContentName(store, colour));
-	REQUIRE(store.GetProperty(leaves, engine::core::Name("NormalMap"), &name, sizeof(name)));
+	REQUIRE(store.GetProperty(material, engine::core::Name("NormalMap"), &name, sizeof(name)));
 	CHECK(name == engine::scene::EditableImageContentName(store, linear));
 	// Without Roblox's emissive mask, a strength of 1 would light the whole surface.
 	float emission = -1.0f;
 	REQUIRE(store.GetProperty(leaves, engine::core::Name("EmissiveStrength"), &emission, sizeof(emission)));
 	CHECK(emission == 0.0f);
-	REQUIRE(store.GetProperty(leaves, engine::core::Name("RoughnessMap"), &name, sizeof(name)));
+	REQUIRE(store.GetProperty(material, engine::core::Name("RoughnessMap"), &name, sizeof(name)));
 	CHECK(name.Text() == "rbxassetid://11");
 	REQUIRE(store.GetProperty(
 		store.FindFirstChild(leaves, "Sign"), engine::core::Name("Texture"), &name, sizeof(name)
@@ -1687,4 +1703,51 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 		store.FindFirstChild(leaves, "Sparks"), engine::core::Name("Texture"), &name, sizeof(name)
 	));
 	CHECK(name == engine::scene::EditableImageContentName(store, colour));
+}
+
+TEST_CASE("roblox parts with the same maps share one Material", "[studio][robloximport][material]") {
+	engine::bake::RobloxModel model;
+	engine::bake::RobloxInstance house = PartNode("Model", "House");
+	const auto add = [&](std::string_view className, const char *colour, const char *normal) {
+		engine::bake::RobloxInstance part = PartNode(std::string(className), "Wall");
+		if (className == "MeshPart") AddValue(part, "TextureID", std::string(colour));
+		engine::bake::RobloxInstance surface = PartNode("SurfaceAppearance", "SurfaceAppearance");
+		if (className != "MeshPart") AddValue(surface, "ColorMap", std::string(colour));
+		AddValue(surface, "NormalMap", std::string(normal));
+		part.Children.push_back(std::move(surface));
+		house.Children.push_back(std::move(part));
+	};
+	add("MeshPart", "brick.atex", "brick_n.atex");
+	add("MeshPart", "brick.atex", "brick_n.atex");
+	// A plain Part has no maps of its own and wears the same Material.
+	add("Part", "brick.atex", "brick_n.atex");
+	add("MeshPart", "brick.atex", "other_n.atex");
+	house.Children.push_back(PartNode("MeshPart", "Plain"));
+	model.Roots.push_back(std::move(house));
+
+	engine::ecs::Store store("roblox-materials");
+	studio::RobloxImportResult report;
+	std::string error;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+	CHECK(report.Materials == 2);
+	CHECK(report.MaterialParts == 4);
+
+	const engine::ecs::Entity folder =
+		store.FindFirstChild(store.FindFirstRoot("ReplicatedStorage"), "PartMaterials");
+	REQUIRE(folder != engine::ecs::NULL_ENTITY);
+	std::map<std::string, size_t> wearers;
+	const engine::ecs::Entity built = store.FindFirstRoot("House");
+	store.EachChild(built, [&](engine::ecs::Entity part) {
+		if (store.InstanceNameOf(part).Text() != "Wall") return;
+		const engine::ecs::Entity material = WornMaterial(store, part);
+		CHECK(store.ParentOf(material) == folder);
+		wearers[std::string(store.InstanceNameOf(material).Text())]++;
+	});
+	// Two sets of maps from parts of one name still get names of their own.
+	CHECK(wearers == std::map<std::string, size_t>{{"Wall", 3}, {"Wall 2", 1}});
+	engine::ecs::Entity none;
+	REQUIRE(store.GetProperty(
+		store.FindFirstChild(built, "Plain"), engine::core::Name("MaterialInstance"), &none, sizeof(none)
+	));
+	CHECK(none == engine::ecs::NULL_ENTITY);
 }
