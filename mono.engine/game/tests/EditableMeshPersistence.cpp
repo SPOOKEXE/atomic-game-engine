@@ -10,6 +10,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -95,7 +96,9 @@ TEST_CASE(
 		game::PropertyValue texture;
 		texture.Type = ecs::PropertyType::Name;
 		texture.Name = scene::EditableImageContentName(store, image);
-		REQUIRE(SetByName(store, part, "TextureID", texture));
+		const ecs::Entity material = store.CreateInstance(scene::MaterialClass(), "GroundMaterial");
+		REQUIRE(store.SetParent(material, part));
+		REQUIRE(SetByName(store, material, "ColorMap", texture));
 	});
 
 	std::string error;
@@ -146,7 +149,9 @@ TEST_CASE(
 		CHECK(heldImage->Space == scene::EditableImageSpace::SRGB);
 		CHECK(heldImage->Pixels == std::vector<uint8_t>{10, 20, 30, 255, 40, 50, 60, 128});
 		engine::core::Name texture;
-		REQUIRE(store.GetProperty(part, engine::core::Name("TextureID"), &texture, sizeof(texture)));
+		const ecs::Entity material = store.FindFirstChild(part, "GroundMaterial");
+		REQUIRE(material != ecs::NULL_ENTITY);
+		REQUIRE(store.GetProperty(material, engine::core::Name("ColorMap"), &texture, sizeof(texture)));
 		CHECK(texture == scene::EditableImageContentName(store, image));
 	});
 }

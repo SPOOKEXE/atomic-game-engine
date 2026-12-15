@@ -121,7 +121,7 @@ namespace engine::script {
 		// `ContentService:GetMeshTextures(mesh)` -> `{ string }`
 		//
 		// **What a model is wearing, which nothing else could answer.** A
-		// `MeshPart` naming no `TextureID` shows whatever each of its submeshes
+		// `MeshPart` wearing no `ColorMap` shows whatever each of its submeshes
 		// recorded at bake time, and those names live *inside* the mesh file -
 		// so a script that wants to swap a character's sheet had no way to learn
 		// the current one and no name to put back. `MeshCatalogue::Textures`

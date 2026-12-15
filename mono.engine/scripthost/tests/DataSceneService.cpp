@@ -616,6 +616,29 @@ TEST_CASE("DataSceneService reports a bounded stable-id subset in both VMs", "[s
 	}
 }
 
+TEST_CASE("DataSceneService reports the maps of a Material nothing has resolved", "[scripting][data]") {
+	engine::scene::EnsureClassTree();
+	engine::scene::RegisterSceneClasses();
+	engine::ecs::Store store("data_scene_material");
+	const auto runtime = Runtime(store, engine::script::Language::Luau);
+	REQUIRE(runtime != nullptr);
+	Run(*runtime, R"(
+		local material = Instance.new("Material")
+		material.ColorMap = "brick.atex"
+		material.Thickness = 2
+		local part = Instance.new("Part")
+		part:SetAttribute("DataFactoryId", "fixture/brick")
+		part.MaterialInstance = material
+		local service = game:GetService("DataSceneService")
+		local pbr = service:GetSceneSnapshot().entities[1].pbr
+		assert(pbr.base_color_map == "brick.atex", pbr.base_color_map)
+		assert(pbr.thickness_metres == 2)
+
+		part.MaterialInstance = nil
+		assert(service:GetSceneSnapshot().entities[1].pbr.base_color_map == "", "a removed Material leaves no map")
+	)");
+}
+
 TEST_CASE("DataSceneService reports source-stage lighting metadata in both VMs", "[scripting][data]") {
 	for (const auto language : {engine::script::Language::Luau, engine::script::Language::JavaScript}) {
 		engine::scene::EnsureClassTree();

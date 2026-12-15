@@ -6,6 +6,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/GltfSceneExport.hpp>
 
@@ -227,6 +228,8 @@ namespace engine::script {
 		const GltfTextureSource &textureSource,
 		bool extractOnly
 	) {
+		// A server resolves materials only when somebody reads them.
+		(void)scene::ResolveMaterials(store);
 		GltfSceneExport captured;
 		captured.Tick = store.Time().Tick;
 		std::vector<std::pair<ecs::Entity, std::string>> selected;

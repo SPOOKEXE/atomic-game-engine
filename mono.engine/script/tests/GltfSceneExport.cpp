@@ -7,6 +7,8 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/script/GltfSceneExport.hpp>
 #include <engine/testing/Suite.hpp>
@@ -449,4 +451,31 @@ TEST_CASE(
 	REQUIRE(exported.Unavailable.size() == 1);
 	CHECK(exported.Unavailable[0].StableId == "scene/missing");
 	CHECK(exported.Unavailable[0].Reason == "source_geometry_unavailable");
+}
+
+TEST_CASE("glTF scene export reads a shared Material that nothing has resolved", "[script][gltf]") {
+	engine::scene::RegisterSceneClasses();
+	engine::ecs::Store store("script.gltf.shared-material");
+	const auto image = store.CreateInstance(engine::scene::EditableImageClass(), "Colour");
+	REQUIRE(engine::scene::ResizeEditableImage(store, image, 1, 1));
+	const auto material = store.CreateInstance(engine::scene::MaterialClass(), "Brick");
+	store.GetMutable<engine::scene::MaterialRef>(material)->ColourMap =
+		engine::scene::EditableImageContentName(store, image);
+	store.GetMutable<engine::scene::MaterialRef>(material)->IndexOfRefraction = 2.0f;
+	for (const std::string_view id : {"scene/a", "scene/b"}) {
+		const auto part = engine::scene::MakePart(store, {});
+		Identify(store, part, id);
+		store.Set(part, engine::scene::MaterialBinding{material});
+		store.GetMutable<engine::scene::SurfaceAppearance>(part)->Mode = engine::scene::AlphaMode::Opaque;
+	}
+
+	engine::script::GltfSceneExport exported;
+	std::string failure;
+	REQUIRE(engine::script::CaptureGltfSceneExport(store, exported, failure));
+	REQUIRE(exported.Nodes.size() == 2);
+	REQUIRE(exported.Textures.size() == 1);
+	for (const auto &node : exported.Nodes) {
+		CHECK(node.Material.ColourTexture == 0);
+		CHECK(node.Material.IndexOfRefraction == 2.0f);
+	}
 }

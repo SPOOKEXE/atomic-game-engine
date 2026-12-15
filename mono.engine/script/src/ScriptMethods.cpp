@@ -101,6 +101,7 @@
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -699,12 +700,12 @@ namespace engine::script {
 			return Name(composed);
 		}
 
-		// `meshPart:SetTileTextures(slot, { [1001] = contentId, ... })`: writes a UDIM set
-		// into one texture slot (`TextureID`, `NormalMap`, ...) as the slot's value, so it
+		// `material:SetTileTextures(slot, { [1001] = contentId, ... })`: writes a UDIM set
+		// into one texture slot (`ColorMap`, `NormalMap`, ...) as the slot's value, so it
 		// replicates and saves like a single name. Nil or an empty table clears the slot.
 		void SetTileTextures(ScriptCall &call) {
 			static constexpr std::array<std::string_view, 10> SLOTS{
-				"TextureID",
+				"ColorMap",
 				"NormalMap",
 				"RoughnessMap",
 				"MetalnessMap",
@@ -715,12 +716,17 @@ namespace engine::script {
 				"MaterialTexture0",
 				"MaterialTexture1"
 			};
+			if (call.World().Get<scene::MaterialRef>(call.Subject()) == nullptr)
+				call.Raise(
+					"SetTileTextures needs a Material: a part has no texture slots, so call it on the "
+					"Material the part wears"
+				);
 			const std::string slot = call.AsString(0);
 			if (std::find(SLOTS.begin(), SLOTS.end(), slot) == SLOTS.end())
-				call.Raise("SetTileTextures needs a texture slot such as TextureID or NormalMap");
+				call.Raise("SetTileTextures needs a texture slot such as ColorMap or NormalMap");
 			const ecs::PropertyDescriptor *property = ScriptableProperty(call.World(), call.Subject(), slot);
 			if (property == nullptr || !property->Writable || property->Type != ecs::PropertyType::Name)
-				call.Raise("SetTileTextures needs a MeshPart");
+				call.Raise(("SetTileTextures cannot write " + slot).c_str());
 			Name value;
 			if (!call.IsNil(1)) {
 				ScriptValue table;
@@ -735,19 +741,14 @@ namespace engine::script {
 				call.Raise("SetTileTextures could not write the slot");
 		}
 
-		// The part a material method is about, the layout of the shader it wears.
-		// A `Material` stands for the part it is in.
+		// The part a material method is about, and the layout of the shader its
+		// `Material` and layers give it.
 		std::pair<ecs::Entity, scene::MaterialLayout> MaterialSubject(ScriptCall &call) {
 			ecs::Store &world = call.World();
-			ecs::Entity part = call.Subject();
-			if (world.Get<scene::MaterialRef>(part) != nullptr) part = world.ParentOf(part);
-			if (part == ecs::NULL_ENTITY || world.Get<scene::SurfaceAppearance>(part) == nullptr)
-				call.Raise("a material value needs a part, or a Material inside one");
-			Name shader;
-			world.EachChild(part, [&](ecs::Entity child) {
-				const auto *material = world.Get<scene::MaterialRef>(child);
-				if (material != nullptr && material->Shader.IsValid()) shader = material->Shader;
-			});
+			const ecs::Entity part = call.Subject();
+			if (world.Get<scene::SurfaceAppearance>(part) == nullptr)
+				call.Raise("a material value needs a part or a Material");
+			const Name shader = scene::MaterialShaderOf(world, scene::MaterialOf(world, part));
 			// The base's own values come first in a layer stack, at the same floats,
 			// so they resolve even before the stack is composed.
 			const Name effective = world.Get<scene::SurfaceAppearance>(part)->Shader;
@@ -850,12 +851,13 @@ namespace engine::script {
 			WriteMaterialProperty(call, call.Subject(), "Parameters", &encoded, sizeof(encoded));
 		}
 
-		// The layout of the shader a `Material` names, for values set on it.
-		scene::MaterialLayout MaterialOwnLayout(ScriptCall &call, const scene::MaterialRef &material) {
-			if (!material.Shader.IsValid()) call.Raise("the Material has no Shader");
-			const scene::ShaderText text = scene::ShaderTextOf(call.World(), material.Shader);
+		// The layout of the shader the `Material` a method is called on draws with.
+		scene::MaterialLayout MaterialOwnLayout(ScriptCall &call) {
+			const Name shader = scene::MaterialShaderOf(call.World(), call.Subject());
+			if (!shader.IsValid()) call.Raise("the Material has no Shader");
+			const scene::ShaderText text = scene::ShaderTextOf(call.World(), shader);
 			if (!text.Found)
-				call.Raise(("no ShaderScript named '" + std::string(material.Shader.Text()) + "'").c_str());
+				call.Raise(("no ShaderScript named '" + std::string(shader.Text()) + "'").c_str());
 			return scene::ParseMaterialLayout(text.Code);
 		}
 
@@ -863,7 +865,7 @@ namespace engine::script {
 		void SetMaterialRefParameter(
 			ScriptCall &call, const std::string &name, const scene::MaterialRef &material
 		) {
-			const scene::MaterialLayout layout = MaterialOwnLayout(call, material);
+			const scene::MaterialLayout layout = MaterialOwnLayout(call);
 			const scene::MaterialParameter *parameter = layout.Find(name);
 			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
 			std::array<float, 4> values{};
@@ -913,7 +915,7 @@ namespace engine::script {
 			const auto *material = call.World().Get<scene::MaterialRef>(call.Subject());
 			// A Material holds its own textures; a part, the ones over them.
 			const auto [part, layout] = material != nullptr
-											? std::pair(call.Subject(), MaterialOwnLayout(call, *material))
+											? std::pair(call.Subject(), MaterialOwnLayout(call))
 											: MaterialSubject(call);
 			const int slot = layout.FindTexture(name);
 			if (slot < 0) call.Raise(("the shader declares no texture '" + name + "'").c_str());

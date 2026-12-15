@@ -566,13 +566,16 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 		const auto runtime = MakeRuntime(store, Language::Luau);
 		MustRun(*runtime, R"(
 			local part = Instance.new('MeshPart')
-			part.TextureID = 'surface-colour.atex'
-			part.NormalMap = 'surface-normal.atex'
-			part.RoughnessMap = 'surface-roughness.atex'
-			part.OcclusionMap = 'surface-occlusion.atex'
-			part.HeightMap = 'surface-height.atex'
-			part.MetalnessMap = 'surface-metalness.atex'
-			part.EmissiveMap = 'surface-emissive.atex'
+			local material = Instance.new('Material')
+			part.MaterialInstance = material
+			material.ColorMap = 'surface-colour.atex'
+			material.NormalMap = 'surface-normal.atex'
+			material.RoughnessMap = 'surface-roughness.atex'
+			material.OcclusionMap = 'surface-occlusion.atex'
+			material.HeightMap = 'surface-height.atex'
+			material.Thickness = 2
+			material.MetalnessMap = 'surface-metalness.atex'
+			material.EmissiveMap = 'surface-emissive.atex'
 			part.SurfaceColor = Color3.new(0.2, 0.4, 0.8)
 			part.EmissiveTint = Color3.new(1.0, 0.25, 0.1)
 			part.EmissiveStrength = 3.5
@@ -580,13 +583,15 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 			part.AlphaCutoff = 0.3
 			part.ResampleMode = Enum.ResamplerMode.Pixelated
 
-			assert(part.TextureID == 'surface-colour.atex')
-			assert(part.NormalMap == 'surface-normal.atex')
-			assert(part.RoughnessMap == 'surface-roughness.atex')
-			assert(part.OcclusionMap == 'surface-occlusion.atex')
-			assert(part.HeightMap == 'surface-height.atex')
-			assert(part.MetalnessMap == 'surface-metalness.atex')
-			assert(part.EmissiveMap == 'surface-emissive.atex')
+			assert(part.MaterialInstance == material)
+			assert(material.ColorMap == 'surface-colour.atex')
+			assert(material.NormalMap == 'surface-normal.atex')
+			assert(material.RoughnessMap == 'surface-roughness.atex')
+			assert(material.OcclusionMap == 'surface-occlusion.atex')
+			assert(material.HeightMap == 'surface-height.atex')
+			assert(material.Thickness == 2)
+			assert(material.MetalnessMap == 'surface-metalness.atex')
+			assert(material.EmissiveMap == 'surface-emissive.atex')
 			assert(part.SurfaceColor == Color3.new(0.2, 0.4, 0.8))
 			assert(part.EmissiveTint == Color3.new(1.0, 0.25, 0.1))
 			assert(part.EmissiveStrength == 3.5)
@@ -601,13 +606,15 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 		const auto runtime = MakeRuntime(store, Language::JavaScript);
 		MustRun(*runtime, R"(
 			const part = Instance.new('MeshPart');
-			part.TextureID = 'surface-colour.atex';
-			part.NormalMap = 'surface-normal.atex';
-			part.RoughnessMap = 'surface-roughness.atex';
-			part.OcclusionMap = 'surface-occlusion.atex';
-			part.HeightMap = 'surface-height.atex';
-			part.MetalnessMap = 'surface-metalness.atex';
-			part.EmissiveMap = 'surface-emissive.atex';
+			const material = Instance.new('Material');
+			part.MaterialInstance = material;
+			material.ColorMap = 'surface-colour.atex';
+			material.NormalMap = 'surface-normal.atex';
+			material.RoughnessMap = 'surface-roughness.atex';
+			material.OcclusionMap = 'surface-occlusion.atex';
+			material.HeightMap = 'surface-height.atex';
+			material.MetalnessMap = 'surface-metalness.atex';
+			material.EmissiveMap = 'surface-emissive.atex';
 			part.SurfaceColor = Color3.new(0.2, 0.4, 0.8);
 			part.EmissiveTint = Color3.new(1.0, 0.25, 0.1);
 			part.EmissiveStrength = 3.5;
@@ -615,13 +622,13 @@ TEST_CASE("surface appearance properties bind in both languages", "[scripting][s
 			part.AlphaCutoff = 0.3;
 			part.ResampleMode = Enum.ResamplerMode.Pixelated;
 
-			if (part.TextureID !== 'surface-colour.atex') throw new Error('colour map');
-			if (part.NormalMap !== 'surface-normal.atex') throw new Error('normal map');
-			if (part.RoughnessMap !== 'surface-roughness.atex') throw new Error('roughness map');
-			if (part.OcclusionMap !== 'surface-occlusion.atex') throw new Error('occlusion map');
-			if (part.HeightMap !== 'surface-height.atex') throw new Error('height map');
-			if (part.MetalnessMap !== 'surface-metalness.atex') throw new Error('metalness map');
-			if (part.EmissiveMap !== 'surface-emissive.atex') throw new Error('emissive map');
+			if (material.ColorMap !== 'surface-colour.atex') throw new Error('colour map');
+			if (material.NormalMap !== 'surface-normal.atex') throw new Error('normal map');
+			if (material.RoughnessMap !== 'surface-roughness.atex') throw new Error('roughness map');
+			if (material.OcclusionMap !== 'surface-occlusion.atex') throw new Error('occlusion map');
+			if (material.HeightMap !== 'surface-height.atex') throw new Error('height map');
+			if (material.MetalnessMap !== 'surface-metalness.atex') throw new Error('metalness map');
+			if (material.EmissiveMap !== 'surface-emissive.atex') throw new Error('emissive map');
 			if (!part.SurfaceColor.Equals(Color3.new(0.2, 0.4, 0.8))) throw new Error('surface colour');
 			if (!part.EmissiveTint.Equals(Color3.new(1.0, 0.25, 0.1))) throw new Error('emissive tint');
 			if (part.EmissiveStrength !== 3.5) throw new Error('emissive strength');
@@ -1210,12 +1217,10 @@ TEST_CASE("a script paints an image and reads its size back", "[scripting]") {
 		assert(image.ContentId ~= other.ContentId, 'two EditableImages shared a ContentId')
 
 		-- The same door `EditableMesh.ContentId` uses to reach a `MeshPart`
-		-- works here for an ordinary texture reference - `TextureID` is a
-		-- `MeshPart`'s own property, for `SurfaceAppearance::ColourMap`'s
-		-- reason.
-		local part = Instance.new("MeshPart")
-		part.TextureID = other.ContentId
-		assert(part.TextureID == other.ContentId, 'TextureID did not hold the ContentId it was given')
+		-- works here for an ordinary texture reference.
+		local material = Instance.new("Material")
+		material.ColorMap = other.ContentId
+		assert(material.ColorMap == other.ContentId, 'ColorMap did not hold the ContentId it was given')
 	)");
 }
 
@@ -5732,5 +5737,43 @@ TEST_CASE("a Material holds its own shader values under the part's", "[scripting
 		material:SetMaterialTexture("details", { "a.atex", "b.atex" })
 		assert(material.MaterialTexture0 == "layers:a.atex|b.atex", "array holds " .. material.MaterialTexture0)
 		assert(not pcall(function() material:SetMaterialTexture("details", { "a", "b", "c" }) end), "too many layers")
+	)");
+}
+
+TEST_CASE("a part sets shader values through the shared Material it is pointed at", "[scripting][material]") {
+	RegisterClasses();
+	(void)engine::scene::ShaderScriptClass();
+	Store store("material_shared_values");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local function shader(name, declared)
+			local made = Instance.new("ShaderScript")
+			made.Name = name
+			made.Source = declared .. "void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n"
+			made.Parent = workspace
+		end
+		shader("shared", "#pragma parameter float gain = 1\n#pragma texture detail\n")
+		shader("child", "#pragma parameter float other = 1\n")
+
+		local shared = Instance.new("Material")
+		shared.Shader = "shared"
+		shared.Parent = game:GetService("ReplicatedStorage")
+		local part = Instance.new("MeshPart")
+		part.Parent = workspace
+		local child = Instance.new("Material")
+		child.Shader = "child"
+		child.Parent = part
+		assert(not pcall(function() part:SetMaterialParameter("gain", 2) end), "the child has no gain")
+
+		part.MaterialInstance = shared
+		part:SetMaterialParameter("gain", 2)
+		part:SetMaterialTexture("detail", "detail.atex")
+		assert(part.MaterialParameters == "0=2", "part holds " .. part.MaterialParameters)
+		assert(part.MaterialTexture0 == "detail.atex")
+		assert(shared.Parameters == "", "the shared Material kept its own values")
+		assert(not pcall(function() part:SetMaterialParameter("other", 2) end), "the child is not worn")
+
+		part.MaterialInstance = nil
+		part:SetMaterialParameter("other", 3)
 	)");
 }

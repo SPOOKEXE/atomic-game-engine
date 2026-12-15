@@ -18,6 +18,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
@@ -2809,6 +2810,8 @@ namespace engine::script {
 		std::sort(selected.begin(), selected.end(), [](const auto &left, const auto &right) {
 			return left.second < right.second;
 		});
+		// `pbr` reads the resolved look, which a server works out only when asked.
+		(void)scene::ResolveMaterials(store);
 		const physics::PhysicsWorld *physicsWorld = nullptr;
 		if (ecs::Components::Find(core::Name("physics.PhysicsWorld")).IsValid())
 			physicsWorld = store.Resource<physics::PhysicsWorld>();

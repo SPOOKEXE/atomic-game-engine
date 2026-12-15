@@ -236,14 +236,14 @@ if (!imageRefused || !graphRefused) throw new Error('authority image or graph ed
 	}
 }
 
-TEST_CASE("SetTileTextures writes a UDIM set into one MeshPart slot", "[script][udim]") {
+TEST_CASE("SetTileTextures writes a UDIM set into one Material slot and refuses a part", "[script][udim]") {
 	for (const auto language : {Language::Luau, Language::JavaScript}) {
 		engine::scene::RegisterSceneClasses();
 		Store store("scriptcall.udim");
 		const auto runtime = MakeRuntime(store, language);
 		const bool ran = runtime->Run(
 			language == Language::Luau
-				? "local p = Instance.new('MeshPart'); p.Parent = workspace\n"
+				? "local p = Instance.new('Material')\n"
 				  "p:SetTileTextures('NormalMap', { [1002] = 'editable-image://9', [1001] = 'body.1001' })\n"
 				  "assert(p.NormalMap == 'udim:1001=body.1001|1002=editable-image://9')\n"
 				  "assert(not pcall(function() p:SetTileTextures('NormalMap', { [7] = 'x' }) end))\n"
@@ -254,9 +254,13 @@ TEST_CASE("SetTileTextures writes a UDIM set into one MeshPart slot", "[script][
 				  "assert(p.MaterialTexture1 == 'udim:1002=lobe.1002')\n"
 				  "p:SetTileTextures('NormalMap', nil)\n"
 				  "assert(not string.find(p.NormalMap or '', 'udim'))\n"
-				: "const p = Instance.new('MeshPart'); p.Parent = workspace;\n"
-				  "p.SetTileTextures('TextureID', { 1001: 'a', 1003: 'c' });\n"
-				  "if (p.TextureID !== 'udim:1001=a|1003=c') throw new Error(p.TextureID);\n",
+				  "local part = Instance.new('MeshPart'); part.MaterialInstance = p\n"
+				  "local ok, why = pcall(function() part:SetTileTextures('NormalMap', { [1001] = 'x' }) "
+				  "end)\n"
+				  "assert(not ok and string.find(why, 'needs a Material'), why)\n"
+				: "const p = Instance.new('Material');\n"
+				  "p.SetTileTextures('ColorMap', { 1001: 'a', 1003: 'c' });\n"
+				  "if (p.ColorMap !== 'udim:1001=a|1003=c') throw new Error(p.ColorMap);\n",
 			"udim"
 		);
 		INFO(runtime->LastError());
