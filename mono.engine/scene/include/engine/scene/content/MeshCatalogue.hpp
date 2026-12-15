@@ -21,8 +21,8 @@
 // on disk. What it could not produce is a GPU buffer offset, and that is why
 // `render::MeshRange` stays where it is.
 //
-// **Nothing here reads a mesh.** `scene` depends on `core`, `ecs` and `spatial`
-// and that list is not growing - see AGENTS.md - so this takes an integer from
+// **Nothing here reads a mesh.** `scene` may not link `assets` - see
+// AGENTS.md - so this takes an integer from
 // whoever *did* read the mesh rather than taking `assets::MeshData` and pulling
 // the number out itself. The client's content pump is that caller today.
 //

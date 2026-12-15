@@ -159,8 +159,7 @@ namespace engine::scene {
 	// **Roblox's `Enum.NormalId`, including its names.** `Top` and `Bottom`
 	// rather than Up and Down, for the reason `Part.cpp` gives about the class
 	// tree: a script written against Roblox says `Enum.NormalId.Top`, and a
-	// second spelling of one face is the duplicate `scene/AGENTS.md` calls the
-	// most expensive kind of debt.
+	// second spelling of one face is the duplicate `scene/AGENTS.md` refuses.
 	//
 	// The values are Roblox's ordinals too, so a saved game file carrying a
 	// number means the same thing in both places.

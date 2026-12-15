@@ -29,9 +29,8 @@
 #
 # `wormhole` (L2) is here for its parameter sanitiser and nothing else.
 #
-# Deliberately does not depend on: physics, render or world. AGENTS.md in this
-# directory gives the reason for each, and each of them is a convention the tier
-# check cannot catch because they are all `shared` too.
+# Deliberately does not depend on physics, assets or render. AGENTS.md in this
+# directory gives the reasons.
 mono_add_library(scene
 	TIER shared
 	DEPS

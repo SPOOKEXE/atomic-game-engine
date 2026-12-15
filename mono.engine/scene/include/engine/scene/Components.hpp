@@ -239,7 +239,7 @@ namespace engine::scene {
 	// The middle row is why the tag cannot be dropped in favour of testing
 	// `Motion` alone. Both a wall and a sleeping crate lack `Motion` and both
 	// take infinite mass in the solve, but only one of them is coming back, and
-	// this is what says which. `physics::FactsFor` reads it for exactly that.
+	// this is what says which. `physics` reads it for exactly that.
 	//
 	// Roblox's `Anchored` is the negation of this, and `scene::AnchoredProperty`
 	// is the only place that inversion is spelled.
