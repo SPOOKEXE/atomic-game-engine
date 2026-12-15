@@ -247,6 +247,6 @@ namespace engine::spatial {
 				   ForEachPairNodes<Bounded>(left, b.Right, visit, budget);
 		}
 
-		friend struct DynamicBvhInternals;
+		friend struct TreeInternals;
 	};
 }
