@@ -244,10 +244,26 @@ namespace engine::physics {
 			}
 		};
 
+		// Bits for the parked test over the sorted `Active`, unless the ids
+		// spread past a few words per active body.
+		void IndexActive(PhysicsWorkBudget &budget) {
+			if (budget.Active.empty()) return;
+			const uint64_t span = budget.Active.back() - budget.Active.front();
+			const uint64_t words = span / 64 + 1;
+			if (words > budget.Active.size() * 8 + 1024) return;
+			budget.ActiveLow = budget.Active.front();
+			budget.ActiveBits.assign(static_cast<size_t>(words), 0);
+			for (const uint64_t id : budget.Active) {
+				const uint64_t offset = id - budget.ActiveLow;
+				budget.ActiveBits[offset / 64] |= uint64_t{1} << (offset % 64);
+			}
+		}
+
 		// Chooses this tick's active moving bodies and returns how many. Each
 		// region keeps at most its quota (the smaller of `MovingBodies` and
 		// `RegionQuota`), a run in id order starting at `WindowTurn * quota`
 		// modulo the region's count. Humanoid root bodies are always active.
+		// A budget with `Only` set keeps those bodies and nothing else.
 		uint64_t AdmitMovingWindow(ecs::Store &store, PhysicsWorkBudget &budget) {
 			budget.Windowed = false;
 			budget.Active.clear();
@@ -256,6 +272,12 @@ namespace engine::physics {
 			const uint64_t perRegion = std::min(budget.Limits.MovingBodies, budget.RegionQuota);
 			if (perRegion == 0)
 				FailPhysicsWork(store, PhysicsWorkStage::Admission, "moving bodies per region=0");
+			if (!budget.Only.empty()) {
+				budget.Windowed = true;
+				budget.Active = budget.Only;
+				IndexActive(budget);
+				return budget.Active.size();
+			}
 
 			static thread_local std::vector<uint64_t> pinned;
 			pinned.clear();
@@ -353,20 +375,7 @@ namespace engine::physics {
 			budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
 			std::sort(budget.Active.begin(), budget.Active.end());
 			budget.Active.erase(std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end());
-			// Bits for the parked test, unless the ids spread past a few
-			// words per active body.
-			if (!budget.Active.empty()) {
-				const uint64_t span = budget.Active.back() - budget.Active.front();
-				const uint64_t words = span / 64 + 1;
-				if (words <= budget.Active.size() * 8 + 1024) {
-					budget.ActiveLow = budget.Active.front();
-					budget.ActiveBits.assign(static_cast<size_t>(words), 0);
-					for (const uint64_t id : budget.Active) {
-						const uint64_t offset = id - budget.ActiveLow;
-						budget.ActiveBits[offset / 64] |= uint64_t{1} << (offset % 64);
-					}
-				}
-			}
+			IndexActive(budget);
 			return budget.Active.size();
 		}
 	}

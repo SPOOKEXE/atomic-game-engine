@@ -100,6 +100,10 @@ namespace engine::physics {
 		// ticks use under half of `WorkPerTick` and shrinks above three quarters,
 		// so a world that would exceed the work cap slows down instead.
 		uint64_t RegionQuota = 0;
+		// When not empty, the sorted ids of the only moving bodies the next
+		// admission lets simulate. Every other moving body is parked, humanoid
+		// roots too. Set and cleared around one tick by `StepOnly`; never saved.
+		std::vector<uint64_t> Only;
 		// Derived at admission for the tick in progress: whether any body is
 		// parked, and the sorted ids of every active moving body.
 		//@{

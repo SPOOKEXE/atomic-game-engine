@@ -17,6 +17,10 @@
 //
 // @tier L8 · shared
 
+#include <engine/ecs/Entity.hpp>
+
+#include <span>
+
 namespace engine::ecs {
 	class Scheduler;
 	class Store;
@@ -69,4 +73,15 @@ namespace engine::physics {
 	//
 	// @param scheduler The scheduler to add to.
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler);
+
+	// Runs one world tick of physics for `bodies` alone. Every other moving
+	// body is parked for it: not integrated, fixed in the solver and still
+	// collided with. A replica steps the assembly its player owns this way
+	// (`StepOwned`); a world with `RegisterPhysicsSystems` has no use for it.
+	//
+	// @param store  A prepared world whose `Time().Delta` is the tick to step.
+	// @param bodies Moving bodies, in any order. Others in Workspace are parked.
+	// @return Whether any step ran. `false` for no bodies, an unprepared or
+	//         paused world, a tick already in progress, or a refused one.
+	bool StepOnly(ecs::Store &store, std::span<const ecs::Entity> bodies);
 }

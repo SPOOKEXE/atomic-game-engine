@@ -32,9 +32,11 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <vector>
 
 namespace engine::physics {
 
@@ -207,6 +209,37 @@ namespace engine::physics {
 			ReportBreaks(store, scope);
 			ReportWheels(store, scope);
 		}
+	}
+
+	bool StepOnly(ecs::Store &store, std::span<const ecs::Entity> bodies) {
+		if (bodies.empty() || PreparedWorld(store) == nullptr || PhysicsClockOf(store) == nullptr ||
+			IsPhysicsPaused(store))
+			return false;
+		const PhysicsWorkBudget *found = PhysicsWorkBudgetOf(store);
+		if (found == nullptr || found->InProgress || found->Blocked) return false;
+		std::vector<uint64_t> only;
+		only.reserve(bodies.size());
+		for (const ecs::Entity body : bodies)
+			only.push_back(body.Id);
+		std::sort(only.begin(), only.end());
+		only.erase(std::unique(only.begin(), only.end()), only.end());
+		store.ResourceMutable<PhysicsWorkBudget>()->Only = std::move(only);
+		bool stepped = false;
+		try {
+			BeginPhysicsWorkTick(store);
+			BeginPhysicsTick(store);
+			while (BeginPhysicsStep(store)) {
+				StepIntegration(store, PrimaryScope(store));
+				StepContacts(store, PrimaryScope(store));
+				stepped = true;
+			}
+			FinishPhysicsWorkTick(store);
+		} catch (const std::runtime_error &error) {
+			ENGINE_ERROR("physics: stepping {} owned bodies stopped: {}", bodies.size(), error.what());
+			stepped = false;
+		}
+		store.ResourceMutable<PhysicsWorkBudget>()->Only.clear();
+		return stepped;
 	}
 
 	// What each component is for, shown on hover in Studio and written into
