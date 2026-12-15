@@ -93,6 +93,9 @@ namespace engine::scene {
 		uint64_t version = store.ComponentMutationVersion(ecs::Components::Of<StreamingCellDeclaration>());
 		version = version * 0x9E3779B97F4A7C15ull +
 				  store.ComponentMutationVersion(ecs::Components::Of<StreamingSettings>());
+		// The grid is counted from the origin, so a move is another version.
+		for (const int64_t steps : world::WorldOriginOf(store).Steps)
+			version = version * 0x9E3779B97F4A7C15ull + static_cast<uint64_t>(steps);
 		return version * 0x9E3779B97F4A7C15ull + store.Identity();
 	}
 

@@ -118,3 +118,31 @@ TEST_CASE("a window from another world shows the cells around its mouth", "[serv
 	cells.Prepare(store, viewers, 3);
 	CHECK(street.SentTo(cells, client) == std::vector{19, 20, 21, 29, 30, 31});
 }
+
+TEST_CASE("who is sent which cells does not change when the origin moves", "[server][streaming]") {
+	Street street;
+	Store &store = street.World;
+	engine::world::WorldOrigin origin;
+	origin.Step = 16.0f;
+	store.SetResource(origin);
+	const Entity player = AddPlayer(store, "Player1");
+	REQUIRE(
+		LoadCharacter(store, player, CFrame{Vector3{20.5f * 32.0f, 4.0f, 16.0f}}) != engine::ecs::NULL_ENTITY
+	);
+	const ClientId client{0, 1};
+	const std::array viewers{server::CellViewer{client, player, false}};
+	server::CellInterest cells;
+	cells.Prepare(store, viewers, 1);
+	REQUIRE(street.SentTo(cells, client) == std::vector{19, 20, 21});
+
+	REQUIRE(engine::world::ShiftWorldOrigin(store, {37, 0, -3}));
+	cells.Prepare(store, viewers, 2);
+	CHECK(street.SentTo(cells, client) == std::vector{19, 20, 21});
+
+	// A player waiting to respawn keeps what it was looking at, wherever the
+	// origin has gone since.
+	REQUIRE(RemoveCharacter(store, player));
+	REQUIRE(engine::world::ShiftWorldOrigin(store, {-21, 0, 1}));
+	cells.Prepare(store, viewers, 3);
+	CHECK(street.SentTo(cells, client) == std::vector{19, 20, 21});
+}

@@ -11,6 +11,7 @@
 #include <engine/replication/SpatialInterest.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/CellDemand.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <cstdint>
 #include <map>
@@ -103,6 +104,8 @@ namespace server {
 		struct Standing {
 			uint32_t Generation = 0;
 			std::vector<engine::world::InterestSource> Body;
+			// What `Body`'s positions are relative to.
+			engine::world::WorldOrigin Origin;
 		};
 		std::map<uint32_t, Standing> Bodies;
 		std::vector<engine::world::InterestSource> Sources;

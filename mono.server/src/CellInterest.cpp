@@ -98,18 +98,25 @@ namespace server {
 			FollowMoves(store);
 		}
 
+		const engine::world::WorldOrigin origin = engine::world::WorldOriginOf(store);
 		engine::scene::PortalClosure portals;
 		for (const CellViewer &viewer : viewers) {
 			Standing &standing = Bodies[viewer.Client.Index];
-			if (standing.Generation != viewer.Client.Generation) standing = {viewer.Client.Generation, {}};
+			if (standing.Generation != viewer.Client.Generation)
+				standing = {viewer.Client.Generation, {}, {}};
 			Sources.clear();
 			engine::scene::AppendCharacterInterest(store, Settings, viewer.Player, Sources, &portals);
 			if (!Sources.empty()) {
 				standing.Body = Sources;
+				standing.Origin = origin;
 				// A body that is gone has stopped moving.
 				for (engine::world::InterestSource &source : standing.Body)
 					source.Velocity = {};
 			} else if (!standing.Body.empty()) {
+				const Vector3 moved = engine::world::MoveBetween(standing.Origin, origin).value_or(Vector3{});
+				for (engine::world::InterestSource &source : standing.Body)
+					source.Position = source.Position + moved;
+				standing.Origin = origin;
 				Sources = standing.Body;
 			} else {
 				// Nobody has seen this player yet, so the world around the spawn
