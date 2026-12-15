@@ -404,3 +404,50 @@ TEST_CASE(
 	CHECK(scene::JointAdmitted(world.Store, weld));
 	CHECK(world.Store.Get<scene::Transform>(child)->Frame.Position.X == Catch::Approx(0.0f).margin(1e-5));
 }
+
+TEST_CASE(
+	"a weld between anchored parts costs no joint and holds once one is let go", "[physics][welds][budget]"
+) {
+	constexpr size_t STILL = 12;
+	World world;
+	ecs::Scheduler systems;
+	physics::PhysicsWorkLimits limits;
+	limits.Joints = 2;
+	physics::SetPhysicsWorkLimits(world.Store, limits);
+	physics::RegisterPhysicsSystems(systems);
+	const auto link = [&](ecs::Entity first, ecs::Entity second) {
+		const ecs::Entity weld =
+			world.Store.CreateInstance(ecs::Classes::Find(core::Name("WeldConstraint")), "Link");
+		REQUIRE(world.Store.SetParent(weld, first));
+		world.Store.Set(weld, scene::WeldConstraint{first, second});
+	};
+	std::vector<ecs::Entity> bricks;
+	for (size_t at = 0; at < STILL; at++) {
+		bricks.push_back(world.Part("Brick", {0, static_cast<float>(at) * 2.0f, 0}, true));
+		if (at > 0) link(bricks[at - 1], bricks[at]);
+	}
+	const ecs::Entity first = world.Part("First", {4, 0, 0}), second = world.Part("Second", {4, 2, 0});
+	link(first, second);
+	const auto *physics = world.Store.Resource<physics::PhysicsWorld>();
+	const auto tick = [&] { systems.Tick(world.Store, 1.0f / 60.0f); };
+
+	// Eleven welds that do nothing leave both places to the one that does.
+	tick();
+	CHECK(physics->RigidlyConnected(first, second));
+	CHECK_FALSE(physics->RigidlyConnected(bricks[0], bricks[1]));
+	const auto *admission = world.Store.Resource<scene::JointAdmission>();
+	CHECK((admission == nullptr || admission->Inactive == 0));
+
+	// Moved while anchored, then let go: it stays where it was put.
+	world.Store.Set(bricks[11], scene::Transform{core::CFrame{{1, 22, 0}}});
+	tick();
+	world.Store.Set(bricks[11], scene::Simulated{});
+	world.Store.Set(bricks[11], scene::RigidBody{});
+	world.Store.Set(bricks[11], scene::Motion{{3, 0, 0}, {}});
+	for (int at = 0; at < 5; at++)
+		tick();
+	CHECK(physics->RigidlyConnected(bricks[10], bricks[11]));
+	CHECK(
+		world.Store.Get<scene::Transform>(bricks[11])->Frame.Position.X == Catch::Approx(1.0f).margin(0.1f)
+	);
+}

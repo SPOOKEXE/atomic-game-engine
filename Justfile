@@ -2928,6 +2928,23 @@ batch-query-bench samples="20":
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.batch-queries --samples {{samples}}
 
+# The same 4,000 awake boxes with each kind of contact report asked for, and with
+# each kind of contact rule. One thread, so a row is work and not machine load.
+[group('bench-physics')]
+[doc("Measure what contact reports and contact rules cost a tick.")]
+physics-contact-policy-bench samples="20":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.contact-policy --samples {{samples}}
+
+# A breakable wall standing, struck once and coming down.
+[group('bench-physics')]
+[doc("Measure what breakable structures cost standing and breaking.")]
+physics-destruction-bench samples="20":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.destruction --samples {{samples}}
+
 # Separated closing pairs through speculative generation, with and without the
 # broad-phase sync and query. Output remains on the terminal.
 [group('bench-physics')]

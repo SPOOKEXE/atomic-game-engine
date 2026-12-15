@@ -77,8 +77,13 @@ namespace engine::physics {
 	};
 
 	// This world tick's reports: by step, impacts in pair order, then stress by
-	// part. Valid until the next physics step.
+	// part. A `scene::FallenPiece` has broken already and reports nothing. Valid
+	// until the next physics step.
 	std::span<const BreakReport> BreakReports(const ecs::Store &store);
+
+	// The same for the last tick that stepped, whichever it was, for a reader
+	// that runs before physics in its tick. `BreakReport::Tick` says which.
+	std::span<const BreakReport> LatestBreakReports(const ecs::Store &store);
 
 	// How many reports did not fit their tick, over the world's life.
 	uint64_t DroppedBreakReports(const ecs::Store &store);

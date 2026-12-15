@@ -60,17 +60,15 @@ namespace engine::script {
 	TakeBreakNews(const ecs::Store &store, const SignalTable &signals, BreakNewsCursor &cursor) {
 		std::vector<BreakNews> news;
 		if (!physics::HasPhysicsWorld(store)) return news;
-		if (cursor.Tick != store.Time().Tick) cursor = {store.Time().Tick, 0, 0};
-		const auto reports = physics::BreakReports(store);
-		const auto joints = physics::JointBreaks(store);
-		if (signals.Any(SignalKind::PhysicsContact)) {
-			for (size_t at = cursor.Reports; at < reports.size(); at++)
-				news.push_back(News(reports[at]));
-			for (size_t at = cursor.Joints; at < joints.size(); at++)
-				news.push_back(News(joints[at]));
-		}
-		cursor.Reports = reports.size();
-		cursor.Joints = joints.size();
+		const bool asked = signals.Any(SignalKind::PhysicsContact);
+		const auto take = [&](const auto &records, BreakNewsCursor::Heard &heard) {
+			if (records.empty()) return;
+			if (heard.Tick != records.front().Tick) heard = {records.front().Tick, 0};
+			for (; heard.Count < records.size(); heard.Count++)
+				if (asked) news.push_back(News(records[heard.Count]));
+		};
+		take(physics::LatestBreakReports(store), cursor.Reports);
+		take(physics::LatestJointBreaks(store), cursor.Joints);
 		return news;
 	}
 }

@@ -1280,7 +1280,7 @@ namespace engine::script {
 		// The next `scene::CharacterStateEvents` sequence this runtime has not
 		// delivered. The log holds one tick, as the animation log does.
 		uint64_t CharacterStateCursor = 0;
-		// What this runtime has heard of the running tick's breaks.
+		// What this runtime has heard of the breaks.
 		BreakNewsCursor BreakCursor;
 		// What this runtime has heard of `scene::StreamingEvents`.
 		scene::StreamingEventCursor StreamingCursor;

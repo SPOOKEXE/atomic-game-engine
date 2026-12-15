@@ -750,6 +750,46 @@ When a budget is exhausted, the gameplay system chooses a deterministic
 fallback such as visual-only debris or no split. Physics never evicts unrelated
 bodies to make room.
 
+Built. `scene/BreakGroup.hpp` holds the graph: the parts below a `BreakGroup`
+are its pieces, its enabled `WeldConstraint`s are the links, and a weld to a
+part outside the group is a support. `BakePieces` turns one box into a welded
+grid. Standing pieces are anchored, and a weld between two anchored parts is
+neither solved nor counted under the joint cap. Physics measures each step
+against a part's `BreakLimits` (`BreakImpulse`, `BreakStress`,
+`BreakStressTime`) and publishes `physics::BreakReport`s; its
+`physics.destruction` system, after `physics.contacts`, breaks what a group
+with `AutoBreak` was told about. Breaking a piece disables its links and lets
+go of everything that has no path left to a support, still welded together. A
+piece that fell reports nothing more. Scripts hear `PhysicsService.PartStruck`,
+`PartStressed` and `ConstraintBroke`, and call `BreakGroup:BreakPiece`,
+`BakePieces` and `Break`.
+
+Bounds: `DestructionLimits` (pieces let go a tick, fallen pieces in the world,
+pieces and links in one group, each with a hard ceiling), per-group
+`MaximumDebris` and `DebrisLifetime`, and 1,024 break reports a tick with a
+dropped count. A piece past a debris limit is removed instead of let go, so the
+hole still opens. Work past the tick's share waits for the next tick. A group
+over its size limit does not break and is counted as refused.
+
+`Demolition` is the example, and `examples/tests/e2e/Demolition.cpp` drives two
+rounds of it. A save keeps a half-broken wall as it stands
+(`game/tests/PhysicsDocument.cpp`); a client that joins late gets the opening
+(`replication/tests/Destruction.cpp`).
+
+`just physics-destruction-bench`, bench preset, one run on a loaded machine
+(load average 12 to 16), median ns:
+
+| Row | ns |
+|---|---|
+| a tick with 4,096 standing pieces and 8,064 links, no limits | 308,233 |
+| the same with impulse and stress limits on every piece | 344,337 |
+| one piece broken out of 4,096 (the whole group is looked at) | 1,904,839 |
+| 512 pieces cut loose and four ticks run, with building | 9,464,009 |
+| the same 512 built and four ticks run, left standing | 3,767,988 |
+
+Before the change to welds between anchored parts, the first row was
+1,793,810 ns and 3,968 of the 8,064 links were left out under the joint cap.
+
 ## Tick order
 
 The fixed-step order becomes:
@@ -991,6 +1031,13 @@ produce the same authoritative results.
 
 Acceptance requires hostile-content tests to remain within configured memory,
 event, and simulation budgets.
+
+Done: impact and stress reports, baked breakable content with its bounds, and
+script access, as in "Destruction seam". `just physics-contact-policy-bench`
+measures contact reports and rules; it has only been run on a loaded machine,
+and its rows varied by more than the differences between them, so no table is
+given yet. Open: the Studio views of contacts, joints and islands, overlays and
+pre-play validation.
 
 ## Focused test plan
 

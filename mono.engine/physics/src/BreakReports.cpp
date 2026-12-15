@@ -68,6 +68,13 @@ namespace engine::physics {
 			return push;
 		}
 
+		// What `part` stands, or null when nothing is asked of it. A piece that fell
+		// has broken already.
+		const scene::BreakLimits *LimitsOf(const ecs::Store &store, ecs::Entity part) {
+			if (!store.Alive(part) || store.Has<scene::FallenPiece>(part)) return nullptr;
+			return store.Get<scene::BreakLimits>(part);
+		}
+
 		// One over the mass a part moves with: its assembly's, and zero for
 		// anything the solver may not move.
 		float InverseMassOf(const PhysicsWorld &world, ecs::Entity part) {
@@ -103,6 +110,11 @@ namespace engine::physics {
 		return state->Reports;
 	}
 
+	std::span<const BreakReport> LatestBreakReports(const ecs::Store &store) {
+		const BreakReportState *state = StateOf(store);
+		return state == nullptr ? std::span<const BreakReport>{} : state->Reports;
+	}
+
 	uint64_t DroppedBreakReports(const ecs::Store &store) {
 		const BreakReportState *state = StateOf(store);
 		return state == nullptr ? 0 : state->Dropped;
@@ -125,7 +137,8 @@ namespace engine::physics {
 
 		PhysicsWorld &world = *scope.World;
 		const PhysicsClock *clock = PhysicsClockOf(store);
-		const uint32_t step = clock == nullptr ? 0 : static_cast<uint32_t>(std::max(clock->StepInTick - 1, 0));
+		const uint32_t step =
+			clock == nullptr ? 0 : static_cast<uint32_t>(std::max(clock->StepInTick - 1, 0));
 		const float delta = PhysicsStepSeconds(store);
 		const auto admit = [&](BreakReport report) {
 			if (state.Reports.size() == MAXIMUM_BREAK_REPORTS) {
@@ -181,7 +194,7 @@ namespace engine::physics {
 		const auto rest = [&](const CandidatePair *limit) {
 			for (; resting < touching.size() && (limit == nullptr || touching[resting] < *limit); resting++)
 				for (const ecs::Entity part : {touching[resting].A, touching[resting].B})
-					press(part, store.Get<scene::BreakLimits>(part), 0.0f, true);
+					press(part, LimitsOf(store, part), 0.0f, true);
 		};
 		while (at < manifolds.size() || hit < swept.size()) {
 			CandidatePair pair;
@@ -201,8 +214,8 @@ namespace engine::physics {
 			if (resting < touching.size() && touching[resting] == pair) resting++;
 			if (first < at && manifolds[first].Trigger) continue;
 			// A filter that ended the pair may have taken a part with it.
-			const auto *limitsA = store.Alive(pair.A) ? store.Get<scene::BreakLimits>(pair.A) : nullptr;
-			const auto *limitsB = store.Alive(pair.B) ? store.Get<scene::BreakLimits>(pair.B) : nullptr;
+			const auto *limitsA = LimitsOf(store, pair.A);
+			const auto *limitsB = LimitsOf(store, pair.B);
 			if (limitsA == nullptr && limitsB == nullptr) continue;
 			Push push = MeasureManifolds(world, first, at, impulses.Pair(pair.A, pair.B));
 			if (inside != nullptr) {
@@ -223,7 +236,7 @@ namespace engine::physics {
 		for (const JointRecord &joint : PipelineInternals::Solver(world).Records)
 			for (const ecs::Entity part : {joint.Part0, joint.Part1})
 				if (part != ecs::NULL_ENTITY && store.Alive(part))
-					press(part, store.Get<scene::BreakLimits>(part), joint.Force, false);
+					press(part, LimitsOf(store, part), joint.Force, false);
 
 		// One row per part. A stable sort keeps the sums in pair order, so they
 		// are the same bits every run.

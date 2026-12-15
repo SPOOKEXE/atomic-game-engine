@@ -62,6 +62,10 @@ namespace engine::physics {
 	// @param root A physics root, or null for Workspace.
 	std::span<const JointBreak> JointBreaks(const ecs::Store &store, ecs::Entity root = {});
 
+	// The same for the last tick that stepped, whichever it was, for a reader
+	// that runs before physics in its tick. `JointBreak::Tick` says which.
+	std::span<const JointBreak> LatestJointBreaks(const ecs::Store &store, ecs::Entity root = {});
+
 	// What `constraint` is carrying. All zero for anything physics is not solving.
 	JointLoad JointLoadOf(const ecs::Store &store, ecs::Entity constraint);
 }

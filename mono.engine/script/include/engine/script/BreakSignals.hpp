@@ -23,11 +23,16 @@ namespace engine::script {
 		"PartStruck", "PartStressed", "ConstraintBroke"
 	};
 
-	// How much of the running tick's news a runtime has heard.
+	// How much of each list a runtime has heard, and which tick that list was of.
+	// A runtime may run before physics in its tick or after it.
 	struct BreakNewsCursor {
-		uint64_t Tick = 0;
-		size_t Reports = 0;
-		size_t Joints = 0;
+		struct Heard {
+			uint64_t Tick = 0;
+			size_t Count = 0;
+		};
+
+		Heard Reports;
+		Heard Joints;
 	};
 
 	// One record as a handler reads it. The instances are apart because each VM
@@ -38,8 +43,8 @@ namespace engine::script {
 		std::array<std::pair<const char *, ecs::Entity>, 3> Instances{};
 	};
 
-	// The Workspace's `physics::BreakReports` and `physics::JointBreaks` since
-	// `cursor`, in that order. Copied, because a handler may destroy a part.
+	// The Workspace's latest `physics::BreakReport`s and `physics::JointBreak`s
+	// since `cursor`, in that order. Copied, because a handler may destroy a part.
 	// Empty while nothing of `PhysicsService` is connected.
 	std::vector<BreakNews>
 	TakeBreakNews(const ecs::Store &store, const SignalTable &signals, BreakNewsCursor &cursor);

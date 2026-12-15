@@ -101,11 +101,15 @@ namespace engine::physics {
 	}
 
 	std::span<const JointBreak> JointBreaks(const ecs::Store &store, ecs::Entity root) {
+		const std::span<const JointBreak> latest = LatestJointBreaks(store, root);
+		return !latest.empty() && latest.front().Tick == store.Time().Tick ? latest
+																		   : std::span<const JointBreak>{};
+	}
+
+	std::span<const JointBreak> LatestJointBreaks(const ecs::Store &store, ecs::Entity root) {
 		const PhysicsWorld *world = WorldOfRoot(store, root);
 		if (world == nullptr) return {};
-		const RigidSolverState &state = PipelineInternals::Solver(*world);
-		return state.BreakTick == store.Time().Tick ? std::span<const JointBreak>(state.Breaks)
-													: std::span<const JointBreak>{};
+		return PipelineInternals::Solver(*world).Breaks;
 	}
 
 	JointLoad JointLoadOf(const ecs::Store &store, ecs::Entity constraint) {

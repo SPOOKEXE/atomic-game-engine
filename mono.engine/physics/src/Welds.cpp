@@ -54,6 +54,13 @@ namespace engine::physics {
 			return store.Has<ecs::Hierarchy>(entity) && InScope(store, entity, scope);
 		}
 
+		// Whether both ends of a link are anchored. Neither follows the other, so
+		// the link does nothing, and the offset it holds is the one its parts have
+		// when the first of them is let go.
+		bool Still(const ecs::Store &store, Entity part0, Entity part1) {
+			return !store.Has<scene::Simulated>(part0) && !store.Has<scene::Simulated>(part1);
+		}
+
 		// Whether a link joins two parts of the scope's root. A link whose
 		// parts another root simulates is refused and reported once. The
 		// primary root of a world with no Workspace links nothing.
@@ -115,10 +122,7 @@ namespace engine::physics {
 
 		// What the part weighs, in its root's axes.
 		void Weigh(
-			const ecs::Store &store,
-			const scene::CollisionShapes *shapes,
-			AssemblyMember &member,
-			bool &turns
+			const ecs::Store &store, const scene::CollisionShapes *shapes, AssemblyMember &member, bool &turns
 		) {
 			member.Centre = member.Local.Position;
 			const scene::RigidBody *body = store.Get<scene::RigidBody>(member.Part);
@@ -368,7 +372,8 @@ namespace engine::physics {
 				.Each([&](Entity owner, const scene::JointInstance &joint) {
 					if (!InScopeRow(store, owner, scope)) return;
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-					if (!joint.Enabled || !PhysicsJointAdmitted(store, scope, owner) ||
+					if (!joint.Enabled || Still(store, joint.Part0, joint.Part1) ||
+						!PhysicsJointAdmitted(store, scope, owner) ||
 						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "joint")) {
 						return;
 					}
@@ -381,7 +386,8 @@ namespace engine::physics {
 				.Each([&](Entity owner, const scene::WeldConstraint &joint) {
 					if (!InScopeRow(store, owner, scope)) return;
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-					if (!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "weld")) {
+					if (Still(store, joint.Part0, joint.Part1) ||
+						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "weld")) {
 						return;
 					}
 
@@ -422,12 +428,14 @@ namespace engine::physics {
 			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
 			if (shapes != nullptr && shapes->CompoundCount() != 0) {
 				Scoped(
-					store.Query<const scene::Collider, const scene::RigidBody>().With<scene::Simulated>(), scope
+					store.Query<const scene::Collider, const scene::RigidBody>().With<scene::Simulated>(),
+					scope
 				)
 					.Each([&](Entity part, const scene::Collider &collider, const scene::RigidBody &body) {
 						if (collider.Shape != scene::ShapeKind::Compound ||
-							body.Kind != scene::BodyKind::Dynamic || CompoundOf(collider, shapes) == nullptr ||
-							!InScopeRow(store, part, scope) || store.Has<scene::CharacterRoot>(part) ||
+							body.Kind != scene::BodyKind::Dynamic ||
+							CompoundOf(collider, shapes) == nullptr || !InScopeRow(store, part, scope) ||
+							store.Has<scene::CharacterRoot>(part) ||
 							store.Get<scene::Transform>(part) == nullptr)
 							return;
 						ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
