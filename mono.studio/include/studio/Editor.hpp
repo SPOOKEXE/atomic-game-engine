@@ -5990,7 +5990,8 @@ namespace studio {
 		// and normals, joints with their axes and limits, centres of mass, bodies
 		// awake or asleep by sleeping set, wheels on the ground, and the limbs and
 		// limits of ragdolls, radii of gyration, assembly roots, swept bodies,
-		// triggers and network owners. See `PhysicsOverlay.cpp`.
+		// triggers, network owners, and contact impulses with their materials.
+		// See `PhysicsOverlay.cpp`.
 		//@{
 		bool ShowPhysicsContacts = false;
 		bool ShowPhysicsJoints = false;
@@ -6003,6 +6004,7 @@ namespace studio {
 		bool ShowPhysicsContinuous = false;
 		bool ShowPhysicsTriggers = false;
 		bool ShowPhysicsOwners = false;
+		bool ShowPhysicsImpulses = false;
 		//@}
 
 		// Draws the physics overlay into one viewport.
@@ -6017,8 +6019,11 @@ namespace studio {
 		// The physics handle being dragged: the instance it edits, whether that
 		// is an attachment, which handle, where it was drawn and which way it
 		// moved when the drag began, its value then, the pointer then, and the
-		// component's bytes then for undo.
+		// component's bytes then for undo. It belongs to the viewport it began
+		// in, so another panel neither moves nor ends it.
 		struct PhysicsHandleDrag {
+			size_t Viewport = 0;
+			WorldId World;
 			Entity Target;
 			bool Point = false;
 			int Handle = -1;
@@ -6032,11 +6037,15 @@ namespace studio {
 		};
 		PhysicsHandleDrag HandleDrag;
 
+		// Ends the drag in progress, if any, recording what it changed as one
+		// undo step.
+		void FinishHandleDrag();
+
 		// Joins the two selected parts with a new instance of `klass`, as one
 		// undo step, and selects the joint. See `ConnectParts`.
 		void ConnectSelection(engine::ecs::ClassId klass);
 
-		// The Model menu's constraint creation entries.
+		// The Insert menu's Constraint submenu.
 		void DrawConnectMenu();
 
 		// Whether the viewport labels visible mesh instances with their selected

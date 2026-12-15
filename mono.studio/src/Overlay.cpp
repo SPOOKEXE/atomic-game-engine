@@ -784,6 +784,11 @@ namespace studio {
 				 Selection != Dragging.Selection || !GizmoDragStoreMatches())) {
 				CancelGizmoDrag();
 			}
+			if (HandleDrag.Handle >= 0 &&
+				(HandleDrag.Viewport >= Overlays.size() || !Overlays[HandleDrag.Viewport].Drawn ||
+				 Overlays[HandleDrag.Viewport].List == nullptr ||
+				 !projections[HandleDrag.Viewport].IsValid()))
+				FinishHandleDrag();
 			if (SurfaceDragging.Active &&
 				(SurfaceDragging.Viewport >= Overlays.size() || !Overlays[SurfaceDragging.Viewport].Drawn ||
 				 Overlays[SurfaceDragging.Viewport].List == nullptr ||

@@ -1,6 +1,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/physics/BodyInspection.hpp>
 #include <engine/physics/BreakReport.hpp>
 #include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <optional>
 #include <studio/PhysicsInspection.hpp>
@@ -39,6 +41,7 @@ namespace studio {
 		constexpr float MARK = 0.08f;
 		constexpr float AXIS_LENGTH = 0.5f;
 		constexpr float ARC_RADIUS = 0.6f;
+		constexpr float IMPULSE_SCALE = 0.25f;
 
 		constexpr uint32_t Colour(int red, int green, int blue, int alpha = 230) {
 			return static_cast<uint32_t>(alpha) << 24 | static_cast<uint32_t>(blue) << 16 |
@@ -55,6 +58,7 @@ namespace studio {
 		constexpr uint32_t AWAKE = Colour(80, 255, 120);
 		constexpr uint32_t WHEEL = Colour(60, 200, 255);
 		constexpr uint32_t LIMB = Colour(255, 200, 120);
+		constexpr uint32_t IMPULSE = Colour(255, 255, 90);
 		constexpr uint32_t ASSEMBLY = Colour(255, 120, 200);
 		constexpr uint32_t SWEPT = Colour(255, 170, 60);
 		constexpr uint32_t CONTINUOUS = Colour(255, 90, 40);
@@ -78,6 +82,13 @@ namespace studio {
 		// round.
 		Vector3 Reference(int axis) {
 			return Unit((axis + 1) % 3);
+		}
+
+		// What a joint carries, or nothing in a world no physics was prepared for,
+		// which physics would report as an error.
+		engine::physics::JointLoad LoadOf(const engine::ecs::Store &store, Entity joint) {
+			if (store.Resource<engine::physics::PhysicsWorld>() == nullptr) return {};
+			return engine::physics::JointLoadOf(store, joint);
 		}
 
 		bool Agrees(const CFrame &first, const CFrame &second) {
@@ -172,11 +183,14 @@ namespace studio {
 		if (world == nullptr) return rows;
 		const auto manifolds = world->Manifolds();
 		total = manifolds.size();
-		rows.reserve(std::min(limit, total));
-		for (const engine::physics::ContactManifold &manifold : manifolds) {
-			if (rows.size() == limit) break;
+		std::vector<engine::physics::ContactPush> pushes =
+			engine::physics::InspectContactPushes(*world, limit);
+		rows.reserve(pushes.size());
+		for (size_t index = 0; index < pushes.size(); index++) {
+			const engine::physics::ContactManifold &manifold = manifolds[index];
 			ContactRow row{manifold.A, manifold.B, manifold.Normal, manifold.PointCount};
 			row.Trigger = manifold.Trigger;
+			row.Push = pushes[index];
 			for (uint8_t at = 0; at < manifold.PointCount; at++)
 				row.Depth = std::max(row.Depth, manifold.Points[at].Penetration);
 			rows.push_back(row);
@@ -188,7 +202,7 @@ namespace studio {
 		std::vector<JointRow> rows;
 		store.Each<const engine::scene::Constraint>([&](Entity owner,
 														const engine::scene::Constraint &joint) {
-			const engine::physics::JointLoad load = engine::physics::JointLoadOf(store, owner);
+			const engine::physics::JointLoad load = LoadOf(store, owner);
 			rows.push_back(
 				{owner,
 				 false,
@@ -374,7 +388,7 @@ namespace studio {
 				if (joint.Attachment0 == engine::ecs::NULL_ENTITY || !store.Alive(joint.Attachment0)) return;
 				const CFrame frame = engine::scene::ResolveAttachment(store, joint.Attachment0);
 				if (!near(frame.Position)) return;
-				const engine::physics::JointLoad load = engine::physics::JointLoadOf(store, owner);
+				const engine::physics::JointLoad load = LoadOf(store, owner);
 				const uint32_t state = joint.Broken ? BROKEN : load.Active ? JOINT : IDLE;
 				if (joint.Attachment1 != engine::ecs::NULL_ENTITY && store.Alive(joint.Attachment1))
 					line(
@@ -497,10 +511,34 @@ namespace studio {
 				}
 			);
 
-		if (wants.Mass && world != nullptr)
-			for (const engine::physics::SolverBody &body : world->Bodies())
-				if (body.Movable && near(body.Centre))
-					cross(body.Centre, body.Assembly ? 0.25f : 0.15f, MASS);
+		if (wants.Mass || wants.Inertia || wants.Assemblies)
+			for (const engine::physics::BodyMass &body : engine::physics::InspectBodyMasses(store)) {
+				if (!near(body.Centre)) continue;
+				if (wants.Mass) cross(body.Centre, body.Parts > 1 ? 0.25f : 0.15f, MASS);
+				if (wants.Assemblies && body.Parts > 1)
+					cross(store.Get<engine::scene::Transform>(body.Root)->Frame.Position, 0.3f, ASSEMBLY);
+				// The radius of gyration about each world axis, sqrt(I / m).
+				if (!wants.Inertia || !body.Turns) continue;
+				for (int axis = 0; axis < 3; axis++) {
+					const float radius = std::sqrt(std::max(body.Inertia[axis], 0.0f) / body.Mass);
+					if (std::isfinite(radius))
+						line(body.Centre - Unit(axis) * radius, body.Centre + Unit(axis) * radius, AXES[axis]);
+				}
+			}
+
+		if (wants.Impulses && world != nullptr) {
+			const auto manifolds = world->Manifolds();
+			const std::vector<engine::physics::ContactPush> pushes =
+				engine::physics::InspectContactPushes(*world, manifolds.size());
+			for (size_t at = 0; at < pushes.size() && lines.size() < limit; at++)
+				for (uint8_t index = 0; index < manifolds[at].PointCount; index++) {
+					const Vector3 point = manifolds[at].Points[index].Position;
+					const Vector3 push = pushes[at].Points[index];
+					const float size = push.Magnitude();
+					if (!near(point) || !(size > 0.0f) || !std::isfinite(size)) continue;
+					line(point, point + push * (std::log10(1.0f + size) * IMPULSE_SCALE / size), IMPULSE);
+				}
+		}
 
 		// A part's collider box, when it lies within reach.
 		const auto outline = [&](Entity part, uint32_t colour) {
@@ -523,34 +561,12 @@ namespace studio {
 			for (const engine::physics::RestingBody &body : world->RestingBodies())
 				outline(body.Owner, body.Asleep ? IslandColour(body.Island) : AWAKE);
 
-		// The radius of gyration about each world axis, sqrt(I / m).
-		if (wants.Inertia && world != nullptr)
-			for (const engine::physics::SolverBody &body : world->Bodies()) {
-				if (!body.Movable || !body.Turns || !(body.Mass > 0.0f) || !near(body.Centre)) continue;
-				for (int axis = 0; axis < 3; axis++) {
-					const float radius = std::sqrt(std::max(body.Inertia[axis], 0.0f) / body.Mass);
-					if (std::isfinite(radius))
-						line(body.Centre - Unit(axis) * radius, body.Centre + Unit(axis) * radius, AXES[axis]);
-				}
-			}
-
 		if (wants.Assemblies && world != nullptr)
 			store.Query<const engine::scene::Transform>().With<engine::scene::Simulated>().Each(
 				[&](Entity part, const engine::scene::Transform &placed) {
 					if (!near(placed.Frame.Position)) return;
 					const Entity root = world->RigidAssemblyRoot(part);
-					if (root == engine::ecs::NULL_ENTITY) return;
-					if (root == part) {
-						const auto body = std::lower_bound(
-							world->Bodies().begin(),
-							world->Bodies().end(),
-							part,
-							[](const engine::physics::SolverBody &row, Entity id) { return row.Owner.Id < id.Id; }
-						);
-						if (body != world->Bodies().end() && body->Owner == part && body->Assembly)
-							cross(placed.Frame.Position, 0.3f, ASSEMBLY);
-						return;
-					}
+					if (root == engine::ecs::NULL_ENTITY || root == part) return;
 					if (const auto *top = store.Alive(root) ? store.Get<engine::scene::Transform>(root) : nullptr)
 						line(placed.Frame.Position, top->Frame.Position, ASSEMBLY);
 				}
@@ -580,6 +596,50 @@ namespace studio {
 				}
 			);
 		return lines;
+	}
+
+	std::vector<OverlayLabel> PhysicsOverlayLabels(
+		const engine::ecs::Store &store,
+		const PhysicsOverlayWants &wants,
+		const Vector3 &eye,
+		float reach,
+		size_t limit
+	) {
+		const auto *world = store.Resource<engine::physics::PhysicsWorld>();
+		if (!wants.Impulses || world == nullptr) return {};
+		const auto manifolds = world->Manifolds();
+		const std::vector<engine::physics::ContactPush> pushes =
+			engine::physics::InspectContactPushes(*world, manifolds.size());
+		std::vector<std::pair<float, size_t>> nearest;
+		for (size_t at = 0; at < manifolds.size(); at++) {
+			if (manifolds[at].PointCount == 0) continue;
+			const float away = (manifolds[at].Points[0].Position - eye).Magnitude();
+			if (away <= reach) nearest.emplace_back(away, at);
+		}
+		const size_t kept = std::min(limit, nearest.size());
+		std::partial_sort(nearest.begin(), nearest.begin() + static_cast<ptrdiff_t>(kept), nearest.end());
+		std::vector<OverlayLabel> labels;
+		labels.reserve(kept);
+		const auto name = [](engine::core::Name material) {
+			return material.IsValid() ? std::string(material.Text()) : std::string("no material");
+		};
+		for (size_t index = 0; index < kept; index++) {
+			const engine::physics::ContactManifold &manifold = manifolds[nearest[index].second];
+			const engine::physics::ContactPush &push = pushes[nearest[index].second];
+			Vector3 middle;
+			for (uint8_t at = 0; at < manifold.PointCount; at++)
+				middle = middle + manifold.Points[at].Position * (1.0f / static_cast<float>(manifold.PointCount));
+			char numbers[64];
+			std::snprintf(
+				numbers, sizeof(numbers), "  %.2f N s  friction %.2f", push.Normal, push.DynamicFriction
+			);
+			labels.push_back(
+				{middle,
+				 name(push.MaterialA) + " / " + name(push.MaterialB) +
+					 (manifold.Trigger ? std::string("  trigger") : std::string(numbers))}
+			);
+		}
+		return labels;
 	}
 
 	namespace {

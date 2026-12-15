@@ -10,6 +10,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/physics/BodyInspection.hpp>
 #include <engine/scene/BreakGroup.hpp>
 #include <engine/scene/Constraints.hpp>
 
@@ -34,6 +35,9 @@ namespace studio {
 		// The deepest overlap of its points, in metres.
 		float Depth = 0.0f;
 		bool Trigger = false;
+		// What the last step pushed with, in newton seconds, the two materials,
+		// and what they agreed on.
+		engine::physics::ContactPush Push;
 	};
 
 	// The contacts of the last step, in pair order. At most `limit` rows;
@@ -101,7 +105,7 @@ namespace studio {
 		bool Contacts = false;
 		// Joint attachments, the line between them, axes and limits.
 		bool Joints = false;
-		// Each body's centre of mass.
+		// Each moving body's centre of mass, whether it falls, rests or sleeps.
 		bool Mass = false;
 		// Bodies outlined green while awake, and in their sleeping set's colour
 		// while asleep.
@@ -124,11 +128,15 @@ namespace studio {
 		// Simulated parts outlined grey for the server and in one colour per
 		// owning player otherwise.
 		bool Owners = false;
+		// The last step's impulse at each contact point, as it pushed the second
+		// of the pair, a decade of newton seconds to a quarter metre. The
+		// labels say how much and between which materials.
+		bool Impulses = false;
 
 		// Whether anything is asked for.
 		bool Any() const {
 			return Contacts || Joints || Mass || Sleep || Vehicles || Ragdolls || Inertia || Assemblies ||
-				   Continuous || Triggers || Owners;
+				   Continuous || Triggers || Owners || Impulses;
 		}
 	};
 
@@ -143,6 +151,22 @@ namespace studio {
 	// `limit` lines. A pure read of the last step, in entity order.
 	std::vector<OverlayLine> PhysicsOverlayLines(
 		engine::ecs::Store &store,
+		const PhysicsOverlayWants &wants,
+		const engine::core::Vector3 &eye,
+		float reach,
+		size_t limit
+	);
+
+	// Words beside a point in the world.
+	struct OverlayLabel {
+		engine::core::Vector3 At;
+		std::string Text;
+	};
+
+	// For the `Impulses` overlay, each touching pair's materials, impulse, and
+	// dynamic friction, for the `limit` pairs nearest `eye` within `reach`.
+	std::vector<OverlayLabel> PhysicsOverlayLabels(
+		const engine::ecs::Store &store,
 		const PhysicsOverlayWants &wants,
 		const engine::core::Vector3 &eye,
 		float reach,

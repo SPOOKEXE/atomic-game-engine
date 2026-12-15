@@ -15,6 +15,7 @@
 #include <engine/scene/Constraints.hpp>
 
 #include <cmath>
+#include <utility>
 #include <imgui.h>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
@@ -26,6 +27,7 @@ namespace studio {
 		// How far from the eye the overlay draws, and how much of it.
 		constexpr float OVERLAY_REACH = 120.0f;
 		constexpr size_t OVERLAY_LINES = 40000;
+		constexpr size_t OVERLAY_LABELS = 64;
 
 		// How near the pointer must be to take a handle, in pixels.
 		constexpr float GRAB_PIXELS = 8.0f;
@@ -69,44 +71,75 @@ namespace studio {
 		wants.Continuous = ShowPhysicsContinuous;
 		wants.Triggers = ShowPhysicsTriggers;
 		wants.Owners = ShowPhysicsOwners;
+		wants.Impulses = ShowPhysicsImpulses;
 		if (!wants.Any() || Universe == nullptr) return;
 		ImDrawList *list = Overlays[viewport].List;
 		if (list == nullptr) return;
 		std::vector<OverlayLine> lines;
+		std::vector<OverlayLabel> labels;
 		Universe->Enter(ViewportWorld(viewport), [&](engine::ecs::Store &store) {
 			lines = PhysicsOverlayLines(store, wants, panel.Eye, OVERLAY_REACH, OVERLAY_LINES);
+			labels = PhysicsOverlayLabels(store, wants, panel.Eye, OVERLAY_REACH, OVERLAY_LABELS);
 		});
 		for (const OverlayLine &line : lines) {
 			glm::vec2 a{}, b{};
 			if (panel.ProjectSegment(line.From, line.To, a, b))
 				list->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), line.Colour, 1.5f);
 		}
+		for (const OverlayLabel &label : labels) {
+			glm::vec2 at{};
+			if (panel.WorldToPanel(label.At, at))
+				list->AddText(ImVec2(at.x + 8.0f, at.y - 6.0f), IM_COL32(255, 255, 255, 255), label.Text.c_str());
+		}
+	}
+
+	void Editor::FinishHandleDrag() {
+		PhysicsHandleDrag drag = std::exchange(HandleDrag, {});
+		if (drag.Handle < 0 || Universe == nullptr || Commands == nullptr) return;
+		std::vector<std::byte> after;
+		Universe->Enter(drag.World, [&](engine::ecs::Store &store) {
+			if (!store.Alive(drag.Target)) return;
+			if (drag.Point) {
+				if (const auto *point = store.Get<engine::scene::Attachment>(drag.Target)) after = BytesOf(*point);
+			} else if (const auto *joint = store.Get<engine::scene::Constraint>(drag.Target)) {
+				after = BytesOf(*joint);
+			}
+		});
+		if (after.empty() || after == drag.Before) return;
+		Commands->RecordComponent(
+			drag.World,
+			drag.Target,
+			engine::core::Name(drag.Point ? "scene.Attachment" : "scene.Constraint"),
+			std::move(drag.Before),
+			std::move(after),
+			drag.Point ? "Move Attachment" : "Constraint Handle"
+		);
+		MarkModified();
 	}
 
 	bool Editor::DrawPhysicsHandles(size_t viewport, const PanelProjection &panel) {
 		const WorldId world = ViewportWorld(viewport);
 		ImDrawList *list = Overlays[viewport].List;
+		const bool elsewhere = HandleDrag.Handle >= 0 && HandleDrag.Viewport != viewport;
+		const auto stop = [&] {
+			if (!elsewhere) FinishHandleDrag();
+		};
 		if (!ShowPhysicsJoints || Universe == nullptr || list == nullptr || Selection.size() != 1 ||
 			SelectionWorld != world) {
-			HandleDrag = {};
+			stop();
 			return false;
 		}
 		const Entity chosen = Selection.front();
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
 		bool over = false;
-		struct Finished {
-			Entity Target;
-			engine::core::Name Component;
-			std::vector<std::byte> Before, After;
-			const char *Label;
-		};
-		std::optional<Finished> finished;
+		// Ended after the world is left, because recording enters it again.
+		bool ended = false;
 
 		Universe->Enter(world, [&](engine::ecs::Store &store) {
 			using engine::scene::Attachment;
 			using engine::scene::Constraint;
 			if (!store.Alive(chosen)) {
-				HandleDrag = {};
+				ended = true;
 				return;
 			}
 			// A constraint's own handles, then its first attachment's turn rings;
@@ -130,7 +163,7 @@ namespace studio {
 			}
 			const size_t count = joints.size() + points.size();
 			if (count == 0) {
-				HandleDrag = {};
+				ended = true;
 				return;
 			}
 
@@ -142,7 +175,7 @@ namespace studio {
 				glm::vec2 spot{};
 				if (!panel.WorldToPanel(position, spot)) continue;
 				const bool lit =
-					HandleDrag.Handle == static_cast<int>(at) ||
+					(!elsewhere && HandleDrag.Handle == static_cast<int>(at)) ||
 					(HandleDrag.Handle < 0 && std::hypot(spot.x - mouse.x, spot.y - mouse.y) <= GRAB_PIXELS);
 				if (lit && hovered < 0) hovered = static_cast<int>(at);
 				uint32_t colour = 0;
@@ -160,11 +193,14 @@ namespace studio {
 				);
 			}
 
+			if (elsewhere) return;
 			if (HandleDrag.Handle < 0) {
 				if (hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 					const size_t at = static_cast<size_t>(hovered);
 					PhysicsHandleDrag drag;
 					drag.Handle = hovered;
+					drag.Viewport = viewport;
+					drag.World = world;
 					drag.Mouse[0] = mouse.x;
 					drag.Mouse[1] = mouse.y;
 					if (at < joints.size()) {
@@ -192,7 +228,7 @@ namespace studio {
 			const bool valid = at < count && (at >= joints.size()) == HandleDrag.Point &&
 							   HandleDrag.Target == (HandleDrag.Point ? point : chosen);
 			if (!valid) {
-				HandleDrag = {};
+				ended = true;
 				return;
 			}
 			glm::vec2 from{}, to{};
@@ -216,36 +252,9 @@ namespace studio {
 					store.Set(chosen, *edited);
 				}
 			}
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-				if (HandleDrag.Point)
-					finished = Finished{
-						point,
-						engine::core::Name("scene.Attachment"),
-						std::move(HandleDrag.Before),
-						BytesOf(*store.Get<Attachment>(point)),
-						"Move Attachment"
-					};
-				else
-					finished = Finished{
-						chosen,
-						engine::core::Name("scene.Constraint"),
-						std::move(HandleDrag.Before),
-						BytesOf(*store.Get<Constraint>(chosen)),
-						"Constraint Handle"
-					};
-				HandleDrag = {};
-			}
+			ended = !ImGui::IsMouseDown(ImGuiMouseButton_Left);
 		});
-
-		if (finished && finished->Before != finished->After && Commands != nullptr)
-			Commands->RecordComponent(
-				world,
-				finished->Target,
-				finished->Component,
-				std::move(finished->Before),
-				std::move(finished->After),
-				finished->Label
-			);
+		if (ended) stop();
 		return over;
 	}
 
@@ -261,14 +270,26 @@ namespace studio {
 			if (Commands != nullptr) batch.emplace(*Commands, true);
 			Universe->Enter(world, [&](engine::ecs::Store &store) {
 				made = ConnectParts(store, first, second, klass);
-				if (Commands != nullptr)
-					for (const Entity instance : made)
-						Commands->RecordCreate(
-							store,
-							world,
-							instance,
-							"Connect with " + std::string(engine::ecs::Classes::Describe(klass).Name.Text())
-						);
+				if (Commands == nullptr || made.empty()) return;
+				const std::string label =
+					"Connect with " + std::string(engine::ecs::Classes::Describe(klass).Name.Text());
+				for (const Entity instance : made)
+					Commands->RecordCreate(store, world, instance, label);
+				// A create record keeps only what is inside its own subtree, and the
+				// ends are not under the joint, so a redo needs them as edits.
+				const bool welds = store.Has<engine::scene::WeldConstraint>(made.back());
+				const std::pair<const char *, Entity> ends[2] = {
+					{welds ? "Part0" : "Attachment0", welds ? first : made[0]},
+					{welds ? "Part1" : "Attachment1", welds ? second : made[welds ? 0 : 1]},
+				};
+				for (const auto &[property, end] : ends) {
+					engine::game::PropertyValue before, after;
+					before.Type = after.Type = engine::ecs::PropertyType::Reference;
+					after.Reference = end;
+					Commands->RecordProperty(
+						world, made.back(), engine::core::Name(property), before, after, label
+					);
+				}
 			});
 		}
 		if (made.empty()) {
@@ -282,6 +303,7 @@ namespace studio {
 	}
 
 	void Editor::DrawConnectMenu() {
+		if (!ImGui::BeginMenu("Constraint")) return;
 		const bool ready = Selection.size() == 2;
 		if (!ready) ImGui::TextDisabled("select two parts");
 		for (const char *name :
@@ -295,5 +317,6 @@ namespace studio {
 			const engine::ecs::ClassId klass = engine::ecs::Classes::Find(engine::core::Name(name));
 			if (ImGui::MenuItem(name, nullptr, false, ready && klass.IsValid())) ConnectSelection(klass);
 		}
+		ImGui::EndMenu();
 	}
 }

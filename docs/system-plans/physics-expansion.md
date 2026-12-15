@@ -960,8 +960,11 @@ Studio adds editing and diagnostics over the same ECS rows:
   attachment that aim its axis; a selected attachment has move arrows and turn
   rings along its own axes
 - done: inertia (radius of gyration), assembly-root, CCD (swept in amber,
-  continuous in red), trigger, and network-owner viewport modes
-- live impulses and material-pair inspection in the viewport
+  continuous in red), trigger, and network-owner viewport modes; mass, inertia and assembly roots
+  cover every dynamic body, falling, resting or asleep
+- done: live impulses, the overlay's Contact Impulses, as lines on a log scale
+  with each pair's materials, friction and bounce beside them; the Contacts tab
+  gives the same numbers for every pair touching
 - done: vehicle suspension and wheel-contact diagnostics, the overlay's Wheels
 - done: ragdoll limit preview, the overlay's Ragdoll Limbs, and recovery-volume
   validation in the problem list
@@ -1140,8 +1143,10 @@ and welds to removed parts and to themselves, and checks every destruction
 limit each tick and that memory comes back each round. Constraint handles
 cover limits, target, speed and break loads; attachments move and turn in the
 viewport; Insert > Constraint joins two parts; inertia, assembly roots, CCD,
-triggers and network owners have viewport modes. Open: the Studio views were
-checked headless only.
+triggers, network owners and live contact impulses have viewport modes. Tests
+feed pointer and menu input through the editor: one handle drag and one
+Insert > Constraint are each one undo step, and undo and redo put back the joint
+and what it joins. Open: the Studio views were checked headless only.
 
 ## Focused test plan
 

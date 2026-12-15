@@ -13,6 +13,7 @@
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
+#include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -468,8 +469,99 @@ TEST_CASE("the overlay shows inertia, assembly roots, swept bodies, triggers and
 	world.GetMutable<RigidBody>(lid)->Detection = CollisionDetection::Discrete;
 	CHECK(count({.Continuous = true}) == 2 * 12);
 	CHECK(count({.Triggers = true}) == 12);
-	// Every simulated part, all the server's.
+	// Every simulated part, all the server's and so in one colour.
+	const auto colours = [&](Vector3 middle) {
+		std::vector<uint32_t> found;
+		for (const OverlayLine &line : PhysicsOverlayLines(world, {.Owners = true}, middle, 1.0f, 1000))
+			if (std::find(found.begin(), found.end(), line.Colour) == found.end()) found.push_back(line.Colour);
+		return found;
+	};
 	CHECK(count({.Owners = true}) == 3 * 12);
+	const Vector3 crateAt{0, 0.5f, 0}, bulletAt{-5, 0.1f, 0};
+	const std::vector<uint32_t> server = colours(crateAt);
+	REQUIRE(server.size() == 1);
+	CHECK(colours(bulletAt) == server);
+
+	// Handed to two players, each owner has a colour of its own, the lid goes
+	// with the crate it is welded to, and giving one back makes it the server's.
+	const Entity anna = world.CreateInstance(PlayerClass(), "Anna");
+	const Entity ben = world.CreateInstance(PlayerClass(), "Ben");
+	REQUIRE(SetNetworkOwner(world, crate, anna));
+	REQUIRE(SetNetworkOwner(world, bullet, ben));
+	const std::vector<uint32_t> annas = colours(crateAt), bens = colours(bulletAt);
+	REQUIRE(annas.size() == 1);
+	REQUIRE(bens.size() == 1);
+	CHECK(annas != server);
+	CHECK(bens != server);
+	CHECK(annas != bens);
+	CHECK(count({.Owners = true}) == 3 * 12);
+	REQUIRE(SetNetworkOwner(world, crate, engine::ecs::NULL_ENTITY));
+	CHECK(colours(crateAt) == server);
 	CHECK(PhysicsOverlayWants{.Owners = true}.Any());
 	CHECK_FALSE(PhysicsOverlayWants{}.Any());
+}
+
+TEST_CASE("mass, inertia and assembly roots show for bodies in free fall and asleep", "[studio][physics]") {
+	Yard yard;
+	Store &world = yard.World;
+	const Entity left = yard.Box("Left", {0, 50, 0}, {1, 1, 1}, false);
+	const Entity right = yard.Box("Right", {2, 50, 0}, {1, 1, 1}, false);
+	world.Set(yard.Make("WeldConstraint", "Weld", left), WeldConstraint{left, right});
+	yard.Box("Alone", {8, 50, 0}, {1, 1, 1}, false);
+	yard.Run(3);
+	REQUIRE(world.Resource<engine::physics::PhysicsWorld>()->Bodies().empty());
+	const auto lines = [&](PhysicsOverlayWants wants) {
+		return PhysicsOverlayLines(world, wants, {0, 50, 0}, 100.0f, 100000);
+	};
+	// Two bodies, three lines each.
+	const std::vector<OverlayLine> mass = lines({.Mass = true});
+	REQUIRE(mass.size() == 2 * 3);
+	CHECK((mass[0].From.X + mass[0].To.X) * 0.5f == Catch::Approx(1.0f));
+	CHECK(lines({.Inertia = true}).size() == 2 * 3);
+	// The other part's line to the root, and the root's mark.
+	CHECK(lines({.Assemblies = true}).size() == 1 + 3);
+
+	yard.Box("Floor", {0, 47, 0}, {40, 1, 40}, true);
+	yard.Run(400);
+	REQUIRE(world.Resource<engine::physics::PhysicsWorld>()->Sleeping(left));
+	CHECK(lines({.Mass = true}).size() == 2 * 3);
+}
+
+TEST_CASE("the overlay and the contact rows show each push and its materials", "[studio][physics]") {
+	Yard yard;
+	Store &world = yard.World;
+	const Entity floor = yard.Box("Floor", {0, -0.5f, 0}, {40, 1, 40}, true);
+	const Entity crate = yard.Box("Crate", {0, 0.5f, 0}, {1, 1, 1}, false);
+	yard.Box("Far", {15, 0.5f, 0}, {1, 1, 1}, false);
+	world.GetMutable<Surface>(floor)->Material = Name("Ice");
+	world.GetMutable<Surface>(crate)->Material = Name("Wood");
+	world.GetMutable<RigidBody>(crate)->Mass = 10.0f;
+	yard.Run(5);
+
+	size_t total = 0;
+	const std::vector<ContactRow> rows = InspectContacts(world, 10, total);
+	REQUIRE(rows.size() == 2);
+	const ContactRow &row = rows[0].A == crate || rows[0].B == crate ? rows[0] : rows[1];
+	CHECK((row.A == floor ? row.Push.MaterialA : row.Push.MaterialB) == Name("Ice"));
+	CHECK((row.A == floor ? row.Push.MaterialB : row.Push.MaterialA) == Name("Wood"));
+	CHECK(row.Push.Normal > 0.5f);
+
+	const Vector3 eye{0, 1, 3};
+	const PhysicsOverlayWants wants{.Impulses = true};
+	// A line for each point that pushed, straight up or down.
+	const std::vector<OverlayLine> lines = PhysicsOverlayLines(world, wants, eye, 8.0f, 1000);
+	REQUIRE(lines.size() >= 3);
+	for (const OverlayLine &line : lines)
+		CHECK(std::abs((line.To - line.From).Unit().Y) > 0.99f);
+
+	// One label a pair, the nearest first, at most as many as asked.
+	CHECK(PhysicsOverlayLabels(world, wants, eye, 100.0f, 10).size() == 2);
+	CHECK(PhysicsOverlayLabels(world, wants, eye, 8.0f, 10).size() == 1);
+	const std::vector<OverlayLabel> labels = PhysicsOverlayLabels(world, wants, eye, 100.0f, 1);
+	REQUIRE(labels.size() == 1);
+	CHECK(labels[0].Text.find("Ice") != std::string::npos);
+	CHECK(labels[0].Text.find("Wood") != std::string::npos);
+	CHECK(labels[0].Text.find("N s") != std::string::npos);
+	CHECK(labels[0].At.Y == Catch::Approx(0.0f).margin(0.02));
+	CHECK(PhysicsOverlayLabels(world, {}, eye, 100.0f, 10).empty());
 }

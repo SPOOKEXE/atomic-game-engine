@@ -8,6 +8,7 @@
 #include <engine/gui/Document.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 
@@ -90,6 +91,16 @@ namespace studio {
 			engine::core::ByteReader reader(bytes);
 			type.Read(reader, value, 1);
 			const bool valid = !reader.Failed() && reader.AtEnd();
+			// The bytes name the attachments by raw handle, and an undone delete
+			// or a redone create gives an instance a new one. What a joint joins
+			// is changed through its reference properties, which follow that, so
+			// the live ends stay.
+			if (valid && id == engine::ecs::Components::Of<engine::scene::Constraint>())
+				if (const auto *live = store.Get<engine::scene::Constraint>(instance)) {
+					auto &row = *static_cast<engine::scene::Constraint *>(value);
+					row.Attachment0 = live->Attachment0;
+					row.Attachment1 = live->Attachment1;
+				}
 			if (valid) store.SetComponent(instance, id, value);
 			type.Destruct(value, 1);
 			::operator delete(value, std::align_val_t(type.Alignment));

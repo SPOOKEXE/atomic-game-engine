@@ -376,6 +376,7 @@ namespace studio {
 		view("Particle Emitters", "Draw particle emitters in edit mode", &ShowParticleEmitters);
 		view("Collider Outlines", "Outline the shapes parts collide as", &ShowColliders);
 		view("Contact Points", "Show where bodies touch and which way they push", &ShowPhysicsContacts);
+		view("Contact Impulses", "Show how hard each contact pushes and between which materials", &ShowPhysicsImpulses);
 		view("Joints and Limits", "Show joints, their axes and limits, and drag a selected one's limits", &ShowPhysicsJoints);
 		view("Centres of Mass", "Mark where each body turns about", &ShowPhysicsMass);
 		view("Sleep and Islands", "Outline bodies green while awake and by sleeping set while asleep", &ShowPhysicsSleep);

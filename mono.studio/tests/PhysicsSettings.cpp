@@ -7,8 +7,10 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -16,18 +18,22 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <memory>
 #include <string>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
+#include <studio/PhysicsInspection.hpp>
+#include <studio/Projection.hpp>
 
 TEST_SUITE_ID("studio.physics_settings")
 TEST_DEPENDS("engine.scene.collisiongroups")
 TEST_DEPENDS("studio.commands")
 
 using engine::core::Name;
+using engine::core::Vector3;
 using engine::ecs::Entity;
 using engine::ecs::Store;
 using engine::scene::Collider;
@@ -51,6 +57,51 @@ namespace studio {
 		}
 		static void DrawProfiler(Editor &editor) {
 			editor.DrawPhysicsSolver();
+		}
+
+		// A panel showing `world` from `eye`, filling the frame, with the joint
+		// handles on.
+		static void OpenViewport(Editor &editor, engine::world::WorldId world, Vector3 eye) {
+			editor.RegisterOperators();
+			editor.Active = world;
+			editor.SelectionWorld = world;
+			editor.Commands = std::make_unique<CommandLog>(*editor.Universe);
+			editor.ShowPhysicsJoints = true;
+			auto &slot = editor.Overlays[0];
+			slot.Presented = true;
+			slot.PresentedWorld = world;
+			slot.PresentedFrame = engine::core::CFrame(eye);
+			slot.PresentedFieldOfView = 1.0f;
+			slot.Width = ImGui::GetIO().DisplaySize.x;
+			slot.Height = ImGui::GetIO().DisplaySize.y;
+			slot.Drawn = true;
+		}
+		// The whole overlay pass, as a frame runs it, clicks included.
+		static void DrawViewport(Editor &editor) {
+			auto &slot = editor.Overlays[0];
+			slot.List = ImGui::GetBackgroundDrawList();
+			editor.DrawViewportOverlays();
+		}
+		static ImVec2 OnScreen(Editor &editor, Vector3 at) {
+			glm::vec2 point{};
+			REQUIRE(editor.ProjectionFor(0).WorldToPanel(at, point));
+			return {point.x, point.y};
+		}
+		static void DrawMenuBar(Editor &editor) {
+			editor.DrawMenuBar();
+		}
+		static void Select(Editor &editor, engine::world::WorldId world, std::vector<Entity> chosen) {
+			editor.SelectionWorld = world;
+			editor.Selection = std::move(chosen);
+		}
+		static std::vector<Entity> Selected(const Editor &editor) {
+			return editor.Selection;
+		}
+		static bool Dragging(const Editor &editor) {
+			return editor.HandleDrag.Handle >= 0;
+		}
+		static void HideJoints(Editor &editor) {
+			editor.ShowPhysicsJoints = false;
 		}
 	};
 }
@@ -307,4 +358,284 @@ TEST_CASE(
 		panelpicture::Click(draw, panelpicture::TabAt(tab));
 		panelpicture::Frame(draw);
 	}
+}
+
+namespace {
+	// Two anchored parts in a world a viewport looks at.
+	struct Bench {
+		PanelJobs Jobs;
+		panelpicture::Context Gui{{1280.0f, 720.0f}};
+		studio::Editor Editor;
+		engine::world::WorldId World;
+		Entity Left;
+		Entity Right;
+
+		Bench() {
+			engine::scene::RegisterSceneComponents();
+			engine::scene::RegisterSceneClasses();
+			Editor.Universe = std::make_unique<engine::world::Universe>();
+			World = Editor.Universe->Create({.Name = Name("studio.physics-handles")});
+			Editor.Universe->Enter(World, [&](Store &store) {
+				const Entity workspace = engine::scene::InstallServices(store);
+				for (const float x : {-2.0f, 2.0f}) {
+					const Entity part = engine::scene::MakePart(
+						store,
+						{.Frame = engine::core::CFrame(Vector3{x, 0, 0}), .Size = {1, 1, 1}, .Simulated = false}
+					);
+					REQUIRE(store.SetParent(part, workspace));
+					(x < 0 ? Left : Right) = part;
+				}
+			});
+			PhysicsPanelProbe::OpenViewport(Editor, World, {0, 0, 8});
+		}
+
+		template <class T> T Read(Entity instance) {
+			T value;
+			Editor.Universe->Enter(World, [&](Store &store) { value = *store.Get<T>(instance); });
+			return value;
+		}
+		// The instances directly under a part, by class name.
+		std::vector<Entity> Under(Entity part, const char *klass) {
+			std::vector<Entity> found;
+			Editor.Universe->Enter(World, [&](Store &store) {
+				const auto wanted = engine::ecs::Classes::Find(Name(klass));
+				store.EachChild(part, [&](Entity child) {
+					if (store.IsA(child, wanted)) found.push_back(child);
+				});
+			});
+			return found;
+		}
+		Vector3 At(Entity attachment) {
+			Vector3 at;
+			Editor.Universe->Enter(World, [&](Store &store) {
+				at = engine::scene::ResolveAttachment(store, attachment).Position;
+			});
+			return at;
+		}
+
+		void Viewport(ImVec2 mouse, bool down) {
+			panelpicture::Frame([&] { PhysicsPanelProbe::DrawViewport(Editor); }, mouse, down);
+		}
+		// Presses on a point, moves over several frames and lets go.
+		void Drag(ImVec2 from, ImVec2 to) {
+			Viewport(from, false);
+			Viewport(from, false);
+			Viewport(from, true);
+			REQUIRE(PhysicsPanelProbe::Dragging(Editor));
+			for (int step = 1; step <= 4; step++)
+				Viewport({from.x + (to.x - from.x) * step / 4.0f, from.y + (to.y - from.y) * step / 4.0f}, true);
+			Viewport(to, false);
+			REQUIRE_FALSE(PhysicsPanelProbe::Dragging(Editor));
+		}
+
+		void Menu(ImVec2 mouse, bool down = false) {
+			panelpicture::Frame([&] { PhysicsPanelProbe::DrawMenuBar(Editor); }, mouse, down);
+		}
+		static ImGuiWindow *Open(const char *name) {
+			ImGuiWindow *window = ImGui::FindWindowByName(name);
+			// Dropdowns on one level share an id, and only the name tells them apart.
+			return window != nullptr && window->Active && std::string(window->Name) == name ? window : nullptr;
+		}
+		// Opens a dropdown: presses the first one, then slides along the bar.
+		ImGuiWindow *OpenMenu(const char *name) {
+			const std::string id = std::string(name) + "###Menu_00";
+			Menu({15.0f, 10.0f});
+			Menu({15.0f, 10.0f}, true);
+			Menu({15.0f, 10.0f});
+			for (float x = 15.0f; x < 500.0f && Open(id.c_str()) == nullptr; x += 6.0f)
+				Menu({x, 10.0f});
+			Menu(ImGui::GetIO().MousePos);
+			REQUIRE(Open(id.c_str()) != nullptr);
+			return Open(id.c_str());
+		}
+		void Press(ImVec2 at) {
+			Menu(at);
+			Menu(at);
+			Menu(at, true);
+			Menu(at);
+			Menu({-1.0f, -1.0f});
+		}
+		static ImVec2 Row(const ImGuiWindow &menu, int row) {
+			return {
+				menu.Pos.x + 30.0f,
+				menu.Pos.y + menu.WindowPadding.y + ImGui::GetTextLineHeightWithSpacing() * (row + 0.5f)
+			};
+		}
+		void Undo() {
+			Press(Row(*OpenMenu("Edit"), 0));
+		}
+		void Redo() {
+			Press(Row(*OpenMenu("Edit"), 1));
+		}
+		// Insert > Constraint > the `row`th class.
+		void Connect(int row) {
+			const ImGuiWindow *insert = OpenMenu("Insert");
+			const float bottom = insert->Pos.y + insert->Size.y;
+			const float x = insert->Pos.x + 30.0f;
+			for (float y = insert->Pos.y + 8.0f; y < bottom && Open("Constraint###Menu_01") == nullptr; y += 6.0f)
+				Menu({x, y});
+			const ImGuiWindow *submenu = Open("Constraint###Menu_01");
+			panelpicture::SavePanelPicture("physics-connect-menu");
+			REQUIRE(submenu != nullptr);
+			Menu({x, ImGui::GetIO().MousePos.y});
+			Press(Row(*submenu, row));
+		}
+	};
+}
+
+TEST_CASE("Insert > Constraint joins two parts in one undo step, and redo joins them again", "[studio][physics]") {
+	Bench bench;
+	studio::Editor &editor = bench.Editor;
+	const auto &log = PhysicsPanelProbe::Log(editor);
+
+	// With one part chosen the rows are off.
+	PhysicsPanelProbe::Select(editor, bench.World, {bench.Left});
+	bench.Connect(2);
+	CHECK(bench.Under(bench.Left, "Constraint").empty());
+	CHECK_FALSE(log.CanUndo());
+
+	PhysicsPanelProbe::Select(editor, bench.World, {bench.Left, bench.Right});
+	bench.Connect(1);
+	const auto joined = [&] {
+		const std::vector<Entity> joints = bench.Under(bench.Left, "HingeConstraint");
+		const std::vector<Entity> near = bench.Under(bench.Left, "Attachment");
+		const std::vector<Entity> far = bench.Under(bench.Right, "Attachment");
+		REQUIRE(joints.size() == 1);
+		REQUIRE(near.size() == 1);
+		REQUIRE(far.size() == 1);
+		const auto joint = bench.Read<engine::scene::Constraint>(joints[0]);
+		CHECK(joint.Attachment0 == near[0]);
+		CHECK(joint.Attachment1 == far[0]);
+		CHECK(bench.At(near[0]).X == Catch::Approx(0.0f).margin(1e-5));
+		CHECK(bench.At(far[0]).X == Catch::Approx(0.0f).margin(1e-5));
+		return joints[0];
+	};
+	const Entity first = joined();
+	CHECK(PhysicsPanelProbe::Selected(editor) == std::vector<Entity>{first});
+
+	// One press takes the joint and both attachments away, and nothing is left
+	// to undo. One more puts all three back, joined.
+	bench.Undo();
+	CHECK(bench.Under(bench.Left, "Instance").empty());
+	CHECK(bench.Under(bench.Right, "Instance").empty());
+	CHECK_FALSE(log.CanUndo());
+	bench.Redo();
+	(void)joined();
+	CHECK_FALSE(log.CanRedo());
+
+	// Twice round gives the same.
+	bench.Undo();
+	CHECK(bench.Under(bench.Right, "Instance").empty());
+	bench.Redo();
+	(void)joined();
+
+	// A weld names the parts and makes nothing else.
+	bench.Undo();
+	PhysicsPanelProbe::Select(editor, bench.World, {bench.Left, bench.Right});
+	bench.Connect(0);
+	const auto welded = [&] {
+		const std::vector<Entity> welds = bench.Under(bench.Left, "WeldConstraint");
+		REQUIRE(welds.size() == 1);
+		CHECK(bench.Under(bench.Left, "Attachment").empty());
+		CHECK(bench.Read<engine::scene::WeldConstraint>(welds[0]).Part0 == bench.Left);
+		CHECK(bench.Read<engine::scene::WeldConstraint>(welds[0]).Part1 == bench.Right);
+	};
+	welded();
+	bench.Undo();
+	CHECK(bench.Under(bench.Left, "Instance").empty());
+	CHECK_FALSE(log.CanUndo());
+	bench.Redo();
+	welded();
+}
+
+TEST_CASE("dragging a joint's or an attachment's handle is one undo step", "[studio][physics]") {
+	Bench bench;
+	studio::Editor &editor = bench.Editor;
+	const auto &log = PhysicsPanelProbe::Log(editor);
+	PhysicsPanelProbe::Select(editor, bench.World, {bench.Left, bench.Right});
+	bench.Connect(1);
+	Entity joint = bench.Under(bench.Left, "HingeConstraint").at(0);
+	const Entity anchor = bench.Under(bench.Left, "Attachment").at(0);
+
+	const auto handle = [&](studio::HandleKind kind) {
+		for (const studio::ConstraintHandle &each : studio::ConstraintHandles(
+				 bench.Read<engine::scene::Constraint>(joint), engine::core::CFrame(bench.At(anchor))
+			 ))
+			if (each.Kind == kind) return each;
+		FAIL("no such handle");
+		return studio::ConstraintHandle{};
+	};
+
+	// The break load's handle hangs below the joint; half a metre down is more
+	// than three decades.
+	const studio::ConstraintHandle load = handle(studio::HandleKind::BreakForce);
+	bench.Drag(
+		PhysicsPanelProbe::OnScreen(editor, load.Position),
+		PhysicsPanelProbe::OnScreen(editor, load.Position + load.Direction * 3.0f)
+	);
+	const float dragged = bench.Read<engine::scene::Constraint>(joint).BreakForce;
+	CHECK(dragged == Catch::Approx(999.0f).epsilon(0.05f));
+	// The press took the handle and chose nothing else.
+	CHECK(PhysicsPanelProbe::Selected(editor) == std::vector<Entity>{joint});
+	CHECK(log.NextUndo() == "Constraint Handle");
+
+	bench.Undo();
+	CHECK(bench.Read<engine::scene::Constraint>(joint).BreakForce == 0.0f);
+	CHECK(log.NextUndo() == "Connect with HingeConstraint");
+	bench.Redo();
+	CHECK(bench.Read<engine::scene::Constraint>(joint).BreakForce == dragged);
+
+	// Undoing the joint as well and redoing both puts the load on the rebuilt
+	// joint, which still joins the rebuilt attachments.
+	bench.Undo();
+	bench.Undo();
+	REQUIRE(bench.Under(bench.Left, "Instance").empty());
+	bench.Redo();
+	bench.Redo();
+	joint = bench.Under(bench.Left, "HingeConstraint").at(0);
+	const auto rebuilt = bench.Read<engine::scene::Constraint>(joint);
+	CHECK(rebuilt.BreakForce == dragged);
+	const Entity rebuiltAnchor = bench.Under(bench.Left, "Attachment").at(0);
+	CHECK(rebuilt.Attachment0 == rebuiltAnchor);
+	CHECK(rebuilt.Attachment1 == bench.Under(bench.Right, "Attachment").at(0));
+
+	// An attachment's X arrow, a metre to the right.
+	PhysicsPanelProbe::Select(editor, bench.World, {rebuiltAnchor});
+	const Vector3 tip = studio::AttachmentHandles(engine::core::CFrame(bench.At(rebuiltAnchor)))[0].Position;
+	bench.Drag(
+		PhysicsPanelProbe::OnScreen(editor, tip),
+		PhysicsPanelProbe::OnScreen(editor, tip + Vector3{1, 0, 0})
+	);
+	CHECK(bench.At(rebuiltAnchor).X == Catch::Approx(1.0f).margin(0.02));
+	CHECK(bench.At(rebuiltAnchor).Y == Catch::Approx(0.0f).margin(1e-4));
+	CHECK(log.NextUndo() == "Move Attachment");
+	bench.Undo();
+	CHECK(bench.At(rebuiltAnchor).X == Catch::Approx(0.0f).margin(1e-5));
+	CHECK(log.NextUndo() == "Constraint Handle");
+	bench.Redo();
+	CHECK(bench.At(rebuiltAnchor).X == Catch::Approx(1.0f).margin(0.02));
+
+	// A press that moves nothing is no edit.
+	PhysicsPanelProbe::Select(editor, bench.World, {joint});
+	const ImVec2 still = PhysicsPanelProbe::OnScreen(
+		editor,
+		studio::ConstraintHandles(
+			bench.Read<engine::scene::Constraint>(joint), engine::core::CFrame(bench.At(rebuiltAnchor))
+		)[0]
+			.Position
+	);
+	bench.Drag(still, still);
+	CHECK(log.NextUndo() == "Move Attachment");
+
+	// Switching the view off mid-drag keeps what was dragged, as one step.
+	bench.Viewport(still, false);
+	bench.Viewport(still, true);
+	bench.Viewport({still.x, still.y + 40.0f}, true);
+	PhysicsPanelProbe::HideJoints(editor);
+	bench.Viewport({still.x, still.y + 80.0f}, true);
+	CHECK_FALSE(PhysicsPanelProbe::Dragging(editor));
+	CHECK(bench.Read<engine::scene::Constraint>(joint).BreakForce > dragged);
+	CHECK(log.NextUndo() == "Constraint Handle");
+	bench.Undo();
+	CHECK(bench.Read<engine::scene::Constraint>(joint).BreakForce == dragged);
 }

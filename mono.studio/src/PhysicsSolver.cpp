@@ -88,8 +88,18 @@ namespace studio {
 			size_t total = 0;
 			const std::vector<ContactRow> rows = InspectContacts(store, SHOWN_ROWS, total);
 			ImGui::Text("%zu pairs touching%s", total, total > rows.size() ? ", first 512 shown" : "");
-			if (!BeginRows("physics contacts", 6)) return;
-			for (const char *label : {"A", "B", "points", "depth m", "normal", "trigger"})
+			if (!BeginRows("physics contacts", 10)) return;
+			for (const char *label :
+				 {"A",
+				  "B",
+				  "points",
+				  "depth m",
+				  "normal",
+				  "push N s",
+				  "friction N s",
+				  "materials",
+				  "friction, bounce",
+				  "trigger"})
 				ImGui::TableSetupColumn(label);
 			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableHeadersRow();
@@ -105,6 +115,24 @@ namespace studio {
 				ImGui::Text("%.4f", row.Depth);
 				ImGui::TableNextColumn();
 				ImGui::Text("%.2f %.2f %.2f", row.Normal.X, row.Normal.Y, row.Normal.Z);
+				ImGui::TableNextColumn();
+				if (!row.Trigger) ImGui::Text("%.3f", row.Push.Normal);
+				ImGui::TableNextColumn();
+				if (!row.Trigger) ImGui::Text("%.3f", row.Push.Friction);
+				ImGui::TableNextColumn();
+				const auto material = [](engine::core::Name name) {
+					return name.IsValid() ? std::string(name.Text()) : std::string("none");
+				};
+				const std::string pair = material(row.Push.MaterialA) + " / " + material(row.Push.MaterialB);
+				ImGui::TextUnformatted(pair.c_str());
+				ImGui::TableNextColumn();
+				if (!row.Trigger)
+					ImGui::Text(
+						"%.2f to %.2f, %.2f",
+						row.Push.DynamicFriction,
+						row.Push.StaticFriction,
+						row.Push.Restitution
+					);
 				ImGui::TableNextColumn();
 				ImGui::TextUnformatted(row.Trigger ? "yes" : "");
 			}
