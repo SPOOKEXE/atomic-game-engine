@@ -11,6 +11,7 @@
 //
 // @tier L4 · shared
 
+#include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 
 #include <array>
@@ -60,6 +61,22 @@ namespace engine::world {
 		double Z = 0.0;
 	};
 
+	// How far from the origin a position still holds a quarter of a millimetre,
+	// in metres. Past it a place is kept in `FarPlace` too.
+	inline constexpr float EXACT_REACH = 4'096.0f;
+
+	// On a row the origin left far behind: where it was before float rounded
+	// it, so it is there again to the bit when the origin comes back.
+	struct FarPlace {
+		// Metres from the world's zero.
+		std::array<double, 3> At{};
+		// The rounded position the last shift left it at. A row anywhere else
+		// has moved since, and `At` no longer says where it is.
+		core::Vector3 Written;
+		// Explicit padding.
+		float Reserved = 0.0f;
+	};
+
 	// Whether the values are ones the world accepts: a power-of-two step in
 	// range, steps in range, and a finite rebase distance of zero or at least
 	// one step.
@@ -87,14 +104,36 @@ namespace engine::world {
 	// @return False for an empty name, a null shift, or a name already taken.
 	bool RegisterOriginShift(std::string_view owner, OriginShift shift);
 
+	// A map from places to places, `map * (place * scale)`, read before a shift
+	// by `delta`, as the same map of the same places after it.
+	core::CFrame ShiftedMap(const core::CFrame &map, float scale, const core::Vector3 &delta);
+
+	// Whether a world has state in world space that no `OriginShift` moves.
+	using OriginHold = bool (*)(ecs::Store &store);
+
+	// Names a feature whose world-space state no shift moves. A world using it
+	// keeps its origin where it is, which costs precision far out and puts
+	// nothing in the wrong place.
+	//
+	// @return False for an empty name, a null test, or a name already taken.
+	bool RegisterOriginHold(std::string_view feature, OriginHold holds);
+
+	// The first feature, by name, that keeps this world's origin where it is,
+	// or an empty view when it may move.
+	std::string_view OriginHeldBy(ecs::Store &store);
+
 	// Moves the origin by whole steps, and every root-space position the other
 	// way. Run at a barrier, before physics.
 	//
+	// An active `Replica` moves even when a feature holds it: its authority
+	// has moved already, and everything that arrives is relative to that.
+	//
 	// @return False, with nothing changed, when the world's origin is not
-	//         valid, the move is wider than `MAXIMUM_SHIFT_STEPS` or it would
-	//         take the origin past `MAXIMUM_ORIGIN_STEPS`.
+	//         valid, a feature holds it, the move is wider than
+	//         `MAXIMUM_SHIFT_STEPS` or it would take the origin past
+	//         `MAXIMUM_ORIGIN_STEPS`.
 	bool ShiftWorldOrigin(ecs::Store &store, const std::array<int64_t, 3> &steps);
 
-	// The component above. Called by `RegisterMailboxTypes`.
+	// The components above. Called by `RegisterMailboxTypes`.
 	void RegisterWorldOriginTypes();
 }

@@ -1,10 +1,17 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/world/Postbox.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,10 +19,28 @@
 namespace engine::world {
 
 	namespace {
+		// Guards both registries below: a world may be built while others tick.
+		std::shared_mutex &RegistryLock() {
+			static std::shared_mutex lock;
+			return lock;
+		}
+
 		// Each owner's part of a shift, sorted by owner.
 		std::vector<std::pair<std::string, OriginShift>> &OriginShifts() {
 			static std::vector<std::pair<std::string, OriginShift>> shifts;
 			return shifts;
+		}
+
+		// A feature that keeps an origin where it is, and whether the log has
+		// said so. Worlds tick on several workers at once.
+		struct HeldFeature {
+			OriginHold Holds = nullptr;
+			std::atomic<bool> Said = false;
+		};
+
+		std::map<std::string, HeldFeature, std::less<>> &OriginHolds() {
+			static std::map<std::string, HeldFeature, std::less<>> holds;
+			return holds;
 		}
 
 		bool PowerOfTwoStep(float step) {
@@ -53,6 +78,32 @@ namespace engine::world {
 				origin.Shifts = reader.ReadUInt32();
 				if (!IsValid(origin) || !std::isfinite(origin.Spread) || origin.Spread < 0.0f) reader.Fail();
 				rows[row] = reader.Failed() ? WorldOrigin{} : origin;
+			}
+		}
+	}
+
+	namespace {
+		void WriteFarPlaces(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *rows = static_cast<const FarPlace *>(source);
+			for (size_t row = 0; row < count; row++) {
+				for (const double axis : rows[row].At)
+					writer.WriteDouble(axis);
+				for (const float axis : {rows[row].Written.X, rows[row].Written.Y, rows[row].Written.Z})
+					writer.WriteFloat(axis);
+			}
+		}
+
+		void ReadFarPlaces(core::ByteReader &reader, void *destination, size_t count) {
+			auto *rows = static_cast<FarPlace *>(destination);
+			for (size_t row = 0; row < count; row++) {
+				FarPlace place;
+				for (double &axis : place.At) {
+					axis = reader.ReadDouble();
+					if (!std::isfinite(axis)) reader.Fail();
+				}
+				for (float *axis : {&place.Written.X, &place.Written.Y, &place.Written.Z})
+					*axis = reader.ReadFloat();
+				rows[row] = reader.Failed() ? FarPlace{} : place;
 			}
 		}
 	}
@@ -96,6 +147,7 @@ namespace engine::world {
 
 	bool RegisterOriginShift(std::string_view owner, OriginShift shift) {
 		if (owner.empty() || shift == nullptr) return false;
+		const std::unique_lock guard(RegistryLock());
 		auto &shifts = OriginShifts();
 		const auto at = std::lower_bound(
 			shifts.begin(), shifts.end(), owner, [](const auto &entry, std::string_view name) {
@@ -107,6 +159,27 @@ namespace engine::world {
 		return true;
 	}
 
+	bool RegisterOriginHold(std::string_view feature, OriginHold holds) {
+		if (feature.empty() || holds == nullptr) return false;
+		const std::unique_lock guard(RegistryLock());
+		if (OriginHolds().contains(feature)) return false;
+		OriginHolds()[std::string(feature)].Holds = holds;
+		return true;
+	}
+
+	core::CFrame ShiftedMap(const core::CFrame &map, float scale, const core::Vector3 &delta) {
+		core::CFrame moved = map;
+		moved.Position = map.Position + delta - map.VectorToWorldSpace(delta * scale);
+		return moved;
+	}
+
+	std::string_view OriginHeldBy(ecs::Store &store) {
+		const std::shared_lock guard(RegistryLock());
+		for (const auto &[feature, held] : OriginHolds())
+			if (held.Holds(store)) return feature;
+		return {};
+	}
+
 	bool ShiftWorldOrigin(ecs::Store &store, const std::array<int64_t, 3> &steps) {
 		WorldOrigin origin = WorldOriginOf(store);
 		if (!IsValid(origin)) return false;
@@ -116,6 +189,18 @@ namespace engine::world {
 			if (moved < -MAXIMUM_ORIGIN_STEPS || moved > MAXIMUM_ORIGIN_STEPS) return false;
 		}
 		if (steps == std::array<int64_t, 3>{}) return true;
+		if (const std::string_view feature = OriginHeldBy(store); !feature.empty()) {
+			const auto *replica = store.Resource<Replica>();
+			const bool follows = replica != nullptr && replica->Active;
+			const std::shared_lock guard(RegistryLock());
+			if (!OriginHolds().find(feature)->second.Said.exchange(true))
+				ENGINE_WARN(
+					"world: {} does not move with a world's origin, so {}",
+					feature,
+					follows ? "it is left behind as the origin follows the authority" : "the origin stays"
+				);
+			if (!follows) return false;
+		}
 		for (size_t axis = 0; axis < 3; axis++)
 			origin.Steps[axis] += steps[axis];
 		origin.Shifts++;
@@ -127,6 +212,7 @@ namespace engine::world {
 			static_cast<float>(-steps[1]) * origin.Step,
 			static_cast<float>(-steps[2]) * origin.Step,
 		};
+		const std::shared_lock guard(RegistryLock());
 		for (const auto &[owner, shift] : OriginShifts())
 			shift(store, delta);
 		return true;
@@ -135,5 +221,7 @@ namespace engine::world {
 	void RegisterWorldOriginTypes() {
 		static_assert(sizeof(WorldOrigin) == 40, "WorldOrigin holds no padding");
 		ecs::Components::Register<WorldOrigin>("world.WorldOrigin", WriteOrigin, ReadOrigin);
+		static_assert(sizeof(FarPlace) == 40, "FarPlace holds no padding");
+		ecs::Components::Register<FarPlace>("world.FarPlace", WriteFarPlaces, ReadFarPlaces);
 	}
 }

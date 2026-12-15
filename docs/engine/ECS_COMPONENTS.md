@@ -508,6 +508,7 @@ state until v0.19.
 |---|---|---|---|---|---|---|---|---|
 | `world.AuthorityTick` | 16 | 8 | yes | yes | . | . | yes | On a replica, the authority tick it last applied and its own simulated time then, which carry the server clock forward between messages. |
 | `world.BusBudget` | 8 | 4 | yes | yes | . | . | yes | Per-world singleton capping bus traffic: how many requests this world may make per tick, and how many it has spent since the last barrier. |
+| `world.FarPlace` | 40 | 8 | yes | . | . | . | . | Where a row the origin left far behind is from the true zero, in double, so it is back to the bit when the origin returns. Kept by a shift and never sent. |
 | `world.Inbox` | 24 | 8 | yes | . | . | . | yes | Per-world singleton holding what reached this world at the last barrier, sorted by sender and sequence, and replaced wholesale each barrier rather than appended to. |
 | `world.Outbox` | 40 | 8 | yes | . | . | . | yes | Per-world singleton holding bus requests this world has made and not yet handed to the driver, in order, with the ticket and sequence counters that number them. |
 | `world.Replica` | 16 | 4 | yes | . | yes | . | yes | Marks a world as a mirror of one the server owns, naming the world it mirrors and whose copy it is. A replica may read its inbox but must never write to a bus. |
@@ -518,4 +519,4 @@ state until v0.19.
 
 ---
 
-428 components registered by the engine, 0 without a description.
+429 components registered by the engine, 0 without a description.

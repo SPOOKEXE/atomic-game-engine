@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/CellGrid.hpp>
+#include <engine/world/Postbox.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -22,6 +23,11 @@ using core::Vector3;
 using world::WorldOrigin;
 
 namespace {
+	// Stands for state no shift moves.
+	struct PinnedByTest {
+		uint32_t Unused = 0;
+	};
+
 	// What the test's own shift was handed, in order.
 	std::vector<Vector3> &Moves() {
 		static std::vector<Vector3> moves;
@@ -101,6 +107,36 @@ TEST_CASE("an origin moves by exact whole steps and cells keep their names", "[w
 	CHECK(Moves().size() == 1);
 	CHECK_FALSE(world::ShiftWorldOrigin(store, {world::MAXIMUM_SHIFT_STEPS + 1, 0, 0}));
 	CHECK(world::WorldOriginOf(store).Shifts == 1);
+
+	// A map of places keeps taking the same places to the same places.
+	const core::CFrame map(
+		Vector3{5.0f, -2.0f, 1.0f}, core::CFrame::FromEulerAnglesXYZ(0.3f, 1.1f, -0.4f).Rotation()
+	);
+	const Vector3 from{3.0f, 4.0f, 5.0f}, by{64.0f, 0.0f, -128.0f};
+	const Vector3 to = map.PointToWorldSpace(from * 2.0f);
+	const Vector3 mapped = world::ShiftedMap(map, 2.0f, by).PointToWorldSpace((from + by) * 2.0f);
+	CHECK((mapped - (to + by)).Magnitude() < 1e-3f);
+
+	// A feature no shift moves keeps the origin, and says which it is, only
+	// in the world that uses it. A replica follows its authority all the same.
+	ecs::Components::Register<PinnedByTest>("test.PinnedByTest");
+	CHECK(world::RegisterOriginHold("test.pinned", [](ecs::Store &held) {
+		return held.HasResource<PinnedByTest>();
+	}));
+	CHECK_FALSE(world::RegisterOriginHold("test.pinned", [](ecs::Store &) { return true; }));
+	CHECK_FALSE(world::RegisterOriginHold("", [](ecs::Store &) { return true; }));
+	CHECK_FALSE(world::RegisterOriginHold("test.null", nullptr));
+	CHECK(world::OriginHeldBy(store).empty());
+	store.SetResource(PinnedByTest{});
+	CHECK(world::OriginHeldBy(store) == "test.pinned");
+	CHECK_FALSE(world::ShiftWorldOrigin(store, {1, 0, 0}));
+	CHECK(world::ShiftWorldOrigin(store, {}));
+	CHECK(world::WorldOriginOf(store).Steps == std::array<int64_t, 3>{3, 0, -2});
+	CHECK(Moves().size() == 1);
+	store.SetResource(world::Replica{});
+	CHECK(world::ShiftWorldOrigin(store, {1, 0, 0}));
+	CHECK(world::WorldOriginOf(store).Steps == std::array<int64_t, 3>{4, 0, -2});
+	CHECK(Moves().size() == 2);
 
 	// A part on a cell face keeps its cell, and its name, when the origin and
 	// the position move by the same steps, on both sides of zero.

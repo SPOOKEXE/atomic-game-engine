@@ -129,6 +129,9 @@ namespace engine::world {
 		 "On a replica, the authority tick it last applied and its own simulated time then, which carry the "
 		 "server clock forward between messages.",
 		 true},
+		{"world.FarPlace",
+		 "Where a row the origin left far behind is from the true zero, in double, so it is back to the bit "
+		 "when the origin returns. Kept by a shift and never sent."},
 		{"world.Inbox",
 		 "Per-world singleton holding what reached this world at the last barrier, sorted by sender and "
 		 "sequence, and replaced wholesale each barrier rather than appended to.",
