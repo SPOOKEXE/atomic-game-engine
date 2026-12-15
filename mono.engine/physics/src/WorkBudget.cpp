@@ -1,9 +1,11 @@
 #include "CompoundContact.hpp"
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
+#include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
 
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
@@ -709,48 +711,29 @@ namespace engine::physics {
 		const ShapeInstance &first,
 		const ShapeInstance &second
 	) {
-		// All the hulls of both would be many times what a pair costs: a heap of
-		// bowls would spend a tick's share on hulls that are nowhere near.
-		if (NamesCompound(first, second)) {
-			ChargePhysicsWork(scope, stage, CompoundPairWork(first, second, 0.0f));
-			return;
-		}
-		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
-		if (mesh == nullptr) {
-			ChargePhysicsWork(scope, stage, PhysicsShapeWork(first));
-			ChargePhysicsWork(scope, stage, PhysicsShapeWork(second));
-			return;
-		}
-		const ShapeInstance &convex = mesh == &first ? second : first;
-		ChargePhysicsWork(scope, stage, mesh->Mesh->Hierarchy.size());
-		ChargePhysicsWork(
-			scope, stage, std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size())
-		);
-		// Each retained triangle opens its own weighted convex kernel. Separate
-		// checked charges avoid overflowing a geometry-size product.
-		const size_t kernels = std::min<size_t>(mesh->Mesh->TriangleCount(), 64);
-		for (size_t kernel = 0; kernel < kernels; ++kernel) {
-			ChargePhysicsWork(scope, stage, PhysicsShapeWork(convex));
-			ChargePhysicsWork(scope, stage, 4); // One kernel and its triangle's three points.
-		}
+		ChargePhysicsWork(scope, stage, PhysicsPairWork(first, second));
 	}
 
 	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach) {
+		// All the hulls of both would be many times what a pair costs: a heap of
+		// bowls would spend a tick's share on hulls that are nowhere near.
 		if (NamesCompound(first, second)) return CompoundPairWork(first, second, reach);
-		constexpr uint64_t MAXIMUM = std::numeric_limits<uint64_t>::max();
-		const auto add = [](uint64_t total, uint64_t units) {
-			return units > MAXIMUM - total ? MAXIMUM : total + units;
-		};
 		const ShapeInstance *mesh = first.Mesh ? &first : second.Mesh ? &second : nullptr;
-		if (mesh == nullptr) return add(PhysicsShapeWork(first), PhysicsShapeWork(second));
+		if (mesh == nullptr) return PhysicsShapeWork(first) + PhysicsShapeWork(second);
 		const ShapeInstance &convex = mesh == &first ? second : first;
-		uint64_t total =
-			add(mesh->Mesh->Hierarchy.size(),
-				std::max(mesh->Mesh->TriangleCount(), mesh->Mesh->HierarchyTriangles.size()));
-		const size_t kernels = std::min<size_t>(mesh->Mesh->TriangleCount(), 64);
-		for (size_t kernel = 0; kernel < kernels; ++kernel)
-			total = add(add(total, PhysicsShapeWork(convex)), 4);
-		return total;
+		// Two meshes are never tested against each other.
+		if (convex.Mesh) return 1;
+		// A mesh costs what the shape's box reaches of it, not its size: a map is
+		// full of bodies standing on large meshes.
+		core::AABB box = ShapeReach(convex);
+		const core::Vector3 grow{reach, reach, reach};
+		box.Minimum = box.Minimum - grow;
+		box.Maximum = box.Maximum + grow;
+		const collision::OverlapCost cost =
+			collision::MeasureOverlap(*mesh->Mesh, LocalBox(mesh->Frame, box));
+		// Each retained triangle opens its own weighted convex kernel: one kernel
+		// and its triangle's three points.
+		return cost.Tested + std::min<uint64_t>(cost.Triangles, 64) * (PhysicsShapeWork(convex) + 4);
 	}
 
 	uint64_t PhysicsShapeWork(const ShapeInstance &shape) {

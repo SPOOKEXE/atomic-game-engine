@@ -1,6 +1,7 @@
 // Scheduled work admission, sticky refusal, and complete checkpoint recovery.
 
 #include "PipelineInternals.hpp"
+#include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "fixtures/CellSizeParity.hpp"
 
@@ -348,6 +349,39 @@ TEST_CASE("a large static mesh collider collides through cells cut at run time",
 	store.Set(owner, scene::Motion{});
 	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
 	CHECK(store.Query<const scene::SplitCollisionCell>().Count() == 0);
+}
+
+TEST_CASE("a body beside a mesh is charged for what it reaches of it", "[physics][work-budget]") {
+	// A sheet of 2 * SIDE * SIDE triangles, a unit a square.
+	constexpr uint32_t SIDE = 100;
+	std::vector<core::Vector3> corners;
+	std::vector<uint32_t> indices;
+	for (uint32_t z = 0; z <= SIDE; ++z)
+		for (uint32_t x = 0; x <= SIDE; ++x)
+			corners.push_back({static_cast<float>(x), 0, static_cast<float>(z)});
+	for (uint32_t z = 0; z < SIDE; ++z)
+		for (uint32_t x = 0; x < SIDE; ++x) {
+			const uint32_t at = z * (SIDE + 1) + x;
+			for (const uint32_t corner : {at, at + SIDE + 1, at + 1, at + 1, at + SIDE + 1, at + SIDE + 2})
+				indices.push_back(corner);
+		}
+	const collision::TriangleMesh mesh = collision::BuildTriangleMesh(corners, indices);
+	REQUIRE(mesh.TriangleCount() == 20'000);
+	const ShapeInstance sheet{core::CFrame(), core::Vector3::One, scene::ShapeKind::Mesh, nullptr, &mesh};
+	const auto box = [](const core::Vector3 &at, const core::Vector3 &half) {
+		return ShapeInstance{core::CFrame(at), half, scene::ShapeKind::Box, nullptr, nullptr};
+	};
+	const ShapeInstance small = box({50.5f, 0, 50.5f}, {0.4f, 0.4f, 0.4f});
+	const uint64_t standing = PhysicsPairWork(small, sheet);
+	CHECK(standing > 10);
+	CHECK(standing < 500);
+	CHECK(PhysicsPairWork(sheet, small) == standing);
+	CHECK(PhysicsPairWork(small, sheet, 20.0f) > standing);
+	// Clear of the sheet, and as wide as it.
+	CHECK(PhysicsPairWork(box({50, 5, 50}, {0.4f, 0.4f, 0.4f}), sheet) == 1);
+	CHECK(PhysicsPairWork(box({50, 0, 50}, {60, 1, 60}), sheet) > mesh.TriangleCount());
+	// Two meshes have no contact to look for.
+	CHECK(PhysicsPairWork(sheet, sheet) == 1);
 }
 
 TEST_CASE("decorative local hierarchies spend broadphase synchronization work", "[physics][work-budget]") {

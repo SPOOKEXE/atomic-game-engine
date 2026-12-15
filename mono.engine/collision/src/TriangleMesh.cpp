@@ -218,46 +218,64 @@ namespace engine::collision {
 		return mesh;
 	}
 
-	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out) {
-		// The whole-mesh bound first, so a query nowhere near the terrain costs
-		// one box test rather than one per triangle.
-		if (mesh.Hierarchy.empty() || !mesh.Bounds.Overlaps(box)) {
-			return 0;
-		}
+	namespace {
+		// Calls `found` with each triangle whose bound meets `box`, and returns
+		// how many nodes and triangles were tested to find them.
+		template <class Found>
+		uint64_t WalkOverlaps(const TriangleMesh &mesh, const core::AABB &box, Found &&found) {
+			// The whole-mesh bound first, so a query nowhere near the terrain costs
+			// one box test rather than one per triangle.
+			if (mesh.Hierarchy.empty() || !mesh.Bounds.Overlaps(box)) {
+				return 1;
+			}
 
-		size_t written = 0;
-		bool overflowed = false;
-		std::array<uint32_t, 64> stack{};
-		size_t stackSize = 1;
-		stack[0] = 0;
-		while (stackSize != 0) {
-			const TriangleBvhNode &node = mesh.Hierarchy[stack[--stackSize]];
-			if (!node.Bounds.Overlaps(box)) {
-				continue;
-			}
-			if (!node.Leaf()) {
-				stack[stackSize++] = node.Right;
-				stack[stackSize++] = node.Left;
-				continue;
-			}
-			for (size_t offset = 0; offset < node.Count; offset++) {
-				const uint32_t triangle = mesh.HierarchyTriangles[node.First + offset];
-				if (!mesh.TriangleBounds[triangle].Overlaps(box)) {
+			uint64_t tested = 0;
+			std::array<uint32_t, 64> stack{};
+			size_t stackSize = 1;
+			stack[0] = 0;
+			while (stackSize != 0) {
+				const TriangleBvhNode &node = mesh.Hierarchy[stack[--stackSize]];
+				tested++;
+				if (!node.Bounds.Overlaps(box)) {
 					continue;
 				}
-				if (written < out.size()) {
-					out[written++] = triangle;
-				} else {
-					overflowed = true;
-					if (!out.empty()) {
-						auto greatest = std::max_element(out.begin(), out.end());
-						if (triangle < *greatest) {
-							*greatest = triangle;
-						}
-					}
+				if (!node.Leaf()) {
+					stack[stackSize++] = node.Right;
+					stack[stackSize++] = node.Left;
+					continue;
+				}
+				tested += node.Count;
+				for (size_t offset = 0; offset < node.Count; offset++) {
+					const uint32_t triangle = mesh.HierarchyTriangles[node.First + offset];
+					if (mesh.TriangleBounds[triangle].Overlaps(box)) found(triangle);
 				}
 			}
+			return tested;
 		}
+	}
+
+	OverlapCost MeasureOverlap(const TriangleMesh &mesh, const core::AABB &box) {
+		OverlapCost cost;
+		cost.Tested = WalkOverlaps(mesh, box, [&](uint32_t) { cost.Triangles++; });
+		return cost;
+	}
+
+	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out) {
+		size_t written = 0;
+		bool overflowed = false;
+		WalkOverlaps(mesh, box, [&](uint32_t triangle) {
+			if (written < out.size()) {
+				out[written++] = triangle;
+				return;
+			}
+			overflowed = true;
+			if (!out.empty()) {
+				auto greatest = std::max_element(out.begin(), out.end());
+				if (triangle < *greatest) {
+					*greatest = triangle;
+				}
+			}
+		});
 		std::sort(out.begin(), out.begin() + static_cast<long>(written));
 		if (overflowed) {
 			core::Metrics::Count("collision.mesh.overlap.truncated", 1.0);

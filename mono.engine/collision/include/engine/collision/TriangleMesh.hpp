@@ -124,4 +124,20 @@ namespace engine::collision {
 	// @param out  Where the indices are written, in ascending order.
 	// @return How many were written, which is capped at `out.size()`.
 	size_t OverlapTriangles(const TriangleMesh &mesh, const core::AABB &box, std::span<uint32_t> out);
+
+	// What `OverlapTriangles` does for one box.
+	struct OverlapCost {
+		// Hierarchy nodes and triangles whose bounds are tested.
+		uint64_t Tested = 0;
+		// Triangles whose bound meets the box, however many there are.
+		uint64_t Triangles = 0;
+	};
+
+	// Walks `mesh` as `OverlapTriangles` would and counts, for a caller that has
+	// to price the query before it runs.
+	//
+	// @param mesh The mesh, in the same space as `box`.
+	// @param box  The query volume, in the mesh's own space.
+	// @return The work of one walk; a box clear of the mesh costs one test.
+	OverlapCost MeasureOverlap(const TriangleMesh &mesh, const core::AABB &box);
 }

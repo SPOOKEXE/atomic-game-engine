@@ -54,20 +54,6 @@ namespace engine::physics {
 			);
 		}
 
-		// `world` in the space of `frame`, grown by the contact tolerance.
-		core::AABB LocalBox(const core::CFrame &frame, const core::AABB &world) {
-			const core::Vector3 middle = ToLocalPoint(frame, (world.Minimum + world.Maximum) * 0.5f);
-			const core::Vector3 half = (world.Maximum - world.Minimum) * 0.5f;
-			const core::Vector3 right = frame.RightVector();
-			const core::Vector3 up = frame.UpVector();
-			const core::Vector3 back = frame.VectorToWorldSpace(core::Vector3::ZAxis);
-			const auto reach = [&half](const core::Vector3 &axis) {
-				return std::abs(axis.X) * half.X + std::abs(axis.Y) * half.Y + std::abs(axis.Z) * half.Z +
-					   CONTACT_TOLERANCE;
-			};
-			return core::AABB::FromCentre(middle, core::Vector3{reach(right), reach(up), reach(back)});
-		}
-
 		// The distance between two boxes; zero when they meet.
 		float BoxGap(const core::AABB &a, const core::AABB &b) {
 			const auto apart = [](float lowA, float highA, float lowB, float highB) {
@@ -217,8 +203,10 @@ namespace engine::physics {
 			box.Maximum = box.Maximum + core::Vector3{reach, reach, reach};
 			std::array<uint32_t, MAXIMUM_REACHED> reached;
 			if (shape.Mesh != nullptr) {
-				share.Walk += shape.Mesh->Hierarchy.size();
-				share.Pieces = collision::OverlapTriangles(*shape.Mesh, LocalBox(shape.Frame, box), reached);
+				const collision::OverlapCost cost =
+					collision::MeasureOverlap(*shape.Mesh, LocalBox(shape.Frame, box));
+				share.Walk += cost.Tested;
+				share.Pieces = std::min<uint64_t>(cost.Triangles, reached.size());
 				share.Corners = share.Features = share.Pieces * 3;
 				return share;
 			}

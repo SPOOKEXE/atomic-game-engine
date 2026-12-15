@@ -170,6 +170,9 @@ namespace engine::physics {
 	// @since v0.19
 	core::AABB ShapeReach(const ShapeInstance &shape);
 
+	// `world` in the space of `frame`, grown by the contact tolerance.
+	core::AABB LocalBox(const core::CFrame &frame, const core::AABB &world);
+
 	// One triangle of a mesh, as a hull the general search can take.
 	//
 	// **A hull of three points, filled into a buffer the caller owns.** A
