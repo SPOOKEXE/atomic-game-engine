@@ -79,11 +79,16 @@ namespace engine::render {
 		// frame: the device refused a buffer.
 		bool Sync(RendererAccess::Impl &state, const GpuBodyWorld &world, const GpuBodyObstacles &obstacles);
 
+		// Sends what changed since and brings `Buffers` up to date, in `command`:
+		// the scene may have grown for something else meanwhile. False when
+		// nothing is held or the device refused a buffer.
+		bool Lend(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
+
 		// Takes the colliders out of the scene and lets go of the buffers.
 		void Release(RendererAccess::Impl &state);
 
 		// The instance tree, instances, mesh trees, triangles, collider rows and
-		// shapes, after a good `Sync`.
+		// shapes, after a good `Sync` or `Lend`.
 		std::array<SDL_GPUBuffer *, 6> Buffers{};
 		// Rows held, and the fastest any collider's surface moves.
 		uint32_t Count = 0;

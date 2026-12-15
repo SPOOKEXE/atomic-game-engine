@@ -42,6 +42,7 @@ namespace engine::render {
 			{"body-solve.comp", 6, 1, 64},		 {"body-dual.comp", 3, 1, 64},
 			{"body-keep.comp", 2, 1, 64},		 {"body-finish.comp", 5, 3, 64},
 			{"body-touch.comp", 8, 4, 64},		 {"body-part.comp", 8, 2, 64},
+			{"body-file.comp", 2, 3, 64},		 {"body-cast.comp", 8, 5, 64},
 			{"body-pose.comp", 4, 1, 64},		 {"body-cull.comp", 1, 2, 64},
 			{"body-draw-args.comp", 0, 2, 1},
 		}};
@@ -151,6 +152,12 @@ namespace engine::render {
 		case DrawCommands:
 			return DrawList(true, scene::MAX_GPU_BODY_SHAPES, 0) *
 				   uint32_t(sizeof(SDL_GPUIndexedIndirectDrawCommand));
+		case CastBounds:
+			return 32;
+		case NoWorld:
+			return 4096;
+		case CastRequests:
+		case CastAnswers:
 		case WorldNodes:
 		case WorldInstances:
 		case WorldMeshNodes:
@@ -233,6 +240,7 @@ namespace engine::render {
 		ClearDue = WakeDue = false;
 		NextBody = 0;
 		LastExpiry = 0;
+		FiledSteps = 0;
 		Bursts.clear();
 		Pushes.clear();
 		return true;
@@ -1018,28 +1026,26 @@ namespace engine::render {
 		BodyField *
 		FindBodyField(const RendererAccess::Impl *state, const GpuBodyWorld &world, ecs::Entity field) {
 			if (state == nullptr || state->Bodies == nullptr) return nullptr;
-			for (const BodyDevice::Held &held : state->Bodies->Fields)
-				if (held.World == world && held.Source == field) return held.Field.get();
-			return nullptr;
+			const BodyDevice::Held *const held = state->Bodies->Find(world, field);
+			return held != nullptr ? held->Field.get() : nullptr;
 		}
+	}
 
-		// Pipelines are made together on first use, and not asked for again when
-		// one was refused.
-		bool LoadBodyKernels(RendererAccess::Impl &state, BodyDevice &device) {
-			if (device.Tried) return device.Ready;
-			device.Tried = true;
-			device.Ready = true;
-			for (size_t index = 0; index < BODY_KERNELS.size(); ++index) {
-				const BodyKernelRow &row = BODY_KERNELS[index];
-				device.Kernels[index] =
-					state.LoadComputePipeline(row.Name, 0, row.Reads, 0, row.Writes, row.Threads, 1);
-				if (device.Kernels[index] == nullptr) {
-					ENGINE_WARN("device bodies: {} did not load", row.Name);
-					device.Ready = false;
-				}
+	// Pipelines are made together, and not asked for again when one was refused.
+	bool LoadBodyKernels(RendererAccess::Impl &state, BodyDevice &device) {
+		if (device.Tried) return device.Ready;
+		device.Tried = true;
+		device.Ready = true;
+		for (size_t index = 0; index < BODY_KERNELS.size(); ++index) {
+			const BodyKernelRow &row = BODY_KERNELS[index];
+			device.Kernels[index] =
+				state.LoadComputePipeline(row.Name, 0, row.Reads, 0, row.Writes, row.Threads, 1);
+			if (device.Kernels[index] == nullptr) {
+				ENGINE_WARN("device bodies: {} did not load", row.Name);
+				device.Ready = false;
 			}
-			return device.Ready;
 		}
+		return device.Ready;
 	}
 
 	bool StepGpuBodies(
@@ -1160,6 +1166,8 @@ namespace engine::render {
 
 	void ReleaseBodies(RendererAccess::Impl &state) {
 		if (state.Bodies == nullptr) return;
+		for (BodyDevice::CastBatch &batch : state.Bodies->Casts)
+			batch.Release(state.Device);
 		for (BodyDevice::Held &held : state.Bodies->Fields)
 			held.Field->Release(state);
 		for (BodyDevice::HeldWorld &held : state.Bodies->Worlds)

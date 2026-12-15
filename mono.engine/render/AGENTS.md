@@ -835,3 +835,8 @@ instance slot. That bit is outside `ray_mask::EVERYTHING`, so no picture ray may
 ask for it, and `RayScene` must never remove an instance it did not add. A
 scene replaced for any reason gets a new `Serial`, which is how `BodyWorld`
 knows to add its colliders again.
+
+Casts (`GpuCasts.hpp`) walk the same scene and the same cells. A step leaves the
+cells as it found its bodies, so they are filed again before the first cast
+after one; `tests/bodies/BodyTwin.hpp` holds the poses as physics colliders, and
+a new body shape goes into it, `body-cast.comp` and the solver together.

@@ -5,12 +5,17 @@
 // long enough that the wait costs nothing. What each scene was doing is printed
 // beside its times, since a step costs what its contacts cost.
 
+#include "../tests/bodies/BodyTwin.hpp"
+
+#include <engine/core/Random.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SceneTarget.hpp>
 #include <engine/render/View.hpp>
-#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/render/bodies/GpuCasts.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/testing/Bench.hpp>
 
@@ -248,37 +253,43 @@ BENCH("GpuBodies | 1,000,000 bodies, mostly asleep", 1) {
 	bench.TellHeap(-64.0f);
 }
 
+namespace {
+	// Rolling ground of 18,432 triangles, with 64 pillars standing in it.
+	void AddGround(BodyBench &bench) {
+		constexpr int CELLS = 96;
+		auto ground = std::make_shared<GpuBodyGeometry>();
+		for (int j = 0; j <= CELLS; ++j)
+			for (int i = 0; i <= CELLS; ++i) {
+				const float x = -24.0f + 48.0f * float(i) / CELLS, z = -24.0f + 48.0f * float(j) / CELLS;
+				ground->Points.push_back({x, -60.0f + 1.5f * std::sin(0.3f * x) * std::cos(0.25f * z), z});
+			}
+		for (int j = 0; j < CELLS; ++j)
+			for (int i = 0; i < CELLS; ++i) {
+				const uint32_t a = j * (CELLS + 1) + i, b = a + 1, c = a + CELLS + 1, d = c + 1;
+				ground->Indices.insert(ground->Indices.end(), {a, c, b, b, c, d});
+			}
+		GpuBodyObstacle floor;
+		floor.Source = ecs::Entity{100};
+		floor.Shape = scene::ShapeKind::Mesh;
+		floor.Geometry = ground;
+		bench.Obstacles.Rows.push_back(floor);
+		for (uint32_t pillar = 0; pillar < 64; ++pillar) {
+			GpuBodyObstacle row;
+			row.Source = ecs::Entity{200 + pillar};
+			row.Frame = core::CFrame(
+				core::Vector3(-21.0f + 6.0f * float(pillar % 8), -57.0f, -21.0f + 6.0f * float(pillar / 8))
+			);
+			row.Extent = {0.5f, 4.0f, 0.5f};
+			bench.Obstacles.Rows.push_back(row);
+		}
+		bench.Obstacles.Revision = 1;
+		bench.World = true;
+	}
+}
+
 BENCH("GpuBodies | 100,000 mixed bodies on a mesh terrain and parts", 1) {
 	BodyBench bench(100'000, {24.0f, 64.0f, 24.0f});
-	// Rolling ground of 18,432 triangles, with 64 pillars standing in it.
-	constexpr int CELLS = 96;
-	auto ground = std::make_shared<GpuBodyGeometry>();
-	for (int j = 0; j <= CELLS; ++j)
-		for (int i = 0; i <= CELLS; ++i) {
-			const float x = -24.0f + 48.0f * float(i) / CELLS, z = -24.0f + 48.0f * float(j) / CELLS;
-			ground->Points.push_back({x, -60.0f + 1.5f * std::sin(0.3f * x) * std::cos(0.25f * z), z});
-		}
-	for (int j = 0; j < CELLS; ++j)
-		for (int i = 0; i < CELLS; ++i) {
-			const uint32_t a = j * (CELLS + 1) + i, b = a + 1, c = a + CELLS + 1, d = c + 1;
-			ground->Indices.insert(ground->Indices.end(), {a, c, b, b, c, d});
-		}
-	GpuBodyObstacle floor;
-	floor.Source = ecs::Entity{100};
-	floor.Shape = scene::ShapeKind::Mesh;
-	floor.Geometry = ground;
-	bench.Obstacles.Rows.push_back(floor);
-	for (uint32_t pillar = 0; pillar < 64; ++pillar) {
-		GpuBodyObstacle row;
-		row.Source = ecs::Entity{200 + pillar};
-		row.Frame = core::CFrame(
-			core::Vector3(-21.0f + 6.0f * float(pillar % 8), -57.0f, -21.0f + 6.0f * float(pillar / 8))
-		);
-		row.Extent = {0.5f, 4.0f, 0.5f};
-		bench.Obstacles.Rows.push_back(row);
-	}
-	bench.Obstacles.Revision = 1;
-	bench.World = true;
+	AddGround(bench);
 	bench.View.Field.CanSleep = false;
 	bench.Burst(100'000, {0.0f, -36.0f, 0.0f}, {23.0f, 19.0f, 23.0f});
 	bench.Tell("falling", bench.Steps(60));
@@ -367,4 +378,97 @@ BENCH("GpuBodies | drawing 100,000 bodies at rest, 1280 by 720", 1) {
 		static_cast<unsigned long long>(full.Triangles)
 	);
 	std::fflush(stdout);
+}
+
+// The same casts at the same heap, on the device and through the physics
+// queries a tick would ask, with the heap's bodies standing in as colliders.
+BENCH("GpuBodies | 65,536 casts at 100,000 bodies on a terrain", 1) {
+	BodyBench bench(100'000, {24.0f, 64.0f, 24.0f});
+	for (scene::GpuBodyShape &shape : bench.View.Field.Shapes)
+		shape.MinimumScale = 1.0f;
+	AddGround(bench);
+	bench.Burst(100'000, {0.0f, -36.0f, 0.0f}, {23.0f, 19.0f, 23.0f});
+	bench.Steps(900);
+	bench.Tell("settled", bench.Steps(2));
+	auto *const device = static_cast<SDL_GPUDevice *>(bench.Render.Backend().Device);
+	const std::vector<GpuBodyPose> poses = ReadGpuBodies(bench.Render, BENCH_WORLD, bench.View.Source);
+	test::BodyTwin twin(bench.View, poses, bench.Obstacles.Rows);
+	parallel::Jobs::Start(0);
+
+	for (const float radius : {0.0f, 0.1f, 0.5f}) {
+		// From above the heap to somewhere in it.
+		std::vector<GpuCast> casts;
+		std::vector<physics::RaycastRequest> rays;
+		std::vector<physics::ShapeCastRequest> balls;
+		for (uint32_t index = 0; index < MAXIMUM_GPU_CASTS; ++index) {
+			const auto between = [&](uint32_t lane, float low, float high) {
+				return core::Random::Range(index, lane, low, high);
+			};
+			const core::Vector3 from{between(1, -22, 22), between(2, -50, -40), between(3, -22, 22)};
+			const core::Vector3 to{between(4, -22, 22), between(5, -61, -56), between(6, -22, 22)};
+			const core::Vector3 motion = (to - from) * 1.5f;
+			casts.push_back({from, motion, radius});
+			rays.push_back({{from, motion.Unit()}, motion.Magnitude()});
+			scene::Collider ball;
+			ball.Shape = scene::ShapeKind::Sphere;
+			ball.Extent = {radius, radius, radius};
+			balls.push_back({ball, core::CFrame(from), motion});
+		}
+		GpuCastBatch batch;
+		const auto onDevice = [&] {
+			SDL_WaitForGPUIdle(device);
+			const auto began = BodyClock::now();
+			const GpuCastTicket ticket = QueueGpuCasts(bench.Render, BENCH_WORLD, bench.View.Source, casts);
+			SDL_WaitForGPUIdle(device);
+			const double taken = std::chrono::duration<double, std::milli>(BodyClock::now() - began).count();
+			if (CollectGpuCasts(bench.Render, ticket, batch) != GpuCastStatus::Ready)
+				throw std::runtime_error("no answer to a batch of casts");
+			return taken;
+		};
+		onDevice();
+		double best = 1e9;
+		for (uint32_t turn = 0; turn < 10; ++turn)
+			best = std::min(best, onDevice());
+		// The host sweeps far fewer balls in a second, so it is given fewer.
+		const size_t asked = radius == 0.0f ? casts.size() : 2'048;
+		std::vector<std::optional<physics::ColliderHit>> hits(asked);
+		double host = 1e9;
+		for (uint32_t turn = 0; turn < 3; ++turn) {
+			const auto began = BodyClock::now();
+			if (radius == 0.0f)
+				physics::RaycastBatch(twin.Store, std::span(rays).first(asked), {}, hits);
+			else
+				physics::ShapeCastBatch(twin.Store, std::span(balls).first(asked), {}, hits);
+			host =
+				std::min(host, std::chrono::duration<double, std::milli>(BodyClock::now() - began).count());
+		}
+		size_t met = 0, unfinished = 0, apart = 0;
+		for (size_t index = 0; index < casts.size(); ++index) {
+			const GpuCastHit &hit = batch.Hits[index];
+			met += hit.Found ? 1 : 0;
+			unfinished += hit.Complete ? 0 : 1;
+			if (index >= asked) continue;
+			const std::optional<physics::ColliderHit> &other = hits[index];
+			apart += hit.Found != other.has_value() ||
+							 (hit.Found && std::abs(hit.Distance - other->Distance) > 0.01f)
+						 ? 1
+						 : 0;
+		}
+		std::printf(
+			"casts of radius %.1f m: device %7.3f ms, %6.1f million a second | host %8.3f ms, %6.3f million "
+			"a "
+			"second on %zu workers | %zu met something, %zu unfinished, %zu of %zu more than 1 cm apart\n",
+			radius,
+			best,
+			double(casts.size()) / best / 1000.0,
+			host,
+			double(asked) / host / 1000.0,
+			size_t(parallel::Jobs::WorkerCount()),
+			met,
+			unfinished,
+			apart,
+			asked
+		);
+		std::fflush(stdout);
+	}
 }

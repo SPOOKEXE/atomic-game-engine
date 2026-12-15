@@ -21,6 +21,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/render/bodies/GpuCasts.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -60,6 +61,8 @@ namespace engine::render {
 		Finish,
 		Touch,
 		Part,
+		File,
+		Cast,
 		Pose,
 		Cull,
 		DrawArguments,
@@ -149,6 +152,26 @@ namespace engine::render {
 			return Heard;
 		}
 
+		// Records a batch of casts at the bodies where they are now, and at `world`'s
+		// colliders unless null: `count` rows of `requests` answered in `answers`.
+		// `wanted` has the bits `body-cast.comp` names. False when the device
+		// refused a buffer.
+		bool Cast(
+			RendererAccess::Impl &state,
+			std::span<SDL_GPUComputePipeline *const> kernels,
+			SDL_GPUCommandBuffer *command,
+			const BodyWorld *world,
+			SDL_GPUBuffer *requests,
+			SDL_GPUBuffer *answers,
+			uint32_t count,
+			uint32_t layers,
+			uint32_t wanted
+		);
+
+		uint64_t StepsTaken() const {
+			return Steps;
+		}
+
 		// Whether nothing will move until something is asked of the field.
 		bool AtRest() const;
 
@@ -231,6 +254,10 @@ namespace engine::render {
 			DrawCommands,
 			// Made when a shape first asks for contact events.
 			EventList,
+			// Made when the field is first cast at: the box round its bodies, and
+			// colliders' buffers of no collider for a field without any.
+			CastBounds,
+			NoWorld,
 			// Made when the field first meets the world.
 			WorldPairs,
 			// The world's, from `BodyWorld`, borrowed for a step: its trees,
@@ -241,6 +268,9 @@ namespace engine::render {
 			WorldTriangles,
 			WorldColliders,
 			WorldShapes,
+			// A batch of casts', borrowed while it is recorded.
+			CastRequests,
+			CastAnswers,
 			BufferCount,
 		};
 		static constexpr uint32_t SIMULATION_BUFFERS = InstanceRows;
@@ -363,6 +393,9 @@ namespace engine::render {
 		std::deque<Burst> Bursts;
 		std::deque<scene::GpuBodyCommand> Pushes;
 
+		// The step the bodies were last filed for casts after.
+		uint64_t FiledSteps = 0;
+
 		std::vector<PendingReport> Pending;
 		GpuBodyReport Last;
 		// The box round the bodies in the last report, as shares of the field's.
@@ -419,6 +452,28 @@ namespace engine::render {
 			std::unique_ptr<BodyWorld> Colliders;
 		};
 		std::vector<HeldWorld> Worlds;
+
+		// Batches of casts on their way through the device.
+		struct CastBatch {
+			uint64_t Ticket = 0;
+			std::vector<GpuCast> Asked;
+			uint64_t Steps = 0;
+			std::shared_ptr<const std::vector<ecs::Entity>> Sources;
+			SDL_GPUBuffer *Requests = nullptr, *Answers = nullptr;
+			SDL_GPUTransferBuffer *Readback = nullptr;
+			SDL_GPUFence *Fence = nullptr;
+
+			void Release(SDL_GPUDevice *device);
+		};
+		std::vector<CastBatch> Casts;
+		uint64_t LastCast = 0;
+
+		// The field, or null.
+		Held *Find(const GpuBodyWorld &world, ecs::Entity field) {
+			for (Held &held : Fields)
+				if (held.World == world && held.Source == field) return &held;
+			return nullptr;
+		}
 
 		// The renderer frame a world's fields were last stepped in.
 		struct SteppedWorld {
@@ -483,6 +538,9 @@ namespace engine::render {
 
 	// Changes while any body may be moving, so a retained picture is drawn again.
 	uint64_t BodyMotionSignature(const RendererAccess::Impl &state, double seconds);
+
+	// Every kernel, made on first use. False when the device refused one.
+	bool LoadBodyKernels(RendererAccess::Impl &state, BodyDevice &device);
 
 	// Drops a world's fields, and all of them.
 	//@{

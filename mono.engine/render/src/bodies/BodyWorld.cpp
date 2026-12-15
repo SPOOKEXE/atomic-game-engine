@@ -439,9 +439,14 @@ namespace engine::render {
 
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
-		const bool sent = scene.Upload(state, command) && Send(state, command);
-		if (!SDL_SubmitGPUCommandBuffer(command) || !sent) return false;
-		const std::array<SDL_GPUBuffer *, 4> trees = scene.TreeBuffers();
+		const bool lent = Lend(state, command);
+		return SDL_SubmitGPUCommandBuffer(command) && lent;
+	}
+
+	bool BodyWorld::Lend(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
+		RayScene *const scene = Scene(state, World, false);
+		if (scene == nullptr || !scene->Upload(state, command) || !Send(state, command)) return false;
+		const std::array<SDL_GPUBuffer *, 4> trees = scene->TreeBuffers();
 		Buffers = {trees[0], trees[1], trees[2], trees[3], ColliderBuffer, ShapeBuffer};
 		return std::ranges::none_of(Buffers, [](SDL_GPUBuffer *buffer) { return buffer == nullptr; });
 	}
