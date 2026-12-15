@@ -430,6 +430,10 @@ What a reviewer should hold a change to:
   open hold the gap still and the settling sweeps close it (`JointShape::Gap`, and
   the turn `BuildJoint` takes out of a hinge). Rows that reach across the gap do
   work at every turn, and one torn joint then throws the whole chain.
+- **A bent joint's angular row acts along the turn that changes its angle**
+  (`TwistDirection`), not about the frame's axis. With two or three turns open
+  those part as the joint bends, and a stop pushed about the axis does work: a
+  ragdoll's arm held straight up throws the whole body.
 - **What joints connect stops together** (`RigidSolverState::Jointed`). Refuse a
   sweep that stops or moves one body of such a set alone.
 

@@ -69,6 +69,23 @@ namespace engine::physics {
 			return rotation.w < 0.0f ? -rotation : rotation;
 		}
 
+		// How near half a turn about another axis an angle is still followed
+		// exactly, as the squared half-angle cosine left. There it has no
+		// direction at all.
+		constexpr float TWIST_FLOOR = 1e-3f;
+
+		// The turn, in the first frame, along which `Twist(rotation, index)` grows
+		// fastest, as long as it grows. Bent far about one axis this is nowhere
+		// near local axis `index`, and a stop pushed about that axis instead would
+		// do work on the joint.
+		Vector3 TwistDirection(const glm::quat &rotation, size_t index) {
+			const Vector3 axis = index == 0 ? Vector3::XAxis : index == 1 ? Vector3::YAxis : Vector3::ZAxis;
+			const Vector3 bent{rotation.x, rotation.y, rotation.z};
+			const float along = bent.Dot(axis);
+			const float left = std::max(rotation.w * rotation.w + along * along, TWIST_FLOOR);
+			return (axis * rotation.w + bent.Cross(axis)) * (rotation.w / left) + bent * (along / left);
+		}
+
 		float Wrapped(float angle) {
 			constexpr float TURN = 2.0f * std::numbers::pi_v<float>;
 			return angle - TURN * std::round(angle / TURN);
@@ -102,6 +119,8 @@ namespace engine::physics {
 			std::array<Vector3, 3> Axes;
 			// The directions of the linear rows, if not `Axes`.
 			std::array<Vector3, 3> Along;
+			// The directions of the angular rows.
+			std::array<Vector3, 3> Turns;
 			Vector3 Separation;
 			float Linear[3] = {};
 			float Angular[3] = {};
@@ -120,9 +139,15 @@ namespace engine::physics {
 			at.Axes = AxesOf(CFrame({}, first));
 			at.Along = at.Axes;
 			if (!shape.Follows) at.Along = {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
+			at.Turns = at.Axes;
 			at.Separation = separation;
 			const size_t hinge = shape.Hinge;
 			const glm::quat relative = ShortWay(glm::conjugate(first) * second);
+			if (shape.Bends)
+				for (size_t axis = 0; axis < 3; axis++) {
+					const Vector3 local = TwistDirection(relative, axis);
+					at.Turns[axis] = at.Axes[0] * local.X + at.Axes[1] * local.Y + at.Axes[2] * local.Z;
+				}
 			const Vector3 tilt =
 				hinge < 3 ? at.Axes[hinge].Cross(AxesOf(CFrame({}, second))[hinge]) : Vector3{};
 			for (size_t axis = 0; axis < 3; axis++) {
@@ -516,7 +541,7 @@ namespace engine::physics {
 			Vector3 along, turnA, turnB;
 			float error = 0.0f;
 			if (turns(lane)) {
-				turnA = turnB = aim.At.Axes[axis];
+				turnA = turnB = aim.At.Turns[axis];
 				// Measured from where the step began, so an angle passing the half
 				// turn does not read as a whole one back.
 				error = shape.Angular[axis] + rows::Wrapped(end.At.Angular[axis] - shape.Angular[axis]);
@@ -556,11 +581,15 @@ namespace engine::physics {
 
 		size_t openTurns = 0, openTurn = 0;
 		bool linearOpen = false, rope = true;
+		// Whether any row reads how the ends are turned.
+		bool turnRows = joint.Stiffness > 0.0f || joint.Damping > 0.0f ||
+						joint.AngularActuator != scene::ConstraintActuator::None;
 		for (size_t axis = 0; axis < scene::CONSTRAINT_AXES; axis++) {
 			if (joint.Angular[axis] != ConstraintMotion::Locked) {
 				openTurns++;
 				openTurn = axis;
 			}
+			turnRows = turnRows || joint.Angular[axis] != ConstraintMotion::Free;
 			linearOpen = linearOpen || joint.Linear[axis] != ConstraintMotion::Locked;
 			rope = rope && joint.Linear[axis] == ConstraintMotion::Limited;
 		}
@@ -575,6 +604,7 @@ namespace engine::physics {
 		shape.Apart = centre1 - centre0;
 		shape.Delta = delta;
 		shape.Hinge = static_cast<uint8_t>(openTurns == 1 ? openTurn : 3);
+		shape.Bends = openTurns > 1 && turnRows;
 		shape.Rope = rope;
 		shape.Follows = linearOpen;
 		// How far the locked axes already stood apart. The rows hold B's frame
@@ -697,7 +727,7 @@ namespace engine::physics {
 			// turn does not read as a whole one back.
 			const float from = started.Angular[axis];
 			const float to = from + rows::Wrapped(ended.Angular[axis] - from);
-			Row row{{}, started.Axes[axis], started.Axes[axis], from, to};
+			Row row{{}, started.Turns[axis], started.Turns[axis], from, to};
 			builder.Finish(row);
 			const float lower = joint.AngularLower[axis], upper = joint.AngularUpper[axis];
 			if (joint.Angular[axis] == ConstraintMotion::Locked) {

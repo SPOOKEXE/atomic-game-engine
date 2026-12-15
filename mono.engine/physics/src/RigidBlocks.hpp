@@ -139,6 +139,9 @@ namespace engine::physics {
 		float Delta = 0.0f;
 		// The one open turning axis, or 3 for any other joint.
 		uint8_t Hinge = 3;
+		// Whether two or three turning axes are open and something acts on them:
+		// bending about one also changes the angle read about another.
+		bool Bends = false;
 		// Whether the linear rows follow A's axes. A joint that holds all three
 		// uses the world's, where its pull keeps its direction as A spins.
 		bool Follows = false;

@@ -19,6 +19,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string_view>
 #include <vector>
@@ -151,6 +152,39 @@ TEST_CASE("a character goes limp as it stood and as it moved, and gets up once",
 	// It slid the way it was going.
 	CHECK(fall.Frame(fall.Root).Position.X > 0.5f);
 	CHECK(fall.Frame(fall.Root).Position.Z < -0.3f);
+}
+
+// An angle read about one axis changes as the limb bends about another, so a
+// stop that pushes about the plain axis does work, enough to throw the limbs.
+TEST_CASE("a limb bent up to its stops or past them falls like any other", "[physics][ragdoll]") {
+	struct Bend {
+		Vector3 Axis;
+		float Angle;
+	};
+	for (const Bend &bend :
+		 {Bend{{1, 0, 0}, 2.95f},
+		  Bend{{1, 0, 0}, 3.1f},
+		  Bend{{1, 0, 0}, -1.5f},
+		  Bend{{1, 0, 0}, -3.0f},
+		  Bend{{0, 1, 0}, -1.5f},
+		  Bend{{0, 0, 1}, 2.8f}}) {
+		Fall fall;
+		const Entity arm = fall.BoneNamed("RightShoulder");
+		fall.Store.GetMutable<scene::Bone>(arm)->Transform = CFrame::FromAxisAngle(bend.Axis, bend.Angle);
+		fall.Ask(true);
+		REQUIRE(physics::StepRagdolls(fall.Store) == 1);
+		float fastest = 0.0f, apart = 0.0f;
+		for (int tick = 0; tick < 600 && fall.Row().Limp; tick++) {
+			fall.Step(VehicleWorld::GRAVITY);
+			if (fall.Row().Limp) apart = std::max(apart, fall.Apart());
+			for (const Entity body : fall.Bodies())
+				fastest = std::max(fastest, physics::LinearVelocity(fall.Store, body).Magnitude());
+		}
+		INFO("turned " << bend.Angle << " about " << bend.Axis.X << ' ' << bend.Axis.Y << ' ' << bend.Axis.Z);
+		CHECK_FALSE(fall.Row().Limp);
+		CHECK(fastest < 12.0f);
+		CHECK(apart < 0.02f);
+	}
 }
 
 TEST_CASE("a body under a ceiling stays down until there is room", "[physics][ragdoll]") {
