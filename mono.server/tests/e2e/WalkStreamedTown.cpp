@@ -360,10 +360,147 @@ end)
 	};
 }
 
-TEST_CASE("a walk through a streamed town shows what is near and no more", "[server][streaming]") {
+namespace {
+	// Takes the first player along the demo's street over the dungeon, round to its
+	// ramp, down into it and back out. Each goal is a place, a speed and what to
+	// write down there, and the legs nothing is watched on are run. Each step is
+	// from where they are, so whoever is held stays held.
+	constexpr std::string_view DESCENT = R"(
+local streaming = game:GetService("WorldStreamingService")
+streaming.GraceSeconds = 0.5
+local PATH = {
+	{6, 3, 112, 14}, {6, 3, 148, 14, "Above"}, {6, 3, 222, 40}, {0, 3, 222, 40}, {0, -11, 190, 14},
+	{0, -11, 160, 14, "Inside"}, {0, -11, 190, 14}, {0, 3, 222, 40}, {6, 3, 222, 40}, {6, 3, 112, 40},
+	{6, 3, 148, 14, "After"},
+}
+local heard = ""
+local function note(text) heard ..= text .. ";" workspace:SetAttribute("Heard", heard) end
+local function here() return workspace:FindFirstChild("Dungeon floor") ~= nil end
+streaming.PlayerEnteredRegion:Connect(function(_, region) note("in " .. region.Name) end)
+streaming.PlayerLeftRegion:Connect(function(_, region) note("out " .. region.Name) end)
+local index = 1
+game:GetService("RunService").Heartbeat:Connect(function(step)
+	local first = game:GetService("Players"):GetPlayers()[1]
+	local root = first and first.Character and first.Character:FindFirstChild("HumanoidRootPart")
+	local goal = PATH[index]
+	if not root or not goal then return end
+	local region = streaming:GetRegionAt(root.Position)
+	if region and region.Name == "Dungeon" and not here() then workspace:SetAttribute("Fell", true) end
+	local way = Vector3.new(goal[1], goal[2], goal[3]) - root.Position
+	if way.Magnitude > 0.5 then
+		root.CFrame = CFrame.new(root.Position + way.Unit * math.min(way.Magnitude, step * goal[4]))
+		root:SetLinearVelocity(Vector3.zero)
+		return
+	end
+	if goal[5] then workspace:SetAttribute(goal[5], if here() then 1 else 0) end
+	index += 1
+end)
+)";
+
+	// The demo as a project: its own script, and the one above.
+	void BuildDemo(Store &store) {
+		const Entity workspace = scene::InstallServices(store);
+		engine::ecs::AttributeValue blocks;
+		blocks.Type = engine::ecs::PropertyType::Double;
+		blocks.Double = 4.0;
+		REQUIRE(engine::ecs::SetAttribute(store, workspace, Name("TownBlocks"), blocks));
+		std::ifstream in(engine::examples::ExamplePath("StreamedTown.luau"), std::ios::binary);
+		const std::string town((std::istreambuf_iterator<char>(in)), {});
+		REQUIRE_FALSE(town.empty());
+		engine::script::SourceCache sources;
+		const auto add = [&](const char *name, const char *path, std::string text) {
+			const Entity script = Make(
+				store,
+				"Script",
+				name,
+				scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ServerScriptService")))
+			);
+			Set(store, script, "Source", Name(path));
+			sources.Set(Name(path), std::move(text));
+		};
+		add("Town", "scripts/town.luau", town);
+		add("Walk", "scripts/walk.luau", std::string(DESCENT));
+		store.SetResource(sources);
+	}
+
+	// The walk through the demo and what was seen on it. It is ticked beside the
+	// street's walk, and what it saw is checked after both.
+	struct DungeonWalk {
+		fs::path Root = fs::temp_directory_path() / "server_e2e_streamed_dungeon";
+		Walker Person;
+		std::chrono::steady_clock::time_point Deadline;
+		double Above = -1.0;
+		double Inside = -1.0;
+		double After = -1.0;
+		bool SentAbove = false;
+		bool Early = false;
+		bool Body = false;
+		// The pieces in the replica when each place was reached.
+		bool SentBeforeDescent = false;
+		bool Doorway = false;
+		bool Barrel = false;
+		bool Chest = false;
+
+		DungeonWalk() {
+			std::error_code ignored;
+			fs::remove_all(Root, ignored);
+			fs::create_directories(Root);
+			game::RegisterGameClasses();
+			engine::world::Universe universe;
+			universe.Enter(universe.Create({.Name = Name("Town")}), [](Store &store) { BuildDemo(store); });
+			std::string error;
+			const bool saved =
+				game::SaveUniverse(universe, Name("Town"), {}, Root / "town.auniverse", {}, error);
+			INFO(error);
+			REQUIRE(saved);
+			REQUIRE(Person.Link.Start(0, (Root / "town.auniverse").string(), {"--seconds", "90"}));
+			Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(80);
+		}
+		~DungeonWalk() {
+			std::error_code ignored;
+			fs::remove_all(Root, ignored);
+		}
+
+		bool Done() const {
+			return After >= 0.0 || std::chrono::steady_clock::now() >= Deadline;
+		}
+
+		void Tick() {
+			if (Done()) return;
+			Person.Tick();
+			Store &store = Person.Link.World;
+			const auto *rig = store.Get<Character>(scene::CharacterOf(store, Person.Link.Mine));
+			const auto *placed = rig == nullptr ? nullptr : store.Get<Transform>(rig->Root);
+			if (placed != nullptr) {
+				const bool floor = Person.Find({"Dungeon floor"}) != NULL_ENTITY;
+				const Vector3 &at = placed->Frame.Position;
+				const bool inside = at.Y < -8.0f && at.Z < 187.0f;
+				Body = Body || inside;
+				Early = Early || (inside && !floor);
+				SentAbove = SentAbove || (floor && at.Y > 2.0f && at.Z < 150.0f);
+			}
+			if (Above < 0.0 && (Above = Person.Number("Above")) >= 0.0) {
+				Doorway = Person.Find({"Dungeon"}) != NULL_ENTITY;
+				SentBeforeDescent = SentAbove;
+			}
+			if (Inside < 0.0 && (Inside = Person.Number("Inside")) >= 0.0) {
+				Barrel = Person.Find({"Barrel"}) != NULL_ENTITY;
+				Chest = Person.Find({"Chest"}) != NULL_ENTITY;
+			}
+			After = Person.Number("After");
+		}
+	};
+}
+
+TEST_CASE(
+	"walks through two streamed towns show what is near, and a dungeon only when gone down into",
+	"[server][streaming][region]"
+) {
 	if (!ServerAvailable()) {
 		SKIP("the server program is not built into this preset");
 	}
+	// Both walks are paced by their servers' clocks, so they are taken at once.
+	DungeonWalk dungeon;
 	const Town town;
 	Walker walker(town);
 	REQUIRE(walker.Link.Start(
@@ -376,6 +513,7 @@ TEST_CASE("a walk through a streamed town shows what is near and no more", "[ser
 		while (!done() && std::chrono::steady_clock::now() < deadline) {
 			walker.Tick();
 			if (other != nullptr) other->Tick();
+			dungeon.Tick();
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
 		}
 		return done();
@@ -426,133 +564,30 @@ TEST_CASE("a walk through a streamed town shows what is near and no more", "[ser
 	// And nothing left the server's world.
 	CHECK(walker.Number("Before") == CELLS);
 	CHECK(walker.Number("After") == CELLS);
-}
 
-namespace {
-	// Takes the first player along the demo's street over the dungeon, round to its
-	// ramp, down into it and back out. Each step is from where they are, so whoever
-	// is held stays held.
-	constexpr std::string_view DESCENT = R"(
-local streaming = game:GetService("WorldStreamingService")
-streaming.GraceSeconds = 0.5
-local PATH = {
-	{6, 3, 112}, {6, 3, 148, "Above"}, {6, 3, 222}, {0, 3, 222}, {0, -11, 190},
-	{0, -11, 160, "Inside"}, {0, -11, 190}, {0, 3, 222}, {6, 3, 222}, {6, 3, 112}, {6, 3, 148, "After"},
-}
-local heard = ""
-local function note(text) heard ..= text .. ";" workspace:SetAttribute("Heard", heard) end
-local function here() return workspace:FindFirstChild("Dungeon floor") ~= nil end
-streaming.PlayerEnteredRegion:Connect(function(_, region) note("in " .. region.Name) end)
-streaming.PlayerLeftRegion:Connect(function(_, region) note("out " .. region.Name) end)
-local index = 1
-game:GetService("RunService").Heartbeat:Connect(function(step)
-	local first = game:GetService("Players"):GetPlayers()[1]
-	local root = first and first.Character and first.Character:FindFirstChild("HumanoidRootPart")
-	local goal = PATH[index]
-	if not root or not goal then return end
-	local region = streaming:GetRegionAt(root.Position)
-	if region and region.Name == "Dungeon" and not here() then workspace:SetAttribute("Fell", true) end
-	local way = Vector3.new(goal[1], goal[2], goal[3]) - root.Position
-	if way.Magnitude > 0.5 then
-		root.CFrame = CFrame.new(root.Position + way.Unit * math.min(way.Magnitude, step * 14))
-		root.AssemblyLinearVelocity = Vector3.zero
-		return
-	end
-	if goal[4] then workspace:SetAttribute(goal[4], if here() then 1 else 0) end
-	index += 1
-end)
-)";
-
-	// The demo as a project: its own script, and the one above.
-	void BuildDemo(Store &store) {
-		const Entity workspace = scene::InstallServices(store);
-		engine::ecs::AttributeValue blocks;
-		blocks.Type = engine::ecs::PropertyType::Double;
-		blocks.Double = 4.0;
-		REQUIRE(engine::ecs::SetAttribute(store, workspace, Name("TownBlocks"), blocks));
-		std::ifstream in(engine::examples::ExamplePath("StreamedTown.luau"), std::ios::binary);
-		const std::string town((std::istreambuf_iterator<char>(in)), {});
-		REQUIRE_FALSE(town.empty());
-		engine::script::SourceCache sources;
-		const auto add = [&](const char *name, const char *path, std::string text) {
-			const Entity script = Make(
-				store,
-				"Script",
-				name,
-				scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ServerScriptService")))
-			);
-			Set(store, script, "Source", Name(path));
-			sources.Set(Name(path), std::move(text));
-		};
-		add("Town", "scripts/town.luau", town);
-		add("Walk", "scripts/walk.luau", std::string(DESCENT));
-		store.SetResource(sources);
+	while (!dungeon.Done()) {
+		dungeon.Tick();
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
-}
-
-TEST_CASE(
-	"walking over the demo's dungeon does not load it, and going down does", "[server][streaming][region]"
-) {
-	if (!ServerAvailable()) {
-		SKIP("the server program is not built into this preset");
-	}
-	const fs::path root = fs::temp_directory_path() / "server_e2e_streamed_dungeon";
-	std::error_code ignored;
-	fs::remove_all(root, ignored);
-	fs::create_directories(root);
-	{
-		game::RegisterGameClasses();
-		engine::world::Universe universe;
-		universe.Enter(universe.Create({.Name = Name("Town")}), [](Store &store) { BuildDemo(store); });
-		std::string error;
-		const bool saved = game::SaveUniverse(universe, Name("Town"), {}, root / "town.auniverse", {}, error);
-		INFO(error);
-		REQUIRE(saved);
-	}
-	Walker walker;
-	REQUIRE(walker.Link.Start(0, (root / "town.auniverse").string(), {"--seconds", "90"}));
-
-	bool early = false;
-	bool sentAbove = false;
-	bool body = false;
-	const auto until = [&](const char *attribute, int seconds) {
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-		while (walker.Number(attribute) < 0.0 && std::chrono::steady_clock::now() < deadline) {
-			walker.Tick();
-			std::this_thread::sleep_for(std::chrono::milliseconds(2));
-			Store &store = walker.Link.World;
-			const auto *rig = store.Get<Character>(scene::CharacterOf(store, walker.Link.Mine));
-			const auto *placed = rig == nullptr ? nullptr : store.Get<Transform>(rig->Root);
-			if (placed == nullptr) continue;
-			const bool floor = walker.Find({"Dungeon floor"}) != NULL_ENTITY;
-			const bool inside = placed->Frame.Position.Y < -8.0f && placed->Frame.Position.Z < 187.0f;
-			body = body || inside;
-			early = early || (inside && !floor);
-			sentAbove =
-				sentAbove || (floor && placed->Frame.Position.Y > 2.0f && placed->Frame.Position.Z < 150.0f);
-		}
-		return walker.Number(attribute);
-	};
 	// Over it and back: not in the server's world, and never sent.
-	CHECK(until("Above", 40) == 0.0);
-	CHECK(walker.Find({"Dungeon"}) != NULL_ENTITY);
-	CHECK_FALSE(sentAbove);
+	CHECK(dungeon.Above == 0.0);
+	CHECK(dungeon.Doorway);
+	CHECK_FALSE(dungeon.SentBeforeDescent);
 	// Down: there before the first step on its floor, at both ends.
-	CHECK(until("Inside", 40) == 1.0);
-	CHECK(body);
-	CHECK_FALSE(early);
-	CHECK(walker.Find({"Barrel"}) != NULL_ENTITY);
+	CHECK(dungeon.Inside == 1.0);
+	CHECK(dungeon.Body);
+	CHECK_FALSE(dungeon.Early);
+	CHECK(dungeon.Barrel);
 	// What only a script opens stays shut.
-	CHECK(walker.Find({"Chest"}) == NULL_ENTITY);
-	CHECK(until("After", 60) == 0.0);
-	CHECK(walker.Find({"Dungeon floor"}) == NULL_ENTITY);
+	CHECK_FALSE(dungeon.Chest);
+	CHECK(dungeon.After == 0.0);
+	Walker &demo = dungeon.Person;
+	CHECK(demo.Find({"Dungeon floor"}) == NULL_ENTITY);
 	// The mill runs for somebody who was never near it.
-	CHECK(walker.Find({"Mill", "Sail"}) != NULL_ENTITY);
+	CHECK(demo.Find({"Mill", "Sail"}) != NULL_ENTITY);
 	engine::ecs::AttributeValue value;
-	const Entity workspace =
-		scene::ServiceOf(walker.Link.World, engine::ecs::Classes::Find(Name("Workspace")));
-	REQUIRE(engine::ecs::GetAttribute(walker.Link.World, workspace, Name("Heard"), value));
+	const Entity workspace = scene::ServiceOf(demo.Link.World, engine::ecs::Classes::Find(Name("Workspace")));
+	REQUIRE(engine::ecs::GetAttribute(demo.Link.World, workspace, Name("Heard"), value));
 	CHECK(value.String == "in Dungeon;out Dungeon;");
-	CHECK_FALSE(engine::ecs::GetAttribute(walker.Link.World, workspace, Name("Fell"), value));
-	fs::remove_all(root, ignored);
+	CHECK_FALSE(engine::ecs::GetAttribute(demo.Link.World, workspace, Name("Fell"), value));
 }

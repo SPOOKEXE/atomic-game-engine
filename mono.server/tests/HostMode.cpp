@@ -411,7 +411,9 @@ TEST_CASE("a host granted no worlds refuses to start", "[server]") {
 // These cases run a real driver with a real spawned host and require bus
 // traffic to cross in both directions through the driver's own buses.
 
-TEST_CASE("a world in a host and a world here share one bus", "[server]") {
+TEST_CASE(
+	"a world in a host and a world here share one bus, and none of its traffic is refused", "[server]"
+) {
 	if (!ServerAvailable()) {
 		SKIP("the server program was not built into this preset");
 	}
@@ -423,11 +425,11 @@ TEST_CASE("a world in a host and a world here share one bus", "[server]") {
 	options.HostProgram = ServerProgram();
 	options.RemoteWorlds = {"remote.one", "remote.two"};
 
-	// Bounded by wall time rather than ticks, and paced. A host is a *process*:
-	// it has to be spawned, linked, and get its worlds built before it can say
-	// anything, and an unpaced driver runs four thousand ticks in the
-	// millisecond before any of that has happened.
-	options.Seconds = 6.0;
+	// Paced, and run in slices of wall time until the bus has been heard. A
+	// host is a *process*: it has to be spawned, linked, and get its worlds
+	// built before it can say anything, and an unpaced driver runs four
+	// thousand ticks in the millisecond before any of that has happened.
+	options.Seconds = 0.25;
 
 	server::Server driver;
 	REQUIRE(driver.Initialise(options));
@@ -437,8 +439,6 @@ TEST_CASE("a world in a host and a world here share one bus", "[server]") {
 	REQUIRE(driver.Worlds().Find(Name("remote.one")).IsValid());
 	REQUIRE(driver.Worlds().IsRemote(driver.Worlds().Find(Name("remote.one"))));
 
-	driver.Run();
-
 	// The driver's own world heard from a world in another process. Nothing
 	// short of the whole chain produces this: the host spawned, inherited its
 	// channel, built the world it was granted, posted a publish, the driver
@@ -446,49 +446,38 @@ TEST_CASE("a world in a host and a world here share one bus", "[server]") {
 	// MessagingService, and put it in a local inbox.
 	uint64_t heard = 0;
 	Name from;
-	REQUIRE(driver.Enter([&heard, &from](engine::ecs::Store &store) {
-		if (const server::Heard *record = store.Resource<server::Heard>(); record != nullptr) {
-			heard = record->Count;
-			from = record->From;
-		}
-	}));
+	const auto listen = [&] {
+		REQUIRE(driver.Enter([&heard, &from](engine::ecs::Store &store) {
+			if (const server::Heard *record = store.Resource<server::Heard>(); record != nullptr) {
+				heard = record->Count;
+				from = record->From;
+			}
+		}));
+	};
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (heard == 0 && std::chrono::steady_clock::now() < deadline) {
+		driver.Run();
+		listen();
+	}
+	// And goes on being heard, every message of it admitted: a driver refusing
+	// its own honest hosts would mean its directory and theirs disagree.
+	const uint64_t first = heard;
+	while (heard < first + 240 && std::chrono::steady_clock::now() < deadline) {
+		driver.Run();
+		listen();
+	}
+	const size_t refused = driver.Hosts()->Statistics().TrafficRefused;
+	const size_t dropped = driver.Hosts()->Statistics().DeliveriesDropped;
 
 	driver.Shutdown();
+
+	CHECK(heard >= first + 240);
+	REQUIRE(refused == 0);
+	REQUIRE(dropped == 0);
 
 	REQUIRE(heard > 0);
 	REQUIRE(from.IsValid());
 	REQUIRE((from == Name("remote.one") || from == Name("remote.two")));
-}
-
-TEST_CASE("a host's traffic is refused if it names a world the host does not hold", "[server]") {
-	if (!ServerAvailable()) {
-		SKIP("the server program was not built into this preset");
-	}
-
-	// The honest version of this check runs against a spawned host that is
-	// behaving, so what is asserted is the *absence* of refusals - a driver
-	// counting refusals against its own hosts would mean its directory and
-	// theirs disagree, which is a bug rather than a load figure.
-	server::Options options;
-	options.TickRate = 60.0;
-	options.Entities = 16;
-	options.Chatter = true;
-	options.HostProgram = ServerProgram();
-	options.RemoteWorlds = {"honest.one"};
-	options.Seconds = 4.0;
-
-	server::Server driver;
-	REQUIRE(driver.Initialise(options));
-	driver.Run();
-
-	const auto &stats = driver.Hosts()->Statistics();
-	const size_t refused = stats.TrafficRefused;
-	const size_t dropped = stats.DeliveriesDropped;
-
-	driver.Shutdown();
-
-	REQUIRE(refused == 0);
-	REQUIRE(dropped == 0);
 }
 
 TEST_CASE("a driver and its hosts share one machine's worth of workers", "[server]") {

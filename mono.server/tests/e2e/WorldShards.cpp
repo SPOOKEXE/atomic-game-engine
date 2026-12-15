@@ -348,6 +348,8 @@ TEST_CASE("half a town on each of two threads or hosts is the same town", "[serv
 	options.GatherHosts = 2;
 	options.HostKey = KEY;
 	options.CheckpointSeconds = 0.25;
+	// The hosts run ticks as the driver asks for them, so nothing here is paced.
+	options.Unpaced = true;
 	REQUIRE(town.Driver.Initialise(options));
 
 	const auto join = [&](parallel::Process &host, const char *name, const char *split) {
