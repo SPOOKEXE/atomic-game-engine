@@ -19,7 +19,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <iostream>
+#include <memory>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.e2e.wormholetravel")
@@ -96,54 +98,89 @@ TEST_CASE("a ball rolled into each demo doorway comes out where it leads", "[ren
 		// Exhibit 1's mouth at the origin opens onto its short passage 500 away.
 		{"NonEuclidean.luau", 13, 1.0f, {{"Exhibit", {0, 3, 4}, {0, 0, -8}, {-1, 0, -506}, {1, 0, -502}}}},
 	};
-	for (const int rate : RATES) {
+	// Every demo at one rate, and the WormholeBalls demo, which fires its own
+	// balls under gravity for 14 seconds.
+	struct RateRuns {
+		std::vector<std::unique_ptr<WormholeDemo>> Demos;
+		std::vector<std::vector<ecs::Entity>> Balls;
+		ecs::Store Barrage{"wormhole.balls"};
+		ecs::Scheduler BarrageSystems;
+	};
+	std::array<RateRuns, RATES.size()> all;
+	for (size_t index = 0; index < RATES.size(); ++index) {
+		const int rate = RATES[index];
+		RateRuns &at = all[index];
 		for (const DemoRun &run : runs) {
 			INFO(run.Scene << " at " << rate << " frames a second");
-			WormholeDemo demo(run.Scene, rate);
+			WormholeDemo &demo = *at.Demos.emplace_back(std::make_unique<WormholeDemo>(run.Scene, rate));
 			CHECK(demo.Pairs() == run.Pairs);
-			std::vector<ecs::Entity> balls;
+			std::vector<ecs::Entity> &balls = at.Balls.emplace_back();
 			for (const Shot &shot : run.Shots)
 				balls.push_back(demo.Ball(shot.Name, shot.Start, shot.Velocity, run.Collide));
-			demo.Run(run.Seconds);
-			for (size_t index = 0; index < balls.size(); ++index) {
+		}
+		physics::PreparePhysicsWorld(at.Barrage);
+		physics::RegisterPhysicsSystems(at.BarrageSystems);
+		physics::RegisterWormholeSystems(at.BarrageSystems);
+		std::string failure;
+		const bool loaded = examples::LoadScene(
+			at.Barrage, at.BarrageSystems, examples::ExamplePath("WormholeBalls.luau"), failure
+		);
+		INFO(failure);
+		REQUIRE(loaded);
+	}
+
+	// No world is shared between rates, so each rate steps on its own thread.
+	{
+		std::vector<std::jthread> workers;
+		for (size_t index = 0; index < RATES.size(); ++index)
+			workers.emplace_back([&runs, &at = all[index], rate = RATES[index]] {
+				for (size_t demo = 0; demo < runs.size(); ++demo) {
+					at.Demos[demo]->Store.BindToCallingThread();
+					at.Demos[demo]->Run(runs[demo].Seconds);
+				}
+				at.Barrage.BindToCallingThread();
+				for (int tick = 0; tick < rate * 14; ++tick)
+					at.BarrageSystems.Tick(at.Barrage, 1.0f / float(rate));
+			});
+	}
+
+	for (size_t rateIndex = 0; rateIndex < RATES.size(); ++rateIndex) {
+		const int rate = RATES[rateIndex];
+		RateRuns &at = all[rateIndex];
+		at.Barrage.BindToCallingThread();
+		for (const auto &demo : at.Demos)
+			demo->Store.BindToCallingThread();
+		for (size_t runIndex = 0; runIndex < runs.size(); ++runIndex) {
+			const DemoRun &run = runs[runIndex];
+			const WormholeDemo &demo = *at.Demos[runIndex];
+			INFO(run.Scene << " at " << rate << " frames a second");
+			for (size_t index = 0; index < run.Shots.size(); ++index) {
 				const Shot &shot = run.Shots[index];
-				const core::Vector3 at = demo.At(balls[index]);
-				INFO(shot.Name << " at " << at.X << ", " << at.Y << ", " << at.Z);
-				CHECK_FALSE(demo.Store.Has<scene::WormholeRider>(balls[index]));
-				CHECK(at.X >= shot.Low.X);
-				CHECK(at.X <= shot.High.X);
-				CHECK(at.Z >= shot.Low.Z);
-				CHECK(at.Z <= shot.High.Z);
+				const ecs::Entity ball = at.Balls[runIndex][index];
+				const core::Vector3 end = demo.At(ball);
+				INFO(shot.Name << " at " << end.X << ", " << end.Y << ", " << end.Z);
+				CHECK_FALSE(demo.Store.Has<scene::WormholeRider>(ball));
+				CHECK(end.X >= shot.Low.X);
+				CHECK(end.X <= shot.High.X);
+				CHECK(end.Z >= shot.Low.Z);
+				CHECK(end.Z <= shot.High.Z);
 			}
 		}
 
-		// The WormholeBalls demo fires its own balls under gravity for 14
-		// seconds: every shape lets them through, and every doorway's frame
+		// Every shape lets the barrage through, and every doorway's frame
 		// turns its frame shots (2 to 40 studs a second) away without one
 		// leaking past.
 		INFO("WormholeBalls.luau at " << rate << " frames a second");
-		ecs::Store balls("wormhole.balls");
-		ecs::Scheduler systems;
-		physics::PreparePhysicsWorld(balls);
-		physics::RegisterPhysicsSystems(systems);
-		physics::RegisterWormholeSystems(systems);
-		std::string failure;
-		const bool loaded =
-			examples::LoadScene(balls, systems, examples::ExamplePath("WormholeBalls.luau"), failure);
-		INFO(failure);
-		REQUIRE(loaded);
-		for (int tick = 0; tick < rate * 14; ++tick)
-			systems.Tick(balls, 1.0f / float(rate));
 		for (const std::string_view shape : {"Sphere", "Disc", "Box", "Prism", "Torus", "Cylinder"}) {
 			INFO(shape);
 			const std::string name(shape);
-			CHECK(WorkspaceNumber(balls, "Arrived" + name) >= 15.0);
-			CHECK(WorkspaceNumber(balls, "Leaked" + name) == 0.0);
+			CHECK(WorkspaceNumber(at.Barrage, "Arrived" + name) >= 15.0);
+			CHECK(WorkspaceNumber(at.Barrage, "Leaked" + name) == 0.0);
 			const bool framed = shape == "Disc" || shape == "Box" || shape == "Prism";
 			if (framed)
-				CHECK(WorkspaceNumber(balls, "Bounced" + name) >= 2.0);
+				CHECK(WorkspaceNumber(at.Barrage, "Bounced" + name) >= 2.0);
 			else
-				CHECK(WorkspaceNumber(balls, "Bounced" + name) == 0.0);
+				CHECK(WorkspaceNumber(at.Barrage, "Bounced" + name) == 0.0);
 		}
 	}
 }
