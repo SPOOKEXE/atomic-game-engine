@@ -28,7 +28,7 @@ because anybody can stand one up and point a player at it. So:
   `mono.engine/audiocodec/include/engine/audio/Wav.hpp`,
   `mono.studio/src/ContentSources.cpp:80`.
 - A client that is told to fetch from an arbitrary host is a vulnerability, not
-  a feature. `mono.engine/delivery/AGENTS.md:124`.
+  a feature. `mono.engine/delivery/AGENTS.md`, "Sources".
 
 **Decoding is the largest attack surface in a game engine and this engine
 decodes untrusted bytes in six modules.** If a change adds a seventh, the
