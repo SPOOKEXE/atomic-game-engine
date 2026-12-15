@@ -18,6 +18,7 @@ layout(set = 1, binding = 2, std430) buffer Motions { BodyMotion rows[]; } motio
 layout(set = 1, binding = 3, std430) buffer Cells { uint words[]; } cells;
 layout(set = 1, binding = 4, std430) buffer CellsOf { uint words[]; } cellsOf;
 layout(set = 1, binding = 5, std430) buffer Counters { uint words[]; } counters;
+layout(set = 1, binding = 6, std430) buffer SlotsOf { uint words[]; } slotsOf;
 #define BODY_STATE_WORDS states.words
 #include "body-state.glsl"
 
@@ -43,6 +44,7 @@ void main() {
 	uint index = flags.words[slot];
 	if (flags.words[slot + 1u] == index || index >= body.Limits.y) return;
 	activeOf.words[slot] = index;
+	slotsOf.words[index] = slot;
 	float dt = body.Half.w;
 	ActiveBody b;
 	float cube = s.Scale * s.Scale * s.Scale;

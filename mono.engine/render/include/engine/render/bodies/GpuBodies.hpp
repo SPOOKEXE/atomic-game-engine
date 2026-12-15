@@ -132,12 +132,65 @@ namespace engine::render {
 		uint32_t Obstacles = 0;
 		uint32_t WorldPairs = 0;
 		uint32_t LostWorld = 0;
+		// Contact events that reached the host, and the ones a full list turned
+		// away on the device, since it was made.
+		uint64_t Events = 0;
+		uint32_t LostEvents = 0;
 		// Simulated time thrown away because frames came too slowly.
 		double DroppedSeconds = 0.0;
 		// Device bytes of one body at rest, and of everything the field holds.
 		uint32_t StateBytes = 0;
 		uint64_t DeviceBytes = 0;
 	};
+
+	// What a contact event says happened.
+	enum class GpuBodyTouch : uint8_t {
+		// The two came within a millimetre, and had pushed as hard as was asked.
+		Enter,
+		// They still touch, a step later.
+		Stay,
+		// They are 5 mm apart, or one of them is gone.
+		Exit,
+	};
+
+	// What a body touched.
+	enum class GpuBodyPartner : uint8_t {
+		Body,
+		Collider,
+		// A side of the field's own box.
+		Wall,
+	};
+
+	// One contact event of a field whose shapes ask for them.
+	struct GpuBodyEvent {
+		// Counts up by one with each event of the field.
+		uint64_t Sequence = 0;
+		// The step it happened in. Who touches is told by the poses that step
+		// started from.
+		uint64_t Step = 0;
+		GpuBodyTouch Kind = GpuBodyTouch::Enter;
+		GpuBodyPartner Partner = GpuBodyPartner::Body;
+		// The body and, with `GpuBodyPartner::Body`, the other one. A pair is told
+		// of once, either way round.
+		uint32_t Body = 0;
+		uint32_t OtherBody = 0;
+		uint8_t Shape = 0;
+		uint8_t OtherShape = 0;
+		// The instance of the collider, or null for anything else and for one
+		// already gone.
+		ecs::Entity Collider = ecs::NULL_ENTITY;
+		// How hard they pushed in that step, in newton seconds. An `Enter` has the
+		// push that stopped them, and an `Exit` none.
+		float Impulse = 0.0f;
+		// In the world; the normal runs from `Body` to what it touched.
+		core::Vector3 Position;
+		core::Vector3 Normal;
+	};
+
+	// Events the device lists between two readbacks, and the latest ones the host
+	// keeps for each field. Past the first they are lost and counted.
+	inline constexpr uint32_t MAXIMUM_GPU_BODY_EVENTS = 4096;
+	inline constexpr size_t KEPT_GPU_BODY_EVENTS = size_t(MAXIMUM_GPU_BODY_EVENTS) * 4;
 
 	// One body as it was read back, in the field's frame.
 	struct GpuBodyPose {
@@ -183,6 +236,12 @@ namespace engine::render {
 
 	// The last report that reached the host, without waiting for the device.
 	GpuBodyReport GpuBodyReportOf(const Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field);
+
+	// The latest contact events that reached the host, oldest first, some frames
+	// after they happened. Each reader keeps the last `Sequence` it saw. The span
+	// lasts until the field is stepped again.
+	std::span<const GpuBodyEvent>
+	GpuBodyEventsOf(const Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field);
 
 	// Waits for the device and reads every body alive. For tests and tools.
 	std::vector<GpuBodyPose> ReadGpuBodies(Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field);

@@ -323,6 +323,9 @@ namespace engine::render {
 
 		if (obstacles.Revision != Revision) {
 			Revision = obstacles.Revision;
+			std::vector<ecs::Entity> sources;
+			if (Sources != nullptr) sources = *Sources;
+			bool renamed = Sources == nullptr;
 			std::vector<Held> next;
 			next.reserve(obstacles.Rows.size());
 			auto held = Rows.begin();
@@ -416,12 +419,18 @@ namespace engine::render {
 					now.Slot = geometry.AddInstance(placed);
 				else
 					geometry.SetInstance(now.Slot, placed);
-				if (now.Slot != ~0u) Write(now);
+				if (now.Slot != ~0u) {
+					Write(now);
+					if (now.Slot >= sources.size()) sources.resize(now.Slot + 1, ecs::NULL_ENTITY);
+					renamed = renamed || sources[now.Slot] != row.Source;
+					sources[now.Slot] = row.Source;
+				}
 				next.push_back(std::move(now));
 			}
 			while (held != Rows.end())
 				drop(*held++);
 			Rows = std::move(next);
+			if (renamed) Sources = std::make_shared<const std::vector<ecs::Entity>>(std::move(sources));
 		}
 		geometry.Update(GeometryBudget{});
 

@@ -60,5 +60,19 @@ client may change only fields it made itself.
 start of a contact, 2 for every step it lasts, 4 for its end, or a sum.
 `Layer` (0 to 31) is the layer the shape is in, `EventMask` the layers it
 reports touching, and `ImpulseThreshold` the least push worth a report. Host
-code reads them for sound and effects; scripts and ticks cannot, because they
-arrive late and differ between machines.
+code reads them for sound and effects through `render::GpuBodyEventsOf`; scripts
+and ticks cannot, because they arrive late and differ between machines.
+
+A touch starts when two surfaces are within 1 mm and have pushed as hard as was
+asked, and ends when they are 5 mm apart or one of them is gone. A mesh is one
+touch however many of its triangles are under the body. The walls of a field
+with `SolidBounds` are in layer 0.
+
+- Two bodies that fall asleep touching still touch. They report nothing more
+  until one wakes and leaves.
+- What holds a sleeping body up may vanish. The body wakes and falls, and that
+  one ending is not reported.
+- `ClearBodies` ends every touch without a report.
+- The device lists 4,096 reports between two readbacks. More than that are
+  dropped and counted in `GpuBodyReport::LostEvents`, so ask for hard knocks
+  rather than for every step of every contact.

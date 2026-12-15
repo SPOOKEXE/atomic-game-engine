@@ -88,6 +88,9 @@ namespace engine::render {
 		// Rows held, and the fastest any collider's surface moves.
 		uint32_t Count = 0;
 		float Fastest = 0.0f;
+		// The instance behind each collider slot. A slot keeps its last one until
+		// another collider takes it.
+		std::shared_ptr<const std::vector<ecs::Entity>> Sources;
 		// Where colliders came, went or moved at the last `Sync`.
 		std::vector<BodyWake> Wakes;
 

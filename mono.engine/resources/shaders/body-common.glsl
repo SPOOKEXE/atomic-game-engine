@@ -17,6 +17,8 @@ const uint BODY_SETTLING = 8u;
 // Removes every body that starts the step.
 const uint BODY_CLEAR = 16u;
 const uint BODY_WAKE_ALL = 32u;
+// The host has the events so far: start the list again.
+const uint BODY_EVENTS_TAKEN = 64u;
 
 layout(set = 2, binding = 0, std140) uniform BodyUniforms {
 	// Slots, most active bodies, most manifolds, most pairs.
@@ -46,6 +48,8 @@ const uint COUNT_ROUND_PAIRS = 1u;
 const uint COUNT_HULL_PAIRS = 2u;
 const uint COUNT_MANIFOLDS = 3u;
 const uint COUNT_WORLD_PAIRS = 4u;
+// The manifolds of the step before.
+const uint COUNT_OLD_MANIFOLDS = 5u;
 const uint COUNT_COLOURS = 8u;
 const uint BODY_COLOURS = 12u;
 const uint COLOUR_STARTS = 24u;
@@ -62,6 +66,9 @@ const uint TOTAL_WAITING = 56u;
 const uint TOTAL_LOST_CELLS = 57u;
 const uint TOTAL_WORLD_LOST = 58u;
 const uint TOTAL_WORLD_PAIRS = 59u;
+// Events since the host last took them, and ever turned away.
+const uint TOTAL_EVENTS = 60u;
+const uint TOTAL_LOST_EVENTS = 61u;
 // The box round every body, as 16 bits an axis of the field's.
 const uint BOUNDS_LOW = 64u;
 const uint BOUNDS_HIGH = 67u;

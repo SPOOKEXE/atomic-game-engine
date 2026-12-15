@@ -110,6 +110,7 @@ void main() {
 	if (kept == 0u) return;
 	middle /= float(kept);
 	vec3 surface = linear + cross(angular, a.Position + middle - place);
+	layersOfWorld = collider.Info.z;
 	Solid world = Solid(place, turn, 1.0, 0.0, 0u, BODY_NONE, BODY_NONE, vec3(0.0), vec3(0.0), vec3(0.0), 0.0);
 	EmitContact(
 		a, world, WORLD_KEY | COLLIDER_KEY | pair.Info.y, pair.Info.z & 0xFFFFFFu, normal, kept, points, surface,

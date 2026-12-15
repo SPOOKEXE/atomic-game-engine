@@ -58,6 +58,8 @@ namespace engine::render {
 		Dual,
 		Keep,
 		Finish,
+		Touch,
+		Part,
 		Pose,
 		Cull,
 		DrawArguments,
@@ -81,7 +83,7 @@ namespace engine::render {
 	// Counters of `body-common.glsl` from `TOTAL_ALIVE`, in its order.
 	struct BodyTotals {
 		uint32_t Alive, Awake, Pairs, Contacts, LostPairs, LostContacts, Left, Uncoloured, Waiting, LostCells,
-			LostWorld, WorldPairs;
+			LostWorld, WorldPairs, Events, LostEvents;
 	};
 	// The bits of `Step.w` in `body-common.glsl`.
 	inline constexpr uint32_t BODY_SOLID_BOUNDS = 1;
@@ -90,10 +92,19 @@ namespace engine::render {
 	inline constexpr uint32_t BODY_SETTLING = 8;
 	inline constexpr uint32_t BODY_CLEAR_ALL = 16;
 	inline constexpr uint32_t BODY_WAKE_ALL = 32;
+	inline constexpr uint32_t BODY_EVENTS_TAKEN = 64;
 
 	inline constexpr uint32_t BODY_COUNTERS = 80;
 	inline constexpr uint32_t BODY_TOTALS_AT = 48;
 	inline constexpr uint32_t BODY_BOUNDS_AT = 64;
+
+	// `BodyEvent` in `body-event.glsl`.
+	struct BodyEventRow {
+		std::array<uint32_t, 4> Info{};
+		glm::vec4 Point{0.0f};
+		glm::vec4 Normal{0.0f};
+	};
+	static_assert(sizeof(BodyEventRow) == 48);
 
 	// `BodyDrawUniforms` in `body-cull.glsl`.
 	struct BodyDrawUniforms {
@@ -132,6 +143,10 @@ namespace engine::render {
 
 		const GpuBodyReport &Report() const {
 			return Last;
+		}
+
+		std::span<const GpuBodyEvent> Events() const {
+			return Heard;
 		}
 
 		// Whether nothing will move until something is asked of the field.
@@ -199,6 +214,8 @@ namespace engine::render {
 			// Two of each, for this step and the one before.
 			ActiveOf,
 			ActiveOfOther,
+			SlotsOf,
+			SlotsOfOther,
 			Adjacency,
 			AdjacencyOther,
 			Contacts,
@@ -212,6 +229,8 @@ namespace engine::render {
 			DrawSlots,
 			DrawLists,
 			DrawCommands,
+			// Made when a shape first asks for contact events.
+			EventList,
 			// Made when the field first meets the world.
 			WorldPairs,
 			// The world's, from `BodyWorld`, borrowed for a step: its trees,
@@ -225,13 +244,20 @@ namespace engine::render {
 			BufferCount,
 		};
 		static constexpr uint32_t SIMULATION_BUFFERS = InstanceRows;
-		static constexpr uint32_t DRAW_BUFFERS_END = WorldPairs;
+		static constexpr uint32_t DRAW_BUFFERS_END = EventList;
 		static constexpr uint32_t BORROWED_BUFFERS = WorldNodes;
 
 		struct PendingReport {
 			SDL_GPUFence *Fence = nullptr;
 			SDL_GPUTransferBuffer *Readback = nullptr;
 			uint64_t Steps = 0;
+			// Whether the event list comes with it, and what turns its rows into
+			// the world's.
+			//@{
+			bool Listed = false;
+			core::CFrame Frame;
+			std::shared_ptr<const std::vector<ecs::Entity>> Sources;
+			//@}
 		};
 
 		// Bodies to make, once the ones they replace have gone.
@@ -289,10 +315,10 @@ namespace engine::render {
 		void Spawn(Recording &recording, const Burst &burst);
 
 		Slot Now(Slot first) const {
-			return Slot(first + (Steps & 1));
+			return Slot(first + (Ran & 1));
 		}
 		Slot Then(Slot first) const {
-			return Slot(first + (~Steps & 1));
+			return Slot(first + (~Ran & 1));
 		}
 
 		std::array<SDL_GPUBuffer *, BufferCount> Buffers{};
@@ -320,6 +346,9 @@ namespace engine::render {
 		// The step being or last taken; the first is 2, since an expiry of 1 is
 		// "at once".
 		uint64_t Steps = 1;
+		// Steps recorded, which leaves out the ones nothing moved in. Says which
+		// of the paired buffers are this step's.
+		uint64_t Ran = 0;
 		float Owed = 0.0f;
 		// The last step something was asked for or could expire in. Once a report
 		// from after it finds nothing awake, steps stop.
@@ -338,7 +367,17 @@ namespace engine::render {
 		GpuBodyReport Last;
 		// The box round the bodies in the last report, as shares of the field's.
 		std::array<uint32_t, 6> Bounds{};
-		// What was lost when that was last logged.
+		// Contact events: whether a shape asks for any, whether the list has been
+		// copied since it was started, and the latest ones back.
+		//@{
+		bool Listening = false;
+		bool EventsTaken = false;
+		std::shared_ptr<const std::vector<ecs::Entity>> Sources;
+		std::vector<GpuBodyEvent> Heard;
+		void TakeEvents(const PendingReport &report, const BodyEventRow *rows, uint32_t count);
+		//@}
+		// What was lost by the last report, and when that was last logged.
+		uint64_t CountedLost = 0;
 		uint64_t WarnedLost = 0;
 
 		// The world's colliders: whether this step meets them, how fast the

@@ -6,10 +6,13 @@
 const uint CONTACT_POINTS = 4u;
 // Bits of `Info.w` above the point count.
 const uint CONTACT_WORLD = 16u;
-// Touched once since it began, which is what an event goes by.
+// What events go by: some point is near enough to still touch, some point does
+// touch, and one of the two asked to hear of it.
+const uint CONTACT_NEAR = 8u;
+const uint CONTACT_MET = 64u;
+const uint CONTACT_HEARD = 128u;
+// The two have begun to touch and not parted. Set by `body-touch.comp`.
 const uint CONTACT_TOUCHED = 32u;
-// Found again in the step after.
-const uint CONTACT_KEPT = 64u;
 // Set in the partner key of a contact with something that is not a body, and
 // with it for one of the world's colliders, whose slot is below.
 const uint WORLD_KEY = 0x80000000u;
@@ -35,6 +38,11 @@ struct BodyContact {
 	// The speed that gets each point out of an overlap.
 	vec4 Recover;
 };
+
+// Gaps, in metres, at which a touch begins and ends. The second is inside the
+// margin every contact is kept within.
+const float TOUCH_GAP = 0.001;
+const float PART_GAP = 0.005;
 
 struct BodyImpulse {
 	vec4 Normal;

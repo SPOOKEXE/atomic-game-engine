@@ -5,6 +5,7 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <glm/common.hpp>
@@ -31,7 +32,7 @@ namespace engine::render {
 		constexpr std::array<BodyKernelRow, size_t(BodyKernel::Count)> BODY_KERNELS{{
 			{"body-clear.comp", 0, 1, 256},		 {"body-begin.comp", 0, 1, 1},
 			{"body-spawn.comp", 1, 2, 64},		 {"body-mark.comp", 1, 4, 64},
-			{"body-scan.comp", 0, 2, 256},		 {"body-gather.comp", 4, 6, 64},
+			{"body-scan.comp", 0, 2, 256},		 {"body-gather.comp", 4, 7, 64},
 			{"body-sort.comp", 5, 2, 64},		 {"body-pairs.comp", 5, 2, 64},
 			{"body-args.comp", 0, 2, 1},		 {"body-narrow-round.comp", 8, 3, 64},
 			{"body-narrow-hull.comp", 8, 3, 64}, {"body-narrow-bounds.comp", 7, 3, 64},
@@ -40,6 +41,7 @@ namespace engine::render {
 			{"body-order.comp", 1, 2, 64},		 {"body-start.comp", 5, 1, 64},
 			{"body-solve.comp", 6, 1, 64},		 {"body-dual.comp", 3, 1, 64},
 			{"body-keep.comp", 2, 1, 64},		 {"body-finish.comp", 5, 3, 64},
+			{"body-touch.comp", 8, 4, 64},		 {"body-part.comp", 8, 2, 64},
 			{"body-pose.comp", 4, 1, 64},		 {"body-cull.comp", 1, 2, 64},
 			{"body-draw-args.comp", 0, 2, 1},
 		}};
@@ -53,8 +55,8 @@ namespace engine::render {
 		constexpr uint32_t BODY_SETTLE_SWEEPS = 2;
 		// Rows of the argument buffer, as `body-args.comp` fills it.
 		constexpr uint32_t ARGUMENTS_ACTIVE = 0, ARGUMENTS_ROUND = 1, ARGUMENTS_HULL = 2,
-						   ARGUMENTS_CONTACTS = 3, ARGUMENTS_WORLD = 4, ARGUMENTS_COLOURS = 8,
-						   ARGUMENT_ROWS = 20;
+						   ARGUMENTS_CONTACTS = 3, ARGUMENTS_WORLD = 4, ARGUMENTS_OLD = 5,
+						   ARGUMENTS_COLOURS = 8, ARGUMENT_ROWS = 20;
 		// Contacts and pairs kept for each body simulated. A heap of boxes has
 		// about four of the first and seven of the second.
 		constexpr uint32_t CONTACTS_PER_BODY = 5, PAIRS_PER_BODY = 16;
@@ -123,7 +125,11 @@ namespace engine::render {
 			return MOST_WAKE_BOXES * 32;
 		case WorldPairs:
 			return MostActive * WORLD_PAIRS_PER_BODY * BODY_WORLD_PAIR_BYTES;
+		case EventList:
+			return MAXIMUM_GPU_BODY_EVENTS * uint32_t(sizeof(BodyEventRow));
 		case Order:
+		case SlotsOf:
+		case SlotsOfOther:
 		case Colours:
 		case ColoursOther:
 			return MostActive * 4;
@@ -165,6 +171,9 @@ namespace engine::render {
 			if (buffer != nullptr && slot < BORROWED_BUFFERS) gpu::ReleaseBuffer(device, buffer);
 		}
 		Touching = false;
+		EventsTaken = false;
+		Sources.reset();
+		Heard.clear();
 		Waking.clear();
 		for (PendingReport &report : Pending) {
 			if (report.Fence != nullptr) SDL_ReleaseGPUFence(device, report.Fence);
@@ -208,7 +217,9 @@ namespace engine::render {
 		MostContacts = MostActive * CONTACTS_PER_BODY;
 		MostPairs = MostActive * PAIRS_PER_BODY;
 		TableSize = std::clamp(std::bit_ceil(Capacity * 2), 1024u, 1u << 20);
+		const uint64_t told = Last.Events;
 		Last = {};
+		Last.Events = told;
 		Last.StateBytes = 4 * (Full ? FULL_STATE_WORDS : PACKED_STATE_WORDS);
 		if (!CreateBuffers(state, 0, SIMULATION_BUFFERS)) return false;
 		Bounds = {};
@@ -257,6 +268,7 @@ namespace engine::render {
 		Touching = touching;
 		Last.Obstacles = touching ? world->Count : 0;
 		if (!touching) {
+			Sources.reset();
 			for (uint32_t slot = BORROWED_BUFFERS; slot < BufferCount; ++slot)
 				Buffers[slot] = nullptr;
 			Waking.clear();
@@ -266,6 +278,7 @@ namespace engine::render {
 		for (uint32_t at = 0; at < world->Buffers.size(); ++at)
 			Buffers[BORROWED_BUFFERS + at] = world->Buffers[at];
 		WorldFastest = world->Fastest;
+		Sources = world->Sources;
 		// The field's box in the world, and the boxes that meet it.
 		const glm::mat3 turn = glm::mat3_cast(Frame.Rotation());
 		const glm::vec3 centre = BodyVector(Frame.Position), half = BodyVector(HalfExtent);
@@ -442,6 +455,7 @@ namespace engine::render {
 
 	void BodyField::RecordStep(Recording &recording, float seconds) {
 		++Steps;
+		++Ran;
 		BodyUniforms &uniforms = recording.Uniforms;
 		uniforms = {};
 		uniforms.Limits = {Capacity, MostActive, MostContacts, MostPairs};
@@ -466,9 +480,10 @@ namespace engine::render {
 			Fresh = false;
 		}
 
-		// Bursts whose room is clear, then the room of the ones after.
+		// Bursts whose room is clear, then the room of the ones after. A step that
+		// clears the field makes nothing, or it would take the new ones too.
 		uint32_t made = 0;
-		while (!Bursts.empty()) {
+		while (!Bursts.empty() && !ClearDue) {
 			Burst &next = Bursts.front();
 			if (!next.Retired) {
 				if (NextBody + next.Command.Count > Capacity) break;
@@ -509,6 +524,7 @@ namespace engine::render {
 		// in the air.
 		if (std::exchange(WakeDue, false) || retired > MostActive / 2) once |= BODY_WAKE_ALL;
 
+		uniforms.Step[3] = flags | (std::exchange(EventsTaken, false) ? BODY_EVENTS_TAKEN : 0);
 		Run(recording, BodyKernel::Begin, {}, {Counters}, 1);
 		uniforms.Step[1] = pushes;
 		uniforms.Step[3] = flags | once;
@@ -529,7 +545,7 @@ namespace engine::render {
 		Run(recording,
 			BodyKernel::Gather,
 			{Shapes, States, Flags, SlotColours},
-			{activeOf, Bodies, Motions, Cells, CellsOf, Counters},
+			{activeOf, Bodies, Motions, Cells, CellsOf, Counters, Now(SlotsOf)},
 			slots);
 		Scan(recording, Cells, TableSize);
 		Run(recording, BodyKernel::Sort, {Shapes, States, activeOf, CellsOf, Bodies}, {Cells, Sorted}, slots);
@@ -660,6 +676,30 @@ namespace engine::render {
 			{States, Wakes, Counters},
 			ARGUMENTS_ACTIVE
 		);
+		if (!Listening) return;
+		RunIndirect(
+			recording,
+			BodyKernel::Touch,
+			{Shapes,
+			 Bodies,
+			 impulses,
+			 adjacency,
+			 Then(ActiveOf),
+			 Then(Adjacency),
+			 Then(Contacts),
+			 Then(Impulses)},
+			{Counters, EventList, contacts, States},
+			ARGUMENTS_CONTACTS
+		);
+		// Clearing a field ends its contacts without a word.
+		if ((once & BODY_CLEAR_ALL) != 0) return;
+		RunIndirect(
+			recording,
+			BodyKernel::Part,
+			{Shapes, States, activeOf, adjacency, contacts, Then(SlotsOf), Then(Adjacency), Then(Contacts)},
+			{Counters, EventList},
+			ARGUMENTS_OLD
+		);
 	}
 
 	bool BodyField::Quiet() const {
@@ -717,6 +757,11 @@ namespace engine::render {
 			}
 			Definition = view.Field;
 			DefinitionRevision = view.DefinitionRevision;
+			Listening = std::ranges::any_of(Definition.Shapes, [](const scene::GpuBodyShape &shape) {
+				return shape.Kind != scene::GpuBodyShapeKind::None && shape.Events != 0;
+			});
+			if (Listening && Buffers[EventList] == nullptr && !CreateBuffers(state, EventList, EventList + 1))
+				return false;
 			TakeCommands();
 		}
 		if (Gravity != view.Gravity) {
@@ -760,23 +805,70 @@ namespace engine::render {
 		if (Pending.size() < MOST_PENDING_REPORTS) {
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-			info.size = BODY_COUNTERS * 4;
+			info.size = BODY_COUNTERS * 4 + (Listening ? BufferBytes(EventList) : 0);
 			report.Readback = gpu::CreateTransferBuffer(state.Device, &info);
 			report.Steps = Steps;
+			report.Listed = Listening;
+			report.Frame = Frame;
+			report.Sources = Sources;
 		}
 		if (report.Readback == nullptr) return SDL_SubmitGPUCommandBuffer(command);
 		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 		const SDL_GPUBufferRegion from{Buffers[Counters], 0, BODY_COUNTERS * 4};
 		const SDL_GPUTransferBufferLocation into{report.Readback, 0};
 		gpu::DownloadBuffer(copy, &from, &into, "device bodies");
+		if (Listening) {
+			const SDL_GPUBufferRegion list{Buffers[EventList], 0, BufferBytes(EventList)};
+			const SDL_GPUTransferBufferLocation after{report.Readback, BODY_COUNTERS * 4};
+			gpu::DownloadBuffer(copy, &list, &after, "device bodies");
+		}
 		SDL_EndGPUCopyPass(copy);
 		report.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (report.Fence == nullptr) {
 			gpu::ReleaseTransferBuffer(state.Device, report.Readback);
 			return false;
 		}
-		Pending.push_back(report);
+		EventsTaken = Listening;
+		Pending.push_back(std::move(report));
 		return true;
+	}
+
+	void BodyField::TakeEvents(const PendingReport &report, const BodyEventRow *rows, uint32_t count) {
+		constexpr uint32_t WORLD_KEY = 0x80000000u, COLLIDER_KEY = 0x40000000u;
+		std::vector<BodyEventRow> sorted(rows, rows + count);
+		// The device lists them in any order.
+		std::ranges::sort(sorted, {}, [](const BodyEventRow &row) {
+			return std::array{row.Info[0], row.Info[1], row.Info[2], row.Info[3]};
+		});
+		if (Heard.size() + count > KEPT_GPU_BODY_EVENTS)
+			Heard.erase(Heard.begin(), Heard.begin() + (Heard.size() + count - KEPT_GPU_BODY_EVENTS));
+		for (const BodyEventRow &row : sorted) {
+			GpuBodyEvent event;
+			event.Sequence = ++Last.Events;
+			// The list has the low half; the report is a few steps later at most.
+			event.Step = report.Steps - (uint32_t(report.Steps) - row.Info[0]);
+			event.Kind = (row.Info[3] & scene::gpu_body_event::ENTER) != 0	? GpuBodyTouch::Enter
+						 : (row.Info[3] & scene::gpu_body_event::STAY) != 0 ? GpuBodyTouch::Stay
+																			: GpuBodyTouch::Exit;
+			event.Body = row.Info[1];
+			event.Shape = uint8_t(row.Info[3] >> 8);
+			const uint32_t key = row.Info[2];
+			if ((key & WORLD_KEY) == 0) {
+				event.OtherBody = key;
+				event.OtherShape = uint8_t(row.Info[3] >> 16);
+			} else if ((key & COLLIDER_KEY) != 0) {
+				const uint32_t slot = key & ~(WORLD_KEY | COLLIDER_KEY);
+				event.Partner = GpuBodyPartner::Collider;
+				if (report.Sources != nullptr && slot < report.Sources->size())
+					event.Collider = (*report.Sources)[slot];
+			} else
+				event.Partner = GpuBodyPartner::Wall;
+			event.Impulse = row.Point.w;
+			event.Position = report.Frame.PointToWorldSpace({row.Point.x, row.Point.y, row.Point.z});
+			const glm::vec3 normal = report.Frame.Rotation() * glm::vec3(row.Normal);
+			event.Normal = {normal.x, normal.y, normal.z};
+			Heard.push_back(event);
+		}
 	}
 
 	void BodyField::Harvest(SDL_GPUDevice *device) {
@@ -788,6 +880,14 @@ namespace engine::render {
 				std::memcpy(
 					Bounds.data(), static_cast<const uint32_t *>(mapped) + BODY_BOUNDS_AT, sizeof(Bounds)
 				);
+				if (report.Listed)
+					TakeEvents(
+						report,
+						reinterpret_cast<const BodyEventRow *>(
+							static_cast<const std::byte *>(mapped) + BODY_COUNTERS * 4
+						),
+						std::min(totals.Events, MAXIMUM_GPU_BODY_EVENTS)
+					);
 				SDL_UnmapGPUTransferBuffer(device, report.Readback);
 				Last.Steps = report.Steps;
 				Last.Alive = totals.Alive;
@@ -801,22 +901,27 @@ namespace engine::render {
 				Last.LostCells = totals.LostCells;
 				Last.LostWorld = totals.LostWorld;
 				Last.WorldPairs = totals.WorldPairs;
+				Last.LostEvents = totals.LostEvents;
 				Last.Left = totals.Left;
 				// Said again each time the losses double, so a field that keeps
 				// overflowing is not a line a frame.
-				const uint64_t lost =
-					uint64_t(Last.LostPairs) + Last.LostContacts + Last.LostCells + Last.LostWorld;
+				const uint64_t lost = uint64_t(Last.LostPairs) + Last.LostContacts + Last.LostCells +
+									  Last.LostWorld + Last.LostEvents;
+				if (lost > CountedLost)
+					core::Metrics::Count("render.device_bodies.lost", double(lost - CountedLost));
+				CountedLost = lost;
 				if (lost > WarnedLost * 2) {
 					WarnedLost = lost;
 					ENGINE_WARN(
 						"device bodies: a field of {} bodies has turned away {} pairs, {} contacts, {} "
-						"cell searches and {} pairs with the world; give it fewer bodies awake at once or a "
-						"larger cell",
+						"cell searches, {} pairs with the world and {} contact events; give it fewer bodies "
+						"awake at once, a larger cell or a narrower event mask",
 						Last.Alive,
 						Last.LostPairs,
 						Last.LostContacts,
 						Last.LostCells,
-						Last.LostWorld
+						Last.LostWorld,
+						Last.LostEvents
 					);
 				}
 			}
@@ -1021,6 +1126,12 @@ namespace engine::render {
 	GpuBodyReport GpuBodyReportOf(const Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field) {
 		const BodyField *const held = FindBodyField(RendererAccess::State(renderer).get(), world, field);
 		return held != nullptr ? held->Report() : GpuBodyReport{};
+	}
+
+	std::span<const GpuBodyEvent>
+	GpuBodyEventsOf(const Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field) {
+		const BodyField *const held = FindBodyField(RendererAccess::State(renderer).get(), world, field);
+		return held != nullptr ? held->Events() : std::span<const GpuBodyEvent>{};
 	}
 
 	std::vector<GpuBodyPose> ReadGpuBodies(Renderer &renderer, const GpuBodyWorld &world, ecs::Entity field) {

@@ -202,6 +202,34 @@ BENCH("GpuBodies | 100,000 mixed bodies fall and pile up, full floats", 1) {
 	MeasureHeap(true);
 }
 
+// What hearing of contacts costs beside the same scene in silence, with every
+// shape asking and only hard knocks getting through.
+BENCH("GpuBodies | 100,000 mixed bodies telling of their contacts", 1) {
+	for (const bool told : {false, true}) {
+		BodyBench bench(100'000, {24.0f, 64.0f, 24.0f});
+		bench.View.Field.CanSleep = false;
+		for (size_t slot = 0; slot < 4 && told; ++slot) {
+			bench.View.Field.Shapes[slot].Events = scene::gpu_body_event::ENTER | scene::gpu_body_event::EXIT;
+			bench.View.Field.Shapes[slot].ImpulseThreshold = 500.0f;
+		}
+		bench.Burst(100'000, {0.0f, -44.0f, 0.0f}, {23.0f, 19.0f, 23.0f});
+		bench.Steps(60);
+		const auto phase = [&](const char *name) {
+			const uint64_t before = bench.Report().Events;
+			const uint32_t lost = bench.Report().LostEvents;
+			bench.Tell(name, bench.Steps(60));
+			std::printf(
+				"  %llu events heard and %u lost in those 60 steps\n",
+				static_cast<unsigned long long>(bench.Report().Events - before),
+				bench.Report().LostEvents - lost
+			);
+		};
+		phase(told ? "landing, told of" : "landing, in silence");
+		bench.Steps(480);
+		phase(told ? "piled, told of" : "piled, in silence");
+	}
+}
+
 BENCH("GpuBodies | 1,000,000 bodies, mostly asleep", 1) {
 	BodyBench bench(1'000'000, {256.0f, 64.0f, 256.0f});
 	bench.Burst(1'000'000, {0.0f, -62.0f, 0.0f}, {254.0f, 1.0f, 254.0f});

@@ -27,6 +27,7 @@ void main() {
 	// Four for each body simulated, as `body-world.glsl` keeps.
 	uint world = min(counters.words[COUNT_WORLD_PAIRS], body.Limits.y * 4u);
 	Put(4u, world);
+	Put(5u, counters.words[COUNT_OLD_MANIFOLDS]);
 	counters.words[TOTAL_WORLD_PAIRS] = world;
 	counters.words[TOTAL_PAIRS] = rounds + hulls;
 	counters.words[TOTAL_MANIFOLDS] = manifolds;

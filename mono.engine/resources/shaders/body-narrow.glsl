@@ -30,6 +30,9 @@ layout(set = 1, binding = 0, std430) buffer Contacts { BodyContact rows[]; } con
 layout(set = 1, binding = 1, std430) buffer Impulses { BodyImpulse rows[]; } impulses;
 layout(set = 1, binding = 2, std430) buffer Counters { uint words[]; } counters;
 
+// The layers of the part of the world touched.
+uint layersOfWorld = 1u;
+
 // Points closer than this to one of last step's take over its impulse.
 const float SAME_POINT = 0.02;
 const float SLOP = 0.0005;
@@ -171,11 +174,14 @@ void EmitContact(
 
 	bool turned;
 	uint old = FindOld(a, key, feature, turned);
-	uint flags = 0u, before = 0u;
+	uvec4 report = shapes.rows[a.Shape].Report;
+	bool heard = report.z != 0u && (report.y & (world ? layersOfWorld : shapes.rows[b.Shape].Report.x)) != 0u;
+	if (!world)
+		heard = heard || shapes.rows[b.Shape].Report.z != 0u && (shapes.rows[b.Shape].Report.y & report.x) != 0u;
+	uint before = 0u;
 	float remembered = 0.0;
 	vec3 oldFirst = vec3(0.0), oldSecond = vec3(0.0), shift = vec3(0.0);
 	if (old != BODY_NONE) {
-		flags = oldContacts.rows[old].Info.w & CONTACT_TOUCHED;
 		before = oldContacts.rows[old].Info.w & 7u;
 		remembered = oldContacts.rows[old].Offset.w;
 		vec3 oldNormal = oldContacts.rows[old].Normal.xyz;
@@ -229,6 +235,8 @@ void EmitContact(
 	for (uint p = 0u; p < count; p++)
 		i.Penalty[p] = mass + length(vec3(i.Normal[p], i.First[p], i.Second[p])) / give;
 	c.Normal = vec4(normal, mass);
+	uint flags = (heard ? CONTACT_HEARD : 0u) | (shallow <= PART_GAP ? CONTACT_NEAR : 0u) |
+				 (shallow <= TOUCH_GAP ? CONTACT_MET : 0u);
 	c.Info = uvec4(a.Index, b.Index, key, count | flags | (world ? CONTACT_WORLD : 0u) | feature << CONTACT_FEATURE_SHIFT);
 	c.Surface = vec4(dot(surface, first), dot(surface, second), give, friction);
 	c.Offset = vec4(offset, met ? 0.0 : bounce);
