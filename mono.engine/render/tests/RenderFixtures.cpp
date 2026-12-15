@@ -1508,87 +1508,6 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("a UDIM set draws each tile's texture on its own UV tile", "[render][gpu][udim][.]") {
-	FixtureDevice fixture;
-	fixture.Initialise();
-	InstallFixture(fixture.Render);
-	// Seven quads in a row; quad k carries UVs inside tile 1001 + k, as a body's tiles do.
-	constexpr uint32_t TILES = 7;
-	constexpr uint32_t TILE_SIZE = 4096;
-	assets::MeshData strip;
-	for (uint32_t tile = 0; tile < TILES; ++tile) {
-		const float left = -3.5f + float(tile), u = float(tile);
-		const auto base = static_cast<uint32_t>(strip.Vertices.size());
-		strip.Vertices.push_back({{left, -0.5f, 0}, {0, 0, 1}, {u + 0.02f, 0.98f}});
-		strip.Vertices.push_back({{left + 1, -0.5f, 0}, {0, 0, 1}, {u + 0.98f, 0.98f}});
-		strip.Vertices.push_back({{left + 1, 0.5f, 0}, {0, 0, 1}, {u + 0.98f, 0.02f}});
-		strip.Vertices.push_back({{left, 0.5f, 0}, {0, 0, 1}, {u + 0.02f, 0.02f}});
-		for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
-			strip.Indices.push_back(base + index);
-	}
-	strip.ComputeBounds();
-	REQUIRE(fixture.Render.AddMesh(core::Name("fixture.udim-strip"), strip));
-	// Each tile a distinct solid colour at full tier size.
-	const auto colourOf = [](uint32_t tile) {
-		return std::array<uint8_t, 4>{
-			uint8_t(tile & 1 ? 255 : 30), uint8_t(tile & 2 ? 255 : 30), uint8_t(tile & 4 ? 255 : 30), 255
-		};
-	};
-	std::vector<scene::UdimTile> tiles;
-	for (uint32_t tile = 0; tile < TILES; ++tile) {
-		// Tile 1001 is the Ultra face tile at 8192; the rest are High tier 4096.
-		const uint32_t size = tile == 0 ? 2 * TILE_SIZE : TILE_SIZE;
-		assets::TextureData texture;
-		texture.Width = texture.Height = size;
-		texture.Format = assets::TextureFormat::RGBA8_LINEAR;
-		texture.Pixels.resize(size_t(size) * size * 4);
-		const auto colour = colourOf(tile + 1);
-		for (size_t offset = 0; offset < texture.Pixels.size(); ++offset)
-			texture.Pixels[offset] = std::byte(colour[offset % 4]);
-		const core::Name name("fixture.udim." + std::to_string(1001 + tile));
-		REQUIRE(fixture.Render.AddTexture(name, texture));
-		tiles.push_back({uint16_t(1001 + tile), name});
-	}
-	scene::DrawInstance body;
-	body.Source = 1;
-	body.Frame.Position = {0, 0, -4};
-	body.HalfExtent = {3.5f, 0.5f, 0.01f};
-	body.Tint = {1, 1, 1};
-	body.Mesh = core::Name("fixture.udim-strip");
-	body.Texture = core::Name(scene::ComposeTileSet(tiles));
-	body.CastShadow = false;
-	render::SceneTarget target{TILES * 16 + 1, 33};
-	render::View view;
-	view.World = 932;
-	view.WorldName = core::Name("world:udim");
-	view.Pipeline = core::Name("fixture.pbr");
-	view.Target = &target;
-	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
-	view.Camera.NearPlane = .25f;
-	view.Camera.FarPlane = 32;
-	view.Instances = std::span(&body, 1);
-	render::OverlayImage overlay;
-	const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
-	REQUIRE(frame.Ran(core::Name("gbuffer")));
-	const auto albedo = CaptureResource(
-		fixture.Render, core::Name("albedo"), view.Slot, target.Width, target.Height, ImageFormat::Rgba8Unorm
-	);
-	// A 90 degree vertical lens at distance 4 sees half-height 4 and half-width 4 * aspect.
-	const double halfWidth = 4.0 * target.Width / target.Height;
-	for (uint32_t tile = 0; tile < TILES; ++tile) {
-		const double world = -3.5 + tile + 0.5;
-		const auto x = static_cast<uint32_t>((world / halfWidth * 0.5 + 0.5) * target.Width);
-		const size_t offset = size_t(target.Height / 2) * albedo.RowStrideBytes + size_t(x) * 4;
-		const auto expected = colourOf(tile + 1);
-		INFO("tile " << 1001 + tile << " at column " << x);
-		// Bright and dark channels stay apart; the albedo target may store them encoded.
-		for (size_t channel = 0; channel < 3; ++channel)
-			CHECK(
-				(std::to_integer<uint8_t>(albedo.Bytes[offset + channel]) > 200) == (expected[channel] == 255)
-			);
-	}
-}
-
 namespace {
 	// One plane facing the camera, captured after tonemapping.
 	struct PlaneScene {
@@ -1695,7 +1614,112 @@ namespace {
 	}
 }
 
-TEST_CASE("a body with seven UDIM tiles per slot shows each tile on its part", "[render][gpu][udim][.]") {
+namespace {
+	// Tiles 1001 to 1007.
+	constexpr uint32_t UDIM_TILES = 7;
+
+	// A distinct solid colour for each tile.
+	std::array<uint8_t, 4> UdimColour(uint32_t tile) {
+		const uint32_t number = tile + 1;
+		return {
+			uint8_t(number & 1 ? 255 : 20),
+			uint8_t(number & 2 ? 255 : 20),
+			uint8_t(number & 4 ? 255 : 20),
+			255
+		};
+	}
+
+	// Seven solid textures at full tier size: tile 1001 is the Ultra 8192 face
+	// tile, the rest are High tier 4096.
+	//
+	// @return The composed tile set naming them.
+	template <typename ColourOf>
+	std::string AddUdimSet(FixtureDevice &fixture, const std::string &prefix, const ColourOf &colourOf) {
+		std::vector<scene::UdimTile> tiles;
+		for (uint32_t tile = 0; tile < UDIM_TILES; ++tile) {
+			assets::TextureData texture;
+			texture.Width = texture.Height = tile == 0 ? 8192 : 4096;
+			texture.Format = assets::TextureFormat::RGBA8_LINEAR;
+			texture.Pixels.resize(size_t(texture.Width) * texture.Height * 4);
+			const std::array<uint8_t, 4> colour = colourOf(tile);
+			std::memcpy(texture.Pixels.data(), colour.data(), colour.size());
+			for (size_t filled = colour.size(); filled < texture.Pixels.size(); filled *= 2)
+				std::memcpy(texture.Pixels.data() + filled, texture.Pixels.data(), filled);
+			const core::Name name(prefix + std::to_string(1001 + tile));
+			REQUIRE(fixture.Render.AddTexture(name, texture));
+			tiles.push_back({uint16_t(1001 + tile), name});
+		}
+		return scene::ComposeTileSet(tiles);
+	}
+
+	// A flat row of quads, each showing its own tile of the set named `colours`.
+	void CheckUdimStrip(FixtureDevice &fixture, const std::string &colours) {
+		// Seven quads in a row; quad k carries UVs inside tile 1001 + k, as a body's tiles do.
+		constexpr uint32_t TILES = UDIM_TILES;
+		assets::MeshData strip;
+		for (uint32_t tile = 0; tile < TILES; ++tile) {
+			const float left = -3.5f + float(tile), u = float(tile);
+			const auto base = static_cast<uint32_t>(strip.Vertices.size());
+			strip.Vertices.push_back({{left, -0.5f, 0}, {0, 0, 1}, {u + 0.02f, 0.98f}});
+			strip.Vertices.push_back({{left + 1, -0.5f, 0}, {0, 0, 1}, {u + 0.98f, 0.98f}});
+			strip.Vertices.push_back({{left + 1, 0.5f, 0}, {0, 0, 1}, {u + 0.98f, 0.02f}});
+			strip.Vertices.push_back({{left, 0.5f, 0}, {0, 0, 1}, {u + 0.02f, 0.02f}});
+			for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
+				strip.Indices.push_back(base + index);
+		}
+		strip.ComputeBounds();
+		REQUIRE(fixture.Render.AddMesh(core::Name("fixture.udim-strip"), strip));
+		scene::DrawInstance body;
+		body.Source = 1;
+		body.Frame.Position = {0, 0, -4};
+		body.HalfExtent = {3.5f, 0.5f, 0.01f};
+		body.Tint = {1, 1, 1};
+		body.Mesh = core::Name("fixture.udim-strip");
+		body.Texture = core::Name(colours);
+		body.CastShadow = false;
+		render::SceneTarget target{TILES * 16 + 1, 33};
+		render::View view;
+		view.World = 932;
+		view.WorldName = core::Name("world:udim");
+		view.Pipeline = core::Name("fixture.pbr");
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+		view.Camera.NearPlane = .25f;
+		view.Camera.FarPlane = 32;
+		view.Instances = std::span(&body, 1);
+		render::OverlayImage overlay;
+		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(frame.Ran(core::Name("gbuffer")));
+		const auto albedo = CaptureResource(
+			fixture.Render,
+			core::Name("albedo"),
+			view.Slot,
+			target.Width,
+			target.Height,
+			ImageFormat::Rgba8Unorm
+		);
+		// A 90 degree vertical lens at distance 4 sees half-height 4 and half-width 4 * aspect.
+		const double halfWidth = 4.0 * target.Width / target.Height;
+		for (uint32_t tile = 0; tile < TILES; ++tile) {
+			const double world = -3.5 + tile + 0.5;
+			const auto x = static_cast<uint32_t>((world / halfWidth * 0.5 + 0.5) * target.Width);
+			const size_t offset = size_t(target.Height / 2) * albedo.RowStrideBytes + size_t(x) * 4;
+			const auto expected = UdimColour(tile);
+			INFO("tile " << 1001 + tile << " at column " << x);
+			// Bright and dark channels stay apart; the albedo target may store them encoded.
+			for (size_t channel = 0; channel < 3; ++channel)
+				CHECK(
+					(std::to_integer<uint8_t>(albedo.Bytes[offset + channel]) > 200) ==
+					(expected[channel] == 255)
+				);
+		}
+	}
+}
+
+TEST_CASE(
+	"a UDIM set draws each tile on its own UV tile of a strip and on its part of a body",
+	"[render][gpu][udim][.]"
+) {
 	FixtureDevice fixture;
 	fixture.Initialise();
 	InstallFixture(fixture.Render);
@@ -1719,40 +1743,19 @@ TEST_CASE("a body with seven UDIM tiles per slot shows each tile on its part", "
 		AppendPart(body, parts[index].Centre, parts[index].Radius, parts[index].HalfHeight, 1001 + index);
 	const core::Vector3 middle = Centre(body);
 	REQUIRE(fixture.Render.AddMesh(core::Name("fixture.body"), body));
-	const auto colourOf = [](uint32_t tile) {
-		return std::array<uint8_t, 4>{
-			uint8_t(tile & 1 ? 255 : 20), uint8_t(tile & 2 ? 255 : 20), uint8_t(tile & 4 ? 255 : 20), 255
-		};
-	};
-	// Colour and normal sets; tile 1001 is the Ultra 8192 face tile, the rest 4096.
-	std::vector<scene::UdimTile> colours, normals;
-	for (uint32_t tile = 0; tile < parts.size(); ++tile) {
-		const uint32_t size = tile == 0 ? 8192 : 4096;
-		assets::TextureData texture;
-		texture.Width = texture.Height = size;
-		texture.Format = assets::TextureFormat::RGBA8_LINEAR;
-		texture.Pixels.resize(size_t(size) * size * 4);
-		const auto colour = colourOf(tile + 1);
-		for (size_t offset = 0; offset < texture.Pixels.size(); ++offset)
-			texture.Pixels[offset] = std::byte(colour[offset % 4]);
-		const core::Name colourName("fixture.body.albedo." + std::to_string(1001 + tile));
-		REQUIRE(fixture.Render.AddTexture(colourName, texture));
-		colours.push_back({uint16_t(1001 + tile), colourName});
-		const std::array<uint8_t, 4> flat{128, 128, 255, 255};
-		for (size_t offset = 0; offset < texture.Pixels.size(); ++offset)
-			texture.Pixels[offset] = std::byte(flat[offset % 4]);
-		const core::Name normalName("fixture.body.normal." + std::to_string(1001 + tile));
-		REQUIRE(fixture.Render.AddTexture(normalName, texture));
-		normals.push_back({uint16_t(1001 + tile), normalName});
-	}
+	const std::string colours = AddUdimSet(fixture, "fixture.body.albedo.", UdimColour);
+	CheckUdimStrip(fixture, colours);
+	const std::string normals = AddUdimSet(fixture, "fixture.body.normal.", [](uint32_t) {
+		return std::array<uint8_t, 4>{128, 128, 255, 255};
+	});
 	scene::DrawInstance instance;
 	instance.Source = 1;
 	instance.Frame.Position = core::Vector3{0.0f, 0.0f, -3.0f} + middle;
 	instance.HalfExtent = (body.Maximum - body.Minimum) * 0.5f;
 	instance.Tint = {1, 1, 1};
 	instance.Mesh = core::Name("fixture.body");
-	instance.Texture = core::Name(scene::ComposeTileSet(colours));
-	instance.NormalMap = core::Name(scene::ComposeTileSet(normals));
+	instance.Texture = core::Name(colours);
+	instance.NormalMap = core::Name(normals);
 	instance.CastShadow = false;
 	render::SceneTarget target{257, 193};
 	render::View view;
@@ -1779,7 +1782,7 @@ TEST_CASE("a body with seven UDIM tiles per slot shows each tile on its part", "
 		const auto x = static_cast<uint32_t>(target.Width * 0.5 + part.Centre.X * perUnit);
 		const auto y = static_cast<uint32_t>(target.Height * 0.5 - part.Centre.Y * perUnit);
 		const size_t offset = size_t(y) * albedo.RowStrideBytes + size_t(x) * 4;
-		const auto expected = colourOf(tile + 1);
+		const auto expected = UdimColour(tile);
 		INFO("tile " << 1001 + tile << " at " << x << "," << y << " (scale " << scale << ")");
 		for (size_t channel = 0; channel < 3; ++channel)
 			CHECK(
