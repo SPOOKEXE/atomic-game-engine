@@ -17,6 +17,7 @@
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -159,6 +160,36 @@ TEST_CASE("a pile goes on from where its cell stopped", "[physics][streaming][si
 		}
 		CHECK(always.Began > 4);
 		CHECK(world.Places()[4].Y > 9.0f);
+		if (!stores) continue;
+
+		// Stored, the world's origin moves a step, and the pile comes back
+		// where it was in the world, in the same cell.
+		world.Run(400);
+		const std::vector<Vector3> placed = world.Places();
+		world.Near(false);
+		world.Run(static_cast<int>(scene::CELL_SIMULATION_INTERVAL) + 60);
+		REQUIRE(
+			world.Store.Resource<scene::CellActivities>()->Find({31, 0, 0})->Ring == scene::CellRing::Stored
+		);
+		world::WorldOrigin origin;
+		origin.Step = 1'024.0f;
+		world.Store.SetResource(origin);
+		REQUIRE(world::ShiftWorldOrigin(world.Store, {1, 0, 0}));
+		scene::StreamingLease lease;
+		lease.Centre = {1008.0f - 1'024.0f, 16.0f, 16.0f};
+		lease.HalfExtent = {15.0f, 15.0f, 15.0f};
+		world.Lease = scene::TakeStreamingLease(world.Store, lease, 600.0f);
+		world.Run(static_cast<int>(scene::CELL_SIMULATION_INTERVAL) * 2);
+		CHECK(
+			world.Store.Resource<scene::CellActivities>()->Find({31, 0, 0})->Ring != scene::CellRing::Stored
+		);
+		const std::vector<Vector3> back = world.Places();
+		REQUIRE(back.size() == placed.size());
+		for (size_t index = 0; index < back.size(); index++) {
+			const Vector3 off = back[index] - (placed[index] - Vector3{1'024.0f, 0.0f, 0.0f});
+			INFO(index << ": " << off.X << ", " << off.Y << ", " << off.Z);
+			CHECK(off.Magnitude() < 0.01f);
+		}
 	}
 }
 

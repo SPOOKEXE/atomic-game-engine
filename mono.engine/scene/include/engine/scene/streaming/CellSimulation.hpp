@@ -23,6 +23,7 @@
 #include <engine/world/CellDemand.hpp>
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -66,6 +67,10 @@ namespace engine::scene {
 		// Those instances, as `ecs::Store::Shelve` writes them. Empty unless
 		// stored.
 		std::vector<std::byte> Contents;
+		// Where the world's zero was when they were stored, in metres from
+		// the true zero (`world::WorldOrigin`). They move by the difference
+		// when they come back.
+		std::array<double, 3> Origin{};
 	};
 
 	// Resource: every cell that does not always run and is declared or has
@@ -150,7 +155,8 @@ namespace engine::scene {
 		std::vector<world::InterestSource> &out
 	);
 
-	// Adds `StepCellSimulation` ahead of everything that simulates.
+	// Adds `StepCellSimulation` ahead of everything that simulates, and
+	// `RegisterWorldOriginSystem` ahead of it.
 	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, const CellSimulationHost &host);
 
 	// The components above. Called by `RegisterStreamingComponents`.

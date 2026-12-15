@@ -8,6 +8,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -80,7 +81,10 @@ namespace engine::scene {
 	}
 
 	world::CellGrid StreamingGridOf(const ecs::Store &store) {
-		return {StreamingSettingsOf(store).CellSize};
+		world::CellGrid grid{StreamingSettingsOf(store).CellSize};
+		const world::WorldPoint origin = world::WorldPointOf(store, {});
+		grid.Origin = {origin.X, origin.Y, origin.Z};
+		return grid;
 	}
 
 	uint64_t StreamingDeclarationVersion(const ecs::Store &store) {

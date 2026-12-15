@@ -16,6 +16,7 @@
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
+#include <engine/scene/streaming/WorldOrigin.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -29,6 +30,37 @@
 namespace engine::scene {
 
 	namespace {
+		// Puts a stored cell's instances back, moved by however far the
+		// world's origin went while they were away.
+		//
+		// @return False when they could not be read back, which loses them.
+		bool Unstore(ecs::Store &store, const CellActivity &activity) {
+			core::ByteReader reader(activity.Contents);
+			std::vector<ecs::Entity> roots;
+			if (!store.Unshelve(reader, roots)) {
+				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
+				return false;
+			}
+			const world::WorldPoint now = world::WorldPointOf(store, {});
+			const core::Vector3 delta{
+				static_cast<float>(activity.Origin[0] - now.X),
+				static_cast<float>(activity.Origin[1] - now.Y),
+				static_cast<float>(activity.Origin[2] - now.Z),
+			};
+			if (delta == core::Vector3{}) return true;
+			const auto move = [&](ecs::Entity entity) {
+				if (auto *placement = store.GetMutable<Transform>(entity))
+					placement->Frame.Position = placement->Frame.Position + delta;
+				if (auto *previous = store.GetMutable<PreviousTransform>(entity))
+					previous->Frame.Position = previous->Frame.Position + delta;
+			};
+			for (const ecs::Entity root : roots) {
+				move(root);
+				store.EachDescendant(root, move);
+			}
+			return true;
+		}
+
 		using ecs::Entity;
 		using ecs::NULL_ENTITY;
 		using world::CellCoordinate;
@@ -409,10 +441,7 @@ namespace engine::scene {
 			}
 
 			void PutBack(CellActivity &activity) {
-				core::ByteReader reader(activity.Contents);
-				std::vector<Entity> roots;
-				if (!Store.Unshelve(reader, roots))
-					ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
+				(void)Unstore(Store, activity);
 				activity.Ring = CellRing::Resting;
 				activity.Instances = 0;
 				activity.Contents = {};
@@ -569,6 +598,8 @@ namespace engine::scene {
 					activity.Instances = static_cast<uint32_t>(instances);
 					const auto bytes = writer.Bytes();
 					activity.Contents.assign(bytes.begin(), bytes.end());
+					const world::WorldPoint origin = world::WorldPointOf(Store, {});
+					activity.Origin = {origin.X, origin.Y, origin.Z};
 					Say(activity, StreamingEventKind::Deactivated);
 				}
 			}
@@ -598,13 +629,15 @@ namespace engine::scene {
 					writer.WriteUInt32(cell.Instances);
 					writer.WriteUInt32(static_cast<uint32_t>(cell.Contents.size()));
 					writer.WriteRaw(cell.Contents.data(), cell.Contents.size());
+					for (const double axis : cell.Origin)
+						writer.WriteDouble(axis);
 				}
 			}
 		}
 
 		void ReadActivities(core::ByteReader &reader, void *destination, size_t count) {
 			// Bytes one cell takes with nothing stored.
-			constexpr size_t LEAST = 3 * 4 + 1 + 2 * 8 + 2 * 4;
+			constexpr size_t LEAST = 3 * 4 + 1 + 2 * 8 + 2 * 4 + 3 * 8;
 			auto *rows = static_cast<CellActivities *>(destination);
 			for (size_t row = 0; row < count; row++) {
 				rows[row] = {};
@@ -630,6 +663,11 @@ namespace engine::scene {
 					}
 					cell.Contents.resize(bytes);
 					(void)reader.ReadRaw(cell.Contents.data(), bytes);
+					for (double &axis : cell.Origin) {
+						axis = reader.ReadDouble();
+						if (!std::isfinite(axis)) reader.Fail();
+					}
+					if (reader.Failed()) return;
 					rows[row].Cells.push_back(std::move(cell));
 				}
 			}
@@ -677,7 +715,7 @@ namespace engine::scene {
 		const auto *subtrees = store.Resource<SimulatedSubtrees>();
 		if (activities == nullptr || subtrees == nullptr) return false;
 		const StreamingSettings settings = StreamingSettingsOf(store);
-		const std::optional<CellCoordinate> cell = world::CellGrid{settings.CellSize}.CoordinateOf(position);
+		const std::optional<CellCoordinate> cell = StreamingGridOf(store).CoordinateOf(position);
 		if (!cell) return false;
 		std::vector<StreamingEvent> events;
 		for (CellActivity &activity : activities->Cells) {
@@ -686,10 +724,7 @@ namespace engine::scene {
 			const auto *declared =
 				at ? store.Get<StreamingCellDeclaration>(subtrees->Index.Rows[*at]) : nullptr;
 			if (!ReachOf(declared, activity.Coordinate).Contains(*cell)) continue;
-			core::ByteReader reader(activity.Contents);
-			std::vector<Entity> roots;
-			if (!store.Unshelve(reader, roots))
-				ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
+			(void)Unstore(store, activity);
 			activity.Ring = CellRing::Resting;
 			activity.Instances = 0;
 			activity.Contents = {};
@@ -726,8 +761,7 @@ namespace engine::scene {
 				cells.push_back(declared->Coordinate);
 		}
 		std::sort(cells.begin(), cells.end());
-		const std::vector<std::vector<Entity>> contents =
-			ContentsOf(store, world::CellGrid{settings.CellSize}, cells);
+		const std::vector<std::vector<Entity>> contents = ContentsOf(store, StreamingGridOf(store), cells);
 		bool all = true;
 		for (size_t at = 0; at < cells.size(); at++)
 			all = record(store, cells[at], contents[at]) && all;
@@ -756,11 +790,7 @@ namespace engine::scene {
 	void WakeEveryCell(ecs::Store &store) {
 		if (auto *activities = store.ResourceMutable<CellActivities>()) {
 			for (CellActivity &cell : activities->Cells) {
-				if (cell.Ring != CellRing::Stored) continue;
-				core::ByteReader reader(cell.Contents);
-				std::vector<Entity> roots;
-				if (!store.Unshelve(reader, roots))
-					ENGINE_ERROR("streaming: a stored cell could not be put back and is lost");
+				if (cell.Ring == CellRing::Stored) (void)Unstore(store, cell);
 			}
 			store.RemoveResource<CellActivities>();
 		}
@@ -801,9 +831,7 @@ namespace engine::scene {
 
 		CellActivities activities;
 		if (active) activities = std::move(*store.ResourceMutable<CellActivities>());
-		CellStep step{
-			store, subtrees, activities, host, settings, world::CellGrid{settings.CellSize}, store.Time().Tick
-		};
+		CellStep step{store, subtrees, activities, host, settings, StreamingGridOf(store), store.Time().Tick};
 		RefreshSubtrees(store, subtrees);
 		AppendSimulationInterest(store, settings, host.Viewed, step.Sources);
 		step.Occupy();
@@ -828,6 +856,8 @@ namespace engine::scene {
 	}
 
 	void RegisterCellSimulationSystem(ecs::Scheduler &scheduler, const CellSimulationHost &host) {
+		// Every host that streams cells gets the origin too, ahead of the cells.
+		RegisterWorldOriginSystem(scheduler);
 		scheduler.Add(
 			"scene.cellSimulation",
 			ecs::Phase::PreSimulation,

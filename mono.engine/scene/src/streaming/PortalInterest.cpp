@@ -259,7 +259,7 @@ namespace engine::scene {
 	bool IsRegionLoaded(const ecs::Store &store, const core::Vector3 &at, float reach) {
 		const StreamingSettings settings = StreamingSettingsOf(store);
 		if (!settings.Enabled) return true;
-		const world::CellGrid grid{settings.CellSize};
+		const world::CellGrid grid = StreamingGridOf(store);
 		const core::Vector3 margin{reach, reach, reach};
 		const auto span = grid.SpanOf({at - margin, at + margin});
 		// Somewhere no cell can be has nothing to wait for.
