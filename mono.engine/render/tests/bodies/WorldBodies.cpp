@@ -240,6 +240,72 @@ TEST_CASE(
 	REQUIRE(StepGpuBodies(device.Render, COLLIDER_WORLD, {}, 0.0f));
 }
 
+TEST_CASE(
+	"device balls and capsules rolling over the seams of nearly flat ground never sink into it",
+	"[render][bodies][gpu]"
+) {
+	test::FixtureDevice device;
+	device.Initialise();
+	constexpr float RADIUS = 0.2f, HALF = 0.5f, CORE = HALF - RADIUS;
+	// Swells in a shallow dish. Where two triangles bend away from each other it
+	// is by less than three degrees, too little to be an edge anything catches on.
+	constexpr int CELLS = 24;
+	constexpr float CELL = 0.5f;
+	const auto height = [](float x, float z) {
+		return -2.0f + 0.02f * (x * x + z * z) + 0.03f * (std::sin(1.7f * x) + std::sin(1.9f * z));
+	};
+	auto ground = std::make_shared<GpuBodyGeometry>();
+	for (int j = 0; j <= CELLS; ++j)
+		for (int i = 0; i <= CELLS; ++i) {
+			const float x = CELL * float(i - CELLS / 2), z = CELL * float(j - CELLS / 2);
+			ground->Points.push_back({x, height(x, z), z});
+		}
+	for (int j = 0; j < CELLS; ++j)
+		for (int i = 0; i < CELLS; ++i) {
+			const uint32_t a = j * (CELLS + 1) + i, b = a + 1, c = a + CELLS + 1, d = c + 1;
+			ground->Indices.insert(ground->Indices.end(), {a, c, b, b, c, d});
+		}
+	GpuBodyFieldView view = OpenField(ecs::Entity{7}, {0.0f, 0.0f, 0.0f}, {6.0f, 3.0f, 6.0f}, 256);
+	view.Field.Shapes[0].Kind = scene::GpuBodyShapeKind::Sphere;
+	view.Field.Shapes[0].HalfExtent = {RADIUS, RADIUS, RADIUS};
+	view.Field.Shapes[1].Kind = scene::GpuBodyShapeKind::Capsule;
+	view.Field.Shapes[1].HalfExtent = {RADIUS, HALF, RADIUS};
+	AskBurst(view, 80, {0.0f, -0.6f, 0.0f}, {4.5f, 0.3f, 4.5f}, 0);
+	AskBurst(view, 40, {0.0f, 0.8f, 0.0f}, {4.5f, 0.3f, 4.5f}, 1);
+	GpuBodyObstacles obstacles;
+	obstacles.Rows = {Obstacle(1, scene::ShapeKind::Mesh, core::CFrame(), {12.0f, 2.0f, 12.0f})};
+	obstacles.Rows[0].Geometry = ground;
+	obstacles.Revision = 1;
+
+	// How far a ball, or the end of a capsule, is into the triangle under it.
+	const auto sunk = [&](core::Vector3 at) {
+		const float u = std::clamp(at.X / CELL + CELLS / 2, 0.0f, CELLS - 0.001f);
+		const float v = std::clamp(at.Z / CELL + CELLS / 2, 0.0f, CELLS - 0.001f);
+		const int i = int(u), j = int(v);
+		const float s = u - float(i), t = v - float(j);
+		const auto corner = [&](int di, int dj) { return ground->Points[(j + dj) * (CELLS + 1) + i + di]; };
+		const bool near = s + t <= 1.0f;
+		const core::Vector3 a = near ? corner(0, 0) : corner(1, 1), b = corner(1, 0), c = corner(0, 1);
+		core::Vector3 up = (b - a).Cross(c - a).Unit();
+		if (up.Y < 0.0f) up = up * -1.0f;
+		return RADIUS - up.Dot(at - a);
+	};
+	float deepest = -1.0f;
+	for (uint32_t step = 0; step < 480; ++step) {
+		Step(device.Render, {&view, 1}, obstacles);
+		for (const GpuBodyPose &body : ReadGpuBodies(device.Render, COLLIDER_WORLD, view.Source))
+			for (const float end : {-1.0f, 1.0f})
+				deepest = std::max(
+					deepest,
+					sunk(body.Frame.PointToWorldSpace({0.0f, body.Shape == 1 ? end * CORE : 0.0f, 0.0f}))
+				);
+	}
+	CHECK(GpuBodyReportOf(device.Render, COLLIDER_WORLD, view.Source).Left == 0);
+	CHECK(GpuBodyReportOf(device.Render, COLLIDER_WORLD, view.Source).Alive == 120);
+	CHECK(deepest < 0.005f);
+	REQUIRE(StepGpuBodies(device.Render, COLLIDER_WORLD, {}, 0.0f));
+}
+
 TEST_CASE("device bodies settle in a mesh bowl and ride a moving platform", "[render][bodies][gpu]") {
 	test::FixtureDevice device;
 	device.Initialise();

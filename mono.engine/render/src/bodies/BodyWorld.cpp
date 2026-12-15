@@ -171,6 +171,8 @@ namespace engine::render {
 					const glm::vec3 off = far - from - along * glm::dot(far - from, along);
 					const float drop = glm::dot(normal / area, far - from), reach = glm::length(off);
 					// Bent away by more than about three degrees: an edge to touch.
+					// Under that a ball is held by the faces, which `SEAM_REACH` in
+					// `body-hull.glsl` carries past the seam. Change the two together.
 					fromFront = drop < -0.05f * reach;
 					fromBack = drop > 0.05f * reach;
 				}

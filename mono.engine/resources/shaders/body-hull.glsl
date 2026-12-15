@@ -148,6 +148,22 @@ void ClipToFace(uint face, vec3 p, vec3 d, inout float t0, inout float t1) {
 	}
 }
 
+// How far past a seam a triangle's face reaches, for each metre of height: just
+// more than the bend `BodyEdgeBits` still calls flat. Between the faces of a seam
+// bent away by less there is a wedge over neither, and nothing else holds a ball
+// in it.
+const float SEAM_REACH = 0.06;
+
+// Whether a point is over the loaded triangle's face.
+bool OverTriangle(vec3 q, float height, uint edges) {
+	for (uint edge = 0u; edge < 3u; edge++) {
+		float past = dot(hullPlanes[edge + 1u].xyz, q) - hullPlanes[edge + 1u].w;
+		bool seam = (edges & 1u << edge) == 0u;
+		if (past > (seam ? SEAM_REACH * abs(height) : 0.0)) return false;
+	}
+	return true;
+}
+
 // A round core from `p` to `p + d` against the loaded solid. Points come out on
 // the solid's surface with the gap to the round surface, and the normal from
 // the solid to the core. For a triangle, `edges` holds a bit for each edge that
@@ -186,9 +202,13 @@ uint RoundOnHull(vec3 p, vec3 d, float radius, float most, uint edges, out vec3 
 				vec4 plane = hullPlanes[face];
 				float height = dot(plane.xyz, q) - plane.w;
 				if ((!sheet && height <= 0.0) || height >= nearest) continue;
-				float t0 = 0.0, t1 = 1.0;
-				ClipToFace(face, q, vec3(0.0), t0, t1);
-				if (t1 < t0) continue;
+				if (sheet) {
+					if (!OverTriangle(q, height, edges)) continue;
+				} else {
+					float t0 = 0.0, t1 = 1.0;
+					ClipToFace(face, q, vec3(0.0), t0, t1);
+					if (t1 < t0) continue;
+				}
 				nearest = height;
 				onCore = q;
 				onHull = q - plane.xyz * height;
