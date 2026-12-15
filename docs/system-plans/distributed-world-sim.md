@@ -1,36 +1,331 @@
 # Distributed world simulation plan
 
-This could become one of the engine's biggest differentiators.
+One world whose cells are simulated by several hosts. It starts with cells that
+work alone, and adds interaction across borders one kind at a time.
 
-You already support placing worlds on different machines. Consider extending that into one world distributed across multiple authoritative hosts.
+**Status: a proposal, nothing built.** "What exists" was read in the code. The
+rest is proposed unless it says otherwise.
 
-<img src="https://images.openai.com/static-rsc-4/cVq6-hmVSWiSvYoTbMSItGSV3Pbz1Z2WsoQDvRaju3o_jtbjlcfkdCUyuZLseiAwOVF8CEZ1R_nXPxyhkdhxrHLPmRToWtXykVF582FWv9xatQcjrfNkrw5aU3kUiuICfFr48dDBUupxnqM0fzpwvlFuHEsOxKQ-DZpCo5_8TGKe7kC8xKRzl7UyM5_s1OQb?purpose=fullsize">
+## The idea
 
-Imagine:
+A distributed world is several ordinary engine worlds, called **shards**. Each
+has its own `ecs::Store`, owns a set of cells and runs on one host. The driver
+keeps one table that says which shard owns which cell.
+
 ```
-             WORLD
-               |
-     +---------+---------+
-     |         |         |
-   Cell A    Cell B    Cell C
-     |         |         |
-   Host 1    Host 2    Host 3
+                 driver: cell table, placement, buses, tick
+                      |                           |
+          host 1: shard Town             host 2: shard Town~1
+          cells x < 0                    cells x >= 0
+          + copies of the first          + copies of the first
+            cells past the border          cells past the border
+                      |                           |
+               players standing            players standing
+               in x < 0                    in x >= 0
 ```
 
-Each host owns particular world cells and their authoritative simulation.
+A shard is a world, so placement, checkpoints, ticks, replication and body
+transfer already work on it. There is no second world type.
 
-Potential features:
-- Dynamic cell ownership.
-- Server load balancing.
-- Cell migration between machines.
-- Authority handoffs.
-- Cross-host entity communication.
-- Interest management between hosts.
-- Distributed physics interaction boundaries.
-- Host failure recovery.
-- Automatic load redistribution.
-The difficult part is preserving simulation correctness when entities interact across host boundaries.
+Settled by the user: one origin for each world. Very far regions are separate
+worlds joined by portals. Scripts see positions relative to the origin, with a
+signal when it moves.
 
-I'd start with cells that can operate independently, then gradually support more complicated cross-cell interactions.
+## What exists
 
-This builds naturally on your existing world streaming, distributed hosting and replication work.
+| Part | Where | What it gives |
+|---|---|---|
+| Hosts on other machines | `orchestration/`, `mono.server/src/ServerHosts.cpp` | A shared-key proof, sealed link, version and game check, `--accept-hosts` and `--join` |
+| Placement | `world/Placement.hpp`, `Driver`, `Supervisor` | A world on one host, and on another when that one dies. A running world is never moved |
+| Checkpoints | `world/Checkpoint.hpp` | A whole world, 256 MB at most, in 256 KB pieces, one a tick. Held in the driver's memory |
+| One tick over all hosts | `world/src/DriverExchange.cpp` | Begin, then Collect, Serve and Apply for each round, then End. A host that coordinates ticks runs none without the driver |
+| Data swapped inside a tick | `world/TickExchange.hpp` | Named channels and a fixed-step barrier between simulation and physics, 256 messages and 1 MB each. Only tests use them |
+| Handing a body over | `script/PortalTransfer.hpp` | Offer, Ready, Commit, Done. Fence, body identity, journal, exact-once input |
+| Handing a client over | `game/PortalSession.hpp`, `mono.client/src/ClientPortal.cpp` | A second connection warmed early, one-use capability, prediction carried across |
+| Cells | `world/CellGrid.hpp`, `scene/streaming/` | Stable names, ownership by subtree, resting and stored cells |
+| A cell as bytes | `ecs::Store::Shelve`, `game/CellRecord.hpp` | Shelve keeps everything, and only the same store reads it back. A record works anywhere and has no velocities |
+| Cells for each client | `mono.server/src/CellInterest.cpp` | Each player is sent the cells near it |
+| Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
+
+Gaps found while reading:
+
+- `OpenCellRecords` returns early on a supervised host, so hosted worlds keep no
+  cell records.
+- Runtime subtrees are named `#<n>` by a counter in each world. Two shards would
+  both make `#7`.
+- A restored world can hold a body that had already left for another world.
+  `mono.server/AGENTS.md` says so.
+- A transfer carries one subtree: 128 nodes, 256 KB, 16 active for each world.
+- Driver and hosts poll with 1 ms sleeps at every phase, so a tick pays that
+  several times before any work.
+- A `RecordedBarrier` holds bus envelopes and a clock sample. It does not hold
+  what tick exchange delivered.
+
+## Ownership
+
+**The driver decides, alone.** It already owns placement and the buses, and its
+hosts exit when it dies, so there is no vote to run.
+
+| Fact | Owner |
+|---|---|
+| Cell to shard | The cell table: cell, shard, epoch, state. The driver writes it |
+| Shard to host | Placement, as today |
+| A body | One shard. `BodyKey` is its name across shards |
+| Always-loaded content and services | The **home shard**, which keeps the world's own name |
+
+A host crash changes no cell's shard. The shard starts again on another host.
+
+**Why two hosts never both own a cell:**
+
+1. Only the driver writes the table. A change raises the cell's epoch and the
+   table revision. It is journalled before anyone is told.
+2. Each tick's Begin carries the table revision. A host on another one fails the
+   tick and simulates nothing.
+3. A host cannot start a tick without Begin, so one cut off from the driver
+   stands still. Distribution is refused when ticks are not coordinated.
+4. Each grant of a shard has a run number that is never reused. Traffic, border
+   records and checkpoints carry it, and the driver drops old ones. The process
+   index exists today. Stamping it on everything does not.
+5. Records of cells and DataStore writes go through the driver. A host never
+   writes them to its own disk.
+6. A host with no Begin for 2 seconds stops serving clients, so nobody watches a
+   frozen copy of a world that runs elsewhere.
+
+**After a crash:**
+
+| What dies | What survives | What is lost |
+|---|---|---|
+| A host | Other shards. The dead one comes back from its checkpoint | That shard's time since the checkpoint, and its running scripts |
+| The driver | The journalled table, DataStore, cell records it wrote | Everything else. The game is down until it restarts, as today |
+
+**Bodies and a rollback.** The driver keeps a transfer log: body, from, to, tick
+and sealed bytes. An entry stays until both shards have a checkpoint newer than
+it. A restored shard is put right from the log before its first tick. For each
+body the last entry decides: a body that left is removed, and one that arrived
+is admitted again. The log has a byte limit. At the limit crossings wait.
+
+## Handles
+
+Every shard of one world mints entity handles from its own index range, so a
+handle means the same thing in all of them. Then references survive a cell move,
+`Shelve` bytes can be read by another shard, and a client need not rebuild its
+world at a border.
+
+`Store::CreateAt` warns that today's ranges separate an authority from a replica
+and not two authorities. This closes that for one world only. The directory is
+paged, so a range costs page slots and not rows. All shards must load the world
+file with the same handles. The first version loads all of it, then drops
+cells it does not own.
+
+This is the riskiest assumption here, so slice 1a proves it. If it fails, cells
+move as records, copies need a handle map, and the client rebuilds at borders.
+
+## Moving one cell
+
+The unit is a cell with everything joined to it. A cell may move when it rests
+or is empty, holds no player and no open transfer, and neither side is being
+restored. Busy cells come in phase 6. One cell moves at a time.
+
+| Step | Who | What | If it fails here |
+|---|---|---|---|
+| 1 Offer | Driver | Names cell, both shards, next epoch | Nothing has changed |
+| 2 Check | Destination | Room, limits and content are there | Refused with a reason. Source keeps it |
+| 3 Seal | Source, at a barrier | Shelves the cell, sends bytes and a hash. The cell is closed to both sides | Source restores it from its own bytes. If the source dies, its checkpoint has the cell |
+| 4 Stage | Destination | Checks everything, publishes nothing, answers with the hash | Driver aborts and source restores it. If the destination dies, the same |
+| 5 Commit | Driver | Journals cell, shard, epoch and bytes | **The decision.** Before it the source owns the cell, after it the destination does |
+| 6 Publish | Destination, next barrier | Cell is live. Scripts in it start from the top | Destination died: the driver sends the bytes again after the restore |
+| 7 Forget | Source | Drops its copy | Source died: on restore the table tells it to drop the cell |
+| 8 Settle | Driver | Asks both for a checkpoint, then drops the bytes | Bytes are kept until both have one |
+
+Other cases:
+
+- **The driver dies before 5**: the table says source. **After 5**: the table
+  says destination, and the journal has the bytes.
+- **A message twice or late**: epoch and hash are compared. The recorded answer is
+  given again and nothing is repeated.
+- **The bytes do not match**: abort. A cell that failed three times stays and is
+  reported.
+- **Slow**: a deadline in ticks before step 5 aborts. After 5 there is no abort,
+  only completion.
+- **A body reaches the cell while it is closed**: it stops at the edge with its
+  velocity kept, as it does now at a resting cell.
+
+## What a client sees
+
+A client talks to **one host**: the one whose shard owns its character. That
+host sends everything, its copies of cells past the border included. Interest is
+the same code as now. The client never names a shard or a cell owner.
+
+Crossing uses the transfer that wormholes use, with a map that changes nothing.
+The server opens the route early, by distance to the border as `PortalApproach`
+does for a mouth. The body commits past a band and must come back through it to
+return, so standing on the line does nothing.
+
+- Until slice 3b the new host is a new replica. LocalScripts restart and client
+  state is lost at a border.
+- From 3b the client keeps its world: same handles, so the new host's snapshot
+  is applied onto what is there and scripts run on.
+- When its host dies, a client redials it and then goes to the driver, as now.
+  About 30 seconds when the machine vanished without closing the connection.
+- Copies reach one margin past the border. The margin must be at least the
+  world's `StreamingRange`, or players see an edge. Validation says so.
+
+## Ticks and determinism
+
+All shards step together. The slowest one sets the pace, and a failed tick is
+failed for all. A cancelled tick can leave two shards one apart, so every
+exchange carries both clocks and the driver catches the late one up before the
+next.
+
+| Guaranteed | Not guaranteed |
+|---|---|
+| One owner for each cell and body at each tick | The same result as on one host |
+| The same shard, binary and recorded inputs give the same bytes | The same result after a different split |
+| Border records applied in order of shard name, then handle | Agreement between different machines or builds |
+| Nothing depends on arrival order or which host runs a shard | The whole world replayed across a host crash |
+
+**Replay is for each shard.** A recording is its first snapshot plus, for each
+tick: envelopes, exchange replies, border records, table changes and cells
+received. That needs a new recording version. One shard then replays alone on one
+machine of the kind that recorded it. Sending every shard's recording to one
+place comes after that.
+
+**Origin.** All shards have the same one. A world with `RebaseDistance` above
+zero is refused until the driver can move all of them at one barrier. Its
+players are usually too far apart for the origin to follow anyway.
+
+## Scripts and services
+
+`game.JobId` and the world's name are the same in every shard.
+
+| Thing | Rule |
+|---|---|
+| Script inside a cell | Runs on the shard that owns the cell |
+| Script outside cells | Runs once, on the home shard |
+| `Players` | Every shard lists all players. Rows of players elsewhere are read-only copies. `PlayerAdded` fires once for a join, never for a crossing |
+| Always-loaded instances | Written on the home shard, copied to the rest |
+| `RemoteEvent` | The client's host passes it on to the shard with the handler. A tick or two later, in order for each player |
+| MessagingService, MemoryStore, DataStore | Unchanged. The driver owns them |
+| Raycasts and overlaps | See own cells and copies. Past the margin they find nothing |
+| Writing to a copy | Raises, naming the owner, as a client write does now |
+| Finding something in a far cell | `nil`, as for a stored cell |
+| Moving a body far across the world by script | A transfer at the next barrier. The handle stays valid |
+
+A game has to choose distribution. Studio's validation lists scripts outside
+cells and joints that cross a border before anybody turns it on. Until phase 5
+the rows that need forwarding raise an error that says so.
+
+## Physics at a border
+
+A **ghost** is a read-only copy of a neighbour's collider or body. Ghosts are
+refreshed between simulation and physics, so none is a tick old. Static ones are
+sent once. Moving ones send handle, pose and velocity.
+
+1. **Phase 1: closed.** A body stops at the border.
+2. **Phase 2: handed over.** A body crosses alone. Nothing collides through.
+3. **Phase 3: ghosts are solid and immovable.** You can stand on and bump into
+   what is next door. It does not feel you. Both sides may push, so momentum is
+   not conserved there.
+4. **Phase 5: touching bodies move together.** When a body touches a moving
+   ghost, the smaller contact set goes to the other shard as a guest, so one
+   solver has the pile. Ties go to the lower shard name. It goes home when it
+   has let go for a while.
+
+**Never split:** an assembly, anything joined by welds or joints, a ragdoll, a
+vehicle and its seats, a contact set. `CellSimulation` already groups what joints
+connect. A transfer has to carry such a group and not one subtree.
+
+**Refused, counted and logged:**
+
+- A joint between a body and a ghost. Both ends must be in one shard first.
+- A set that is over the transfer limits or longer than the margin. It stays with
+  its owner, and the other side keeps treating it as immovable.
+- Cloth, soft bodies, device body fields and wormhole mouths that reach over a
+  border. No transfer carries them.
+- A region of cells thinner than one margin.
+
+## Trust and limits
+
+A host holds the key, so it is trusted to simulate. It is not trusted to be
+right:
+
+- The driver drops anything about a cell, body or shard the sender does not own
+  under its current run, and a handle outside its range.
+- A receiver checks the whole message before it touches the world: counts,
+  lengths, finite numbers, component names, hashes.
+- Set for each shard, with hard ceilings: transfers and log bytes in flight, cell
+  bytes (64 MB, as a record has), ghosts for each tick, and shards in a world (64).
+- Over a ghost limit, the far ones are dropped first and counted. Over any other
+  limit, the work waits.
+- A client gets no new message. Its capability is still made by the host and
+  used once.
+
+## Phases
+
+Each ends in something that can ship. Everything is off unless an operator asks.
+
+| Slice | What it adds | The test that proves it |
+|---|---|---|
+| **1a First slice** | Cell table, epochs, handle ranges, two shards in a fixed split, closed borders, no players | `world` e2e: two host processes run halves of one town for 600 ticks. Every authored handle is live once. A host is paused, replaced and resumed, and its late messages change nothing |
+| 1b | Cell records and checkpoints for shards. Players are sent to the shard that owns their spawn | `mono.server`: kill a host, both halves are whole after. Restart the driver, records are back |
+| 2a | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
+| 2b | Players cross. LocalScripts restart | A client walks over the border and back at 0 to 150 ms. Every input counts once |
+| 3a | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
+| 3b | The client keeps its world | A LocalScript counter survives 20 crossings |
+| 4 | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
+| 5a | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |
+| 5b | Touching sets move together | A pile built across a border comes to rest, with total mass and body count unchanged |
+| 6 | Load balancing | Below |
+
+Slice 1a needs no physics, client or script work. If handle ranges fail there,
+this plan changes before anything rests on it.
+
+### Load balancing, last
+
+A pure function in the style of `DecidePlacement`: cell costs in, at most one
+move out. It moves a cell only from a shard that stays over budget to a neighbour
+with room, along the border, and not again for some minutes. It prefers resting
+cells. Only here may a busy cell move: its players are handed over first and it
+stands still between Seal and Publish. Test: a recorded crowd walking across town
+gives the same moves each run and never moves a cell back and forth.
+
+## What to measure
+
+Stop and rethink when a limit is passed. The limits are proposals.
+
+| Cost | Why | Limit |
+|---|---|---|
+| Empty coordinated tick, 2, 4 and 8 hosts on one network | Five phases of 1 ms polling could take a third of a 16.7 ms tick. Waiting on the link instead of sleeping is likely the first fix | 2 ms |
+| Ghost bytes and time for 1,000 moving bodies at a border | All goes through the driver. At about 60 bytes a body, 1 MB is about 17,000 | 1 ms |
+| Sparse handle ranges in lookups, snapshots and join size | Every entity operation uses the directory | 2 percent |
+| Loading the whole world on every shard | Memory and start time | Report only |
+| Crossing: server time, and client time to first full view | Runs on each step over a border | No lost frame |
+| Cell move: closed time against size | What players feel | Under 1 s for 1 MB |
+| Two shards against one host on the same busy town | If this does not win, the rest is not worth building | 1.5 times the bodies |
+
+## Non-goals
+
+- Hosts across the internet. Use one local network.
+- A spare driver or a vote between drivers.
+- The same result whatever the split, or between machines.
+- A solver or joint that runs across hosts.
+- Hosts that do not trust each other, or run different builds.
+- More than one origin in a world. That is a portal to another world.
+- Transactions over several shards. DataStore compare-and-set stays the tool.
+- Making one crowded cell faster. A cell is the smallest thing that moves.
+
+## Decisions for the user
+
+1. **One driver decides, and the game is down while it is.** Recommended: yes.
+   It is so today, and the other choice is a consensus system.
+2. **Scripts outside cells run once, on the home shard.** Recommended: yes. Once
+   in each shard would write saves and give rewards several times.
+3. **A crash rolls back only the dead shard.** Recommended: yes, with the
+   transfer log. Other shards may remember things the dead one forgot. Rolling
+   back everybody is consistent and costs every player that time.
+4. **Ship slice 2b while LocalScripts restart at a border.** Recommended: yes,
+   as experimental. Otherwise players cross only from 3b.
+5. **Until 5b, things across a border are immovable to each other.** Recommended:
+   yes. Put borders where little is pushed around.
+6. **All shards wait for the slowest.** Recommended: yes. Letting them drift
+   gives up ghosts that are current and crossings on a known tick.
