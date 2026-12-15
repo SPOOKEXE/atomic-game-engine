@@ -25,6 +25,7 @@
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Solver.hpp>
 #include <engine/physics/WorldOriginShift.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -302,6 +303,7 @@ namespace engine::physics {
 		RegisterPhysicsObservations();
 		RegisterPhysicsWorkBudget();
 		RegisterPairFilterComponents();
+		RegisterReportedPoses();
 		RegisterPhysicsOriginShift();
 
 		ecs::Components::Register<PhysicsClock>(

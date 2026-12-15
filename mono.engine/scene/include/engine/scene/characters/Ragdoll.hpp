@@ -182,6 +182,14 @@ namespace engine::scene {
 	// Where `bone` sits in its rig's frame when nothing is playing.
 	core::CFrame RestInRig(const ecs::Store &store, ecs::Entity bone);
 
+	// Where `bone` sits in its rig's frame as animation left it, which is
+	// `RestInRig` on a machine that plays none.
+	core::CFrame PosedInRig(const ecs::Store &store, ecs::Entity bone);
+
+	// The controller that makes `humanoid` limp: the first one beside it under
+	// its character, or under it. Null when it has none.
+	ecs::Entity RagdollControllerOf(const ecs::Store &store, ecs::Entity humanoid);
+
 	// Turns the bones of every limp character to its bodies, blending from the
 	// animated pose as it falls and back to it as it gets up. Runs where animation
 	// is drawn, after it has written the bones and before anything reads them.

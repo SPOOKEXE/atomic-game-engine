@@ -1,5 +1,7 @@
+#include <engine/core/Bytes.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/HeldCharacters.hpp>
@@ -41,6 +43,28 @@ namespace engine::physics {
 
 		// How far above the ground a character is put down, in metres.
 		constexpr float STANDING_GAP = 0.05f;
+
+		// The last pose `ReportLimbPose` took for a controller's character.
+		struct ReportedPose {
+			uint64_t Tick = 0;
+			std::vector<LimbPose> Limbs;
+		};
+
+		constexpr ecs::ComponentDoc REPORTED_POSE_DOCS[] = {
+			{"physics.ReportedPose",
+			 "On a `RagdollController`: where the machine of the player whose character it is last had each "
+			 "limb's bone in the rig, so the character goes limp from that pose and not from rest. Server "
+			 "only, never saved and never sent.",
+			 true},
+		};
+
+		// Transient: a snapshot restored later must not fall from an old pose.
+		void WriteReportedPoses(core::ByteWriter &, const void *, size_t) {}
+		void ReadReportedPoses(core::ByteReader &, void *destination, size_t count) {
+			auto *poses = static_cast<ReportedPose *>(destination);
+			for (size_t index = 0; index < count; index++)
+				poses[index] = ReportedPose{};
+		}
 
 		bool OlderBody(Entity a, Entity b) {
 			return a.Id < b.Id;
@@ -120,12 +144,37 @@ namespace engine::physics {
 			store.Set(joint, row);
 		}
 
-		// The bodies and joints of `limbs`, at the bones and moving as the root did.
+		// Where each limb's bone is for a fall that starts now: as the player's
+		// machine last had it when that is recent, and as the rig is here if not.
+		std::vector<CFrame>
+		LimbBones(ecs::Store &store, Entity controller, const std::vector<scene::RagdollLimbUse> &limbs) {
+			std::vector<CFrame> bones;
+			for (const scene::RagdollLimbUse &limb : limbs)
+				bones.push_back(scene::ResolveBone(store, limb.Bone));
+			const ReportedPose *report = store.Get<ReportedPose>(controller);
+			const uint64_t now = store.Time().Tick;
+			if (report == nullptr || report->Limbs.size() != limbs.size() || report->Tick > now ||
+				static_cast<float>(now - report->Tick) * store.Time().Delta > REPORTED_POSE_SECONDS)
+				return bones;
+			const CFrame rig = bones[0] * scene::PosedInRig(store, limbs[0].Bone).Inverse();
+			for (size_t at = 0; at < limbs.size(); at++) {
+				const auto found =
+					std::find_if(report->Limbs.begin(), report->Limbs.end(), [&](const LimbPose &pose) {
+						return pose.Bone == limbs[at].Bone;
+					});
+				if (found == report->Limbs.end()) return bones;
+				bones[at] = rig * found->InRig;
+			}
+			return bones;
+		}
+
+		// The bodies and joints of `limbs`, at `bones` and moving as the root did.
 		// Nothing when the world would not make one.
 		std::vector<Entity> MakeLimbs(
 			ecs::Store &store,
 			Entity controller,
 			const std::vector<scene::RagdollLimbUse> &limbs,
+			const std::vector<CFrame> &bones,
 			const scene::CharacterHold &hold,
 			const CFrame &root,
 			const Vector3 &velocity,
@@ -139,7 +188,7 @@ namespace engine::physics {
 			for (size_t at = 0; at < limbs.size(); at++) {
 				const scene::RagdollLimb &limb = limbs[at].Limb;
 				scene::PartDesc desc;
-				desc.Frame = scene::ResolveBone(store, limbs[at].Bone) * limb.Offset;
+				desc.Frame = bones[at] * limb.Offset;
 				desc.Size = limb.Size;
 				desc.Shape = limb.Shape;
 				desc.Simulated = true;
@@ -193,8 +242,10 @@ namespace engine::physics {
 									? ecs::NULL_ENTITY
 									: scene::HoldOf(store, humanoid)->By;
 			if (!scene::HoldCharacter(store, humanoid, scene::HoldKind::Ragdoll, controller)) return false;
+			const std::vector<CFrame> bones = LimbBones(store, controller, limbs);
+			store.Remove<ReportedPose>(controller);
 			const std::vector<Entity> bodies = MakeLimbs(
-				store, controller, limbs, *store.Get<scene::CharacterHold>(root), at, velocity, spin
+				store, controller, limbs, bones, *store.Get<scene::CharacterHold>(root), at, velocity, spin
 			);
 			if (bodies.empty()) return false;
 			// Out of a seat it starts inside the car, which must not squeeze it out.
@@ -260,6 +311,45 @@ namespace engine::physics {
 			row->Blocked = false;
 			row->Revision++;
 		}
+	}
+
+	bool ReportLimbPose(ecs::Store &store, ecs::Entity humanoid, std::span<const LimbPose> pose) {
+		const Entity controller = scene::RagdollControllerOf(store, humanoid);
+		const scene::RagdollController *row = store.Get<scene::RagdollController>(controller);
+		if (row == nullptr || !row->Enabled || row->Limp || pose.size() > scene::MAXIMUM_RAGDOLL_LIMBS)
+			return false;
+		const std::vector<scene::RagdollLimbUse> limbs = scene::RagdollLimbs(store, controller);
+		if (limbs.empty() || pose.size() != limbs.size()) return false;
+		float reach = 0.0f;
+		for (const scene::RagdollLimbUse &limb : limbs)
+			reach = std::max(
+				reach,
+				scene::RestInRig(store, limb.Bone).Position.Magnitude() + limb.Limb.Size.Magnitude() * 0.5f
+			);
+		ReportedPose kept;
+		kept.Tick = store.Time().Tick;
+		for (const scene::RagdollLimbUse &limb : limbs) {
+			const auto match = [&](const LimbPose &one) { return one.Bone == limb.Bone; };
+			const auto found = std::find_if(pose.begin(), pose.end(), match);
+			if (found == pose.end() || std::find_if(found + 1, pose.end(), match) != pose.end()) return false;
+			const CFrame &at = found->InRig;
+			const glm::quat turn = at.Rotation();
+			const float length = glm::length(turn);
+			if (!std::isfinite(at.Position.X) || !std::isfinite(at.Position.Y) ||
+				!std::isfinite(at.Position.Z) || !std::isfinite(length) || std::abs(length - 1.0f) > 0.01f ||
+				at.Position.Magnitude() > reach + REPORTED_POSE_SLACK)
+				return false;
+			kept.Limbs.push_back({limb.Bone, CFrame(at.Position, turn / length)});
+		}
+		store.Set(controller, std::move(kept));
+		return true;
+	}
+
+	void RegisterReportedPoses() {
+		ecs::Components::Document(REPORTED_POSE_DOCS);
+		ecs::Components::Register<ReportedPose>(
+			"physics.ReportedPose", WriteReportedPoses, ReadReportedPoses
+		);
 	}
 
 	size_t StepRagdolls(ecs::Store &store) {

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -185,6 +186,74 @@ TEST_CASE("a limb bent up to its stops or past them falls like any other", "[phy
 		CHECK(fastest < 12.0f);
 		CHECK(apart < 0.02f);
 	}
+}
+
+TEST_CASE("a character falls from the pose its player reported, while that is fresh", "[physics][ragdoll]") {
+	const auto reported = [](Fall &fall, Entity &arm) {
+		std::vector<physics::LimbPose> pose;
+		for (const scene::RagdollLimbUse &limb : scene::RagdollLimbs(fall.Store, fall.Controller))
+			pose.push_back({limb.Bone, scene::RestInRig(fall.Store, limb.Bone)});
+		arm = fall.BoneNamed("RightShoulder");
+		for (physics::LimbPose &one : pose)
+			if (one.Bone == arm) one.InRig = one.InRig * CFrame::FromAxisAngle({1, 0, 0}, 3.0f);
+		return pose;
+	};
+	const auto limbAt = [](Fall &fall, Entity bone) {
+		for (const scene::RagdollLimbUse &limb : scene::RagdollLimbs(fall.Store, fall.Controller))
+			if (limb.Bone == bone) return limb;
+		return scene::RagdollLimbUse{};
+	};
+	const auto bodyOf = [](Fall &fall, Entity bone) {
+		for (const Entity body : fall.Bodies())
+			if (fall.Store.Get<scene::RagdollBody>(body)->Bone == bone)
+				return fall.Store.Get<scene::Transform>(body)->Frame;
+		return CFrame();
+	};
+
+	Fall fall;
+	Entity arm;
+	const std::vector<physics::LimbPose> pose = reported(fall, arm);
+	const auto refuses = [&](const std::vector<physics::LimbPose> &wrong) {
+		return !physics::ReportLimbPose(fall.Store, fall.Humanoid, wrong);
+	};
+	auto wrong = pose;
+	wrong.pop_back();
+	CHECK(refuses(wrong));
+	wrong = pose;
+	wrong.back() = wrong.front();
+	CHECK(refuses(wrong));
+	wrong = pose;
+	wrong[0].InRig.Position.X = std::numeric_limits<float>::quiet_NaN();
+	CHECK(refuses(wrong));
+	wrong = pose;
+	wrong[0].InRig = CFrame(wrong[0].InRig.Position, glm::quat(2, 0, 0, 0));
+	CHECK(refuses(wrong));
+	wrong = pose;
+	wrong[0].InRig.Position = wrong[0].InRig.Position + Vector3{0, 20, 0};
+	CHECK(refuses(wrong));
+	REQUIRE(physics::ReportLimbPose(fall.Store, fall.Humanoid, pose));
+
+	// Limb for limb from the reported pose, the arm up.
+	const scene::RagdollLimbUse up = limbAt(fall, arm);
+	const CFrame rig = scene::ResolveBone(fall.Store, arm) * scene::RestInRig(fall.Store, arm).Inverse();
+	fall.Ask(true);
+	REQUIRE(physics::StepRagdolls(fall.Store) == 1);
+	const auto found =
+		std::find_if(pose.begin(), pose.end(), [&](const auto &one) { return one.Bone == arm; });
+	CHECK((bodyOf(fall, arm).Position - (rig * found->InRig * up.Limb.Offset).Position).Magnitude() < 1e-3f);
+	CHECK(bodyOf(fall, arm).UpVector().Dot(rig.UpVector()) < -0.9f);
+	CHECK(refuses(pose));
+
+	// One from too long ago is not where the player has it now.
+	Fall late;
+	Entity lateArm;
+	REQUIRE(physics::ReportLimbPose(late.Store, late.Humanoid, reported(late, lateArm)));
+	late.Ticks(40);
+	const CFrame standing = scene::ResolveBone(late.Store, lateArm) * limbAt(late, lateArm).Limb.Offset;
+	late.Ask(true);
+	REQUIRE(physics::StepRagdolls(late.Store) == 1);
+	CHECK((bodyOf(late, lateArm).Position - standing.Position).Magnitude() < 1e-3f);
+	CHECK(bodyOf(late, lateArm).UpVector().Dot(standing.UpVector()) > 0.99f);
 }
 
 TEST_CASE("a body under a ceiling stays down until there is room", "[physics][ragdoll]") {

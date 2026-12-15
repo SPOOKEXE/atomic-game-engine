@@ -128,6 +128,12 @@ namespace engine::game {
 
 		// Client to host: the locale its player reads in. `game/ViewerLocale.hpp`.
 		ViewerLocale = 17,
+
+		// Client to host: where its character's limbs are, for the fall that may
+		// come. `game/LimbPose.hpp`.
+		//
+		// @since v0.27
+		LimbPose = 18,
 	};
 
 	// Handles belong to this connection's replicated world, never to the previous

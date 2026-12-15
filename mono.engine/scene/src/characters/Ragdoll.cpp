@@ -357,6 +357,25 @@ namespace engine::scene {
 		return frame;
 	}
 
+	core::CFrame PosedInRig(const ecs::Store &store, ecs::Entity bone) {
+		CFrame frame;
+		for (Entity walk = bone; const Bone *joint = store.Get<Bone>(walk); walk = store.ParentOf(walk))
+			frame = joint->Rest * joint->Transform * frame;
+		return frame;
+	}
+
+	ecs::Entity RagdollControllerOf(const ecs::Store &store, ecs::Entity humanoid) {
+		Entity found;
+		const auto look = [&](Entity child) {
+			if (found == ecs::NULL_ENTITY && store.Has<RagdollController>(child) &&
+				RagdollHumanoid(store, child) == humanoid)
+				found = child;
+		};
+		store.EachChild(store.ParentOf(humanoid), look);
+		store.EachChild(humanoid, look);
+		return found;
+	}
+
 	size_t PoseRagdolls(ecs::Store &store) {
 		std::vector<Entity> limp;
 		std::vector<std::pair<Entity, CFrame>> held;
