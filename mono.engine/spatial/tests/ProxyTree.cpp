@@ -102,7 +102,7 @@ TEST_CASE("a tree edited a proxy at a time agrees with a grid built over the res
 		REQUIRE(tree.ProxyCount() == held.size());
 		if (held.size() > 1)
 			CHECK(
-				static_cast<double>(tree.Height()) <= 1.5 * std::log2(static_cast<double>(held.size())) + 2
+				static_cast<double>(tree.Height()) <= 2.0 * std::log2(static_cast<double>(held.size())) + 2
 			);
 		std::vector<Proxy> all;
 		for (const auto &[leaf, proxy] : held)
@@ -145,4 +145,46 @@ TEST_CASE("a tree edited a proxy at a time agrees with a grid built over the res
 	CHECK(
 		engine::spatial::ShapeCast(tree, unit, Vector3{1, 0, 0}, LayerMask::All(), found, many).Written == 193
 	);
+}
+
+TEST_CASE("a small box in a wide field of boxes is answered in a few steps", "[proxytree]") {
+	constexpr int SIDE = 160;
+	std::vector<AABB> boxes;
+	for (int row = 0; row < SIDE; row++)
+		for (int column = 0; column < SIDE; column++)
+			boxes.push_back(
+				AABB::FromCentre(Vector3{float(column) * 4.0f, 0, float(row) * 4.0f}, Vector3{1, 1, 1})
+			);
+
+	// Row by row as a file lists them, and in no order as play does.
+	for (const bool mixed : {false, true}) {
+		CAPTURE(mixed);
+		std::mt19937 random(11);
+		if (mixed)
+			for (size_t at = boxes.size() - 1; at > 0; at--)
+				std::swap(boxes[at], boxes[random() % (at + 1)]);
+		ProxyTree tree;
+		std::vector<uint32_t> leaves;
+		for (size_t at = 0; at < boxes.size(); at++)
+			leaves.push_back(tree.Insert({at + 1, boxes[at], LayerMask::All()}));
+
+		constexpr int64_t ASKED = 500;
+		const auto steps = [&] {
+			TraversalBudget budget;
+			budget.Remaining = 10'000'000;
+			Ids found(16);
+			for (int64_t ask = 0; ask < ASKED; ask++) {
+				const Vector3 at{float(random() % 640), 0, float(random() % 640)};
+				const AABB box = AABB::FromCentre(at, Vector3{1, 1, 1});
+				(void)engine::spatial::OverlapBox(tree, box, LayerMask::All(), found, budget);
+			}
+			return (10'000'000 - static_cast<int64_t>(budget.Remaining)) / ASKED;
+		};
+		CHECK(steps() < 150);
+		for (size_t at = 0; at < leaves.size(); at += 2) {
+			tree.Remove(leaves[at]);
+			leaves[at] = tree.Insert({at + 1, boxes[at], LayerMask::All()});
+		}
+		CHECK(steps() < 150);
+	}
 }

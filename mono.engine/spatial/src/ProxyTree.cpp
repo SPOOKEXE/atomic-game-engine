@@ -162,20 +162,22 @@ namespace engine::spatial {
 	void ProxyTree::Refit(uint32_t node) {
 		while (node != INVALID_NODE) {
 			node = Balance(node);
+			Tighten(node);
 			Measure(node);
 			node = Nodes[node].Parent;
 		}
 		CachedHeight = Nodes[Root].Height;
 	}
 
-	// Rotates a node whose sides differ in height by more than one, and answers
-	// with the node that stands in its place.
+	// Rotates a node whose sides differ in height by more than the slack, and
+	// answers with the node that stands in its place. The slack leaves room for
+	// the swaps of `Tighten`, which answer to surface and not to height.
 	uint32_t ProxyTree::Balance(uint32_t node) {
 		const uint32_t left = Nodes[node].Left;
 		const uint32_t right = Nodes[node].Right;
 		const uint32_t leftHeight = Nodes[left].Height;
 		const uint32_t rightHeight = Nodes[right].Height;
-		if (leftHeight <= rightHeight + 1 && rightHeight <= leftHeight + 1) return node;
+		if (leftHeight <= rightHeight + HEIGHT_SLACK && rightHeight <= leftHeight + HEIGHT_SLACK) return node;
 
 		// The taller child goes up. Its taller child stays with it, and the other
 		// takes the place it left.
@@ -195,6 +197,54 @@ namespace engine::spatial {
 		Nodes[give].Parent = node;
 		Measure(node);
 		return tall;
+	}
+
+	// Trades one node below `node` for one on its other side, when that leaves the
+	// two sides with less surface. A query walks the boxes it overlaps, so the
+	// surface of the inner boxes is what it pays for.
+	void ProxyTree::Tighten(uint32_t node) {
+		const uint32_t left = Nodes[node].Left;
+		const uint32_t right = Nodes[node].Right;
+		const auto inner = [&](uint32_t at) { return Nodes[at].ProxyIndex == INVALID_NODE; };
+		const auto joined = [&](uint32_t one, uint32_t other) {
+			return SurfaceArea(Nodes[one].Bounds.Union(Nodes[other].Bounds));
+		};
+
+		float best = 0.0f;
+		uint32_t first = INVALID_NODE;
+		uint32_t second = INVALID_NODE;
+		const auto offer = [&](float saved, uint32_t one, uint32_t other) {
+			if (saved <= best) return;
+			best = saved;
+			first = one;
+			second = other;
+		};
+		const auto childForGrandchild = [&](uint32_t child, uint32_t side) {
+			if (!inner(side)) return;
+			const Node &at = Nodes[side];
+			const float now = SurfaceArea(at.Bounds);
+			offer(now - joined(child, at.Right), child, at.Left);
+			offer(now - joined(child, at.Left), child, at.Right);
+		};
+		childForGrandchild(left, right);
+		childForGrandchild(right, left);
+		if (inner(left) && inner(right)) {
+			const Node &one = Nodes[left];
+			const Node &other = Nodes[right];
+			const float now = SurfaceArea(one.Bounds) + SurfaceArea(other.Bounds);
+			offer(now - joined(one.Left, other.Left) - joined(one.Right, other.Right), one.Right, other.Left);
+			offer(now - joined(one.Left, other.Right) - joined(one.Right, other.Left), one.Right, other.Right);
+		}
+		if (first == INVALID_NODE) return;
+
+		const uint32_t firstParent = Nodes[first].Parent;
+		const uint32_t secondParent = Nodes[second].Parent;
+		Replace(firstParent, first, second);
+		Replace(secondParent, second, first);
+		Nodes[first].Parent = secondParent;
+		Nodes[second].Parent = firstParent;
+		if (firstParent != node) Measure(firstParent);
+		if (secondParent != node) Measure(secondParent);
 	}
 
 	void CastRay(

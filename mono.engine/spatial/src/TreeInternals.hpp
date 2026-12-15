@@ -91,7 +91,7 @@ namespace engine::spatial {
 		// Nodes held by the ordered ray walk, which holds at most one pending
 		// sibling per level. `DynamicBvh` is rebuilt once its height passes
 		// `2 * ceil(log2(n)) + 1`, which is 65 for four billion leaves, and
-		// `ProxyTree` keeps itself under one and a half times the logarithm.
+		// `ProxyTree` rotates away any side more than a little taller than its other.
 		static constexpr size_t RAY_STACK = 96;
 
 		// The ordered closest-hit walk behind `spatial::CastRay`.
@@ -116,7 +116,7 @@ namespace engine::spatial {
 				if (hit.Touched) reach = visit(proxy, hit.Distance, reach);
 			};
 			if (tree.CachedHeight + 1 >= RAY_STACK) {
-				// Unreachable while the height limit holds; answered by the
+				// Out of reach of the trees above; answered by the
 				// unordered segment walk rather than by overrunning the stack.
 				const core::Vector3 end = ray.PointAt(maxDistance);
 				const core::AABB segment = core::AABB{ray.Origin, ray.Origin}.Union(core::AABB{end, end});

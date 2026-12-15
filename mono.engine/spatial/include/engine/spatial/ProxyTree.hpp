@@ -8,8 +8,9 @@
 // the tree alone. `physics` keeps the still colliders that changed since its
 // static grid was built in one.
 //
-// The tree is kept balanced by rotation, so its height stays within one and a half
-// times the logarithm of its size whatever order members arrive in. Two trees that
+// Each change rotates the path it walked: for less surface in the inner boxes, which
+// is what a query pays for, and against one side growing far taller than the other,
+// so no order of arrival makes the tree a list. Two trees that
 // hold the same proxies answer every question with the same set, however each was
 // put together; the order of an answer is by id for the box questions, and by
 // the tree for a ray.
@@ -65,6 +66,8 @@ namespace engine::spatial {
 
 	  private:
 		static constexpr uint32_t INVALID_NODE = UINT32_MAX;
+		// How much taller one side of a node may be than the other.
+		static constexpr uint32_t HEIGHT_SLACK = 2;
 
 		struct Node {
 			core::AABB Bounds;
@@ -81,6 +84,7 @@ namespace engine::spatial {
 		void Replace(uint32_t parent, uint32_t child, uint32_t with);
 		void Refit(uint32_t node);
 		uint32_t Balance(uint32_t node);
+		void Tighten(uint32_t node);
 		void Measure(uint32_t node);
 
 		// By leaf, with the holes `FreeLeaves` names.
