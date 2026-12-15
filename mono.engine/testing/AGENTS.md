@@ -1,24 +1,24 @@
 # testing - module invariants
 
-L3, shared tier. Depend only on core and parallel. No store, world, renderer,
-authority, product or assertion framework belongs in this module.
+L3, shared. Scenario observations and checks for tests. It links `core` and
+`parallel` only: no store, world, renderer, authority, product or assertion
+framework belongs here. Usage is in [`docs/SCENARIOS.md`](docs/SCENARIOS.md).
 
-The adapter owns the actual runtime loop and publishes owned observations only
-after its native completion barrier. Payloads must contain copied values and
-owned buffers, never borrowed spans, live handles or mutation callbacks. Const
-publication cannot repair a payload that hides mutable aliases. This payload
-rule is a review convention; the generic C++ type cannot enforce deep ownership.
-
-Each check owns its indexed result. Fork-join dispatch completes before the
-owner advances or destroys its runtime. Never start or stop the host job pool.
-Check callbacks may not call an assertion framework or mutate shared state.
-
-Every required hook needs positive evidence. Missing, incomplete or lost
-observations fail dependent checks. Timeline retention is bounded by both
-sample count and owned payload bytes; overflow never silently passes.
-
-Keys describe all runtime and observation choices with stable values. Cache
-reuse requires the complete key and matching check/budget declarations. The
-bounded cache retains completed reports only, never worlds or image archives.
-Cancellation and deadlines are cooperative at owner checkpoints; do not add
-detached workers to pretend a blocked native driver can be safely preempted.
+- **Payloads are owned.** The adapter runs the real runtime loop and publishes
+  after its own completion barrier. A payload holds copied values and owned
+  buffers, never a borrowed span, live handle or mutation callback. The C++ type
+  cannot enforce this, and const publication does not repair a hidden alias, so
+  it is a review rule.
+- **Each check owns its indexed result.** Dispatch joins before the owner
+  advances or destroys its runtime. A check never calls an assertion framework or
+  changes shared state, and nothing here starts or stops the host's job pool.
+- **A required hook needs positive evidence.** A missing, incomplete or lost
+  observation fails the checks that depend on it.
+- **Retention is bounded** by sample count and by owned payload bytes. Overflow
+  never passes silently.
+- **A key names every runtime and observation choice** with stable values. Reuse
+  of a cached report needs the whole key and matching check and budget
+  declarations. The cache keeps completed reports, never worlds or images.
+- **Cancellation and deadlines are cooperative**, at owner checkpoints. Do not
+  add a detached worker to preempt a blocked native driver: it cannot be done
+  safely.
