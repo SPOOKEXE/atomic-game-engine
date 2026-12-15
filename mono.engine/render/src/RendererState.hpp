@@ -850,8 +850,8 @@ namespace engine::render {
 		// over the lit image by alpha.
 		struct PassVariant {
 			assets::ContentHash CodeHash;
-			TargetPipeline Scratch;
-			TargetPipeline Composite;
+			TargetPipeline Scratch{};
+			TargetPipeline Composite{};
 			// Set instead of the two above for a compute pass.
 			SDL_GPUComputePipeline *Compute = nullptr;
 			// The named images the pass reads, bound after the G-buffer.
@@ -1510,7 +1510,7 @@ namespace engine::render {
 		struct PortalLensProgramBinding {
 			core::Name Shader;
 			assets::ContentHash Hash;
-			TargetPipeline Pipeline;
+			TargetPipeline Pipeline{};
 			bool operator==(const PortalLensProgramBinding &other) const {
 				return Shader == other.Shader && Hash == other.Hash;
 			}
@@ -1568,7 +1568,7 @@ namespace engine::render {
 			std::array<TargetPipeline, 3> Layer{};
 			std::vector<uint32_t> LayerSpirV{};
 			// The weather fallback's full-screen pass.
-			TargetPipeline WeatherFallback;
+			TargetPipeline WeatherFallback{};
 		};
 		std::unordered_map<uint64_t, ContentVariant> ContentVariants;
 		// The hook variant for `shader` in `owner`'s namespace, or null.

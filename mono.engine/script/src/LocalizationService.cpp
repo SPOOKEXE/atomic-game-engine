@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +35,7 @@ namespace engine::script {
 
 		[[noreturn]] void Refuse(ScriptCall &call, const std::string &message) {
 			call.Raise(message.c_str());
+			std::abort();
 		}
 
 		void RequireClass(ScriptCall &call, std::string_view name, const char *method) {

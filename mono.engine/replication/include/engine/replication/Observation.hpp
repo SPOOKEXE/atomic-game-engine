@@ -62,7 +62,7 @@ namespace engine::replication {
 	// One authority-to-client exchange completed at the publish boundary.
 	struct AuthorityPublishedObservation {
 		// Identity of the completed exchange.
-		ExchangeIdentity Identity;
+		ExchangeIdentity Identity{};
 		// Number of messages published.
 		uint32_t MessageCount = 0;
 		// Total bytes published.

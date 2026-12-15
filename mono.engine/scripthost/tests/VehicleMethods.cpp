@@ -24,7 +24,7 @@ TEST_CASE("a vehicle, its seat and a ragdoll are used alike from both languages"
 		INFO(static_cast<int>(language));
 		scene::RegisterSceneClasses();
 		ecs::Store store("vehicle-methods");
-		const auto workspace = scene::InstallServices(store);
+		scene::InstallServices(store);
 		const auto model = scene::MakeCharacter(store, {});
 		REQUIRE(store.SetInstanceName(model, "Person"));
 		const auto runtime = script::MakeRuntime(store, language);

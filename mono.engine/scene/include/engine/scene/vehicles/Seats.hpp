@@ -37,7 +37,7 @@ namespace engine::scene {
 	// @since v0.27
 	struct Seat {
 		// The `VehicleController` this seat drives, or null for a passenger seat.
-		ecs::Entity Vehicle;
+		ecs::Entity Vehicle{};
 
 		// The `Humanoid` in it, or null.
 		ecs::Entity Occupant;

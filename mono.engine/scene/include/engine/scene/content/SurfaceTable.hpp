@@ -134,7 +134,7 @@ namespace engine::scene {
 
 		// The two sides, in either order unless `OneWay` is set. An invalid
 		// `First` matches anything.
-		core::Name First;
+		core::Name First{};
 		core::Name Second;
 
 		// Replaces both the static and the dynamic friction of the pair.

@@ -197,7 +197,7 @@ namespace engine::render {
 		// The source's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader{};
 		// Weather packets only. With a bound, `Field.SpawnSamples` are sorted by layer.
-		LocalPrecipitation Precipitation;
+		LocalPrecipitation Precipitation{};
 		// Tornadoes whose wind carries the particles, in place of the air round them as far as each
 		// one's influence goes.
 		//@{

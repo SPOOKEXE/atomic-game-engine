@@ -43,8 +43,8 @@ namespace engine::scene {
 
 		// The collider's layer and mask from before.
 		//@{
-		spatial::LayerMask Layer;
-		spatial::LayerMask Mask;
+		spatial::LayerMask Layer{};
+		spatial::LayerMask Mask{};
 		//@}
 
 		HoldKind Kind = HoldKind::Seat;

@@ -154,10 +154,10 @@ namespace server {
 		struct Subtree {
 			engine::ecs::Entity Root;
 			// The part that moves it, and how far its pivot is from that.
-			engine::ecs::Entity Lead;
-			engine::core::Vector3 Offset;
+			engine::ecs::Entity Lead{};
+			engine::core::Vector3 Offset{};
 			// Where it was when it was placed.
-			engine::core::Vector3 Pivot;
+			engine::core::Vector3 Pivot{};
 			bool Touched = false;
 		};
 		std::vector<Subtree> Subtrees;

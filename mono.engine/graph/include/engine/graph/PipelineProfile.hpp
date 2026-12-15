@@ -71,7 +71,7 @@ namespace engine::graph {
 	struct ProfilePass {
 		// Which node this is.
 		//@{
-		NodeId Node;
+		NodeId Node{};
 		core::Name Name;
 		core::Name Kind;
 		//@}

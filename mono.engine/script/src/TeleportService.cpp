@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdlib>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +45,7 @@ namespace engine::script {
 
 		[[noreturn]] void Refuse(ScriptCall &call, const char *method, std::string_view why) {
 			call.Raise((std::string(method) + ": " + std::string(why)).c_str());
+			std::abort();
 		}
 
 		// Whether this world only copies somebody else's. Both flags, because the

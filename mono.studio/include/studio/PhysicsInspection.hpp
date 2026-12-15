@@ -37,7 +37,7 @@ namespace studio {
 		bool Trigger = false;
 		// What the last step pushed with, in newton seconds, the two materials,
 		// and what they agreed on.
-		engine::physics::ContactPush Push;
+		engine::physics::ContactPush Push{};
 	};
 
 	// The contacts of the last step, in pair order. At most `limit` rows;

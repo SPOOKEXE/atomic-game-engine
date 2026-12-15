@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -142,6 +143,7 @@ namespace engine::script {
 
 			[[noreturn]] void Refuse(const std::string &why) {
 				Call.Raise((std::string(What) + " " + why).c_str());
+				std::abort();
 			}
 
 		  private:

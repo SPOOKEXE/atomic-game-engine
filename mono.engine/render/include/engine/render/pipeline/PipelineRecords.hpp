@@ -347,16 +347,16 @@ namespace engine::render {
 		uint64_t World = 0;
 		core::Name WorldName;
 		size_t ViewSlot = 0;
-		core::Name Pipeline;
+		core::Name Pipeline{};
 	};
 
 	// One `render.node`, `render.pass` or `render.pass-gpu`.
 	struct RenderNodeRecord {
 		RenderBoundary Boundary = RenderBoundary::Node;
-		RenderFields Available;
+		RenderFields Available{};
 		// Whether the node's handler accepted it. Passes are always accepted.
 		bool Accepted = true;
-		RenderRecordSource Source;
+		RenderRecordSource Source{};
 		// The authored node name, or the pass name a node entered.
 		core::Name Name;
 		// Start, from the beginning of the frame it ran in, and CPU recording time.
@@ -365,7 +365,7 @@ namespace engine::render {
 		double CpuMilliseconds = 0.0;
 		//@}
 		double GpuMilliseconds = 0.0;
-		RenderWork Work;
+		RenderWork Work{};
 	};
 
 	// How one `Render` call ended.
@@ -382,13 +382,13 @@ namespace engine::render {
 	// One `render.frame`, `render.view` or stage record.
 	struct RenderStageRecord {
 		RenderBoundary Boundary = RenderBoundary::Frame;
-		RenderFields Available;
+		RenderFields Available{};
 		RenderOutcome Outcome = RenderOutcome::Skipped;
-		RenderRecordSource Source;
+		RenderRecordSource Source{};
 		double BeginMilliseconds = 0.0;
 		// CPU time of the stage. A frame's covers the whole `Render` call.
 		double CpuMilliseconds = 0.0;
-		RenderWork Work;
+		RenderWork Work{};
 		// Mesh instances that reached the camera passes, and those rejected.
 		//@{
 		uint32_t Visible = 0;

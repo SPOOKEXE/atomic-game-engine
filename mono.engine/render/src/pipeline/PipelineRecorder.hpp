@@ -47,7 +47,7 @@ namespace engine::render {
 			uint32_t FramesInFlight = 0;
 			uint32_t FrameLimit = 0;
 			uint64_t WeatherOwners = 0;
-			std::span<const WorldLevels> Worlds;
+			std::span<const WorldLevels> Worlds{};
 		};
 
 		void Ask(core::HookConsumer consumer, core::HookMask families);
@@ -123,15 +123,15 @@ namespace engine::render {
 			uint64_t World = 0;
 			core::Name Name;
 			core::Name Pipeline;
-			RenderWork Work;
+			RenderWork Work{};
 			uint32_t Visible = 0;
 			uint32_t Culled = 0;
 		};
 		struct WorldRecords {
 			uint64_t World = 0;
 			uint64_t LastFrame = 0;
-			core::HookRing<RenderNodeRecord, NODE_CAPACITY> Nodes;
-			core::HookRing<RenderStageRecord, STAGE_CAPACITY> Stages;
+			core::HookRing<RenderNodeRecord, NODE_CAPACITY> Nodes{};
+			core::HookRing<RenderStageRecord, STAGE_CAPACITY> Stages{};
 		};
 
 		Mark Now() const;
