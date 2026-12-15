@@ -47,7 +47,7 @@ Each version remains active until its outstanding validation and optimization ga
 
 PHYSICS:
 - [x] P02 contact policies and physical events: collision groups, surfaces and contact rules from scripts, the world document or Studio Physics Settings, with bounded contact reports. See `ContactRules` and [the physics plan](docs/system-plans/physics-expansion.md).
-- [_] P03 (complete fast-body collision and batched world queries)
+- [x] P03 fast bodies and batched world queries: parts choose `Discrete`, `Swept` or `Continuous` collision, continuous hits are solved inside the step in time order, and batches of rays, casts and overlaps answer what single calls answer. See `CollisionModes` and [the physics plan](docs/system-plans/physics-expansion.md).
 - [x] R08 (real geometry ray queries and reference path tracing), in compute shaders: SDL_GPU has no hardware ray tracing. [What it does, costs and leaves out](docs/future-work/MISSING_ENGINE_FTRES.md#r08-real-geometry-ray-queries-and-reference-path-tracing)
 - [_] Physics expansion (docs/system-plans/physics-expansion.md)
 - [_] Physics, spatial-cast and raycast to extreme (docs/system-plans/extreme-physics-streaming-spatial.md)
