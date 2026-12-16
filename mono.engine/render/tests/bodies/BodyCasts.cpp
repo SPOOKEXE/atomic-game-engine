@@ -141,9 +141,27 @@ TEST_CASE("casts at device bodies and colliders find what physics finds", "[rend
 		casts.push_back({from, (to - from) * core::Random::Range(index, 11, 0.3f, 3.0f), radius});
 	}
 
-	// Once with the bodies in the air and moving, once with them down.
-	for (const uint32_t steps : {20u, 300u}) {
-		INFO("after " << steps << " more steps");
+	// Once with the bodies in the air and moving, once with others down and asleep.
+	// The device adds up a body's contacts in whatever order they were found, so a
+	// pile comes to rest a little differently every time. Neither round has one,
+	// which makes both the same in every run.
+	for (const bool down : {false, true}) {
+		const uint32_t steps = down ? 300 : 20;
+		INFO((down ? "bodies down" : "bodies in the air"));
+		if (down) {
+			// One layer onto a flat floor, each body clear of the next.
+			view.Source = ecs::Entity{7};
+			view.Field.HalfExtent = {20.0f, 8.0f, 20.0f};
+			burst.Count = 400;
+			burst.Sequence = view.Field.NextCommand++;
+			burst.Frame = Turned(middle + core::Vector3{0, -2, 0}, 0.7f, {0.0f, 1.0f, 0.0f});
+			burst.Region = {18.0f, 1.0f, 18.0f};
+			view.Field.Commands = {burst};
+			obstacles.Rows = {
+				Collider(6, Solid::Box, core::CFrame(middle + core::Vector3{0, -5, 0}), {40, 1, 40})
+			};
+			obstacles.Revision = 2;
+		}
 		for (uint32_t step = 0; step < steps; ++step)
 			REQUIRE(StepGpuBodies(device.Render, CAST_WORLD, {&view, 1}, GPU_BODY_STEP_SECONDS, &obstacles));
 		const GpuCastTicket ticket = QueueGpuCasts(device.Render, CAST_WORLD, view.Source, casts);
@@ -151,6 +169,8 @@ TEST_CASE("casts at device bodies and colliders find what physics finds", "[rend
 		const GpuCastBatch batch = AwaitCasts(device.Render, ticket);
 		REQUIRE(batch.Hits.size() == casts.size());
 		CHECK(poses.size() > 300);
+		const auto asleep = std::ranges::count(poses, true, &GpuBodyPose::Asleep);
+		CHECK((down ? asleep > 300 : asleep == 0));
 
 		test::BodyTwin twin(view, poses, obstacles.Rows);
 		// What physics says a cast of another radius meets, or nothing.
@@ -219,7 +239,7 @@ TEST_CASE("casts at device bodies and colliders find what physics finds", "[rend
 		CHECK(balls == 3000);
 		CHECK(tied < 6);
 		CHECK(normals < 10);
-		CHECK(bodies > (steps == 20 ? 1000 : 100));
+		CHECK(bodies > (down ? 100 : 1000));
 		CHECK(colliders > 200);
 		CHECK(misses > 300);
 		CHECK(starts > 100);
