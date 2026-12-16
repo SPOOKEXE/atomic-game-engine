@@ -46,13 +46,13 @@ namespace studio {
 
 		engine::replication::AuthoritySettings StudioLinkSettings() {
 			engine::replication::AuthoritySettings settings;
-			// The replica is local, but `StepMany` decodes every admitted message on
-			// Studio's frame thread. A join gets six times the normal chunk budget so
-			// procedural content still arrives promptly, while one frame cannot turn
-			// into 128 snapshot applications just because no socket is involved.
-			settings.ChunksPerTick = 48;
+			// `StepMany` decodes every admitted message on Studio's frame thread,
+			// so a tick of changes stays close to a served client's.
 			settings.MessagesPerTick = 48;
 			settings.BytesPerTick = 48 * 1024;
+			// A join chunk is a copy into the blob being assembled, and no socket
+			// carries it, so a large place arrives in seconds.
+			settings.ChunksPerTick = 1024;
 			return settings;
 		}
 

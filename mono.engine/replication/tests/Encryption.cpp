@@ -16,6 +16,7 @@
 // that the run really did produce resends and hundreds of packets - because a
 // witness nothing goes past passes for the wrong reason.
 
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -444,7 +445,7 @@ TEST_CASE("a chunk larger than a sealed datagram is capped", "[replication][encr
 	std::vector<Entity> all;
 	for (int index = 0; index < 600; index++) {
 		const Entity entity = wire.Server.Create();
-		wire.Server.Set<Spot>(entity, Spot{static_cast<float>(index), 0.0f});
+		wire.Server.Set<Spot>(entity, Spot{replication_test::Noise(index), replication_test::Noise(~index)});
 		all.push_back(entity);
 	}
 
@@ -457,6 +458,9 @@ TEST_CASE("a chunk larger than a sealed datagram is capped", "[replication][encr
 		}
 		wire.Tick();
 	}
+	// The last round may still be waiting for room on the link.
+	for (int tick = 0; tick < 10; tick++)
+		wire.Tick();
 
 	for (const Entity entity : all) {
 		REQUIRE(wire.Client.Get<Spot>(entity) != nullptr);

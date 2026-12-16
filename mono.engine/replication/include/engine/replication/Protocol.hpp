@@ -127,7 +127,8 @@ namespace engine::replication {
 	// Version 22 sends only what a part authors in `scene.SurfaceAppearance`, and
 	// lets a portal body carry the Materials its parts are bound to.
 	// Version 23 sends a `scene.RenderPass`'s `Output` and `Stage`.
-	inline constexpr uint16_t PROTOCOL_VERSION = 23;
+	// Version 24 packs a snapshot (`PackSnapshot`) before it is cut into chunks.
+	inline constexpr uint16_t PROTOCOL_VERSION = 24;
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.
@@ -145,6 +146,19 @@ namespace engine::replication {
 
 	// The origin a world's positions are relative to now.
 	MessageOrigin OriginOf(const ecs::Store &store);
+
+	// The largest snapshot a receiver unpacks.
+	inline constexpr size_t MAXIMUM_SNAPSHOT_BYTES = size_t{1} << 30;
+
+	// The bytes of an `ecs::Store::Save` as snapshot chunks carry them.
+	//
+	// @return The packed bytes, or nothing for an empty snapshot or one over
+	//         `MAXIMUM_SNAPSHOT_BYTES`.
+	std::vector<std::byte> PackSnapshot(std::span<const std::byte> snapshot);
+
+	// The snapshot `PackSnapshot` was given. False when `packed` is malformed or
+	// declares more than `MAXIMUM_SNAPSHOT_BYTES`.
+	bool UnpackSnapshot(std::span<const std::byte> packed, std::vector<std::byte> &snapshot);
 
 	// One piece of one immutable script-defined component description.
 	struct SchemaChunk {
@@ -204,7 +218,7 @@ namespace engine::replication {
 		// tell a late chunk of a superseded snapshot from one it still wants.
 		uint64_t Tick = 0;
 
-		// How long the assembled snapshot is, so a receiver can size its buffer
+		// How long the assembled packed snapshot is, so a receiver can size its buffer
 		// once and refuse a total it will not accept before any of it arrives.
 		uint32_t TotalBytes = 0;
 

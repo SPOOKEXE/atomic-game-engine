@@ -9,6 +9,7 @@
 // outside - what a peer that speaks the wrong stack gets back, and whether it
 // then joins - rather than by reading a flag off either end.
 
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -522,7 +523,7 @@ TEST_CASE(
 		field.Replica.Set(provider, beforePause);
 	}
 	const auto bulk = field.World.Create();
-	field.World.Set(bulk, Bulk{std::string(24 * 1024, 'w')});
+	field.World.Set(bulk, Bulk{replication_test::NoisyText(24 * 1024, 'w')});
 	field.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
 	field.Server->Authority().Replicate(Name("scene.WeatherClock"));
 	ConnectorSettings settings;

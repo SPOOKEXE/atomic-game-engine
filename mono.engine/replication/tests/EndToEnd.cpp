@@ -1,3 +1,4 @@
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/ecs/Store.hpp>
@@ -148,15 +149,17 @@ TEST_CASE("a snapshot chunk the link refuses is sent again", "[replication]") {
 	authority.ChunksPerTick = 8;
 
 	Wire wire(session, authority);
-	for (int index = 0; index < 400; index++) {
-		wire.Server.Set<Spot>(wire.Server.Create(), Spot{static_cast<float>(index), 0.0f});
+	for (int index = 0; index < 1200; index++) {
+		wire.Server.Set<Spot>(
+			wire.Server.Create(), Spot{replication_test::Noise(index), replication_test::Noise(~index)}
+		);
 	}
 
 	REQUIRE(wire.Join(512));
 
 	REQUIRE(wire.ServerSide->Link().Stats().SendsOverBudget > 0);
 
-	REQUIRE(wire.Client.CountMatching<Spot>() == 400);
+	REQUIRE(wire.Client.CountMatching<Spot>() == 1200);
 }
 
 TEST_CASE("a refused chunk rewinds its own cursor and not the other one", "[replication]") {

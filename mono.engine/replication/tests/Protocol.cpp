@@ -54,6 +54,27 @@ TEST_CASE("a replication message refuses a trailing byte", "[replication][protoc
 	CheckSentinel(message);
 }
 
+TEST_CASE("a packed snapshot unpacks whole and refuses damage", "[replication][protocol]") {
+	std::vector<std::byte> world(200000);
+	for (size_t index = 0; index < world.size(); index++)
+		world[index] = static_cast<std::byte>(index / 1000);
+	const std::vector<std::byte> packed = engine::replication::PackSnapshot(world);
+	CHECK(packed.size() < world.size() / 10);
+
+	std::vector<std::byte> back;
+	REQUIRE(engine::replication::UnpackSnapshot(packed, back));
+	CHECK(back == world);
+
+	CHECK_FALSE(engine::replication::UnpackSnapshot(std::span(packed).first(packed.size() / 2), back));
+	CHECK_FALSE(engine::replication::UnpackSnapshot(world, back));
+	CHECK_FALSE(engine::replication::UnpackSnapshot({}, back));
+
+	// A frame that declares four gigabytes and holds nothing.
+	constexpr std::array<uint8_t, 9> BOMB{0x28, 0xB5, 0x2F, 0xFD, 0xA0, 0xFF, 0xFF, 0xFF, 0xFF};
+	CHECK_FALSE(engine::replication::UnpackSnapshot(std::as_bytes(std::span(BOMB)), back));
+	CHECK(back.size() <= world.size());
+}
+
 TEST_CASE("marking an encoded delta final is encoding it final", "[replication][protocol]") {
 	engine::replication::Delta delta;
 	delta.Tick = 7;

@@ -1582,7 +1582,7 @@ namespace engine::replication {
 				resourceHashes[slot] = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
 			}
 		}
-		return {writer.Bytes().begin(), writer.Bytes().end()};
+		return PackSnapshot(writer.Bytes());
 	}
 
 	void

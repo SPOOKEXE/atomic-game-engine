@@ -31,7 +31,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 ## Messages
 
 - Every inbound field is hostile in both directions. A malformed message is refused whole and never partly applied. A
-  snapshot goes into a scratch store first, so a corrupt one cannot leave half a world.
+  snapshot is unpacked whole (`SnapshotPacking.cpp`, size checked before allocation), then goes into a scratch store
+  first, so a corrupt one cannot leave half a world.
 - Components cross by name. An `ecs::Entity` crosses as its number, because the replica reproduces the directory. A
   predicted handle (`Store::CreatePredicted`) never crosses: it means nothing in the other process.
 - `Store::Promote` does not rewrite a handle stored inside a component. Whatever stores one here must.

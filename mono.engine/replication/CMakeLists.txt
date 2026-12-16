@@ -15,6 +15,9 @@ mono_add_library(replication
 		Engine::world
 
 		Engine::assets
+	# Packs a join snapshot (`src/SnapshotPacking.cpp`). Reaches no public header.
+	VENDOR
+		Vendor::zstd
 )
 
 # The end-to-end suites replicate real scene classes. Test-only: replication

@@ -6,6 +6,8 @@
 // microseconds and what makes a lost or reordered message something a test
 // *states* rather than something it waits for.
 
+#include "Noise.hpp"
+
 #include <engine/core/Random.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -52,7 +54,7 @@ namespace replication_test {
 	};
 	struct Tag {};
 	struct SnapshotPayload {
-		std::string Bytes = std::string(8192, 'a');
+		std::string Bytes = replication_test::NoisyText(8192, 'a');
 	};
 	void WriteSnapshotPayload(engine::core::ByteWriter &writer, const void *source, size_t count) {
 		const auto *rows = static_cast<const SnapshotPayload *>(source);
@@ -248,8 +250,8 @@ TEST_CASE("replica snapshots preserve the local simulation clock", "[replication
 		engine::replication::SnapshotChunk chunk;
 		chunk.Tick = ++pair.Now;
 		chunk.Stage = stage;
-		chunk.TotalBytes = static_cast<uint32_t>(snapshot.Bytes().size());
-		chunk.Bytes.assign(snapshot.Bytes().begin(), snapshot.Bytes().end());
+		chunk.Bytes = engine::replication::PackSnapshot(snapshot.Bytes());
+		chunk.TotalBytes = static_cast<uint32_t>(chunk.Bytes.size());
 		engine::core::ByteWriter message;
 		WriteMessage(message, chunk);
 		REQUIRE(pair.Replica_.Receive(pair.Client, message.Bytes()) == ApplyStatus::Ok);
@@ -2353,8 +2355,8 @@ TEST_CASE(
 	REQUIRE(pair.Server.Save(snapshot));
 	engine::replication::SnapshotChunk chunk;
 	chunk.Tick = ++pair.Now;
-	chunk.TotalBytes = static_cast<uint32_t>(snapshot.Size());
-	chunk.Bytes.assign(snapshot.Bytes().begin(), snapshot.Bytes().end());
+	chunk.Bytes = engine::replication::PackSnapshot(snapshot.Bytes());
+	chunk.TotalBytes = static_cast<uint32_t>(chunk.Bytes.size());
 	engine::core::ByteWriter replacement;
 	WriteMessage(replacement, chunk);
 	REQUIRE(pair.Replica_.Receive(pair.Client, replacement.Bytes()) == ApplyStatus::Ok);
@@ -2607,8 +2609,8 @@ TEST_CASE(
 	preface.Stage = engine::replication::SnapshotStage::Preface;
 	preface.Tick = tick;
 	preface.Revision = oldRevision;
-	preface.TotalBytes = static_cast<uint32_t>(snapshot.Bytes().size());
-	preface.Bytes.assign(snapshot.Bytes().begin(), snapshot.Bytes().end());
+	preface.Bytes = engine::replication::PackSnapshot(snapshot.Bytes());
+	preface.TotalBytes = static_cast<uint32_t>(preface.Bytes.size());
 
 	pair.Server.RemoveResource<Secret>();
 	pair.Authority_.Publish(pair.Server, tick);

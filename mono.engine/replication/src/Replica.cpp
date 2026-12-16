@@ -199,18 +199,20 @@ namespace engine::replication {
 		const bool preface = Stage != SnapshotStage::World;
 		std::vector<core::Name> resources;
 
-		core::ByteReader reader(Snapshot);
-		if (!store.Apply(
-				reader,
-				preface ? ecs::ApplyMode::Overlay : ecs::ApplyMode::Authoritative,
-				ecs::ApplyClock::PreserveLocal,
-				[&](ecs::ComponentId id) {
-					const core::Name component = ecs::Components::Describe(id).Name;
-					if (ResourceTick(component) > SnapshotRevision) return false;
-					resources.push_back(component);
-					return true;
-				}
-			)) {
+		std::vector<std::byte> world;
+		const bool unpacked = UnpackSnapshot(Snapshot, world);
+		core::ByteReader reader(world);
+		if (!unpacked || !store.Apply(
+							 reader,
+							 preface ? ecs::ApplyMode::Overlay : ecs::ApplyMode::Authoritative,
+							 ecs::ApplyClock::PreserveLocal,
+							 [&](ecs::ComponentId id) {
+								 const core::Name component = ecs::Components::Describe(id).Name;
+								 if (ResourceTick(component) > SnapshotRevision) return false;
+								 resources.push_back(component);
+								 return true;
+							 }
+						 )) {
 			// Apply through the store's scratch path to avoid partial state.
 			ENGINE_ERROR("replication: the joining snapshot could not be restored.");
 			Assembling = false;

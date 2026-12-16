@@ -10,6 +10,7 @@
 // The only difference is that one nominated datagram is discarded on the way in,
 // which is stated rather than waited for - no clock, no percentage, no flake.
 
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/core/Name.hpp>
@@ -596,7 +597,9 @@ TEST_CASE("a join survives a link that is dropping datagrams", "[replication][lo
 
 	Wire wire({}, {}, toClient, toServer);
 	for (int index = 0; index < 200; index++) {
-		wire.Server.Set<Spot>(wire.Server.Create(), Spot{static_cast<float>(index), 0.0f});
+		wire.Server.Set<Spot>(
+			wire.Server.Create(), Spot{replication_test::Noise(index), replication_test::Noise(~index)}
+		);
 	}
 
 	REQUIRE(wire.Join(4096));
@@ -629,8 +632,10 @@ TEST_CASE("a handshake survives a link that is dropping datagrams", "[replicatio
 
 	engine::ecs::Store world("server");
 	world.Observe<Spot>();
-	for (int index = 0; index < 64; index++) {
-		world.Set<Spot>(world.Create(), Spot{static_cast<float>(index), 0.0f});
+	for (int index = 0; index < 200; index++) {
+		world.Set<Spot>(
+			world.Create(), Spot{replication_test::Noise(index), replication_test::Noise(~index)}
+		);
 	}
 
 	// **The datagram stack, named rather than defaulted.** This case is about
@@ -662,7 +667,7 @@ TEST_CASE("a handshake survives a link that is dropping datagrams", "[replicatio
 	}
 
 	REQUIRE(connector.Joined());
-	REQUIRE(replica.CountMatching<Spot>() == 64);
+	REQUIRE(replica.CountMatching<Spot>() == 200);
 	REQUIRE(serverEnd->Stats().Dropped > 0);
 	REQUIRE(clientEnd->Stats().Dropped > 0);
 }
