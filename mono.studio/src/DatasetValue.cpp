@@ -155,6 +155,8 @@ namespace studio {
 					{"type", "color3"},
 					{"value", {value.Colour.R, value.Colour.G, value.Colour.B}},
 				};
+			case ValueTag::Instance:
+				break;
 			case ValueTag::CFrame:
 				return {
 					{"type", "cframe"},

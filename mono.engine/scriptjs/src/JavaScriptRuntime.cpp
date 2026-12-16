@@ -16,6 +16,7 @@
 #include <engine/script/DataScriptExecutor.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ParticleEvents.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -355,7 +356,6 @@ namespace engine::script {
 		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
-		JsOf(Context).RemoteEventSender = limits.RemoteEventSender;
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
@@ -516,17 +516,6 @@ namespace engine::script {
 		for (JSValue value : values)
 			JS_FreeValue(Context, value);
 		if (!Error.empty()) return false;
-		return DrainJobs();
-	}
-
-	bool JavaScriptRuntime::DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender) {
-		DeliverOriginMove();
-		EntryGuard guard(*this);
-		if (!guard) return false;
-		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
-			budget->Base = budget->Taken;
-		ReapJsScripts(Context);
-		if (!DeliverJsRemoteEvent(Context, message, sender, Error)) return false;
 		return DrainJobs();
 	}
 
@@ -1093,6 +1082,32 @@ namespace engine::script {
 		for (const scene::ToolActivation &use : scene::TakeToolActivations(Store, ToolActivationCursor)) {
 			const SignalKind kind = use.Active ? SignalKind::GuiActivated : SignalKind::ToolDeactivated;
 			note(FireJsSignal(Context, kind, use.Tool, 0, nullptr));
+		}
+
+		// RemoteEvent calls from the other end of the link, as the Luau side delivers them.
+		const auto remoteKind = [](bool toServer) {
+			return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
+		};
+		for (const RemoteEventArrival &call :
+			 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
+				 return signals.Connected(remoteKind(toServer), event);
+			 })) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			std::vector<JSValue> arguments;
+			arguments.reserve(call.Arguments.Items.size() + 1);
+			if (call.ToServer) arguments.push_back(MakeJsInstance(Context, call.Sender));
+			for (const ScriptValue &argument : call.Arguments.Items)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context,
+				remoteKind(call.ToServer),
+				call.Event,
+				static_cast<int>(arguments.size()),
+				arguments.data()
+			));
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
 		}
 
 		// Chat entries, beside the interactions, as the Luau side delivers them.

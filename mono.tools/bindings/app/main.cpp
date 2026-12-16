@@ -799,8 +799,13 @@ declare extern type ChangedSignal with
 end
 
 declare extern type RemoteEventSignal with
-	function Connect(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
-	function Once(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
+	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+end
+
+declare extern type RemoteClientEventSignal with
+	function Connect(self, handler: (...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (...any) -> ()): RBXScriptConnection
 end
 
 -- `ChangeHistoryService`'s events, answered in Studio plugins only.
@@ -4343,8 +4348,11 @@ declare task: {
 					   "Key: string, Extent: number?, Fields: { [string]: any } } }, revision: number): ()\n";
 			}
 			if (name == "RemoteEvent") {
-				out << "\tfunction FireServer(self, payload: string): ()\n";
+				out << "\tfunction FireServer(self, ...: any): ()\n";
+				out << "\tfunction FireClient(self, player: Player, ...: any): ()\n";
+				out << "\tfunction FireAllClients(self, ...: any): ()\n";
 				out << "\tOnServerEvent: RemoteEventSignal\n";
+				out << "\tOnClientEvent: RemoteClientEventSignal\n";
 			}
 
 			// Studio's undo history, answered by `mono.studio`'s plugin host
@@ -4792,8 +4800,13 @@ declare interface RecordingFinishedSignal {
 }
 
 declare interface RemoteEventSignal {
-	Connect(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
-	Once(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
+	Connect(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+}
+
+declare interface RemoteClientEventSignal {
+	Connect(handler: (...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (...values: any[]) => void): RBXScriptConnection;
 }
 
 // The instance tree's signals, matching the Luau half - undeclared until v0.13
@@ -7678,8 +7691,11 @@ declare const task: {
 					   "Extent?: number; Fields: Record<string, unknown> }[], revision: number): void;\n";
 			}
 			if (name == "RemoteEvent") {
-				out << "\tFireServer(payload: string): void;\n";
+				out << "\tFireServer(...values: unknown[]): void;\n";
+				out << "\tFireClient(player: Player, ...values: unknown[]): void;\n";
+				out << "\tFireAllClients(...values: unknown[]): void;\n";
 				out << "\treadonly OnServerEvent: RemoteEventSignal;\n";
+				out << "\treadonly OnClientEvent: RemoteClientEventSignal;\n";
 			}
 
 			// Studio's undo history, matching the Luau half. A tuple answer

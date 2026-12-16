@@ -74,6 +74,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/PortalObservation.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -2328,19 +2329,16 @@ namespace server {
 									   std::span<const std::byte> payload
 								   ) {
 			if (ReceivePlayerPresentation(client, payload)) return;
-			engine::script::RemoteEventMessage remote;
-			if (engine::script::DecodeRemoteEvent(payload, remote)) {
-				const auto assigned = Players.find(client.Index);
-				if (assigned == Players.end() || assigned->second.Generation != client.Generation) return;
-				const engine::ecs::Entity sender = assigned->second.Instance;
-				Worlds().Enter(PrimaryWorld, [this, payload, sender](engine::ecs::Store &) {
-					if (engine::script::Runtime *runtime = RuntimeOf(PrimaryWorld); runtime != nullptr) {
-						if (!runtime->DeliverRemoteEvent(payload, sender)) {
-							ENGINE_WARN("server: refused RemoteEvent payload");
-						}
+			if (const auto caller = Players.find(client.Index);
+				caller != Players.end() && caller->second.Generation == client.Generation) {
+				bool remote = false;
+				Worlds().Enter(
+					PrimaryWorld,
+					[&remote, payload, sender = caller->second.Instance](engine::ecs::Store &store) {
+						remote = engine::script::AcceptRemoteEvent(store, payload, sender);
 					}
-				});
-				return;
+				);
+				if (remote) return;
 			}
 			engine::game::PortalSessionMessage admission;
 			if (engine::game::DecodePortalSession(payload, admission)) {
@@ -4019,6 +4017,18 @@ namespace server {
 					if (!Replication->SendTo(client, bytes, nowSeconds)) continue;
 					occupant.MotionSentTick = store.Time().Tick;
 					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
+				}
+				// RemoteEvent pushes, after this tick's delta for the same reason as
+				// chat below: an event never outruns the instances it names.
+				for (const auto &[index, occupant] : Players) {
+					const engine::replication::ClientId client{index, occupant.Generation};
+					engine::script::DeliverRemoteEvents(
+						store,
+						occupant.Instance,
+						[this, client, nowSeconds](std::span<const std::byte> message) {
+							return Replication->SendTo(client, message, nowSeconds);
+						}
+					);
 				}
 				// Chat for each connected player, after this tick's delta so a
 				// message never outruns the world it was said in. A link with no

@@ -13,6 +13,7 @@
 #include <engine/script/LocalizationService.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/ProceduralJobs.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -334,6 +335,10 @@ namespace engine::script {
 		 "Per-world singleton folder that relative script source paths are read from on a cache miss, set "
 		 "from a Rojo project file's folder.",
 		 true},
+		{"script.RemoteTraffic",
+		 "Per-world singleton queues of `RemoteEvent` calls: a client's requests, the authority's pushes for "
+		 "each player, and arrivals no script listens to yet. A restored world starts with none.",
+		 true},
 		{"script.TextChatState",
 		 "Per-world singleton chat message state: the recent log, the client's queued sends, the authority's "
 		 "fan-out queue and its rate-limit record. A restored world starts with none.",
@@ -425,6 +430,7 @@ namespace engine::script {
 		RegisterProceduralComponents();
 		ecs::Components::Register<SourceRoot>("script.SourceRoot");
 		RegisterTextChatComponents();
+		RegisterRemoteEventComponents();
 		RegisterCharacterControllerComponents();
 		RegisterTeleportComponents();
 		RegisterLocalizationServiceComponents();

@@ -51,7 +51,6 @@
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
-#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/world/CellGrid.hpp>
 #include <engine/world/CellState.hpp>
@@ -374,55 +373,15 @@ namespace engine::script {
 			return JsOf(context).World->IsA(instance, ecs::Classes::Find(Name("RemoteEvent")));
 		}
 
-		JSValue RemoteEventSignal(JSContext *context, JSValueConst self) {
+		// `remote.OnServerEvent` and `remote.OnClientEvent`.
+		template <SignalKind Kind> JSValue RemoteEventSignal(JSContext *context, JSValueConst self) {
 			const auto &role = JsExecutionRole(context);
 			const Entity instance = InstanceForScriptRead(
 				*JsOf(context).World, SelfEntity(context, self), role.Client && !role.Server
 			);
 			if (!IsJsRemoteEvent(context, instance))
-				return JS_ThrowTypeError(context, "OnServerEvent requires a RemoteEvent");
-			return MakeJsSignal(context, SignalKind::RemoteEvent, instance);
-		}
-
-		JSValue RemoteEventFireServer(JSContext *context, JSValueConst self, int count, JSValueConst *argv) {
-			auto &bound = JsOf(context);
-			const auto &role = JsExecutionRole(context);
-			const Entity instance =
-				InstanceForScriptRead(*bound.World, SelfEntity(context, self), role.Client && !role.Server);
-			if (!role.Client || !IsJsRemoteEvent(context, instance) ||
-				scene::ScopeOfInstance(*bound.World, instance) == scene::ServiceScope::Server)
-				return JS_ThrowTypeError(context, "FireServer is only available on a client RemoteEvent");
-			if (count != 1 || !JS_IsString(argv[0]))
-				return JS_ThrowTypeError(context, "FireServer takes one bounded string payload");
-			const JSValue lengthValue = JS_GetPropertyStr(context, argv[0], "length");
-			uint32_t characters = 0;
-			const int lengthStatus = JS_ToUint32(context, &characters, lengthValue);
-			JS_FreeValue(context, lengthValue);
-			if (lengthStatus < 0) return JS_EXCEPTION;
-			if (characters > REMOTE_EVENT_MAXIMUM_PAYLOAD_BYTES)
-				return JS_ThrowTypeError(context, "RemoteEvent payload exceeds the byte limit");
-			size_t bytes = 0;
-			const char *payload = JS_ToCStringLen(context, &bytes, argv[0]);
-			if (payload == nullptr) return JS_EXCEPTION;
-			std::vector<std::byte> message;
-			const bool encoded = EncodeRemoteEvent(
-				bound.World->GetFullName(instance), std::as_bytes(std::span(payload, bytes)), message
-			);
-			JS_FreeCString(context, payload);
-			if (!encoded) return JS_ThrowTypeError(context, "RemoteEvent could not encode this payload");
-			if (bound.Role.Server) {
-				const auto *local = bound.World->Resource<scene::LocalPlayer>();
-				const Entity sender = local != nullptr && bound.World->Alive(local->Instance) &&
-											  bound.World->IsA(local->Instance, scene::PlayerClass())
-										  ? local->Instance
-										  : ecs::NULL_ENTITY;
-				std::string error;
-				if (!DeliverJsRemoteEvent(context, message, sender, error))
-					return JS_ThrowTypeError(context, "RemoteEvent delivery failed: %s", error.c_str());
-			} else if (!bound.RemoteEventSender || !bound.RemoteEventSender(message)) {
-				return JS_ThrowTypeError(context, "RemoteEvent could not send this payload");
-			}
-			return JS_UNDEFINED;
+				return JS_ThrowTypeError(context, "this signal requires a RemoteEvent");
+			return MakeJsSignal(context, Kind, instance);
 		}
 
 		// `instance.Changed` - a getter, because it takes no arguments and
@@ -1179,7 +1138,12 @@ namespace engine::script {
 			return false;
 		}
 		if (JS_IsObject(value)) {
-			if (JsEntityOf(context, value) != ecs::NULL_ENTITY) {
+			if (const Entity held = JsEntityOf(context, value); held != ecs::NULL_ENTITY) {
+				if (budget && budget->Instances) {
+					out = ScriptValue{ValueTag::Instance};
+					out.Instance = held;
+					return true;
+				}
 				why = CodecStatus::Unsupported;
 				return false;
 			}
@@ -1225,55 +1189,13 @@ namespace engine::script {
 			return MakeColor3(context, value.Colour);
 		case ValueTag::CFrame:
 			return MakeCFrame(context, value.Frame);
+		case ValueTag::Instance:
+			return MakeJsInstance(context, value.Instance);
 		}
 		return JS_NULL;
 	}
 
 	// --- the pumps ------------------------------------------------------------
-
-	bool DeliverJsRemoteEvent(
-		JSContext *context, std::span<const std::byte> bytes, ecs::Entity sender, std::string &error
-	) {
-		auto &bound = JsOf(context);
-		auto &store = *bound.World;
-		if (!bound.Role.Server || (sender != ecs::NULL_ENTITY &&
-								   (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass())))) {
-			error = "RemoteEvent delivery requires an authority and a live admitted Player";
-			return false;
-		}
-		RemoteEventMessage message;
-		if (!DecodeRemoteEvent(bytes, message)) {
-			error = "malformed RemoteEvent envelope";
-			return false;
-		}
-		const auto eventClass = ecs::Classes::Find(Name("RemoteEvent"));
-		Entity subject = ecs::NULL_ENTITY;
-		bool ambiguous = false;
-		store.Each<const ecs::InstanceClass>([&](Entity entity, const ecs::InstanceClass &) {
-			if (ambiguous || !InstanceVisibleToScript(store, entity, false) ||
-				scene::ScopeOfInstance(store, entity) == scene::ServiceScope::Server ||
-				!store.IsA(entity, eventClass) || store.GetFullName(entity) != message.Event)
-				return;
-			if (subject != ecs::NULL_ENTITY)
-				ambiguous = true;
-			else
-				subject = entity;
-		});
-		if (subject == ecs::NULL_ENTITY || ambiguous) {
-			error = "RemoteEvent target is missing or ambiguous";
-			return false;
-		}
-		JSValue arguments[]{
-			JS_NewStringLen(
-				context, reinterpret_cast<const char *>(message.Payload.data()), message.Payload.size()
-			),
-			MakeJsInstance(context, sender)
-		};
-		error = FireJsSignal(context, SignalKind::RemoteEvent, subject, 2, arguments);
-		for (const JSValue value : arguments)
-			JS_FreeValue(context, value);
-		return error.empty();
-	}
 
 	std::string FireJsSignal(
 		JSContext *context, SignalKind kind, Entity subject, int count, JSValueConst *arguments, Name property
@@ -1927,8 +1849,8 @@ namespace engine::script {
 
 	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype) {
 		static const JSCFunctionListEntry entries[] = {
-			JS_CGETSET_DEF("OnServerEvent", RemoteEventSignal, nullptr),
-			JS_CFUNC_DEF("FireServer", 1, RemoteEventFireServer),
+			JS_CGETSET_DEF("OnServerEvent", RemoteEventSignal<SignalKind::RemoteEvent>, nullptr),
+			JS_CGETSET_DEF("OnClientEvent", RemoteEventSignal<SignalKind::RemoteClientEvent>, nullptr),
 		};
 		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
 	}

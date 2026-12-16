@@ -52,11 +52,17 @@
 // this world"*, so a reference has to cross as whatever the game uses to name
 // things - and nothing holding a pointer. Rule 3, expressed as a type list.
 //
+// **RemoteEvent arguments are the one exception.** A replica holds the same
+// handles as the authority it mirrors, so an instance means the same thing on
+// both ends of that link. Only a caller that passes `instances` gets the tag,
+// and every other payload still refuses it.
+//
 // @tier L9 · shared
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -98,6 +104,8 @@ namespace engine::script {
 		Vector3 = 0x07,
 		Color3 = 0x08,
 		CFrame = 0x09,
+		// Only between an authority and its replicas. See the file comment.
+		Instance = 0x0A,
 	};
 
 	// Why an encode or a decode did not produce a value.
@@ -183,6 +191,9 @@ namespace engine::script {
 		// Set for `CFrame`.
 		core::CFrame Frame;
 
+		// Set for `Instance`.
+		ecs::Entity Instance;
+
 		// Constructs nil.
 		ScriptValue() = default;
 
@@ -206,6 +217,8 @@ namespace engine::script {
 	struct ValueReadBudget {
 		// Remaining owned structure and string bytes, charged before each allocation.
 		size_t Remaining = 0;
+		// Whether an instance may be read, for RemoteEvent arguments only.
+		bool Instances = false;
 		// Refuses multiplication overflow and leaves the budget unchanged on refusal.
 		bool Charge(size_t count, size_t stride = 1) {
 			if (stride != 0 && count > Remaining / stride) return false;
@@ -213,6 +226,10 @@ namespace engine::script {
 			return true;
 		}
 	};
+
+	// Owned bytes one RemoteEvent argument may take while it is read: the wire
+	// limit's worth of one-byte values as tree nodes.
+	inline constexpr size_t REMOTE_VALUE_READ_BYTES = CODEC_MAX_BYTES * sizeof(ScriptValue);
 
 	// Puts one map's entries in the order the format writes them.
 	//
@@ -240,8 +257,9 @@ namespace engine::script {
 	//
 	// @param value The value to encode.
 	// @param out   Filled in with the bytes. Cleared first.
+	// @param instances Whether instance handles may cross. RemoteEvent only.
 	// @return `Ok`, or why not.
-	CodecStatus Encode(ScriptValue &value, std::vector<std::byte> &out);
+	CodecStatus Encode(ScriptValue &value, std::vector<std::byte> &out, bool instances = false);
 
 	// Reads back what `Encode` produced.
 	//
@@ -251,6 +269,7 @@ namespace engine::script {
 	//
 	// @param bytes The payload.
 	// @param out   Filled in with the value.
+	// @param instances Whether instance handles are accepted. RemoteEvent only.
 	// @return `Ok`, or why not.
-	CodecStatus Decode(std::span<const std::byte> bytes, ScriptValue &out);
+	CodecStatus Decode(std::span<const std::byte> bytes, ScriptValue &out, bool instances = false);
 }

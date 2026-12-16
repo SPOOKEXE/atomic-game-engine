@@ -83,6 +83,7 @@
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/PlayerGui.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
@@ -2207,10 +2208,6 @@ namespace client {
 				engine::script::RuntimeLimits limits;
 				limits.NodeGraphs = PipelineGraphHost(RenderingProfiles);
 				limits.Compute = compute;
-				limits.RemoteEventSender = [this](std::span<const std::byte> payload) {
-					return Connection != nullptr &&
-						   Connection->SendUser(payload, engine::core::Clock::Seconds());
-				};
 
 				replicaScripts = BuildReplicatedWorld(store, systems, interpolation, limits);
 				if (replicaScripts) PendingReplicaLanguages.push_back({Replicated, limits});
@@ -2375,6 +2372,12 @@ namespace client {
 			ENGINE_INFO("client: this is player {}", notice.Player.Id);
 			return;
 		}
+
+		bool remote = false;
+		Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
+			remote = engine::script::AcceptRemoteEvent(store, message);
+		});
+		if (remote) return;
 
 		engine::script::TextChatMessage chat;
 		if (engine::game::DecodeTextChatMessage(message, chat)) {
@@ -2817,6 +2820,17 @@ namespace client {
 
 		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
 			engine::game::SubmitTeleportRequests(store, [&](std::span<const std::byte> message) {
+				return Connection->SendUser(message, nowSeconds);
+			});
+		});
+	}
+
+	void Client::SubmitRemoteEvents(double nowSeconds) {
+		if (Settings.PresentationSession != 0) return;
+		if (Connection == nullptr || !ReportedJoin) return;
+
+		Universe_->Enter(Replicated, [this, nowSeconds](engine::ecs::Store &store) {
+			engine::script::SubmitRemoteEvents(store, [&](std::span<const std::byte> message) {
 				return Connection->SendUser(message, nowSeconds);
 			});
 		});
@@ -3968,6 +3982,7 @@ namespace client {
 				ENGINE_PROFILE_CAT("replication.submit", engine::core::ProfileCategory::Network);
 				SubmitMove(engine::core::Clock::Seconds());
 				SubmitTeleportRequests(engine::core::Clock::Seconds());
+				SubmitRemoteEvents(engine::core::Clock::Seconds());
 				SubmitTextChat(engine::core::Clock::Seconds());
 				SubmitToolActivations(engine::core::Clock::Seconds());
 			}

@@ -123,7 +123,6 @@ namespace engine::script {
 		std::shared_ptr<ComputeBridge> Compute{};
 		std::shared_ptr<ProceduralEndpoint> Procedural{};
 		std::shared_ptr<DataLifecycleBridge> DataLifecycle;
-		std::function<bool(std::span<const std::byte>)> RemoteEventSender;
 
 		// Connections, and the ordering rules both VMs share.
 		SignalTable Signals;

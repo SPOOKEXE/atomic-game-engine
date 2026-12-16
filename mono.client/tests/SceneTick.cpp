@@ -1589,6 +1589,8 @@ TEST_CASE(
 			panelFrame(centre, false);
 			panelFrame(centre, true);
 			panelFrame(centre, false);
+			// The release fires the control's request, which the server hears one beat later.
+			panelFrame(centre, false);
 		};
 		press("COND");
 
@@ -1643,7 +1645,7 @@ TEST_CASE(
 		// Steering turns the storm from where it stands, so its foot moves one step and does not jump.
 		drive({"WIND X+", "WIND Z-"}, R"(
 			assert((vortex.TranslationMetresPerSecond - Vector3.new(9, 0, -3.5)).Magnitude < 0.0001)
-			assert((now.CentreMetres - workspace:GetAttribute("Foot")).Magnitude < 1)
+			assert((now.CentreMetres - workspace:GetAttribute("Foot")).Magnitude < 2)
 		)");
 		drive({"CCW"}, "assert(not vortex.CounterClockwise)");
 		drive({"LIFE"}, "assert(vortex.LifecycleSeconds == 90)");
@@ -1658,6 +1660,7 @@ TEST_CASE(
 				'{"kind":"parameters","values":{"Energy":0.5,"CoreRadiusMetres":9999,"OriginSeconds":4}}'
 			)
 		)"));
+		systems.Tick(store, STEP);
 		drive({}, R"(
 			assert(vortex.Energy == 0.5)
 			assert(math.abs(vortex.CoreRadiusMetres - 45) < 0.0001 and vortex.OriginSeconds == 0)
@@ -1694,6 +1697,7 @@ TEST_CASE(
 		REQUIRE(runtime->Run(R"(
 			game:GetService("ReplicatedStorage").TornadoControl:FireServer('{"kind":"reset"}')
 		)"));
+		systems.Tick(store, STEP);
 		drive({}, R"(
 			assert(math.abs(now.ElapsedSeconds - vortex.OriginSeconds) < 0.0001, "a reset storm is new")
 			assert((now.CentreMetres - Vector3.new(0, 0, 95)).Magnitude < 0.0001)

@@ -367,13 +367,10 @@ namespace studio {
 		uint64_t WeatherPublication_ = 0;
 		std::weak_ptr<engine::script::Runtime> ReplicaRuntime_;
 
-		// Copied client envelopes, drained at the next authority script barrier.
-		struct PendingRemoteEvent {
-			engine::replication::ClientId Sender;
-			std::vector<std::byte> Bytes;
-		};
-		std::vector<PendingRemoteEvent> RemoteEvents_;
-		size_t RemoteEventBytes_ = 0;
+		// RemoteEvent envelopes crossing this link, copied out of one world and
+		// accepted into the other within the same step.
+		std::vector<std::vector<std::byte>> RemoteRequests_;
+		std::vector<std::vector<std::byte>> RemotePushes_;
 
 		// Chat crossing this link: the replica's queued sends, submitted at the
 		// authority as `Player_`, and the messages addressed to `Player_`,

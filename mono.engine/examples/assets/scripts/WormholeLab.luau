@@ -128,8 +128,8 @@ end
 
 -- One control: "Shape" cycles the shape, "<Slider>+" and "<Slider>-" step a
 -- slider, "<Slider>=<number>" sets it. Values are clamped to the slider's range.
-local function control(payload: string)
-	if #payload > 32 then
+local function control(_sender: Player?, payload: any)
+	if type(payload) ~= "string" or #payload > 32 then
 		return
 	end
 	workspace:SetAttribute("WormholeLabHold", true)

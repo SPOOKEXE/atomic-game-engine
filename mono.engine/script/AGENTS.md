@@ -46,9 +46,13 @@ presents.
   object file.
 - `ServiceSurface::LuauMethods` is for a method JavaScript cannot have. Only
   `BreakpointService` qualifies, because QuickJS cannot report a line (D00106).
-- **`ScriptValue` has no tag for an `Instance` or an `EnumItem`, and must not gain
-  one.** It crosses worlds, where a handle means nothing. `ScriptCall` and
-  `HostValue` stay in one process against one store, so they may carry an entity.
+- **A `ScriptValue` crosses worlds, where a handle means nothing**, so it has no
+  `EnumItem` tag and refuses `ValueTag::Instance`. `RemoteEvent` alone passes
+  `instances`: a replica shares its authority's handles. Both ends turn a handle the
+  other side cannot hold into nil. `ScriptCall` and `HostValue` stay in one process
+  against one store, so they may carry an entity.
+- A RemoteEvent call fires from `Heartbeat`, never from the host's poll. It waits in
+  `RemoteTraffic` until its event exists and something is connected.
 - A reader on `ScriptCall` raises and never returns a failure. Add a pure virtual to
   it only with its first caller.
 - **A signal, binding or service that exists and never fires is worse than an absent

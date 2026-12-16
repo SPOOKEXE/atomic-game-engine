@@ -78,7 +78,6 @@ namespace engine::script {
 
 		// What the host is, for `RunService.IsServer()` and friends.
 		HostRole Role;
-		std::function<bool(std::span<const std::byte>)> RemoteEventSender;
 
 		// Bytecode filenames identify immutable script side even after a callback resumes.
 		struct SourceOrigin {

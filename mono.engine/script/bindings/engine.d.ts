@@ -206,8 +206,13 @@ declare interface RecordingFinishedSignal {
 }
 
 declare interface RemoteEventSignal {
-	Connect(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
-	Once(handler: (payload: string, sender: Player | null) => void): RBXScriptConnection;
+	Connect(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (sender: Player, ...values: any[]) => void): RBXScriptConnection;
+}
+
+declare interface RemoteClientEventSignal {
+	Connect(handler: (...values: any[]) => void): RBXScriptConnection;
+	Once(handler: (...values: any[]) => void): RBXScriptConnection;
 }
 
 // The instance tree's signals, matching the Luau half - undeclared until v0.13
@@ -3786,8 +3791,11 @@ declare interface ModuleScript extends LuaSourceContainer {
 }
 
 declare interface RemoteEvent extends Instance {
-	FireServer(payload: string): void;
+	FireServer(...values: unknown[]): void;
+	FireClient(player: Player, ...values: unknown[]): void;
+	FireAllClients(...values: unknown[]): void;
 	readonly OnServerEvent: RemoteEventSignal;
+	readonly OnClientEvent: RemoteClientEventSignal;
 }
 
 declare interface BindableEvent extends Instance {

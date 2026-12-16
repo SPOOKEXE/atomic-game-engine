@@ -416,6 +416,7 @@ namespace engine::script {
 			case ValueTag::Nil:
 			case ValueTag::Array:
 			case ValueTag::Map:
+			case ValueTag::Instance:
 				return false;
 			}
 			return false;

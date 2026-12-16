@@ -202,6 +202,8 @@ namespace engine::script {
 					   JsonBudgetNumber(value.Colour.G, bytes) && JsonBudgetNumber(value.Colour.B, bytes);
 			case ValueTag::CFrame:
 				return JsonBudgetFrame(value.Frame, bytes);
+			case ValueTag::Instance:
+				return false;
 			}
 			return false;
 		}

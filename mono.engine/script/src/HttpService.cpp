@@ -287,6 +287,8 @@ namespace engine::script {
 				return "a Color3 has no JSON form";
 			case ValueTag::CFrame:
 				return "a CFrame has no JSON form";
+			case ValueTag::Instance:
+				return "an Instance has no JSON form";
 			}
 			return "the value has no JSON form";
 		}

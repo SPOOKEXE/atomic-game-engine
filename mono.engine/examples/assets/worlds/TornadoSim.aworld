@@ -472,7 +472,7 @@ local environmentRefreshRequested = false
 local environmentObserverPosition = authoredOrigin
 
 -- Authority applies validated requests from the in-game controls.
-controlEvent.OnServerEvent:Connect(function(payload: string)
+controlEvent.OnServerEvent:Connect(function(_sender: Player?, payload: string)
 	local decoded, request = pcall(function() return HttpService:JSONDecode(payload) end)
 	if not decoded then return end
 	if type(request) ~= "table" then return end

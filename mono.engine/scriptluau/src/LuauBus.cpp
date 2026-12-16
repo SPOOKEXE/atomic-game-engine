@@ -310,6 +310,14 @@ namespace engine::script {
 			return TableToScriptValue(state, index, out, depth, why, budget);
 		}
 
+		if (budget && budget->Instances) {
+			if (const void *held = lua_touserdatatagged(state, index, TAG_INSTANCE)) {
+				out = ScriptValue{ValueTag::Instance};
+				out.Instance = *static_cast<const ecs::Entity *>(held);
+				return true;
+			}
+		}
+
 		// A function, a thread, or an instance. **An `Entity` is meaningless
 		// outside this world**, so a reference must cross as whatever the
 		// game uses to name things rather than as a handle - rule 3, stated
@@ -356,6 +364,9 @@ namespace engine::script {
 			return;
 		case ValueTag::CFrame:
 			*PushCFrame(state) = value.Frame;
+			return;
+		case ValueTag::Instance:
+			PushInstanceValue(state, value.Instance);
 			return;
 		}
 		lua_pushnil(state);

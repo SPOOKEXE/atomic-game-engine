@@ -287,7 +287,9 @@ namespace server_replication_test {
 				if (engine::game::DecodeJoinNotice(message, notice)) {
 					Mine = notice.Player;
 					World.SetResource(engine::scene::LocalPlayer{notice.Player});
+					return;
 				}
+				(void)engine::script::AcceptRemoteEvent(World, message);
 			});
 		}
 

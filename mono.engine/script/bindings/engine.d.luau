@@ -192,8 +192,13 @@ declare extern type ChangedSignal with
 end
 
 declare extern type RemoteEventSignal with
-	function Connect(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
-	function Once(self, handler: (payload: string, sender: Player?) -> ()): RBXScriptConnection
+	function Connect(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (sender: Player, ...any) -> ()): RBXScriptConnection
+end
+
+declare extern type RemoteClientEventSignal with
+	function Connect(self, handler: (...any) -> ()): RBXScriptConnection
+	function Once(self, handler: (...any) -> ()): RBXScriptConnection
 end
 
 -- `ChangeHistoryService`'s events, answered in Studio plugins only.
@@ -4080,8 +4085,11 @@ declare extern type ModuleScript extends LuaSourceContainer with
 end
 
 declare extern type RemoteEvent extends Instance with
-	function FireServer(self, payload: string): ()
+	function FireServer(self, ...: any): ()
+	function FireClient(self, player: Player, ...: any): ()
+	function FireAllClients(self, ...: any): ()
 	OnServerEvent: RemoteEventSignal
+	OnClientEvent: RemoteClientEventSignal
 end
 
 declare extern type BindableEvent extends Instance with

@@ -230,6 +230,9 @@ namespace client {
 		void SubmitTeleportRequests(double nowSeconds);
 		// Sends the replica's queued `ChatChannel:SendAsync` sends to the server.
 		void SubmitTextChat(double nowSeconds);
+
+		// Sends RemoteEvent requests scripts queued since the last frame.
+		void SubmitRemoteEvents(double nowSeconds);
 		// Shows the interface world in the player's locale, takes a change a script
 		// made, and tells the server when either moved it.
 		void SyncLocale(double nowSeconds);

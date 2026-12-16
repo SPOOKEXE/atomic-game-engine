@@ -370,6 +370,9 @@ namespace engine::script {
 			return false;
 		}
 
+		// Reads one RemoteEvent argument: what `ReadValue` reads, and instances.
+		virtual bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) = 0;
+
 		// The field names of a record argument. Raises when it is not one.
 		//
 		// **The pair below is what `ScriptValue` cannot do**, and

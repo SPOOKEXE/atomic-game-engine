@@ -726,6 +726,11 @@ namespace engine::script {
 				return true;
 			}
 
+			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
+				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
+				return ReadScriptValue(State, Slot(index), out, 0, why, &budget);
+			}
+
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
 				const int table = Slot(index);
 				luaL_checktype(State, table, LUA_TTABLE);

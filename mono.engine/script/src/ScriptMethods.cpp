@@ -107,6 +107,7 @@
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/LocalizationService.hpp>
 #include <engine/script/PlayerGui.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/script/Tasks.hpp>
@@ -2905,7 +2906,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 191> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 194> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -3061,6 +3062,11 @@ namespace engine::script {
 			{"SetActiveCharacter", PlayerSetActiveCharacter},
 			{"Move", Move},
 			{"SetFacingDirection", PlayerSetFacingDirection},
+
+			{"FireServer", FireServerMethod},
+			{"FireClient", FireClientMethod},
+			{"FireAllClients", FireAllClientsMethod},
+
 			{"CreateCharacter", CharacterServiceCreateCharacter},
 			{"GetOutfits", CharacterServiceGetOutfits},
 			{"AcquireDriver", CharacterServiceAcquireDriver},

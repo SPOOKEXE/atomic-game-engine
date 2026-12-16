@@ -162,6 +162,8 @@ namespace engine::control {
 					return false;
 				destination = json{{"r", source.Colour.R}, {"g", source.Colour.G}, {"b", source.Colour.B}};
 				return true;
+			case script::ValueTag::Instance:
+				return false;
 			case script::ValueTag::CFrame:
 				if (!Finite(source.Frame.Position.X) || !Finite(source.Frame.Position.Y) ||
 					!Finite(source.Frame.Position.Z) || !Finite(source.Frame.QuaternionX) ||

@@ -100,7 +100,7 @@ namespace engine::script {
 			}
 		};
 
-		CodecStatus Write(ScriptValue &value, std::vector<std::byte> &out, uint32_t depth) {
+		CodecStatus Write(ScriptValue &value, std::vector<std::byte> &out, uint32_t depth, bool instances) {
 			if (depth > CODEC_MAX_DEPTH) {
 				return CodecStatus::TooDeep;
 			}
@@ -142,7 +142,7 @@ namespace engine::script {
 				PutTag(out, ValueTag::Array);
 				PutU32(out, static_cast<uint32_t>(value.Items.size()));
 				for (ScriptValue &item : value.Items) {
-					const CodecStatus status = Write(item, out, depth + 1);
+					const CodecStatus status = Write(item, out, depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -172,7 +172,7 @@ namespace engine::script {
 					const auto *bytes = reinterpret_cast<const std::byte *>(entry.first.data());
 					out.insert(out.end(), bytes, bytes + entry.first.size());
 
-					const CodecStatus status = Write(entry.second, out, depth + 1);
+					const CodecStatus status = Write(entry.second, out, depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -209,11 +209,17 @@ namespace engine::script {
 				PutFloat(out, value.Frame.QuaternionZ);
 				PutFloat(out, value.Frame.QuaternionW);
 				return CodecStatus::Ok;
+
+			case ValueTag::Instance:
+				if (!instances) return CodecStatus::Unsupported;
+				PutTag(out, ValueTag::Instance);
+				PutU64(out, value.Instance.Id);
+				return CodecStatus::Ok;
 			}
 			return CodecStatus::Unsupported;
 		}
 
-		CodecStatus Read(Cursor &cursor, ScriptValue &out, uint32_t depth) {
+		CodecStatus Read(Cursor &cursor, ScriptValue &out, uint32_t depth, bool instances) {
 			if (depth > CODEC_MAX_DEPTH) {
 				return CodecStatus::TooDeep;
 			}
@@ -274,7 +280,7 @@ namespace engine::script {
 
 				out.Items.resize(count);
 				for (uint32_t index = 0; index < count; index++) {
-					const CodecStatus status = Read(cursor, out.Items[index], depth + 1);
+					const CodecStatus status = Read(cursor, out.Items[index], depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -304,7 +310,7 @@ namespace engine::script {
 					}
 					out.Entries[index].first.assign(reinterpret_cast<const char *>(data), length);
 
-					const CodecStatus status = Read(cursor, out.Entries[index].second, depth + 1);
+					const CodecStatus status = Read(cursor, out.Entries[index].second, depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}
@@ -333,6 +339,9 @@ namespace engine::script {
 							   cursor.Float(out.Frame.QuaternionW)
 						   ? CodecStatus::Ok
 						   : CodecStatus::Malformed;
+
+			case ValueTag::Instance:
+				return instances && cursor.U64(out.Instance.Id) ? CodecStatus::Ok : CodecStatus::Malformed;
 			}
 
 			// A tag from a newer build. Named rather than skipped: this format
@@ -408,14 +417,16 @@ namespace engine::script {
 				   Frame.QuaternionY == other.Frame.QuaternionY &&
 				   Frame.QuaternionZ == other.Frame.QuaternionZ &&
 				   Frame.QuaternionW == other.Frame.QuaternionW;
+		case ValueTag::Instance:
+			return Instance == other.Instance;
 		}
 		return false;
 	}
 
-	CodecStatus Encode(ScriptValue &value, std::vector<std::byte> &out) {
+	CodecStatus Encode(ScriptValue &value, std::vector<std::byte> &out, bool instances) {
 		out.clear();
 
-		const CodecStatus status = Write(value, out, 0);
+		const CodecStatus status = Write(value, out, 0, instances);
 		if (status != CodecStatus::Ok) {
 			out.clear();
 			return status;
@@ -431,7 +442,7 @@ namespace engine::script {
 		return CodecStatus::Ok;
 	}
 
-	CodecStatus Decode(std::span<const std::byte> bytes, ScriptValue &out) {
+	CodecStatus Decode(std::span<const std::byte> bytes, ScriptValue &out, bool instances) {
 		if (bytes.size() > CODEC_MAX_BYTES) {
 			out = ScriptValue{};
 			return CodecStatus::TooLarge;
@@ -439,7 +450,7 @@ namespace engine::script {
 
 		Cursor cursor{bytes, 0};
 
-		const CodecStatus status = Read(cursor, out, 0);
+		const CodecStatus status = Read(cursor, out, 0, instances);
 		if (status != CodecStatus::Ok) {
 			out = ScriptValue{};
 			return status;

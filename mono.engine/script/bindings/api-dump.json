@@ -1935,8 +1935,11 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
-				{"kind":"method","name":"FireServer","parameters":[{"name":"payload","type":"string"}],"returns":"()"},
-				{"kind":"event","name":"OnServerEvent","type":"RemoteEventSignal","parameters":[{"name":"payload","type":"string"},{"name":"sender","type":"Player?"}]}
+				{"kind":"method","name":"FireAllClients","parameters":[{"name":"...","type":"any"}],"returns":"()"},
+				{"kind":"method","name":"FireClient","parameters":[{"name":"player","type":"Player"},{"name":"...","type":"any"}],"returns":"()"},
+				{"kind":"method","name":"FireServer","parameters":[{"name":"...","type":"any"}],"returns":"()"},
+				{"kind":"event","name":"OnClientEvent","type":"RemoteClientEventSignal","parameters":[{"name":"...","type":"any"}]},
+				{"kind":"event","name":"OnServerEvent","type":"RemoteEventSignal","parameters":[{"name":"sender","type":"Player"},{"name":"...","type":"any"}]}
 			]
 		},
 		{
@@ -4413,11 +4416,19 @@
 			]
 		},
 		{
+			"name": "RemoteClientEventSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(...any) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(...any) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "RemoteEventSignal",
 			"tags": ["Signal"],
 			"members": [
-				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(payload: string, sender: Player?) -> ()"}],"returns":"RBXScriptConnection"},
-				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(payload: string, sender: Player?) -> ()"}],"returns":"RBXScriptConnection"}
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(sender: Player, ...any) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(sender: Player, ...any) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{

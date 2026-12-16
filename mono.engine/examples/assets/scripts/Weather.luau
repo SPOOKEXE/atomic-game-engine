@@ -963,7 +963,7 @@ end
 local controlRemote = Instance.new("RemoteEvent")
 controlRemote.Name = "WeatherControl"
 controlRemote.Parent = game:GetService("ReplicatedStorage")
-controlRemote.OnServerEvent:Connect(function(payload: string)
+controlRemote.OnServerEvent:Connect(function(_sender: Player?, payload: any)
 	local action = actions[payload]
 	if action ~= nil then
 		action()

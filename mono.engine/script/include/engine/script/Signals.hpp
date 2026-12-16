@@ -64,6 +64,9 @@ namespace engine::script {
 		// `RemoteEvent.OnServerEvent`. The subject is the event instance.
 		RemoteEvent,
 
+		// `RemoteEvent.OnClientEvent`. The subject is the event instance.
+		RemoteClientEvent,
+
 		// `UserInputService` events. One per world and filtered by their public
 		// signal name. Separate from `PropertyChanged` because controller state is
 		// a resource change, not an instance property event, and the generic change

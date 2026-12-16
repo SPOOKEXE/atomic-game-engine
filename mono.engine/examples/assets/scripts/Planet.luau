@@ -1221,8 +1221,8 @@ local function Finite(value: unknown): boolean
 	return typeof(value) == "number" and value == value and math.abs(value) < math.huge
 end
 
-poseRemote.OnServerEvent:Connect(function(payload: string, sender: Player?)
-	if sender == nil or sender.Parent == nil or not sender.Parent:IsA("Players") or #payload > 512 then return end
+poseRemote.OnServerEvent:Connect(function(sender: Player?, payload: any)
+	if sender == nil or sender.Parent == nil or not sender.Parent:IsA("Players") or type(payload) ~= "string" or #payload > 512 then return end
 	local previous = viewPoses[sender]
 	if previous ~= nil and poseTick - previous.Tick < 3 then return end
 	local ok, decoded = pcall(function() return HttpService:JSONDecode(payload) end)

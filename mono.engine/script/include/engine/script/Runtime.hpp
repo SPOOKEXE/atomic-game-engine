@@ -263,9 +263,6 @@ namespace engine::script {
 		std::shared_ptr<const NodeGraphHost> NodeGraphs{};
 		// Host-bound typed GPU work. Empty on hosts without a renderer.
 		ComputeBridgeFactory Compute{};
-		// The client host supplies the reliable, ordered user lane. It receives a
-		// complete RemoteEvent envelope and must copy it before returning.
-		std::function<bool(std::span<const std::byte>)> RemoteEventSender{};
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an
@@ -676,16 +673,6 @@ namespace engine::script {
 		virtual bool RenderStepped(float delta) {
 			(void)delta;
 			return true;
-		}
-
-		// Delivers one copied RemoteEvent envelope at the authority's script
-		// barrier. The host resolves the sender from its admitted connection,
-		// never from the envelope. Local delivery without a player supplies nil.
-		virtual bool
-		DeliverRemoteEvent(std::span<const std::byte> message, ecs::Entity sender = ecs::NULL_ENTITY) {
-			(void)message;
-			(void)sender;
-			return false;
 		}
 
 		// Hands this VM what a pointer did to the 2D tree.

@@ -10,7 +10,6 @@
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/InstanceShim.hpp>
-#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/world/CellGrid.hpp>
@@ -60,55 +59,6 @@ namespace engine::script {
 
 		bool IsRemoteEvent(const Store &store, Entity instance) {
 			return store.IsA(instance, ecs::Classes::Find(core::Name("RemoteEvent")));
-		}
-
-		int RemoteEventFireServer(lua_State *state) {
-			LuauContext &context = UpvalueContext(state);
-			const Entity instance = CheckInstance(state, 1);
-			if (!ExecutionRole(state).Client || !IsRemoteEvent(*context.World, instance) ||
-				scene::ScopeOfInstance(*context.World, instance) == scene::ServiceScope::Server) {
-				luaL_errorL(state, "FireServer is only available on a client RemoteEvent");
-				return 0;
-			}
-			size_t bytes = 0;
-			const char *payload = luaL_checklstring(state, 2, &bytes);
-			std::vector<std::byte> message;
-			if (!EncodeRemoteEvent(
-					context.World->GetFullName(instance), std::as_bytes(std::span(payload, bytes)), message
-				)) {
-				luaL_errorL(state, "RemoteEvent:FireServer could not send this payload");
-				return 0;
-			}
-
-			// A combined host owns both roles in one VM, so its client request has
-			// no connection to cross. Keep the same bounded envelope and dispatch
-			// it through the server signal rather than inventing a local transport.
-			if (context.Role.Server) {
-				RemoteEventMessage delivered;
-				if (!DecodeRemoteEvent(message, delivered)) {
-					luaL_errorL(state, "RemoteEvent:FireServer could not deliver this payload");
-					return 0;
-				}
-				lua_pushlstring(
-					state, reinterpret_cast<const char *>(delivered.Payload.data()), delivered.Payload.size()
-				);
-				const auto *local = context.World->Resource<scene::LocalPlayer>();
-				if (local != nullptr && context.World->Alive(local->Instance) &&
-					context.World->IsA(local->Instance, scene::PlayerClass()))
-					PushInstance(state, local->Instance);
-				else
-					lua_pushnil(state);
-				if (const std::string error = FireSignal(state, SignalKind::RemoteEvent, instance, 2);
-					!error.empty()) {
-					luaL_errorL(state, "RemoteEvent:FireServer handler failed: %s", error.c_str());
-				}
-				return 0;
-			}
-
-			if (!context.RemoteEventSender || !context.RemoteEventSender(message)) {
-				luaL_errorL(state, "RemoteEvent:FireServer could not send this payload");
-			}
-			return 0;
 		}
 
 		// This world's builtin `Workspace`, including a scene arriving after VM startup.
@@ -332,9 +282,8 @@ namespace engine::script {
 				PushSignal(state, SignalKind::RemoteEvent, instance);
 				return 1;
 			}
-			if (name == "FireServer" && IsRemoteEvent(store, instance)) {
-				lua_pushlightuserdata(state, &UpvalueContext(state));
-				lua_pushcclosure(state, RemoteEventFireServer, "FireServer", 1);
+			if (name == "OnClientEvent" && IsRemoteEvent(store, instance)) {
+				PushSignal(state, SignalKind::RemoteClientEvent, instance);
 				return 1;
 			}
 			if (const std::optional<SignalKind> video = VideoSignalNamed(name);

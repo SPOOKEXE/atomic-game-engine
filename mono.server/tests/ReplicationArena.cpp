@@ -88,11 +88,9 @@ TEST_CASE("Arena Luau validates shots and replicates hits", "[server][replicatio
 	};
 	const auto send = [&](std::string_view body) {
 		std::vector<std::byte> framed;
-		REQUIRE(
-			engine::script::EncodeRemoteEvent(
-				"ReplicatedStorage.ArenaFire", std::as_bytes(std::span(body.data(), body.size())), framed
-			)
-		);
+		engine::script::ScriptValue arguments(engine::script::ValueTag::Array);
+		arguments.Items.emplace_back(engine::script::ValueTag::String).Text = body;
+		REQUIRE(engine::script::EncodeRemoteEvent(fire, true, arguments, framed));
 		REQUIRE(shooter.Link->SendUser(framed, engine::core::Clock::Seconds()));
 	};
 	const auto pump = [&](int cycles) {
@@ -240,9 +238,6 @@ TEST_CASE(
 
 	engine::script::RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfClient();
-	limits.RemoteEventSender = [&](std::span<const std::byte> bytes) {
-		return viewer.Link->SendUser(bytes, engine::core::Clock::Seconds());
-	};
 	auto runtime = engine::script::MakeRuntime(viewer.World, engine::script::Language::Luau, limits);
 	REQUIRE(runtime != nullptr);
 	const Entity playerScripts = viewer.World.FindFirstChild(viewer.Mine, "PlayerScripts");
@@ -273,6 +268,12 @@ TEST_CASE(
 	input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
 	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
 	INFO(runtime->LastError());
+	const auto submit = [&] {
+		engine::script::SubmitRemoteEvents(viewer.World, [&](std::span<const std::byte> bytes) {
+			return viewer.Link->SendUser(bytes, engine::core::Clock::Seconds());
+		});
+	};
+	submit();
 	input->PreviousButtons = input->Buttons;
 	input->Buttons = 0;
 	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
@@ -295,6 +296,7 @@ TEST_CASE(
 	input->PreviousButtons = 0;
 	input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(engine::scene::MouseButton::Left));
 	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+	submit();
 	INFO(
 		"eye at " << eye.X << ", " << eye.Y << ", " << eye.Z << "; center at " << targetPosition.X << ", "
 				  << targetPosition.Y << ", " << targetPosition.Z
@@ -398,7 +400,8 @@ end)
 		file << R"(<World format="3" name="GuiLifecycle">
 <Sources><Source path="gui-command.luau"><![CDATA[
 local command = game:GetService('ReplicatedStorage'):WaitForChild('GuiCommand')
-command.OnServerEvent:Connect(function(payload)
+command.OnServerEvent:Connect(function(sender, payload)
+    command:FireClient(sender, payload, sender)
     for _, player in game:GetService('Players'):GetPlayers() do
         if payload == 'respawn' then
             player:LoadCharacter()
@@ -483,6 +486,13 @@ end)
 				"game:GetService('Players').LocalPlayer.PlayerGui.Persistent.Status.Text = 'local-state'"
 			)
 		);
+		REQUIRE(runtimes[index]->Run(R"(
+			local player = game:GetService('Players').LocalPlayer
+			game:GetService('ReplicatedStorage').GuiCommand.OnClientEvent:Connect(function(payload, named)
+				assert(named == player)
+				player.PlayerGui.Persistent:SetAttribute('Pushed', payload)
+			end)
+		)"));
 		client.World.FlushSignals();
 		REQUIRE(runtimes[index]->Heartbeat(1.0f / 60.0f));
 	}
@@ -499,13 +509,11 @@ end)
 	};
 	const auto command = [&](std::string_view payload) {
 		std::vector<std::byte> bytes;
-		REQUIRE(
-			script::EncodeRemoteEvent(
-				"ReplicatedStorage.GuiCommand",
-				std::as_bytes(std::span(payload.data(), payload.size())),
-				bytes
-			)
-		);
+		script::ScriptValue arguments(script::ValueTag::Array);
+		arguments.Items.emplace_back(script::ValueTag::String).Text = payload;
+		const auto event =
+			first.World.FindFirstChild(first.World.FindFirstRoot("ReplicatedStorage"), "GuiCommand");
+		REQUIRE(script::EncodeRemoteEvent(event, true, arguments, bytes));
 		REQUIRE(first.Link->SendUser(bytes, core::Clock::Seconds()));
 	};
 	const std::array audits{first.Link->ReplicaStats().Audits, second.Link->ReplicaStats().Audits};
@@ -561,6 +569,25 @@ end)
 		},
 		1200
 	));
+	// The same commands came back as pushes, to their sender alone.
+	for (int tick = 0; tick < 30; tick++) {
+		first.Tick();
+		second.Tick();
+		refresh();
+	}
+	const auto pushed = [&](size_t index, const char *expected) {
+		const bool right = runtimes[index]->Run(
+			std::string(
+				"assert(game:GetService('Players').LocalPlayer.PlayerGui.Persistent:GetAttribute('Pushed') "
+				"== "
+			) +
+			expected + ")"
+		);
+		INFO(runtimes[index]->LastError());
+		CHECK(right);
+	};
+	pushed(0, "'server-edit'");
+	pushed(1, "nil");
 	for (size_t index = 0; index < clients.size(); ++index) {
 		REQUIRE(runtimes[index]->Heartbeat(1.0f / 60.0f));
 		CHECK(

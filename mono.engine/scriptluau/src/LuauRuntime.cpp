@@ -871,7 +871,6 @@ namespace engine::script {
 		bounds->Context.NodeGraphSource = limits.NodeGraphs;
 		bounds->Context.Compute = ComputeEndpoint();
 		bounds->Context.DataLifecycle = limits.DataLifecycle;
-		bounds->Context.RemoteEventSender = limits.RemoteEventSender;
 		bounds->Context.Profiler = &ScriptProfile;
 		bounds->Context.ModuleHost = limits.Modules;
 		bounds->Context.BareChunkNames = limits.BareChunkNames;
@@ -993,49 +992,6 @@ namespace engine::script {
 		// can read `math.floor` and cannot replace it, so one script cannot
 		// change the language the next one runs in.
 		luaL_sandbox(State);
-	}
-
-	bool LuauRuntime::DeliverRemoteEvent(std::span<const std::byte> bytes, ecs::Entity sender) {
-		DeliverOriginMove();
-		Runtime::StackGuard guard(*this);
-		const BindingRecordFlush flushBindings{ContextOf(State)};
-		if (!guard) return false;
-		if (!Role().Server) return false;
-		if (sender != ecs::NULL_ENTITY && (!Store.Alive(sender) || !Store.IsA(sender, scene::PlayerClass())))
-			return false;
-
-		RemoteEventMessage message;
-		if (!DecodeRemoteEvent(bytes, message)) return false;
-		ReapLuauSources(State);
-
-		const ecs::ClassId remoteEvent = ecs::Classes::Find(core::Name("RemoteEvent"));
-		ecs::Entity subject = ecs::NULL_ENTITY;
-		bool ambiguous = false;
-		Store.Each<const ecs::InstanceClass>([&](ecs::Entity entity, const ecs::InstanceClass &) {
-			if (ambiguous || !InstanceVisibleToScript(Store, entity, false) ||
-				scene::ScopeOfInstance(Store, entity) == scene::ServiceScope::Server)
-				return;
-			if (Store.IsA(entity, remoteEvent) && Store.GetFullName(entity) == message.Event) {
-				if (subject != ecs::NULL_ENTITY) {
-					ambiguous = true;
-					return;
-				}
-				subject = entity;
-			}
-		});
-		if (subject == ecs::NULL_ENTITY || ambiguous) return false;
-		// Each host delivery gets one budget shared by all of its callbacks.
-		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
-
-		lua_pushlstring(
-			State, reinterpret_cast<const char *>(message.Payload.data()), message.Payload.size()
-		);
-		if (sender == ecs::NULL_ENTITY)
-			lua_pushnil(State);
-		else
-			PushInstanceValue(State, sender);
-		Error = FireSignal(State, SignalKind::RemoteEvent, subject, 2);
-		return Error.empty();
 	}
 
 	LuauRuntime::~LuauRuntime() {
@@ -1869,6 +1825,28 @@ namespace engine::script {
 			for (const scene::ToolActivation &use : scene::TakeToolActivations(Store, ToolActivationCursor)) {
 				const SignalKind kind = use.Active ? SignalKind::GuiActivated : SignalKind::ToolDeactivated;
 				note(FireSignal(State, kind, use.Tool, 0));
+			}
+		}
+		{
+			// RemoteEvent calls from the other end of the link. Each gets its own
+			// step budget, so one caller's slow handler cannot spend another's.
+			ENGINE_PROFILE_CAT("script remote events", core::ProfileCategory::Script);
+			const auto kindOf = [](bool toServer) {
+				return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
+			};
+			const SignalTable &signals = ContextOf(State).Signals;
+			for (const RemoteEventArrival &call :
+				 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
+					 return signals.Connected(kindOf(toServer), event);
+				 })) {
+				BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+				const int count = static_cast<int>(call.Arguments.Items.size()) + (call.ToServer ? 1 : 0);
+				// Arguments come off the wire, so their count is the caller's choice.
+				if (lua_checkstack(State, count + LUA_MINSTACK) == 0) continue;
+				if (call.ToServer) PushInstanceValue(State, call.Sender);
+				for (const ScriptValue &argument : call.Arguments.Items)
+					PushScriptValue(State, argument);
+				note(FireSignal(State, kindOf(call.ToServer), call.Event, count));
 			}
 		}
 		{

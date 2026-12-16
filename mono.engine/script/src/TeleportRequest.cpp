@@ -42,6 +42,7 @@ namespace engine::script {
 		HostValue HostValueOf(const ScriptValue &value) {
 			switch (value.Tag) {
 			case ValueTag::Nil:
+			case ValueTag::Instance:
 				return {};
 			case ValueTag::False:
 				return HostValue::Of(false);

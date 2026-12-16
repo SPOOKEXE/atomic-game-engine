@@ -58,11 +58,6 @@
 namespace engine::script {
 	struct RaycastParams;
 
-	// Delivers a bounded request to the unique authority-visible event in this world.
-	bool DeliverJsRemoteEvent(
-		JSContext *context, std::span<const std::byte> message, ecs::Entity sender, std::string &error
-	);
-
 	// Installs the property surface: `Instance`, the value types, `Enum`,
 	// `game`, `workspace`, `MessagingService` and `print`.
 	//

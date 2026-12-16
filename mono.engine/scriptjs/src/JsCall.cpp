@@ -817,6 +817,13 @@ namespace engine::script {
 				return true;
 			}
 
+			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
+				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
+				return ToScriptValue(
+					Context, index < Argc ? Argv[index] : JS_UNDEFINED, out, 0, why, &budget
+				);
+			}
+
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
 				if (index >= Argc || !JS_IsObject(Argv[index])) {
 					Raise("expected an object of named fields");

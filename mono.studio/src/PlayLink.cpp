@@ -126,8 +126,8 @@ namespace studio {
 
 		engine::replication::InterpolationSettings interpolation;
 		interpolation.TickRate = tickRate;
-		RemoteEvents_.clear();
-		RemoteEventBytes_ = 0;
+		RemoteRequests_.clear();
+		RemotePushes_.clear();
 		engine::script::RuntimeLimits limits;
 		// The replica starts empty; its client runtime must speak the language the
 		// authority's scripts will arrive in.
@@ -160,18 +160,6 @@ namespace studio {
 		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
 									 : engine::script::ComputeBridgeFactory{};
 		limits.NodeGraphs = NodeGraphs;
-		limits.RemoteEventSender = [this](std::span<const std::byte> message) {
-			constexpr size_t maximumMessages = 64;
-			constexpr size_t maximumBytes =
-				maximumMessages * engine::script::REMOTE_EVENT_MAXIMUM_MESSAGE_BYTES;
-			if (!IsRunning() || Player_ == engine::ecs::NULL_ENTITY || message.empty() ||
-				message.size() > engine::script::REMOTE_EVENT_MAXIMUM_MESSAGE_BYTES ||
-				RemoteEvents_.size() >= maximumMessages || message.size() > maximumBytes - RemoteEventBytes_)
-				return false;
-			RemoteEvents_.push_back({Handle, std::vector<std::byte>(message.begin(), message.end())});
-			RemoteEventBytes_ += message.size();
-			return true;
-		};
 
 		universe.Enter(
 			replica,
@@ -638,6 +626,10 @@ namespace studio {
 					universe.Enter(link->Replica_, [&wanted, &arrived, &hasInput, link](Store &store) {
 						for (auto &send : engine::script::TakeTextChatOutbox(store))
 							link->ChatSends_.push_back(std::move(send));
+						engine::script::SubmitRemoteEvents(store, [link](std::span<const std::byte> message) {
+							link->RemoteRequests_.emplace_back(message.begin(), message.end());
+							return true;
+						});
 						link->Locale_ = engine::scene::ViewerLocale(store);
 						for (const auto &use : engine::scene::TakeToolActivationOutbox(store))
 							link->ToolUses_.push_back(use);
@@ -703,16 +695,16 @@ namespace studio {
 								);
 							}
 						}
-						// Identity comes from this admitted link, never replica state or event payload.
-						if (store.Alive(link->Player_) &&
-							store.IsA(link->Player_, engine::scene::PlayerClass()) && runtimeOf) {
-							if (auto *runtime = runtimeOf(link->Authority_); runtime != nullptr)
-								for (const auto &message : link->RemoteEvents_)
-									if (message.Sender == link->Handle)
-										(void)runtime->DeliverRemoteEvent(message.Bytes, link->Player_);
-						}
-						link->RemoteEvents_.clear();
-						link->RemoteEventBytes_ = 0;
+						// Identity comes from this admitted link, never from the message.
+						for (const auto &message : link->RemoteRequests_)
+							(void)engine::script::AcceptRemoteEvent(store, message, link->Player_);
+						link->RemoteRequests_.clear();
+						engine::script::DeliverRemoteEvents(
+							store, link->Player_, [link](std::span<const std::byte> message) {
+								link->RemotePushes_.emplace_back(message.begin(), message.end());
+								return true;
+							}
+						);
 						// Chat as the server host carries it: the sender is this
 						// link's player, and only messages addressed to it come back.
 						engine::script::ReachTextChat(store).Fanout = true;
@@ -807,6 +799,9 @@ namespace studio {
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
+					for (const auto &message : link.RemotePushes_)
+						(void)engine::script::AcceptRemoteEvent(store, message);
+					link.RemotePushes_.clear();
 					for (auto &message : link.ChatInbox_)
 						engine::script::AcceptTextChatMessage(store, std::move(message));
 					link.ChatInbox_.clear();
@@ -949,8 +944,8 @@ namespace studio {
 		Server = engine::replication::Authority{};
 		Client = engine::replication::Replica{};
 		Handle = engine::replication::ClientId{};
-		RemoteEvents_.clear();
-		RemoteEventBytes_ = 0;
+		RemoteRequests_.clear();
+		RemotePushes_.clear();
 		ChatSends_.clear();
 		ToolUses_.clear();
 		ChatInbox_.clear();

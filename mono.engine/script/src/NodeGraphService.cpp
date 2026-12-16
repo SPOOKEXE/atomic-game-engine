@@ -67,6 +67,8 @@ namespace engine::script {
 				return hash;
 			case ValueTag::CFrame:
 				return ang::HashBytes(hash, &value.Frame, sizeof(value.Frame));
+			case ValueTag::Instance:
+				break;
 			}
 			return hash;
 		}
@@ -190,6 +192,7 @@ namespace engine::script {
 		case ValueTag::Color3:
 			return ang::Value(value.Colour);
 		case ValueTag::Array:
+		case ValueTag::Instance:
 		case ValueTag::Map:
 		case ValueTag::CFrame: {
 			if (value.Tag == ValueTag::Map && (type == "vector2" || type == "vector4")) {
