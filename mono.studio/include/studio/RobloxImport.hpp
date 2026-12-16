@@ -204,6 +204,8 @@ namespace studio {
 		size_t Textures = 0;
 		size_t TextureSlots = 0;
 		size_t TextureSlotsMissing = 0;
+		// Images that script sources name, imported so that a script can show them.
+		size_t ScriptImages = 0;
 		// Materials made in ReplicatedStorage's `PartMaterials` folder, one for
 		// each distinct set of maps, and the parts wearing one.
 		size_t Materials = 0;

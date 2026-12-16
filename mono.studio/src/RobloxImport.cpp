@@ -49,6 +49,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <span>
 #include <sstream>
 #include <string>
@@ -911,6 +912,42 @@ namespace studio {
 			return std::nullopt;
 		}
 
+		constexpr std::string_view BUILTIN_SCHEME = "rbxasset://";
+
+		// The file a Roblox image has in the assets folder, without its
+		// extension: the id of an uploaded one, or the path of one that Roblox
+		// itself installs, such as `textures/particles/smoke_main`.
+		std::optional<std::string> RobloxImageFile(std::string_view content) {
+			if (!content.starts_with(BUILTIN_SCHEME)) {
+				const std::optional<uint64_t> id = RobloxAssetId(content);
+				return id ? std::optional(std::to_string(*id)) : std::nullopt;
+			}
+			content.remove_prefix(BUILTIN_SCHEME.size());
+			// Only ever a path inside the folder.
+			if (content.find("..") != std::string_view::npos || content.starts_with('/')) return std::nullopt;
+			if (const size_t dot = content.rfind('.'); dot != std::string_view::npos)
+				content = content.substr(0, dot);
+			return content.empty() ? std::nullopt : std::optional(std::string(content));
+		}
+
+		constexpr std::array<const char *, 2> IMAGE_EXTENSIONS{".png", ".jpg"};
+
+		// Notes every image address in a script, for `ImportScriptImages`.
+		void CollectScriptImages(std::string_view source, std::set<std::string> &out) {
+			for (const std::string_view scheme : {std::string_view("rbxassetid://"), BUILTIN_SCHEME}) {
+				for (size_t at = source.find(scheme); at != std::string_view::npos;
+					 at = source.find(scheme, at + scheme.size())) {
+					size_t end = at + scheme.size();
+					while (end < source.size() &&
+						   (std::isalnum(static_cast<unsigned char>(source[end])) ||
+							std::string_view("/._-@").find(source[end]) != std::string_view::npos))
+						++end;
+					if (auto file = RobloxImageFile(source.substr(at, end - at)))
+						out.insert(std::move(*file));
+				}
+			}
+		}
+
 		// Reads every `<id>.physics` in the folder. A missing folder is a note,
 		// and every part then keeps its fallback.
 		AssetLibrary LoadAssetLibrary(const std::filesystem::path &folder, std::vector<std::string> &notes) {
@@ -983,6 +1020,8 @@ namespace studio {
 			std::map<std::array<uint32_t, 8>, engine::ecs::Entity> Materials{};
 			std::unordered_map<std::string, size_t> MaterialNames{};
 			engine::ecs::Entity MaterialFolder = engine::ecs::NULL_ENTITY;
+			// The image files that script sources name.
+			std::set<std::string> ScriptImages{};
 			// Parts whose mesh names bones, with its path, until the rigs are bound.
 			std::vector<std::pair<engine::ecs::Entity, std::string>> SkinnedParts{};
 		};
@@ -1658,32 +1697,32 @@ namespace studio {
 			}
 		}
 
-		// The content name of the shared EditableImage for image asset `id`,
-		// read from `<id>.png` or `<id>.jpg` in the assets folder and made on
+		// The content name of the shared EditableImage for image `asset`
+		// (`RobloxImageFile`), read from its `.png` or `.jpg` in the assets folder and made on
 		// first use in ReplicatedStorage/ImportedTextures. Colour maps are sRGB;
 		// normal, roughness and metalness maps are data and stay linear. An
 		// invalid name when the image is missing or unreadable, counted once
 		// per slot in `library.Textures`.
-		engine::core::Name SharedImage(BuildState &state, uint64_t id, bool colour) {
+		engine::core::Name SharedImage(BuildState &state, const std::string &asset, bool colour) {
 			AssetLibrary &library = *state.Assets;
-			const std::string key = "Image " + std::to_string(id) + (colour ? "" : " linear");
+			const std::string key = "Image " + asset + (colour ? "" : " linear");
 			if (const auto found = library.Shared.find(key); found != library.Shared.end()) {
 				if (!found->second.IsValid())
-					library.Textures["image " + std::to_string(id) + " could not be read (see above)"]++;
+					library.Textures["image " + asset + " could not be read (see above)"]++;
 				return found->second;
 			}
 			engine::core::Name name;
 			std::vector<std::byte> bytes;
 			std::string failure;
 			std::string file;
-			for (const char *extension : {".png", ".jpg"}) {
-				file = std::to_string(id) + extension;
+			for (const char *extension : IMAGE_EXTENSIONS) {
+				file = asset + extension;
 				if (ReadBytes(library.Folder / file, bytes, failure)) break;
 				bytes.clear();
 			}
 			engine::assets::TextureData image;
 			if (bytes.empty()) {
-				library.Textures["its image is not in the folder (" + std::to_string(id) + ".png)"]++;
+				library.Textures["its image is not in the folder (" + asset + ".png)"]++;
 			} else if (!engine::bake::ReadImage(bytes, image, failure)) {
 				library.Textures[file + ": " + failure]++;
 			} else {
@@ -1720,12 +1759,32 @@ namespace studio {
 		// without it.
 		bool AttachTexture(BuildState &state, engine::core::Name &slot, bool colour) {
 			if (state.Assets == nullptr || !slot.IsValid()) return false;
-			const std::optional<uint64_t> id = RobloxAssetId(slot.Text());
-			if (!id) return false;
-			const engine::core::Name content = SharedImage(state, *id, colour);
+			const std::optional<std::string> asset = RobloxImageFile(slot.Text());
+			if (!asset) return false;
+			const engine::core::Name content = SharedImage(state, *asset, colour);
 			if (!content.IsValid()) return false;
 			slot = content;
 			return true;
+		}
+
+		// Imports the images that scripts name and the assets folder has, so a
+		// script can show one. The rest of the addresses are sounds, clips and
+		// the like, so a missing file is not a fault.
+		void ImportScriptImages(BuildState &state) {
+			if (state.Assets == nullptr) return;
+			for (const std::string &asset : state.ScriptImages) {
+				std::error_code failed;
+				if (std::ranges::any_of(
+						IMAGE_EXTENSIONS,
+						[&](const char *extension) {
+							return std::filesystem::is_regular_file(
+								state.Assets->Folder / (asset + extension), failed
+							);
+						}
+					) &&
+					SharedImage(state, asset, true).IsValid())
+					state.Report.ScriptImages++;
+			}
 		}
 
 		// Attaches the images an imported instance and its maps name: a part's
@@ -1891,6 +1950,7 @@ namespace studio {
 				std::string source = ApplyAssetMappings(
 					state.Replacements, path, sourceProperty->Name, sourceProperty->Value.As<std::string>()
 				);
+				CollectScriptImages(source, state.ScriptImages);
 				if (!sourceKey.empty() && StageSource(state.Store, sourceKey, std::move(source))) {
 					instance = node.ClassName == "ModuleScript"
 								   ? engine::script::MakeModule(state.Store, sourceKey, node.Name)
@@ -2846,6 +2906,7 @@ namespace studio {
 		ResolveRobloxReferences(state, preorder);
 		PlaceModelPivots(state, preorder);
 		BindRobloxRigs(state, preorder);
+		ImportScriptImages(state);
 		for (const auto &[reason, count] : assets.Unions) {
 			candidate.UnionBoxes += count;
 			candidate.Notes.push_back(std::to_string(count) + " union(s) stayed boxes: " + reason);
@@ -3205,7 +3266,8 @@ namespace studio {
 			line(
 				"textures: " + std::to_string(import.Textures) + " images on " +
 				std::to_string(import.TextureSlots) + " slots, " +
-				std::to_string(import.TextureSlotsMissing) + " slots kept their Roblox asset"
+				std::to_string(import.TextureSlotsMissing) + " slots kept their Roblox asset, " +
+				std::to_string(import.ScriptImages) + " named by scripts"
 			);
 		}
 		if (import.RigJoints + import.Clips > 0) {

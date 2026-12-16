@@ -1861,8 +1861,21 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	REQUIRE(engine::imagecodec::EncodePng(2, 2, pixels, png, failure));
 	std::ofstream(folder / "10.png", std::ios::binary)
 		.write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+	std::filesystem::create_directories(folder / "textures");
+	std::filesystem::copy_file(folder / "10.png", folder / "12.png");
+	std::filesystem::copy_file(folder / "10.png", folder / "textures" / "smoke.png");
 
 	engine::bake::RobloxModel model;
+	// A script's image is brought along; its sound and a path out of the folder are not.
+	engine::bake::RobloxInstance script = PartNode("Script", "Icons");
+	AddValue(
+		script,
+		"Source",
+		std::string(
+			"local a, b, c = 'rbxassetid://12', 'rbxassetid://99', 'rbxasset://../textures/smoke.dds'"
+		)
+	);
+	model.Roots.push_back(std::move(script));
 	engine::bake::RobloxInstance part = PartNode("MeshPart", "Leaves");
 	AddValue(part, "TextureID", std::string("rbxassetid://10"));
 	engine::bake::RobloxInstance surface = PartNode("SurfaceAppearance", "SurfaceAppearance");
@@ -1874,6 +1887,9 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	engine::bake::RobloxInstance sparks = PartNode("ParticleEmitter", "Sparks");
 	AddValue(sparks, "TextureContent", std::string("rbxassetid://10"));
 	part.Children.push_back(std::move(sparks));
+	engine::bake::RobloxInstance smoke = PartNode("ParticleEmitter", "Smoke");
+	AddValue(smoke, "Texture", std::string("rbxasset://textures/smoke.dds"));
+	part.Children.push_back(std::move(smoke));
 	engine::bake::RobloxInstance decal = PartNode("Decal", "Sign");
 	AddValue(decal, "Texture", std::string("rbxassetid://10"));
 	part.Children.push_back(std::move(decal));
@@ -1886,14 +1902,17 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	options.RobloxAssets = folder;
 	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
 	// One sRGB image for the colour map and the decal, one linear for the normal map.
-	CHECK(report.Textures == 2);
-	CHECK(report.TextureSlots == 4);
+	CHECK(report.Textures == 4);
+	CHECK(report.TextureSlots == 5);
 	CHECK(report.TextureSlotsMissing == 1);
+	CHECK(report.ScriptImages == 1);
 
 	const engine::ecs::Entity storage = store.FindFirstRoot("ReplicatedStorage");
 	REQUIRE(storage != engine::ecs::NULL_ENTITY);
 	const engine::ecs::Entity images = store.FindFirstChild(storage, "ImportedTextures");
 	REQUIRE(images != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(images, "Image 12") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(images, "Image textures/smoke") != engine::ecs::NULL_ENTITY);
 	const engine::ecs::Entity colour = store.FindFirstChild(images, "Image 10");
 	const engine::ecs::Entity linear = store.FindFirstChild(images, "Image 10 linear");
 	REQUIRE(colour != engine::ecs::NULL_ENTITY);
