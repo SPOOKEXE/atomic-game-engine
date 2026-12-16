@@ -287,7 +287,9 @@ TEST_CASE(
 	"[script][remote-event][budget]"
 ) {
 	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
-	End server("remote_event_budget", language, script::HostRole::OfServer(), {.StepBudget = 1000});
+	script::RuntimeLimits limits;
+	limits.StepBudget = 1000;
+	End server("remote_event_budget", language, script::HostRole::OfServer(), limits);
 	server.Run(
 		R"(workspace.Link.OnServerEvent:Connect(function(_, payload)
 			if payload == "exhaust" then while true do end end
