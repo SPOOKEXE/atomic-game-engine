@@ -257,12 +257,15 @@ namespace engine::script {
 			return 1;
 		}
 
-		// `os.clock()` - the real timer, sampled once per tick. A plugin reads
+		// `os.clock()` - the real timer, sampled once per tick and stepped a
+		// little at each read. A plugin reads
 		// the monotonic clock on every call so it can time its own work.
 		int OsClock(lua_State *state) {
-			const LuauContext &context = ContextOf(state);
+			LuauContext &context = ContextOf(state);
 			lua_pushnumber(
-				state, context.LiveClock ? core::Clock::Seconds() : ClockNow(*context.World, context.Clock)
+				state,
+				context.LiveClock ? core::Clock::Seconds()
+								  : context.Reads.Next(ClockNow(*context.World, context.Clock))
 			);
 			return 1;
 		}

@@ -4,6 +4,7 @@
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WallClock.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -31,6 +32,16 @@ namespace engine::script {
 		if (clock.FollowsBeats()) return clock.BeatClockSeconds();
 		const world::WallClock *anchor = store.Resource<world::WallClock>();
 		return anchor != nullptr ? anchor->TickClock : 0.0;
+	}
+
+	double ClockReads::Next(double sample) {
+		// A sample behind the last one is another timeline: a restored world.
+		if (sample < Sample)
+			Last = sample;
+		else
+			Last = std::max(sample, Last + CLOCK_READ_STEP_SECONDS);
+		Sample = sample;
+		return Last;
 	}
 
 	int32_t UtcOffsetNow(const ecs::Store &store, const TaskClock &clock) {

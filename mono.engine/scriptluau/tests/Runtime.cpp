@@ -751,15 +751,15 @@ TEST_CASE("only a plugin runtime runs native code, and it agrees with bytecode",
 	CHECK(interpreted.ends_with(" 14"));
 }
 
-// A plugin times its own work, so its `os.clock()` moves inside one function. A
-// game's stays on the per-tick sample, which is what keeps a replay exact.
-TEST_CASE("only a plugin's os.clock moves within a tick", "[scriptluau][clock]") {
+// A plugin times its own work, so its `os.clock()` measures a loop. A game's
+// only orders its reads on the per-tick sample, which keeps a replay exact.
+TEST_CASE("only a plugin's os.clock measures work within a tick", "[scriptluau][clock]") {
 	constexpr std::string_view source = R"(
 local before = os.clock()
 local sum = 0
 for i = 1, 1000000 do sum += i end
 local after = os.clock()
-workspace.Name = after > before and 'moved' or 'held'
+workspace.Name = after - before > 1e-5 and 'moved' or 'held'
 if debug then
     debug.profilebegin('outer')
     debug.profilebegin('left open')

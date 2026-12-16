@@ -721,8 +721,8 @@ namespace engine::script {
 		}
 
 		JSValue OsClock(JSContext *context, JSValueConst, int, JSValueConst *) {
-			const JsContext &bound = JsOf(context);
-			return JS_NewFloat64(context, ClockNow(*bound.World, bound.Clock));
+			JsContext &bound = JsOf(context);
+			return JS_NewFloat64(context, bound.Reads.Next(ClockNow(*bound.World, bound.Clock)));
 		}
 
 		// `os.time(table?)`, a date table read as UTC, as in Luau.

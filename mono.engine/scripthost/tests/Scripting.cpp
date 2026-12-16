@@ -257,7 +257,11 @@ TEST_CASE("the clock a script reads is the world's anchored clock, never the wal
 			assert(tick() == 60, 'tick() is not the tick count')
 			assert(time() > 0, 'time() did not advance')
 			assert(math.abs(DateTime.now().UnixTimestampMillis - 1700000001500) <= 1, 'a second of ticks did not move the date')
-			assert(os.clock() == 42.25, 'os.clock moved without a tick sample')
+			assert(os.clock() - 42.25 < 1e-5, 'os.clock moved without a tick sample')
+
+			-- Two reads in one tick are ordered.
+			local first = os.clock()
+			assert(os.clock() > first, 'two reads in one tick are equal')
 		)");
 	}
 

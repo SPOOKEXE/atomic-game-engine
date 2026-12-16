@@ -25,6 +25,7 @@
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/script/DataCaptureBridge.hpp>
 #include <engine/script/DataLifecycleBridge.hpp>
+#include <engine/script/DateTime.hpp>
 #include <engine/script/Debris.hpp>
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
@@ -158,6 +159,9 @@ namespace engine::script {
 		TaskQueue Tasks;
 		// What `Tasks`, `Waiters` and `Debris` deadlines count in.
 		TaskClock Clock;
+
+		// The `os.clock()` reads this VM has made.
+		ClockReads Reads;
 
 		// What `ContextActionService` has bound, highest priority first.
 		//
