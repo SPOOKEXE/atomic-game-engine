@@ -121,6 +121,8 @@ RENDERING:
 - [_] godot's render graphs (design-wise, separate into layers)
 - [_] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
 - [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
+- [_] water ripples from wind along water (native water sim dependency)
+- [_] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
 
 PIPELINES:
 - [_] [asset-pipelines](docs/system-plans/asset-pipelines.md)
