@@ -51,9 +51,10 @@ namespace engine::gui {
 		MouseButton1Changed,
 		MouseButton2Changed,
 
-		// The wheel turned over an element. The element under the pointer gets it
-		// first and then each `GuiObject` above it, because a wheel is for the
-		// panel as much as for the button it happens to be over.
+		// The wheel turned over an element. The element drawn under the pointer
+		// gets it first and then each `GuiObject` above it, whether or not they
+		// take clicks, because a wheel is for the panel as much as for the button
+		// it happens to be over. A click target behind them hears it after.
 		// `GuiEvent::Wheel` is how far.
 		//
 		// @since v0.27

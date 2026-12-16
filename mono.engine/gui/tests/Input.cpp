@@ -719,6 +719,29 @@ TEST_CASE("the wheel scrolls the nearest able frame, inner first, and zooms a no
 		CHECK(world.Data.Get<Scrolling>(frame)->CanvasPosition.Y == Approx(10.0f));
 	}
 
+	SECTION("a frame that takes no clicks hears the wheel, and so does the target behind it") {
+		World world("gui_input.wheel_over_label");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity button = world.Make("TextButton", screen);
+		world.Box(button, 0.0f, 0.0f, 100.0f, 100.0f);
+		const Entity panel = world.Make("Frame", screen);
+		world.Box(panel, 0.0f, 0.0f, 100.0f, 100.0f);
+		world.Data.GetMutable<Element>(panel)->ZIndex = 2;
+		const Entity mark = world.Make("Frame", panel);
+		world.Box(mark, 0.0f, 0.0f, 50.0f, 50.0f);
+
+		Pointer pointer;
+		pointer.Position = Vector2{20.0f, 20.0f};
+		pointer.Wheel = 2.0f;
+		std::vector<Entity> heard;
+		for (const GuiEvent &event : Send(world, pointer)) {
+			if (event.Kind != EventKind::Scrolled) continue;
+			CHECK(event.Wheel == 2.0f);
+			heard.push_back(event.Instance);
+		}
+		CHECK(heard == std::vector<Entity>{mark, panel, button});
+	}
+
 	SECTION("a nested scrolling frame takes the wheel before its parent") {
 		World world("gui_input.nested_wheel");
 		const Entity screen = world.Make("ScreenGui");

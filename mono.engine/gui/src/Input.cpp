@@ -2410,11 +2410,23 @@ namespace engine::gui {
 		// from under the button before it is pressed.
 		if (pointer.Wheel != 0.0f && pointer.Inside) {
 			Wheel(store, list, pointer);
-			for (Entity over = found; over != NULL_ENTITY; over = store.ParentOf(over)) {
-				if (store.Get<Element>(over) == nullptr) continue;
+			const auto scrolled = [&](Entity over) {
 				const size_t before = Events.size();
 				emit(EventKind::Scrolled, over);
 				if (Events.size() > before) Events.back().Wheel = pointer.Wheel;
+			};
+			// What is drawn under the pointer hears the wheel even when it takes no
+			// clicks, then the click target behind it.
+			const Entity seen =
+				pointer.Collector == NULL_ENTITY ? PickVisibleScreen(list, pointer.Position) : NULL_ENTITY;
+			for (Entity over = seen; over != NULL_ENTITY; over = store.ParentOf(over)) {
+				if (store.Get<Element>(over) == nullptr || !AllowsModal(store, over)) continue;
+				scrolled(over);
+			}
+			for (Entity over = found; over != NULL_ENTITY; over = store.ParentOf(over)) {
+				if (store.Get<Element>(over) == nullptr) continue;
+				if (over == seen || (seen != NULL_ENTITY && store.IsDescendantOf(seen, over))) break;
+				scrolled(over);
 			}
 		}
 
