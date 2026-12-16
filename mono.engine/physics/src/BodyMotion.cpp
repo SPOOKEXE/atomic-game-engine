@@ -33,12 +33,22 @@ namespace engine::physics {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
 
-		// The humanoid the root's model names, or the root itself for a
-		// single-part character.
+		// The humanoid that steers `root`: the one its model names, the one
+		// beside it that names it (a body no player has worn has no
+		// `Character` row), or the root itself for a single-part character.
 		ecs::Entity HumanoidOfRoot(const ecs::Store &store, ecs::Entity root) {
 			if (store.Has<scene::Humanoid>(root)) return root;
-			const scene::Character *rig = store.Get<scene::Character>(store.ParentOf(root));
-			return rig != nullptr && rig->Root == root ? rig->Humanoid : ecs::NULL_ENTITY;
+			const ecs::Entity model = store.ParentOf(root);
+			if (model == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
+			if (const scene::Character *rig = store.Get<scene::Character>(model);
+				rig != nullptr && rig->Root == root)
+				return rig->Humanoid;
+			ecs::Entity found = ecs::NULL_ENTITY;
+			store.EachChild(model, [&](ecs::Entity child) {
+				const scene::Humanoid *humanoid = store.Get<scene::Humanoid>(child);
+				if (found == ecs::NULL_ENTITY && humanoid != nullptr && humanoid->RootPart == root) found = child;
+			});
+			return found;
 		}
 
 		// A character's root is moved by its controller. Its step keeps no

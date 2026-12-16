@@ -342,6 +342,8 @@ TEST_CASE("a knock moves a standing character, and counts once in the air", "[ga
 	const Walker shoved(world, Vector3{0.0f, 0.0f, 0.0f}, "Shoved");
 	const Walker driven(world, Vector3{0.0f, 0.0f, 20.0f}, "Driven");
 	const Walker falling(world, Vector3{0.0f, 30.0f, 40.0f}, "Falling");
+	// A mob loaded from a file: a humanoid that names its root, and no `Character` row.
+	world.Store.Remove<scene::Character>(driven.Model);
 	world.Tick(3);
 	REQUIRE(shoved.Row(world).Grounded);
 	REQUIRE_FALSE(falling.Row(world).Grounded);
