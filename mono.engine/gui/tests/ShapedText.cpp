@@ -637,6 +637,15 @@ TEST_CASE("bundled faces cover the symbols game text uses", "[gui][text]") {
 			CHECK(shaped.Glyphs[0].Index != 0);
 		}
 	}
+
+	// Each character is drawn once, whichever faces the line changes between.
+	const ShapedText mixed = ShapeText(package, TextShapeRequest{.Text = "⚔ A ⚔B", .PixelSize = 16.0f});
+	std::vector<uint32_t> bytes;
+	for (const ShapedGlyph &glyph : mixed.Glyphs) {
+		CHECK(glyph.Index != 0);
+		bytes.push_back(glyph.SourceByte);
+	}
+	CHECK(bytes == std::vector<uint32_t>{0, 3, 4, 5, 6, 9});
 }
 
 TEST_CASE("text keeps shaping past the sizes the face cache holds", "[gui][text]") {

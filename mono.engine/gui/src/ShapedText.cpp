@@ -571,7 +571,7 @@ namespace engine::gui {
 							}
 						);
 					}
-					if (previousFace == std::numeric_limits<size_t>::max()) {
+					if (selected != previousFace) {
 						sliceBegin = index;
 					}
 					previousFace = selected;
