@@ -1760,10 +1760,21 @@ namespace engine::ecs {
 		// **Opt in, exactly as observing a component is.** A world nobody is
 		// watching stores nothing and pays one branch per `SetParent`; the
 		// alternative is a list that grows for the life of every world with no
-		// script draining it. Idempotent, and there is no way back off - the
-		// same shape `Observe` has, for the same reason: a second listener
-		// connecting must not be able to switch the first one off.
-		void ObserveTree();
+		// script draining it. Idempotent per reader.
+		//
+		// A world can hold several script runtimes: the game's, a Luau companion
+		// and Studio's plugins. Each names itself and is given its own list, so
+		// none of them takes what another has yet to hear.
+		//
+		// @param reader Who will take the changes, compared by address only.
+		//               Null for the store's own list, which fills only while no
+		//               reader is named.
+		void ObserveTree(const void *reader = nullptr);
+
+		// Drops one named reader and its list. Recording stops with the last.
+		//
+		// @param reader What `ObserveTree` was given.
+		void StopObservingTree(const void *reader);
 
 		// Whether reparents are being recorded.
 		//
@@ -1778,10 +1789,12 @@ namespace engine::ecs {
 		// leaves the store's list empty before the first listener runs, so a
 		// reparent made from inside a handler belongs to the next delivery.
 		//
-		// @param out Cleared, then swapped with what the store has recorded.
-		void TakeTreeChanges(std::vector<TreeChange> &out);
+		// @param out    Cleared, then swapped with what the store has recorded.
+		// @param reader What `ObserveTree` was given. One that never observed is
+		//               handed nothing while a named reader exists.
+		void TakeTreeChanges(std::vector<TreeChange> &out, const void *reader = nullptr);
 
-		// Installs the one listener told about a removal *before* it happens.
+		// Installs a listener told about a removal *before* it happens.
 		//
 		// **The only synchronous signal in the engine, and the only one that
 		// has to be.** Everything else is recorded and delivered at the next
@@ -1796,25 +1809,28 @@ namespace engine::ecs {
 		// Called as `body(ancestor, descendant)` once per losing ancestor per
 		// leaving instance, which is Roblox's fan-out for `DescendantRemoving`.
 		//
-		// **One listener, replaced rather than added to.** A world runs one
-		// script runtime, and a second subscriber would need a disconnect
-		// mechanism for a surface with one caller.
+		// **One listener per owner, replaced rather than added to.** Several
+		// script runtimes can share a world, and each hears every removal in the
+		// order the owners first installed one.
 		//
 		// The listener must be cleared before it outlives whatever it captured.
 		// See `ClearDescendantRemoving`.
 		//
-		// @param body What to call. An empty function is the same as clearing.
-		void OnDescendantRemoving(std::function<void(Entity, Entity)> body);
+		// @param body  What to call. An empty function is the same as clearing.
+		// @param owner Whose listener this is, compared by address only.
+		void OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner = nullptr);
 
-		// Takes the removal listener back.
+		// Takes one owner's removal listener back.
 		//
 		// **Called before the store outlives the VM**, exactly as
 		// `script::ChangeQueue::Detach` is: a store is often declared before
 		// the runtime that binds it and destroyed after, so a listener holding
 		// a `lua_State *` outlives the state unless something takes it back.
-		void ClearDescendantRemoving();
+		//
+		// @param owner What `OnDescendantRemoving` was given.
+		void ClearDescendantRemoving(const void *owner = nullptr);
 
-		// Reports whether a synchronous removal listener is installed.
+		// Reports whether any synchronous removal listener is installed.
 		// @return True while removals can invoke that listener.
 		bool HasDescendantRemoving() const;
 
@@ -1827,8 +1843,8 @@ namespace engine::ecs {
 		// its caller prepares its own record. Neither does `Destroy`, which
 		// removes a bare row rather than an instance.
 		//
-		// One observer, replaced rather than added to, as `OnDescendantRemoving`
-		// is. It must only read this store.
+		// One observer, replaced rather than added to. It must only read this
+		// store.
 		//
 		// @param body What to call. An empty function clears it.
 		void OnDestroyingInstance(std::function<void(Entity)> body);
@@ -2180,9 +2196,9 @@ namespace engine::ecs {
 		// `MarkChanged<T>` that outlives the next `ClearChanges`.
 		//
 		// For a write made between two ticks, as a key typed into a text box, a
-		// scrolled frame or a value the other end of a connection sent is. The next tick starts by clearing, so without this
-		// nobody would be told of the write. It is marked again after each clear
-		// until `FlushSignals` has reported it.
+		// scrolled frame or a value the other end of a connection sent is. The next tick starts by clearing,
+		// so without this nobody would be told of the write. It is marked again after each clear until
+		// `FlushSignals` has reported it.
 		//
 		// @param entity The row.
 		// @since v0.27

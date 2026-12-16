@@ -4657,6 +4657,39 @@ TEST_CASE("a world nobody watches records no tree changes", "[scripting]") {
 	CHECK(store.TreeObserved());
 }
 
+TEST_CASE("two runtimes on one world each hear its events", "[scripting]") {
+	// A game's scripts and a Studio plugin share a world in Play. Whichever beats
+	// first must not take what the other has yet to hear.
+	RegisterClasses();
+	Store store("script_test");
+	(void)engine::scene::InstallServices(store);
+	const Entity player = engine::scene::AddPlayer(store, "Ada");
+	const auto plugin = MakeRuntime(store, Language::Luau);
+	const auto game = MakeRuntime(store, Language::Luau);
+	const auto listen = [](const std::string &who) {
+		return "local function note(what) workspace:SetAttribute('" + who + "', (workspace:GetAttribute('" +
+			   who + "') or '') .. what) end\n" + R"(
+			local ada = game:GetService('Players').Ada
+			ada.CharacterAdded:Connect(function() note('+') end)
+			ada.CharacterRemoving:Connect(function() note('-') end)
+			workspace.ChildAdded:Connect(function(child) note('c') end)
+		)";
+	};
+	MustRun(*plugin, listen("Plugin").c_str());
+	MustRun(*game, listen("Game").c_str());
+	const auto beat = [&] {
+		REQUIRE(plugin->Heartbeat(1.0f / 60.0f));
+		REQUIRE(game->Heartbeat(1.0f / 60.0f));
+	};
+
+	REQUIRE(engine::scene::LoadCharacter(store, player) != engine::ecs::NULL_ENTITY);
+	beat();
+	REQUIRE(engine::scene::RemoveCharacter(store, player));
+	beat();
+	MustRun(*game, "assert(workspace:GetAttribute('Plugin') == 'c+-', workspace:GetAttribute('Plugin'))");
+	MustRun(*game, "assert(workspace:GetAttribute('Game') == 'c+-', workspace:GetAttribute('Game'))");
+}
+
 TEST_CASE("DescendantRemoving announces a destroyed subtree once", "[scripting]") {
 	// A destroy takes the ancestors inside the subtree with it, so a model
 	// being destroyed fires on itself for its own children as well as on the

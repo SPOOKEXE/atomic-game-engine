@@ -88,7 +88,10 @@ namespace engine::ecs {
 		//                 ancestors inside the subtree lose their children too;
 		//                 false for a reparent, where they move along with it.
 		void NotifyRemoving(StoreState &state, Entity leaving, Entity from, Entity to, bool ownChain) {
-			if (!state.BeforeRemoving || state.SilentRemoval || state.Announcing >= MAXIMUM_ANNOUNCING) {
+			const bool heard = std::ranges::any_of(state.BeforeRemoving, [](const auto &listener) {
+				return listener.Body != nullptr;
+			});
+			if (!heard || state.SilentRemoval || state.Announcing >= MAXIMUM_ANNOUNCING) {
 				return;
 			}
 
@@ -122,17 +125,22 @@ namespace engine::ecs {
 					if (to != NULL_ENTITY && IsDescendantOf(state, to, above)) {
 						break;
 					}
-					auto listener = state.BeforeRemoving;
-					if (!listener) return;
 					const uint64_t revision = state.TreeRevision;
-					(*listener)(above, subject);
 					// A handler that changed the tree may have announced and
 					// completed this removal itself, or moved the subject away
 					// from the rest of this chain.
-					if (state.TreeRevision != revision &&
-						(!IsEntityAlive(state, subject) || !IsEntityAlive(state, above) ||
-						 !IsDescendantOf(state, subject, above)))
-						break;
+					const auto moved = [&] {
+						return state.TreeRevision != revision &&
+							   (!IsEntityAlive(state, subject) || !IsEntityAlive(state, above) ||
+								!IsDescendantOf(state, subject, above));
+					};
+					// By index and by copy: a listener may install, replace or
+					// clear one while it runs.
+					for (size_t index = 0; index < state.BeforeRemoving.size() && !moved(); index++) {
+						const auto body = state.BeforeRemoving[index].Body;
+						if (body != nullptr) (*body)(above, subject);
+					}
+					if (moved()) break;
 				}
 			}
 		}
@@ -144,10 +152,9 @@ namespace engine::ecs {
 		// @param from     The parent it left.
 		// @param to       The parent it joined.
 		void RecordTreeChange(StoreState &state, Entity instance, Entity from, Entity to) {
-			if (!state.WatchTree) {
-				return;
-			}
-			state.TreeChanges.push_back(TreeChange{instance, from, to});
+			state.EachTreeList([&](std::vector<TreeChange> &list) {
+				list.push_back(TreeChange{instance, from, to});
+			});
 		}
 
 		template <typename T> void ReserveAdditional(std::vector<T> &entries, size_t additional) {
@@ -166,9 +173,7 @@ namespace engine::ecs {
 		// No callback runs after this point. Reserve before touching any links so
 		// a failed allocation cannot leave the hierarchy half reparented.
 		void PrepareReparent(StoreState &state) {
-			if (state.WatchTree) {
-				ReserveAdditional(state.TreeChanges, 1);
-			}
+			state.EachTreeList([](std::vector<TreeChange> &list) { ReserveAdditional(list, 1); });
 			if (state.Watched.empty()) {
 				return;
 			}

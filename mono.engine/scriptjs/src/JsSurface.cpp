@@ -167,12 +167,12 @@ namespace engine::script {
 
 			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
 				kind == SignalKind::AncestryChanged) {
-				bound.World->ObserveTree();
+				bound.World->ObserveTree(&bound);
 				return;
 			}
 
 			if (kind == SignalKind::PlayerAdded) {
-				bound.World->ObserveTree();
+				bound.World->ObserveTree(&bound);
 				return;
 			}
 
@@ -182,7 +182,7 @@ namespace engine::script {
 			// The end of a contact may name a destroyed part for the same reason.
 			if (kind == SignalKind::ChildRemoved || kind == SignalKind::TouchEnded ||
 				kind == SignalKind::PhysicsContact) {
-				bound.World->ObserveTree();
+				bound.World->ObserveTree(&bound);
 			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
 					   kind == SignalKind::CharacterRemoving) {
 				bound.RemovingSignals = true;
@@ -195,70 +195,73 @@ namespace engine::script {
 			bound.RemovingHooked = true;
 
 			ecs::Store *world = bound.World;
-			bound.World->OnDescendantRemoving([context, world](Entity ancestor, Entity leaving) {
-				JsContext &hooked = JsOf(context);
-				// Once per leaving instance, from its own parent, and only while
-				// a tree pump will deliver and then drop the record.
-				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
-					hooked.Departed.Record(
-						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
-					);
-				}
-				if (!hooked.RemovingSignals) {
-					return;
-				}
-
-				JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
-				if (runtime == nullptr) {
-					ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
-					return;
-				}
-				JavaScriptRuntime::EntryGuard guard(*runtime);
-				if (!guard) {
-					ENGINE_WARN(
-						"[script] a DescendantRemoving handler was refused: {}", runtime->LastError()
-					);
-					return;
-				}
-
-				JSValue subject = MakeJsInstance(context, leaving);
-
-				// **Logged rather than returned**, because there is nowhere to
-				// return it to: this runs underneath `Store::SetParent`, called
-				// from wherever in the engine chose to move something. A
-				// handler that throws must not take the reparent with it.
-				const std::string failed =
-					FireJsSignal(context, SignalKind::DescendantRemoving, ancestor, 1, &subject);
-				if (!failed.empty()) {
-					ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
-				}
-
-				// The Luau side's reason, unchanged: a character dies by being
-				// destroyed, so the barrier would hand a handler a model it
-				// cannot read a property off. `PlayerLosingCharacter` is what
-				// makes this fire once rather than once per ancestor.
-				if (const Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
-					losing != ecs::NULL_ENTITY) {
-					const std::string lost =
-						FireJsSignal(context, SignalKind::CharacterRemoving, losing, 1, &subject);
-					if (!lost.empty()) {
-						ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+			bound.World->OnDescendantRemoving(
+				[context, world](Entity ancestor, Entity leaving) {
+					JsContext &hooked = JsOf(context);
+					// Once per leaving instance, from its own parent, and only while
+					// a tree pump will deliver and then drop the record.
+					if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+						hooked.Departed.Record(
+							leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+						);
 					}
-				}
-
-				// The Luau side's reason, unchanged: `PlayerRemoving` rides
-				// this hook because a game saving somebody's progress on the
-				// way out needs the player still there to read.
-				if (IsPlayerOfService(*world, ancestor, leaving)) {
-					const std::string left =
-						FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
-					if (!left.empty()) {
-						ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
+					if (!hooked.RemovingSignals) {
+						return;
 					}
-				}
 
-				JS_FreeValue(context, subject);
-			});
+					JavaScriptRuntime *runtime = JsOf(context).OwnerRuntime;
+					if (runtime == nullptr) {
+						ENGINE_WARN("[script] DescendantRemoving has no owning JavaScript runtime");
+						return;
+					}
+					JavaScriptRuntime::EntryGuard guard(*runtime);
+					if (!guard) {
+						ENGINE_WARN(
+							"[script] a DescendantRemoving handler was refused: {}", runtime->LastError()
+						);
+						return;
+					}
+
+					JSValue subject = MakeJsInstance(context, leaving);
+
+					// **Logged rather than returned**, because there is nowhere to
+					// return it to: this runs underneath `Store::SetParent`, called
+					// from wherever in the engine chose to move something. A
+					// handler that throws must not take the reparent with it.
+					const std::string failed =
+						FireJsSignal(context, SignalKind::DescendantRemoving, ancestor, 1, &subject);
+					if (!failed.empty()) {
+						ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
+					}
+
+					// The Luau side's reason, unchanged: a character dies by being
+					// destroyed, so the barrier would hand a handler a model it
+					// cannot read a property off. `PlayerLosingCharacter` is what
+					// makes this fire once rather than once per ancestor.
+					if (const Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
+						losing != ecs::NULL_ENTITY) {
+						const std::string lost =
+							FireJsSignal(context, SignalKind::CharacterRemoving, losing, 1, &subject);
+						if (!lost.empty()) {
+							ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+						}
+					}
+
+					// The Luau side's reason, unchanged: `PlayerRemoving` rides
+					// this hook because a game saving somebody's progress on the
+					// way out needs the player still there to read.
+					if (IsPlayerOfService(*world, ancestor, leaving)) {
+						const std::string left =
+							FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
+						if (!left.empty()) {
+							ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
+						}
+					}
+
+					JS_FreeValue(context, subject);
+				},
+				&bound
+			);
 		}
 
 		JSValue ConnectTo(JSContext *context, JSValueConst self, int argc, JSValueConst *argv, bool once) {
@@ -1311,7 +1314,7 @@ namespace engine::script {
 		// it makes belongs to the next delivery instead of being appended to
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
-		bound.World->TakeTreeChanges(changes);
+		bound.World->TakeTreeChanges(changes, &bound);
 
 		// The names recorded so far stay readable until this delivery ends.
 		bound.Departed.Begin();
@@ -1437,11 +1440,11 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpJsCharacters(JSContext *context) {
+	std::string PumpJsCharacters(JSContext *context, uint64_t &cursor) {
 		JsContext &bound = JsOf(context);
 
 		std::vector<scene::CharacterChange> changes;
-		scene::TakeCharacterChanges(*bound.World, changes);
+		scene::TakeCharacterChanges(*bound.World, cursor, changes);
 		if (changes.empty()) {
 			return {};
 		}

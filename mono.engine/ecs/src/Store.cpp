@@ -1114,39 +1114,72 @@ namespace engine::ecs {
 		return engine::ecs::FindFirstAncestorWhichIsA(*State, instance, id);
 	}
 
-	void Store::ObserveTree() {
+	void Store::ObserveTree(const void *reader) {
 		RequireOwningThread("ObserveTree");
 
 		State->WatchTree = true;
+		if (reader == nullptr) return;
+		auto &readers = State->TreeReaders;
+		if (std::ranges::find(readers, reader, &StoreState::TreeReader::Owner) != readers.end()) return;
+		readers.push_back({reader, {}});
+		if (readers.size() == 1) readers.front().Pending.swap(State->TreeChanges);
+	}
+
+	void Store::StopObservingTree(const void *reader) {
+		auto &readers = State->TreeReaders;
+		if (std::erase_if(readers, [&](const auto &held) { return held.Owner == reader; }) == 0) return;
+		if (readers.empty()) State->WatchTree = false;
 	}
 
 	bool Store::TreeObserved() const {
 		return State->WatchTree;
 	}
 
-	void Store::TakeTreeChanges(std::vector<TreeChange> &out) {
+	void Store::TakeTreeChanges(std::vector<TreeChange> &out, const void *reader) {
 		RequireOwningThread("TakeTreeChanges");
 
 		out.clear();
-		out.swap(State->TreeChanges);
+		auto &readers = State->TreeReaders;
+		if (readers.empty()) {
+			out.swap(State->TreeChanges);
+			return;
+		}
+		const auto held = std::ranges::find(readers, reader, &StoreState::TreeReader::Owner);
+		if (held != readers.end()) out.swap(held->Pending);
 	}
 
-	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body) {
+	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner) {
 		RequireOwningThread("OnDescendantRemoving");
 
 		if (!body) {
-			State->BeforeRemoving.reset();
+			ClearDescendantRemoving(owner);
 			return;
 		}
-		State->BeforeRemoving = std::make_shared<const std::function<void(Entity, Entity)>>(std::move(body));
+		auto shared = std::make_shared<const std::function<void(Entity, Entity)>>(std::move(body));
+		auto &listeners = State->BeforeRemoving;
+		auto slot = std::ranges::find_if(listeners, [&](const auto &held) {
+			return held.Body != nullptr && held.Owner == owner;
+		});
+		if (slot == listeners.end()) {
+			slot = std::ranges::find(listeners, nullptr, &StoreState::RemovalListener::Body);
+		}
+		if (slot == listeners.end()) {
+			listeners.push_back({owner, std::move(shared)});
+		} else {
+			*slot = {owner, std::move(shared)};
+		}
 	}
 
-	void Store::ClearDescendantRemoving() {
-		State->BeforeRemoving = {};
+	void Store::ClearDescendantRemoving(const void *owner) {
+		for (StoreState::RemovalListener &held : State->BeforeRemoving) {
+			if (held.Owner == owner) held.Body.reset();
+		}
 	}
 
 	bool Store::HasDescendantRemoving() const {
-		return static_cast<bool>(State->BeforeRemoving);
+		return std::ranges::any_of(State->BeforeRemoving, [](const auto &held) {
+			return held.Body != nullptr;
+		});
 	}
 
 	void Store::OnDestroyingInstance(std::function<void(Entity)> body) {
@@ -1734,9 +1767,9 @@ namespace engine::ecs {
 
 	bool Store::Listened(ComponentId component) const {
 		return std::any_of(
-			State->Listeners.begin(), State->Listeners.end(), [component](const StoreState::Listener &listener) {
-				return listener.Subject == component;
-			}
+			State->Listeners.begin(),
+			State->Listeners.end(),
+			[component](const StoreState::Listener &listener) { return listener.Subject == component; }
 		);
 	}
 

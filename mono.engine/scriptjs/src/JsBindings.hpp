@@ -303,9 +303,10 @@ namespace engine::script {
 	// The JavaScript half of `PumpCharacters`.
 	//
 	// @param context The VM to deliver into.
+	// @param cursor  The runtime's position in the change sequence.
 	// @return The first error a handler raised, or empty.
 	// @since v0.17
-	std::string PumpJsCharacters(JSContext *context);
+	std::string PumpJsCharacters(JSContext *context, uint64_t &cursor);
 
 	// The JavaScript half of `PumpAnimationEvents`.
 	std::string PumpJsAnimationEvents(JSContext *context, uint64_t &cursor);

@@ -60,8 +60,8 @@ namespace engine::script {
 		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
-		  ContactReportCursor(NextContactReport(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
-		  TagChangeCursor(scene::FirstTagChange(store)) {}
+		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
+		  VideoEventCursor(gui::FirstVideoEvent(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();

@@ -171,7 +171,9 @@ namespace engine::ecs {
 			if (parent == nullptr) {
 				// A destroyed authority parent leaves the intact local subtree as
 				// a root. A reused index at another generation is a different parent.
-				if (state.WatchTree) state.TreeChanges.push_back({branch.Root, branch.Parent, NULL_ENTITY});
+				state.EachTreeList([&](std::vector<TreeChange> &list) {
+					list.push_back({branch.Root, branch.Parent, NULL_ENTITY});
+				});
 				return;
 			}
 			Entity last = parent->LastChild;
@@ -433,8 +435,13 @@ namespace engine::ecs {
 				body.WriteUInt64(entity.Id);
 		}
 		body.WriteBool(state.WatchTree);
-		body.WriteUInt64(state.TreeChanges.size());
-		for (const TreeChange &change : state.TreeChanges) {
+		// Every reader's list is a tail of one history, so the longest holds
+		// what any of them has yet to hear.
+		const std::vector<TreeChange> *unheard = &state.TreeChanges;
+		for (const StoreState::TreeReader &reader : state.TreeReaders)
+			if (reader.Pending.size() > unheard->size()) unheard = &reader.Pending;
+		body.WriteUInt64(unheard->size());
+		for (const TreeChange &change : *unheard) {
 			body.WriteUInt64(change.Instance.Id);
 			body.WriteUInt64(change.From.Id);
 			body.WriteUInt64(change.To.Id);
@@ -521,7 +528,8 @@ namespace engine::ecs {
 		ResourceTable emptyResources;
 		const WorldTime emptyClock{};
 		emptyResources.Reach(Components::Of<WorldTime>()).PushCopy(&emptyClock);
-		const bool replacing = !state.Tables.empty() || !state.Watched.empty() || !state.TreeChanges.empty();
+		bool replacing = !state.Tables.empty() || !state.Watched.empty();
+		state.EachTreeList([&](const std::vector<TreeChange> &list) { replacing |= !list.empty(); });
 		std::vector<ComponentId> previousWatched = std::move(state.Watched);
 		std::vector<uint64_t> previousChanges = std::move(state.ComponentChanges);
 		std::vector<uint64_t> previousMembership = std::move(state.ComponentMembershipChanges);
@@ -803,14 +811,15 @@ namespace engine::ecs {
 					return refuse();
 				}
 				state.WatchTree = state.WatchTree || watchTree;
-				state.TreeChanges.reserve(static_cast<size_t>(count));
+				std::vector<TreeChange> unheard;
+				unheard.reserve(static_cast<size_t>(count));
 				for (uint64_t index = 0; index < count; index++) {
-					state.TreeChanges.push_back(
-						{Entity{reader.ReadUInt64()},
-						 Entity{reader.ReadUInt64()},
-						 Entity{reader.ReadUInt64()}}
-					);
+					const Entity instance{reader.ReadUInt64()};
+					const Entity from{reader.ReadUInt64()};
+					const Entity to{reader.ReadUInt64()};
+					unheard.push_back({instance, from, to});
 				}
+				state.EachTreeList([&](std::vector<TreeChange> &list) { list = unheard; });
 			} else if (version == 8 && !reader.Failed()) {
 				// Version 8 recorded bits but not the row queue. Reconstruct the
 				// pending rows in table order; the original write order is unavailable.

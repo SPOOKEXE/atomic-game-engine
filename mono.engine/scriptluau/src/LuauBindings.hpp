@@ -1214,10 +1214,11 @@ namespace engine::script {
 	// carries the one consequence a caller has to know: the model named by a
 	// removal may already have been destroyed.
 	//
-	// @param state The VM to deliver into.
+	// @param state  The VM to deliver into.
+	// @param cursor The runtime's position in the change sequence.
 	// @return The first error a handler raised, or empty.
 	// @since v0.17
-	std::string PumpCharacters(lua_State *state);
+	std::string PumpCharacters(lua_State *state, uint64_t &cursor);
 
 	// Fires `track:GetMarkerReachedSignal(name)`, `track.DidLoop` and
 	// `track.Stopped` for the track clock's reports this runtime has not seen,

@@ -526,9 +526,10 @@ namespace engine::script {
 		// was destroyed - which is the ordinary case, because a world is
 		// destroyed after the scripts that built it. `CloseJsBindings` takes
 		// the change subscriptions back for the same reason.
-		Store.ClearDescendantRemoving();
-
 		if (Context != nullptr) {
+			const JsContext *bound = &JsOf(Context);
+			Store.ClearDescendantRemoving(bound);
+			Store.StopObservingTree(bound);
 			for (auto &[promise, reason] : Rejections) {
 				JS_FreeValue(Context, promise);
 				JS_FreeValue(Context, reason);
@@ -1121,7 +1122,7 @@ namespace engine::script {
 		// model parented into `Workspace` *and* a link written onto the
 		// `Player`, and a `CharacterAdded` handler should find a world whose
 		// tree signals have already agreed the model is there.
-		note(PumpJsCharacters(Context));
+		note(PumpJsCharacters(Context, CharacterCursor));
 
 		// The track clock's reports, where the Luau side delivers them.
 		note(PumpJsAnimationEvents(Context, AnimationEventCursor));

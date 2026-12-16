@@ -222,18 +222,11 @@ namespace engine::scene {
 		// path that adds, removes or possesses a character goes through them, so
 		// recording here is recording once.
 		//
-		// The most a world will hold before it starts dropping the oldest.
-		//
-		// **A bound, because nothing guarantees a drain.** A world with no
-		// script runtime - a client replica, a headless world a host never
-		// scripted - records here and never empties, which is an allocation that
-		// grows with the session and nothing to notice it. Dropping the *oldest*
-		// is the conservative direction for a signal nobody is listening to: the
-		// newest transition is the one a runtime attached later would care about.
-		//
-		// A hundred and twenty-eight is two respawns a second for a minute in a
-		// world nothing drains, which is far past any real barrier interval.
-		constexpr size_t MAXIMUM_PENDING_CHANGES = 128;
+		void AppendChange(CharacterChanges &changes, const CharacterChange &change) {
+			changes.Log.push_back(change);
+			changes.NextSequence++;
+			if (changes.Log.size() > CharacterChanges::MAXIMUM_LOG) changes.Log.erase(changes.Log.begin());
+		}
 
 		void RecordCharacterChange(
 			ecs::Store &store, ecs::Entity player, ecs::Entity model, CharacterChangeKind kind
@@ -242,27 +235,23 @@ namespace engine::scene {
 			if (const CharacterChanges *held = store.Resource<CharacterChanges>()) {
 				changes = *held;
 			}
-			changes.Pending.push_back(CharacterChange{player, model, kind, {}});
-
-			if (changes.Pending.size() > MAXIMUM_PENDING_CHANGES) {
-				changes.Pending.erase(changes.Pending.begin());
-			}
+			AppendChange(changes, {player, model, kind, {}});
 			store.SetResource(changes);
 		}
 
-		// Compares every player's adopted row with what the last drain saw,
-		// appends the differences to `out` and returns whether `changes` moved.
+		// Compares every player's adopted row with what the last read saw, logs
+		// the differences and returns whether `changes` moved.
 		//
 		// A character whose model has not arrived yet, or has gone, counts as
 		// none, so the arrival is reported on the tick a handler can read it.
-		bool
-		NoteAdoptedCharacters(ecs::Store &store, CharacterChanges &changes, std::vector<CharacterChange> &out) {
+		bool NoteAdoptedCharacters(ecs::Store &store, CharacterChanges &changes) {
 			bool moved = std::erase_if(changes.Known, [&](const CharacterChanges::Seen &seen) {
 							 return !store.Alive(seen.Player);
 						 }) > 0;
 			store.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &row) {
 				PlayerCharacters held = row;
-				if (held.Active != ecs::NULL_ENTITY && !store.Alive(held.Active)) held.Active = ecs::NULL_ENTITY;
+				if (held.Active != ecs::NULL_ENTITY && !store.Alive(held.Active))
+					held.Active = ecs::NULL_ENTITY;
 
 				const auto seen = std::ranges::find(changes.Known, player, &CharacterChanges::Seen::Player);
 				if (seen == changes.Known.end()) {
@@ -277,14 +266,14 @@ namespace engine::scene {
 
 				seen->Held = held;
 				moved = true;
-				if (roster) out.push_back({player, held.Active, CharacterChangeKind::Roster, {}});
+				if (roster) AppendChange(changes, {player, held.Active, CharacterChangeKind::Roster, {}});
 				if (before.Active == held.Active) return;
 				// A destroyed body already fired from the store's removal hook.
 				if (before.Active != ecs::NULL_ENTITY && store.Alive(before.Active)) {
-					out.push_back({player, before.Active, CharacterChangeKind::Removing, {}});
+					AppendChange(changes, {player, before.Active, CharacterChangeKind::Removing, {}});
 				}
 				if (held.Active != ecs::NULL_ENTITY) {
-					out.push_back({player, held.Active, CharacterChangeKind::Added, {}});
+					AppendChange(changes, {player, held.Active, CharacterChangeKind::Added, {}});
 				}
 			});
 			return moved;
@@ -807,26 +796,27 @@ namespace engine::scene {
 		return held == nullptr ? 0 : held->Revision;
 	}
 
-	void TakeCharacterChanges(ecs::Store &store, std::vector<CharacterChange> &out) {
+	uint64_t CharacterChangeCursor(const ecs::Store &store) {
+		const CharacterChanges *changes = store.Resource<CharacterChanges>();
+		return changes == nullptr ? 1 : changes->NextSequence;
+	}
+
+	void TakeCharacterChanges(ecs::Store &store, uint64_t &cursor, std::vector<CharacterChange> &out) {
 		out.clear();
 
 		if (store.AdoptOnly()) {
 			CharacterChanges changes;
 			if (const CharacterChanges *held = store.Resource<CharacterChanges>()) changes = *held;
-			if (NoteAdoptedCharacters(store, changes, out)) store.SetResource(changes);
-			return;
+			if (NoteAdoptedCharacters(store, changes)) store.SetResource(changes);
 		}
 
-		auto *changes = store.ResourceMutable<CharacterChanges>();
-		if (changes == nullptr) {
-			return;
-		}
-
-		// **Swapped rather than copied**, which is what makes the list a handler
-		// causes belong to the next drain: a respawn inside a `CharacterAdded`
-		// handler records into an empty list rather than appending to the one
-		// being walked.
-		out.swap(changes->Pending);
+		const CharacterChanges *changes = store.Resource<CharacterChanges>();
+		if (changes == nullptr) return;
+		const uint64_t oldest = changes->NextSequence - changes->Log.size();
+		if (cursor > changes->NextSequence) cursor = oldest;
+		const auto unread = static_cast<std::ptrdiff_t>(std::max(cursor, oldest) - oldest);
+		out.assign(changes->Log.begin() + unread, changes->Log.end());
+		cursor = changes->NextSequence;
 	}
 
 	size_t UpdateRespawns(ecs::Store &store, std::vector<ecs::Entity> &spawned) {

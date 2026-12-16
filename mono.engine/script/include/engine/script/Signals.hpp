@@ -133,7 +133,7 @@ namespace engine::script {
 		// component, so nothing in the tree changes shape when somebody
 		// respawns. What records it is `scene::SetActiveCharacter` - the one
 		// door every possession goes through - and `scene::TakeCharacterChanges`
-		// is what both pumps drain. Both fire for the *active* character only.
+		// is what both pumps read. Both fire for the *active* character only.
 		//
 		// **Two different mechanisms, matching the pair above them.**
 		// `CharacterAdded` is recorded by `scene::SetActiveCharacter` and

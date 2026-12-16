@@ -57,9 +57,9 @@ namespace {
 		return store.Get<Character>(model)->Root;
 	}
 
-	std::vector<CharacterChange> Changes(Store &store) {
+	std::vector<CharacterChange> Changes(Store &store, uint64_t &cursor) {
 		std::vector<CharacterChange> changes;
-		TakeCharacterChanges(store, changes);
+		TakeCharacterChanges(store, cursor, changes);
 		return changes;
 	}
 }
@@ -122,6 +122,7 @@ TEST_CASE("a non-finite intent is refused and the jump latches until consumed", 
 }
 
 TEST_CASE("one player keeps two characters and swaps between them atomically", "[scene][intent][roster]") {
+	uint64_t cursor = 0;
 	Hosted world;
 	Store &store = world.Store_;
 	const Entity player = AddPlayer(store, "Swapper");
@@ -131,7 +132,7 @@ TEST_CASE("one player keeps two characters and swaps between them atomically", "
 	desc.Frame = CFrame(Vector3{6.0f, 0.0f, 0.0f});
 	const Entity second = MakeCharacter(store, desc);
 	REQUIRE(second != NULL_ENTITY);
-	(void)Changes(store);
+	(void)Changes(store, cursor);
 
 	REQUIRE(AddRosterCharacter(store, player, second));
 	CHECK(RosterOf(store, player) == std::vector<Entity>{first, second});
@@ -146,7 +147,7 @@ TEST_CASE("one player keeps two characters and swaps between them atomically", "
 	REQUIRE(WriteIntent(
 		store, firstHumanoid, PlayerDriverOf(store, firstHumanoid, player), Vector3{1.0f, 0.0f, 0.0f}, true
 	));
-	(void)Changes(store);
+	(void)Changes(store, cursor);
 
 	REQUIRE(SetActiveCharacter(store, player, second));
 
@@ -160,7 +161,7 @@ TEST_CASE("one player keeps two characters and swaps between them atomically", "
 	CHECK(NetworkOwnerOf(store, RootOf(store, second)) == player);
 
 	// Removal first, then arrival, and both bodies are still alive to read.
-	const std::vector<CharacterChange> swapped = Changes(store);
+	const std::vector<CharacterChange> swapped = Changes(store, cursor);
 	REQUIRE(swapped.size() == 2);
 	CHECK(swapped[0].Kind == CharacterChangeKind::Removing);
 	CHECK(swapped[0].Character == first);
@@ -171,7 +172,7 @@ TEST_CASE("one player keeps two characters and swaps between them atomically", "
 	// Possessing the active one again changes nothing.
 	REQUIRE(SetActiveCharacter(store, player, second));
 	CHECK(PossessionRevisionOf(store, player) == revision + 1);
-	CHECK(Changes(store).empty());
+	CHECK(Changes(store, cursor).empty());
 
 	// A model outside the roster cannot be possessed.
 	const Entity stranger = MakeCharacter(store, CharacterDesc{});

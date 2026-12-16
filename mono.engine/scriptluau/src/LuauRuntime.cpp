@@ -1012,10 +1012,12 @@ namespace engine::script {
 
 		// **And the removal hook, for exactly the same reason.** It captures
 		// this VM's `lua_State *`, and a store that outlived the runtime would
-		// call into a closed state the next time anything was destroyed. Taken
-		// back unconditionally: a runtime that never installed one is clearing
-		// an empty function.
-		Store.ClearDescendantRemoving();
+		// call into a closed state the next time anything was destroyed. The
+		// tree list goes with it, which nobody would empty again.
+		if (bounds != nullptr) {
+			Store.ClearDescendantRemoving(&bounds->Context);
+			Store.StopObservingTree(&bounds->Context);
+		}
 
 		// Node graph objects hold callback references into this state.
 		if (bounds != nullptr) {
@@ -1883,7 +1885,7 @@ namespace engine::script {
 			// `character.Humanoid` should find a world whose tree signals have
 			// already agreed the model is there.
 			ENGINE_PROFILE_CAT("script characters", core::ProfileCategory::Script);
-			note(PumpCharacters(State));
+			note(PumpCharacters(State, CharacterCursor));
 		}
 		{
 			// The track clock's markers, loops and stops from the last tick,

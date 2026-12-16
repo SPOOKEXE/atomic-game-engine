@@ -1277,6 +1277,9 @@ namespace engine::script {
 		// The next `scene::AnimationEvents` sequence this runtime has not
 		// delivered. The log holds one tick, so a new runtime sees at most that.
 		uint64_t AnimationEventCursor = 0;
+		// The next `scene::CharacterChanges` sequence this runtime has not
+		// delivered. Starts at the log's end when the runtime is made.
+		uint64_t CharacterCursor = 1;
 		// The next `gui::VideoEvents` sequence this runtime has not delivered.
 		// Starts at the log's end when the runtime is made.
 		uint64_t VideoEventCursor = 1;

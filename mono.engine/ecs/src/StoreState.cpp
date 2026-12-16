@@ -740,6 +740,8 @@ namespace engine::ecs {
 		state.ChangedEntities.clear();
 		state.ListedWithoutBit.clear();
 		state.TreeChanges.clear();
+		for (StoreState::TreeReader &reader : state.TreeReaders)
+			reader.Pending.clear();
 		state.DeferDepth = 0;
 	}
 

@@ -74,9 +74,9 @@ using engine::scene::Transform;
 namespace {
 	// The possession changes since the last drain, without the roster records
 	// that accompany them.
-	std::vector<engine::scene::CharacterChange> Possessions(Store &store) {
+	std::vector<engine::scene::CharacterChange> Possessions(Store &store, uint64_t &cursor) {
 		std::vector<engine::scene::CharacterChange> changes;
-		engine::scene::TakeCharacterChanges(store, changes);
+		engine::scene::TakeCharacterChanges(store, cursor, changes);
 		std::erase_if(changes, [](const engine::scene::CharacterChange &change) {
 			return change.Kind == engine::scene::CharacterChangeKind::Roster;
 		});
@@ -637,6 +637,7 @@ TEST_CASE("a wounded character comes back wounded from a file", "[scene][charact
 }
 
 TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene][characters]") {
+	uint64_t cursor = 0;
 	// **What `Player.CharacterAdded` and `CharacterRemoving` are built on, and
 	// the queue deliberately does not carry all of it.** `scene` is L7 and a
 	// signal is L9, so the transitions are written down here and whoever owns a
@@ -656,13 +657,13 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(player != NULL_ENTITY);
 
 	std::vector<engine::scene::CharacterChange> changes;
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	CHECK(changes.empty());
 
 	const Entity firstBody = LoadCharacter(store, player);
 	REQUIRE(firstBody != NULL_ENTITY);
 
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	REQUIRE(changes.size() == 1);
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Player == player);
@@ -670,7 +671,7 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 
 	// **Drained, not read**, so a handler that respawns somebody records into an
 	// empty list rather than appending to the one being walked.
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	CHECK(changes.empty());
 
 	// **A release that keeps the body is the one departure this queue carries**,
@@ -679,7 +680,7 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(SetPlayerCharacter(store, player, NULL_ENTITY));
 	CHECK(store.Alive(firstBody));
 
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	REQUIRE(changes.size() == 1);
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Removing);
 	CHECK(changes[0].Character == firstBody);
@@ -693,7 +694,7 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	REQUIRE(thirdBody != NULL_ENTITY);
 	CHECK_FALSE(store.Alive(secondBody));
 
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	REQUIRE(changes.size() == 2);
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Character == secondBody);
@@ -705,11 +706,12 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	// recorded would fire `CharacterAdded` once per tick for ever.
 	CHECK(SetPlayerCharacter(store, player, thirdBody));
 	(void)LinkPlayerCharacters(store);
-	changes = Possessions(store);
+	changes = Possessions(store, cursor);
 	CHECK(changes.empty());
 }
 
 TEST_CASE("A replica reports the characters it adopts", "[scene][characters]") {
+	uint64_t cursor = 0;
 	// The rows arrive from a snapshot, as a client's do, so nothing here goes
 	// through the calls that record a change.
 	World world;
@@ -718,12 +720,12 @@ TEST_CASE("A replica reports the characters it adopts", "[scene][characters]") {
 	const Entity first = LoadCharacter(store, player);
 	REQUIRE(first != NULL_ENTITY);
 	const auto held = *store.Get<engine::scene::PlayerCharacters>(player);
-	(void)Possessions(store);
+	(void)Possessions(store, cursor);
 
 	store.SetAdoptOnly(true);
 
 	// Met already holding one.
-	CHECK(Possessions(store).empty());
+	CHECK(Possessions(store, cursor).empty());
 
 	const auto adopt = [&](Entity active) {
 		store.SetAdoptOnly(false);
@@ -731,7 +733,7 @@ TEST_CASE("A replica reports the characters it adopts", "[scene][characters]") {
 		row.Active = active;
 		store.Set(player, row);
 		store.SetAdoptOnly(true);
-		return Possessions(store);
+		return Possessions(store, cursor);
 	};
 
 	std::vector<engine::scene::CharacterChange> changes = adopt(NULL_ENTITY);
@@ -744,5 +746,5 @@ TEST_CASE("A replica reports the characters it adopts", "[scene][characters]") {
 	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
 	CHECK(changes[0].Player == player);
 	CHECK(changes[0].Character == first);
-	CHECK(Possessions(store).empty());
+	CHECK(Possessions(store, cursor).empty());
 }

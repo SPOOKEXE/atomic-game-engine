@@ -22,12 +22,12 @@ namespace engine::script {
 		void WatchTreeFor(LuauContext &context, SignalKind kind) {
 			if (kind == SignalKind::ChildAdded || kind == SignalKind::DescendantAdded ||
 				kind == SignalKind::AncestryChanged) {
-				context.World->ObserveTree();
+				context.World->ObserveTree(&context);
 				return;
 			}
 
 			if (kind == SignalKind::PlayerAdded) {
-				context.World->ObserveTree();
+				context.World->ObserveTree(&context);
 				return;
 			}
 
@@ -37,7 +37,7 @@ namespace engine::script {
 			// The end of a contact may name a destroyed part for the same reason.
 			if (kind == SignalKind::ChildRemoved || kind == SignalKind::TouchEnded ||
 				kind == SignalKind::PhysicsContact) {
-				context.World->ObserveTree();
+				context.World->ObserveTree(&context);
 			} else if (kind == SignalKind::DescendantRemoving || kind == SignalKind::PlayerRemoving ||
 					   kind == SignalKind::CharacterRemoving) {
 				context.RemovingSignals = true;
@@ -61,61 +61,64 @@ namespace engine::script {
 
 			lua_State *state = context.State;
 			ecs::Store *world = context.World;
-			context.World->OnDescendantRemoving([state, world](ecs::Entity ancestor, ecs::Entity leaving) {
-				LuauContext &hooked = ContextOf(state);
-				// Once per leaving instance, from its own parent, and only while
-				// a tree pump will deliver and then drop the record.
-				if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
-					hooked.Departed.Record(
-						leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
-					);
-				}
-				if (!hooked.RemovingSignals) {
-					return;
-				}
-
-				PushInstanceValue(state, leaving);
-
-				// **The error is logged rather than returned**, because there
-				// is nowhere to return it to: this runs underneath
-				// `Store::SetParent`, called from wherever in the engine chose
-				// to move something. A handler that throws must not take the
-				// reparent with it.
-				const std::string failed = FireSignal(state, SignalKind::DescendantRemoving, ancestor, 1);
-				if (!failed.empty()) {
-					ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
-				}
-
-				// **`PlayerRemoving` rides this hook rather than the barrier**,
-				// which is the whole reason it is worth having: a game saving
-				// somebody's progress on the way out needs the player still
-				// there to read, and a queue drained a tick later has nothing
-				// to hand it.
-				// **`CharacterRemoving` rides it too, and for a sharper version
-				// of the same reason.** A character dies in this engine by being
-				// destroyed, so the barrier would hand a handler a model it
-				// cannot read a property off - where here it is still whole.
-				// `PlayerLosingCharacter` is the filter and it is what makes this
-				// fire once rather than once per ancestor.
-				if (const ecs::Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
-					losing != ecs::NULL_ENTITY) {
-					PushInstanceValue(state, leaving);
-					const std::string lost = FireSignal(state, SignalKind::CharacterRemoving, losing, 1);
-					if (!lost.empty()) {
-						ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+			context.World->OnDescendantRemoving(
+				[state, world](ecs::Entity ancestor, ecs::Entity leaving) {
+					LuauContext &hooked = ContextOf(state);
+					// Once per leaving instance, from its own parent, and only while
+					// a tree pump will deliver and then drop the record.
+					if (world->TreeObserved() && world->ParentOf(leaving) == ancestor) {
+						hooked.Departed.Record(
+							leaving, {InstanceNameOf(*world, leaving), InstanceClassOf(*world, leaving)}
+						);
 					}
-				}
+					if (!hooked.RemovingSignals) {
+						return;
+					}
 
-				if (!IsPlayerOfService(*world, ancestor, leaving)) {
-					return;
-				}
+					PushInstanceValue(state, leaving);
 
-				PushInstanceValue(state, leaving);
-				const std::string left = FireSignal(state, SignalKind::PlayerRemoving, ancestor, 1);
-				if (!left.empty()) {
-					ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
-				}
-			});
+					// **The error is logged rather than returned**, because there
+					// is nowhere to return it to: this runs underneath
+					// `Store::SetParent`, called from wherever in the engine chose
+					// to move something. A handler that throws must not take the
+					// reparent with it.
+					const std::string failed = FireSignal(state, SignalKind::DescendantRemoving, ancestor, 1);
+					if (!failed.empty()) {
+						ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
+					}
+
+					// **`PlayerRemoving` rides this hook rather than the barrier**,
+					// which is the whole reason it is worth having: a game saving
+					// somebody's progress on the way out needs the player still
+					// there to read, and a queue drained a tick later has nothing
+					// to hand it.
+					// **`CharacterRemoving` rides it too, and for a sharper version
+					// of the same reason.** A character dies in this engine by being
+					// destroyed, so the barrier would hand a handler a model it
+					// cannot read a property off - where here it is still whole.
+					// `PlayerLosingCharacter` is the filter and it is what makes this
+					// fire once rather than once per ancestor.
+					if (const ecs::Entity losing = PlayerLosingCharacter(*world, ancestor, leaving);
+						losing != ecs::NULL_ENTITY) {
+						PushInstanceValue(state, leaving);
+						const std::string lost = FireSignal(state, SignalKind::CharacterRemoving, losing, 1);
+						if (!lost.empty()) {
+							ENGINE_WARN("[script] a CharacterRemoving handler failed: {}", lost);
+						}
+					}
+
+					if (!IsPlayerOfService(*world, ancestor, leaving)) {
+						return;
+					}
+
+					PushInstanceValue(state, leaving);
+					const std::string left = FireSignal(state, SignalKind::PlayerRemoving, ancestor, 1);
+					if (!left.empty()) {
+						ENGINE_WARN("[script] a PlayerRemoving handler failed: {}", left);
+					}
+				},
+				&context
+			);
 		}
 
 		using ecs::Entity;

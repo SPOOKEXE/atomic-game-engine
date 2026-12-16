@@ -2564,7 +2564,7 @@ namespace engine::scene {
 		 "On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and "
 		 "camera code all start here; which player keeps it is the `Player`'s roster."},
 		{"scene.CharacterChanges",
-		 "Resource: the ordered queue of possession and roster changes since the last drain, emptied "
+		 "Resource: the latest possession and roster changes in order, which each script runtime reads "
 		 "into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals.",
 		 true},
 		{"scene.CharacterIntent",

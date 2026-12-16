@@ -306,8 +306,28 @@ namespace engine::ecs {
 		// list that grows for the whole life of every world nobody is draining.
 		// The same argument `.Changed` makes for observing a component on the
 		// first connection rather than on creation.
+		//
+		// `TreeChanges` fills only while `TreeReaders` is empty: the store's own
+		// reader, and what a restored world recorded before its script runtime
+		// connected, which the first reader then takes over.
 		bool WatchTree = false;
 		std::vector<TreeChange> TreeChanges;
+
+		// One list per reader named to `Store::ObserveTree`, so one reader's
+		// take leaves another's changes where they are.
+		struct TreeReader {
+			const void *Owner = nullptr;
+			std::vector<TreeChange> Pending;
+		};
+		std::vector<TreeReader> TreeReaders;
+
+		// Calls `body` with every list a reparent is recorded into.
+		template <typename Function> void EachTreeList(Function &&body) {
+			if (!WatchTree) return;
+			if (TreeReaders.empty()) body(TreeChanges);
+			for (TreeReader &reader : TreeReaders)
+				body(reader.Pending);
+		}
 
 		// Called *before* a subtree leaves its ancestors. See
 		// `Store::OnDescendantRemoving`.
@@ -316,7 +336,15 @@ namespace engine::ecs {
 		// that cannot be.** Its whole contract is that the handler is called
 		// while the thing is still there - which a queue drained at the next
 		// barrier cannot offer, because by then it has gone.
-		std::shared_ptr<const std::function<void(Entity, Entity)>> BeforeRemoving;
+		//
+		// One per owner, called in the order they were installed. A cleared
+		// entry keeps its place with no body, because a listener may clear
+		// itself while the list is being walked; the next owner reuses it.
+		struct RemovalListener {
+			const void *Owner = nullptr;
+			std::shared_ptr<const std::function<void(Entity, Entity)>> Body;
+		};
+		std::vector<RemovalListener> BeforeRemoving;
 
 		// Called before a public `DestroyInstance` takes a subtree. See
 		// `Store::OnDestroyingInstance`.

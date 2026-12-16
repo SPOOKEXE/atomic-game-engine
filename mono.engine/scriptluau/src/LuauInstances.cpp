@@ -924,7 +924,7 @@ namespace engine::script {
 		// it makes belongs to the next delivery instead of being appended to
 		// the list being walked.
 		std::vector<ecs::TreeChange> changes;
-		context.World->TakeTreeChanges(changes);
+		context.World->TakeTreeChanges(changes, &context);
 
 		// The names recorded so far stay readable until this delivery ends.
 		context.Departed.Begin();
@@ -1071,11 +1071,11 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpCharacters(lua_State *state) {
+	std::string PumpCharacters(lua_State *state, uint64_t &cursor) {
 		LuauContext &context = ContextOf(state);
 
 		std::vector<scene::CharacterChange> changes;
-		scene::TakeCharacterChanges(*context.World, changes);
+		scene::TakeCharacterChanges(*context.World, cursor, changes);
 		if (changes.empty()) {
 			return {};
 		}
