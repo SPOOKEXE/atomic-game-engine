@@ -7,6 +7,8 @@
 // around for an afternoon before suspecting the panel.
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/scene/content/StockShaders.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -61,14 +63,20 @@ TEST_CASE(
 	SECTION("the engine's own assets are listed with no store at all") {
 		const std::vector<CatalogueEntry> engine = EngineAssets();
 
-		// Every generated built-in, and the count is the enum's rather than a
-		// number typed here - a seventh shape must appear without this file
-		// changing, which is the property that made the mesh picker's own listing
-		// worth having.
+		// Every generated built-in and every shipped shader, and the count is
+		// theirs rather than a number typed here - a seventh shape must appear
+		// without this file changing, which is the property that made the mesh
+		// picker's own listing worth having.
 		REQUIRE(
 			engine.size() ==
-			static_cast<size_t>(engine::assets::BUILTIN_MESH_COUNT) + engine::assets::BUILTIN_TEXTURE_COUNT
+			static_cast<size_t>(engine::assets::BUILTIN_MESH_COUNT) + engine::assets::BUILTIN_TEXTURE_COUNT +
+				engine::render::BuiltInShaderNames().size() + engine::scene::StockShaderFiles().size()
 		);
+		for (const std::string_view name : {"toon", "engine.Burn", "engine.Starfield"}) {
+			const auto found = std::ranges::find(engine, name, &CatalogueEntry::Name);
+			REQUIRE(found != engine.end());
+			CHECK(found->Kind == engine::assets::AssetKind::Shader);
+		}
 		REQUIRE(Holds(engine, "engine.Cube"));
 		REQUIRE(Holds(engine, "engine.Checker"));
 

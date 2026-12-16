@@ -50,7 +50,11 @@ void main() {
 	vec4 world = vec4(InstanceWorldPosition(rotation, scale, position, meshPosition), 1.0);
 #ifdef AUTHORED_VERTEX
 	vec4 channels[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
-	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position);
+	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);
+	outAttribute0 = channels[0];
+	outAttribute1 = channels[1];
+	outAttribute2 = channels[2];
+	outAttribute3 = channels[3];
 #endif
 	outWorldPosition = world.xyz;
 	outLightPosition = frame.LightViewProjection * world;

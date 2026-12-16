@@ -275,7 +275,8 @@ namespace studio {
 	// @since v0.15
 	std::optional<CataloguePage> ParseCataloguePage(std::string_view body, std::string_view source);
 
-	// The engine's own assets: the six built-in shapes and the built-in sheets.
+	// The engine's own assets: the built-in shapes and sheets, and the shaders a
+	// `Material.Shader` can name in any world.
 	//
 	// **Always listed, on every machine, with no store and no network.** These
 	// are the only names an editor is guaranteed to resolve - `MeshTable` and

@@ -18,6 +18,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -107,6 +108,21 @@ TEST_CASE("a world can hold a shader script and find it by name", "[scene][shade
 	CHECK(held.Source == toon);
 	REQUIRE_FALSE(ShaderTextOf(store, Name("Unlit")).Found);
 	CHECK(ShaderTextOf(store, Name("Unlit")).Source == NULL_ENTITY);
+}
+
+TEST_CASE("a world reads the engine's shader until it has a script of that name", "[scene][shaders]") {
+	Store store = Fresh("shaders.stock");
+	const Name name("engine.Burn");
+	const ShaderText stock = ShaderTextOf(store, name);
+	REQUIRE(stock.Found);
+	CHECK(stock.Stock);
+	CHECK(stock.Source == NULL_ENTITY);
+	// What lets `SetMaterialParameter` set its values.
+	CHECK(engine::scene::ParseMaterialLayout(stock.Code).Find("level") != nullptr);
+
+	const Entity own = Author(store, "engine.Burn", "void main() {}");
+	CHECK(ShaderTextOf(store, name).Source == own);
+	CHECK_FALSE(ShaderTextOf(store, name).Stock);
 }
 
 TEST_CASE("a lens shader is selected independently from a material shader", "[scene][shaders]") {

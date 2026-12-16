@@ -7,6 +7,9 @@ that names where the build stages it.
 
 - A default shader that something consumes. A selectable `.frag` also goes in
   `render::BuiltInShaderNames`, or it compiles, stages and is loaded by nothing.
+- A `.glsl` here that an authored surface can include (`engine-look.glsl`,
+  `engine-wet.glsl`) also goes in `ShaderAssembly.cpp`'s `ENGINE_MODULES`. The
+  surfaces the engine ships as source are in `scene/shaders/`, not here.
 - No device, SDL or pipeline. `render` decides what a shader is bound to.
 - No mesh or texture file that code can generate. `assets::MakeBuiltin` and
   `render::MissingTexture` own those, and a checked-in copy would drift.

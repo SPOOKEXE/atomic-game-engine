@@ -131,6 +131,16 @@ TEST_CASE("a picker is offered exactly on the properties that name content", "[s
 		CHECK(ContentKindOfProperty("mesh") == AssetKind::Unknown);
 	}
 
+	SECTION("a Material's Shader is content and a lens's is another kind of program") {
+		engine::scene::RegisterSceneClasses();
+		const auto material = engine::ecs::Classes::Find(engine::core::Name("Material"));
+		const auto lens = engine::ecs::Classes::Find(engine::core::Name("ShaderLens"));
+		REQUIRE(material.IsValid());
+		REQUIRE(lens.IsValid());
+		CHECK(ContentKindOfProperty(material, "Shader") == AssetKind::Shader);
+		CHECK(ContentKindOfProperty(lens, "Shader") == AssetKind::Unknown);
+	}
+
 	SECTION("image slots include GUI states, scrolling bars and typed sky faces") {
 		engine::scene::RegisterSceneClasses();
 		for (const std::string_view property :

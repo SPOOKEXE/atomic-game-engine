@@ -9,6 +9,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/content/StockShaders.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -361,6 +362,24 @@ TEST_CASE("the stock Wet and RainDrops layers compile and bring the rain modules
 	CHECK(EngineModuleNeeds("engine/raindrops") == std::optional<std::string_view>("engine/wet"));
 	CHECK(AlwaysPresentEngineModule("engine/brdf"));
 	CHECK_FALSE(AlwaysPresentEngineModule("engine/rain"));
+}
+
+TEST_CASE("every surface shader the engine ships compiles for each stage it draws in", "[render][shader]") {
+	ShaderCompiler compiler;
+	REQUIRE_FALSE(scene::StockShaderFiles().empty());
+	for (const scene::StockShaderFile &file : scene::StockShaderFiles()) {
+		INFO(file.Name());
+		const auto assembled = AssembleShader(file.Name(), file.Source, {});
+		INFO(assembled.Error);
+		CHECK(assembled.Surface);
+		Compiles(assembled);
+		for (const std::string &stage : assembled.Vertex) {
+			REQUIRE_FALSE(stage.empty());
+			const auto compiled = compiler.Compile(stage, ShaderStage::Vertex, file.Name());
+			INFO(compiled.Error);
+			CHECK_FALSE(compiled.Failed);
+		}
+	}
 }
 
 TEST_CASE("a pass names the images it reads and compiles for its stage", "[render][shader]") {

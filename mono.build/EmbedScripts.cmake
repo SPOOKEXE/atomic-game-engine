@@ -3,7 +3,12 @@
 #   cmake -DSOURCE_DIR=... -DOUTPUT=... -DHEADER=... -DNAMESPACE=... -DFUNCTION=...
 #         -DFILES="a.luau|b/c.luau" -P EmbedScripts.cmake
 # FILES are relative to SOURCE_DIR and written in the order given. HEADER
-# declares `FUNCTION` returning `std::span<const EmbeddedScriptFile>`.
+# declares `FUNCTION` returning `std::span<const ROW>`, where ROW is an aggregate
+# of those two and is `EmbeddedScriptFile` unless `-DROW=` says otherwise.
+
+if(NOT ROW)
+	set(ROW EmbeddedScriptFile)
+endif()
 
 string(REPLACE "|" ";" files "${FILES}")
 set(rows "")
@@ -27,8 +32,8 @@ foreach(file IN LISTS files)
 endforeach()
 
 set(generated "#include <${HEADER}>\n\n#include <array>\n\nnamespace ${NAMESPACE} {\n")
-string(APPEND generated "\tstd::span<const EmbeddedScriptFile> ${FUNCTION}() {\n")
-string(APPEND generated "\t\tstatic constexpr std::array<EmbeddedScriptFile, ${count}> FILES{{\n${rows}\t\t}};\n")
+string(APPEND generated "\tstd::span<const ${ROW}> ${FUNCTION}() {\n")
+string(APPEND generated "\t\tstatic constexpr std::array<${ROW}, ${count}> FILES{{\n${rows}\t\t}};\n")
 string(APPEND generated "\t\treturn FILES;\n\t}\n}\n")
 
 file(WRITE "${OUTPUT}" "${generated}")

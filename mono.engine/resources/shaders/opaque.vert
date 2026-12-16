@@ -73,15 +73,15 @@ void main() {
 	outEmission = InstanceEmission(instance);
 	outFeaturePolicy = uvec2(InstanceFeatureEnable(instance), InstanceFeatureDisable(instance));
 	outLabels = uvec3(InstanceObjectLabel(instance), InstanceSemanticLabel(instance), InstancePartLabel(instance));
+
+	vec4 world = vec4(InstanceWorldPosition(rotation, scale, position, meshPosition), 1.0);
+#ifdef AUTHORED_VERTEX
+	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);
+#endif
 	outAttribute0 = channels[0];
 	outAttribute1 = channels[1];
 	outAttribute2 = channels[2];
 	outAttribute3 = channels[3];
-
-	vec4 world = vec4(InstanceWorldPosition(rotation, scale, position, meshPosition), 1.0);
-#ifdef AUTHORED_VERTEX
-	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position);
-#endif
 	outWorldPosition = world.xyz;
 
 	// Divide in the fragment to preserve perspective-correct interpolation.

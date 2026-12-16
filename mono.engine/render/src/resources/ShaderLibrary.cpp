@@ -330,7 +330,8 @@ namespace engine::render {
 			const auto found = State->Modules.find(ModuleKey(name, owner));
 			const bool held = found != State->Modules.end();
 
-			if (text.Found) {
+			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
+			if (text.Found && !(text.Stock && cooked != State->Cooked.end())) {
 				// Failed overrides also record the attempt, so a retained built-in
 				// does not trigger another compile until the selected source changes.
 				if (held && found->second.Authored && found->second.StoreIdentity == text.StoreIdentity &&
@@ -367,7 +368,6 @@ namespace engine::render {
 				continue;
 			}
 
-			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
 			if (cooked != State->Cooked.end()) {
 				if (!held || found->second.Authored || found->second.CodeHash != cooked->second.CodeHash) {
 					State->Modules[ModuleKey(name, owner)] = cooked->second;

@@ -48,3 +48,28 @@ mono_add_library(scene
 	VENDOR
 		Vendor::zstd
 )
+
+# The surface shaders the engine ships, embedded because a headless server reads
+# their parameters too. See `content/StockShaders.hpp`.
+set(stock_shader_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+set(stock_shaders "${CMAKE_CURRENT_BINARY_DIR}/StockShaderFiles.cpp")
+file(GLOB stock_shader_files RELATIVE "${stock_shader_dir}" CONFIGURE_DEPENDS "${stock_shader_dir}/*.glsl")
+list(SORT stock_shader_files)
+list(JOIN stock_shader_files "|" stock_shader_entries)
+list(TRANSFORM stock_shader_files PREPEND "${stock_shader_dir}/" OUTPUT_VARIABLE stock_shader_inputs)
+add_custom_command(
+	OUTPUT "${stock_shaders}"
+	COMMAND "${CMAKE_COMMAND}"
+		"-DSOURCE_DIR=${stock_shader_dir}"
+		"-DOUTPUT=${stock_shaders}"
+		"-DHEADER=engine/scene/content/StockShaders.hpp"
+		"-DNAMESPACE=engine::scene"
+		"-DFUNCTION=StockShaderFiles"
+		"-DROW=StockShaderFile"
+		"-DFILES=${stock_shader_entries}"
+		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedScripts.cmake"
+	DEPENDS ${stock_shader_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedScripts.cmake"
+	COMMENT "Embedding the engine's surface shaders"
+	VERBATIM
+)
+target_sources(engine_scene PRIVATE "${stock_shaders}")

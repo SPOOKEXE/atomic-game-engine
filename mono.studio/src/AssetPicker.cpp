@@ -105,6 +105,11 @@ namespace studio {
 	AssetKind ContentKindOfProperty(engine::ecs::ClassId owner, std::string_view property) {
 		const auto known = ContentKindOfProperty(property);
 		if (known != AssetKind::Unknown) return known;
+		// `Shader` on a lens or a render pass names another kind of program.
+		const auto material = engine::ecs::Classes::Find(engine::core::Name("Material"));
+		if (property == "Shader" && owner.IsValid() && material.IsValid() &&
+			engine::ecs::Classes::IsA(owner, material))
+			return AssetKind::Shader;
 		const auto sky = engine::ecs::Classes::Find(engine::core::Name("SkyboxTextures"));
 		if (!owner.IsValid() || !sky.IsValid() || !engine::ecs::Classes::IsA(owner, sky))
 			return AssetKind::Unknown;

@@ -12,6 +12,10 @@ installed produce this value, and mean it?** If it needs a device, a swapchain,
 an image format or a shader's struct layout, it belongs in `render`. The tier
 check catches a link to `render` and cannot catch a GPU layout written here.
 
+- `shaders/` is the exception: the `engine.*` surfaces, kept as text because a
+  server reads their parameters. A file dropped there is embedded, listed in
+  Studio and named by its file name. `Vertex` in one calls `PassObjectSpace`,
+  and reaches none of the script's own functions.
 - `MaterialOf` says which Material a part wears: its `MaterialInstance`, else
   its last Material child. A frame calls `SyncMaterials`, which returns at once
   when nothing moved. Code that reads a look outside a frame, on a server or
