@@ -311,6 +311,208 @@ namespace engine::physics {
 			return true;
 		}
 
+		// The middle of a shape. The hulls of a compound all have its frame, so
+		// for a hull that is the middle of its box.
+		core::Vector3 MiddleOf(const ShapeInstance &shape) {
+			return shape.Hull == nullptr ? shape.Frame.Position
+										 : shape.Frame.PointToWorldSpace(shape.Hull->Bounds.Centre());
+		}
+
+		// `ClosestPoints` for two convex pieces.
+		//
+		// @param around Given the tetrahedron that holds the origin, when the walk
+		//               ends in one. Left alone otherwise.
+		ConvexSeparation WalkToOrigin(
+			const ShapeInstance &first,
+			const ShapeInstance &second,
+			float beyond,
+			float touching,
+			std::optional<std::array<Vertex, 4>> *around
+		) {
+			ConvexSeparation answer;
+
+			// **A direction that is a fact about the shapes rather than a constant.**
+			// Starting from a fixed axis makes the first support point a function of
+			// how the world happens to be oriented, and on a symmetric pair it can
+			// pick two antipodal features that take several extra iterations to
+			// leave. The centres are the cheapest honest guess.
+			core::Vector3 direction = MiddleOf(first) - MiddleOf(second);
+			if (direction.MagnitudeSquared() < CONVEX_EPSILON) {
+				direction = core::Vector3::XAxis;
+			}
+
+			std::array<Vertex, 4> simplex{};
+			size_t count = 1;
+			simplex[0] = Support(first, second, direction);
+
+			// The closest point of the current simplex to the origin, and the
+			// weights that produced it - which are also what turn the simplex's
+			// witnesses into the two surface points.
+			core::Vector3 closest = simplex[0].Difference;
+			float weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+
+			for (size_t iteration = 0; iteration < GJK_ITERATIONS; iteration++) {
+				// **The search direction is toward the origin from the closest
+				// point, and the termination test is against that point rather than
+				// against zero.** Testing `support(d) . d <= 0` is the *intersection*
+				// form of GJK, which asks "can the origin be reached at all"; used in
+				// a distance search it terminates on the first step and hands back
+				// the simplex it started from - which is the *furthest* pair of
+				// features rather than the nearest. Two unit cubes four metres apart
+				// came out five metres apart, with the witness points on their far
+				// faces.
+				if (closest.MagnitudeSquared() <= touching) {
+					answer.Overlapping = true;
+					return answer;
+				}
+
+				const core::Vector3 toOrigin = closest * -1.0f;
+				const Vertex next = Support(first, second, toOrigin);
+
+				// The plane through `next` parts the shapes, so they are at least this
+				// far apart.
+				const float ahead = closest.Dot(next.Difference);
+				if (ahead > 0.0f && ahead > beyond * closest.Magnitude()) {
+					answer.Distance = ahead / closest.Magnitude();
+					return answer;
+				}
+
+				// No progress: the furthest the shapes reach toward the origin is no
+				// nearer than the simplex already is, so nothing beyond the current
+				// feature can be closer.
+				const float gained = closest.Dot(closest) - closest.Dot(next.Difference);
+				if (gained <= std::max(touching, CONVEX_EPSILON * closest.MagnitudeSquared())) {
+					break;
+				}
+
+				simplex[count++] = next;
+
+				// Reduce to the feature nearest the origin, dropping the vertices
+				// that feature does not use - which is what keeps the simplex from
+				// carrying a corner it has already left behind.
+				std::array<Vertex, 4> kept{};
+				float keptWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+				size_t keptCount = 0;
+
+				if (count == 2) {
+					float pair[2] = {0.0f, 0.0f};
+					ClosestOnSegment(simplex[0].Difference, simplex[1].Difference, pair[0], pair[1]);
+					closest = simplex[0].Difference * pair[0] + simplex[1].Difference * pair[1];
+					for (size_t index = 0; index < 2; index++) {
+						if (pair[index] > 0.0f) {
+							keptWeights[keptCount] = pair[index];
+							kept[keptCount++] = simplex[index];
+						}
+					}
+				} else if (count == 3) {
+					float triple[3] = {0.0f, 0.0f, 0.0f};
+					ClosestOnTriangle(
+						simplex[0].Difference, simplex[1].Difference, simplex[2].Difference, triple
+					);
+					closest = simplex[0].Difference * triple[0] + simplex[1].Difference * triple[1] +
+							  simplex[2].Difference * triple[2];
+					for (size_t index = 0; index < 3; index++) {
+						if (triple[index] > 0.0f) {
+							keptWeights[keptCount] = triple[index];
+							kept[keptCount++] = simplex[index];
+						}
+					}
+				} else {
+					bool outside[4] = {};
+					// **A flat tetrahedron contains nothing.** A segment-backed
+					// shape (a capsule's core) against a box face gives four
+					// coplanar support points, and the side tests on a flat
+					// simplex can all say "inside" for an origin off its plane -
+					// which read as two shapes a metre apart overlapping. Every
+					// face is a candidate for the nearest point instead.
+					const core::Vector3 &origin = simplex[0].Difference;
+					const float volume = std::abs(
+						(simplex[1].Difference - origin)
+							.Dot((simplex[2].Difference - origin).Cross(simplex[3].Difference - origin))
+					);
+					const float span = std::max(
+						{(simplex[1].Difference - origin).MagnitudeSquared(),
+						 (simplex[2].Difference - origin).MagnitudeSquared(),
+						 (simplex[3].Difference - origin).MagnitudeSquared(),
+						 CONVEX_EPSILON}
+					);
+					if (volume <= CONVEX_EPSILON * span * std::sqrt(span)) {
+						outside[0] = outside[1] = outside[2] = outside[3] = true;
+					} else if (OutsideFaces(simplex, outside) == 0) {
+						if (around != nullptr) *around = simplex;
+						answer.Overlapping = true;
+						return answer;
+					}
+
+					// The face the origin is *nearest* to, over the faces it is
+					// outside of. Written as a search over the four rather than as a
+					// chain of tests, because the chain is where a tetrahedron case
+					// is traditionally wrong.
+					constexpr int FACES[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
+					float nearest = -1.0f;
+
+					for (int face = 0; face < 4; face++) {
+						if (!outside[face]) {
+							continue;
+						}
+
+						const Vertex *corners[3] = {
+							&simplex[static_cast<size_t>(FACES[face][0])],
+							&simplex[static_cast<size_t>(FACES[face][1])],
+							&simplex[static_cast<size_t>(FACES[face][2])],
+						};
+
+						float triple[3] = {0.0f, 0.0f, 0.0f};
+						ClosestOnTriangle(
+							corners[0]->Difference, corners[1]->Difference, corners[2]->Difference, triple
+						);
+						const core::Vector3 point = corners[0]->Difference * triple[0] +
+													corners[1]->Difference * triple[1] +
+													corners[2]->Difference * triple[2];
+
+						const float reachSquared = point.MagnitudeSquared();
+						if (nearest >= 0.0f && reachSquared >= nearest) {
+							continue;
+						}
+
+						nearest = reachSquared;
+						closest = point;
+						keptCount = 0;
+						for (size_t index = 0; index < 3; index++) {
+							if (triple[index] > 0.0f) {
+								keptWeights[keptCount] = triple[index];
+								kept[keptCount++] = *corners[index];
+							}
+						}
+					}
+				}
+
+				if (keptCount == 0) {
+					// Every weight was zero, which only happens for a simplex whose
+					// vertices coincide. The shapes touch at a point.
+					answer.Overlapping = true;
+					return answer;
+				}
+
+				simplex = kept;
+				count = keptCount;
+				for (size_t index = 0; index < 4; index++) {
+					weights[index] = index < keptCount ? keptWeights[index] : 0.0f;
+				}
+			}
+
+			// The two surface points are the same combination of the same simplex
+			// the closest difference point is, which is why the witnesses were
+			// carried along rather than recovered afterwards.
+			for (size_t index = 0; index < count; index++) {
+				answer.OnFirst = answer.OnFirst + simplex[index].First * weights[index];
+				answer.OnSecond = answer.OnSecond + simplex[index].Second * weights[index];
+			}
+			answer.Distance = closest.Magnitude();
+			answer.Overlapping = answer.Distance <= CONVEX_EPSILON;
+			return answer;
+		}
+
 		// A tetrahedron of the Minkowski difference that contains the origin, or
 		// nothing when the shapes do not overlap.
 		//
@@ -352,7 +554,14 @@ namespace engine::physics {
 					return true;
 				}
 			}
-			return false;
+
+			// The walk proves nothing by running out: it can circle among the same
+			// few corners round an origin well inside. The distance walk only ever
+			// gets nearer, so it decides.
+			std::optional<std::array<Vertex, 4>> around;
+			WalkToOrigin(first, second, 0.0f, 1e-12f, &around);
+			if (around.has_value()) out = *around;
+			return around.has_value();
 		}
 
 		// One face of the expanding polytope.
@@ -417,199 +626,10 @@ namespace engine::physics {
 		}
 	}
 
-	namespace {
-		// The middle of a shape. The hulls of a compound all have its frame, so
-		// for a hull that is the middle of its box.
-		core::Vector3 MiddleOf(const ShapeInstance &shape) {
-			return shape.Hull == nullptr ? shape.Frame.Position
-										 : shape.Frame.PointToWorldSpace(shape.Hull->Bounds.Centre());
-		}
-	}
-
 	ConvexSeparation
 	ClosestPoints(const ShapeInstance &first, const ShapeInstance &second, float beyond, float touching) {
 		if (NamesCompound(first, second)) return CompoundClosestPoints(first, second, beyond);
-		ConvexSeparation answer;
-
-		// **A direction that is a fact about the shapes rather than a constant.**
-		// Starting from a fixed axis makes the first support point a function of
-		// how the world happens to be oriented, and on a symmetric pair it can
-		// pick two antipodal features that take several extra iterations to
-		// leave. The centres are the cheapest honest guess.
-		core::Vector3 direction = MiddleOf(first) - MiddleOf(second);
-		if (direction.MagnitudeSquared() < CONVEX_EPSILON) {
-			direction = core::Vector3::XAxis;
-		}
-
-		std::array<Vertex, 4> simplex{};
-		size_t count = 1;
-		simplex[0] = Support(first, second, direction);
-
-		// The closest point of the current simplex to the origin, and the
-		// weights that produced it - which are also what turn the simplex's
-		// witnesses into the two surface points.
-		core::Vector3 closest = simplex[0].Difference;
-		float weights[4] = {1.0f, 0.0f, 0.0f, 0.0f};
-
-		for (size_t iteration = 0; iteration < GJK_ITERATIONS; iteration++) {
-			// **The search direction is toward the origin from the closest
-			// point, and the termination test is against that point rather than
-			// against zero.** Testing `support(d) . d <= 0` is the *intersection*
-			// form of GJK, which asks "can the origin be reached at all"; used in
-			// a distance search it terminates on the first step and hands back
-			// the simplex it started from - which is the *furthest* pair of
-			// features rather than the nearest. Two unit cubes four metres apart
-			// came out five metres apart, with the witness points on their far
-			// faces.
-			if (closest.MagnitudeSquared() <= touching) {
-				answer.Overlapping = true;
-				return answer;
-			}
-
-			const core::Vector3 toOrigin = closest * -1.0f;
-			const Vertex next = Support(first, second, toOrigin);
-
-			// The plane through `next` parts the shapes, so they are at least this
-			// far apart.
-			const float ahead = closest.Dot(next.Difference);
-			if (ahead > 0.0f && ahead > beyond * closest.Magnitude()) {
-				answer.Distance = ahead / closest.Magnitude();
-				return answer;
-			}
-
-			// No progress: the furthest the shapes reach toward the origin is no
-			// nearer than the simplex already is, so nothing beyond the current
-			// feature can be closer.
-			const float gained = closest.Dot(closest) - closest.Dot(next.Difference);
-			if (gained <= std::max(touching, CONVEX_EPSILON * closest.MagnitudeSquared())) {
-				break;
-			}
-
-			simplex[count++] = next;
-
-			// Reduce to the feature nearest the origin, dropping the vertices
-			// that feature does not use - which is what keeps the simplex from
-			// carrying a corner it has already left behind.
-			std::array<Vertex, 4> kept{};
-			float keptWeights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-			size_t keptCount = 0;
-
-			if (count == 2) {
-				float pair[2] = {0.0f, 0.0f};
-				ClosestOnSegment(simplex[0].Difference, simplex[1].Difference, pair[0], pair[1]);
-				closest = simplex[0].Difference * pair[0] + simplex[1].Difference * pair[1];
-				for (size_t index = 0; index < 2; index++) {
-					if (pair[index] > 0.0f) {
-						keptWeights[keptCount] = pair[index];
-						kept[keptCount++] = simplex[index];
-					}
-				}
-			} else if (count == 3) {
-				float triple[3] = {0.0f, 0.0f, 0.0f};
-				ClosestOnTriangle(
-					simplex[0].Difference, simplex[1].Difference, simplex[2].Difference, triple
-				);
-				closest = simplex[0].Difference * triple[0] + simplex[1].Difference * triple[1] +
-						  simplex[2].Difference * triple[2];
-				for (size_t index = 0; index < 3; index++) {
-					if (triple[index] > 0.0f) {
-						keptWeights[keptCount] = triple[index];
-						kept[keptCount++] = simplex[index];
-					}
-				}
-			} else {
-				bool outside[4] = {};
-				// **A flat tetrahedron contains nothing.** A segment-backed
-				// shape (a capsule's core) against a box face gives four
-				// coplanar support points, and the side tests on a flat
-				// simplex can all say "inside" for an origin off its plane -
-				// which read as two shapes a metre apart overlapping. Every
-				// face is a candidate for the nearest point instead.
-				const core::Vector3 &origin = simplex[0].Difference;
-				const float volume = std::abs(
-					(simplex[1].Difference - origin)
-						.Dot((simplex[2].Difference - origin).Cross(simplex[3].Difference - origin))
-				);
-				const float span = std::max(
-					{(simplex[1].Difference - origin).MagnitudeSquared(),
-					 (simplex[2].Difference - origin).MagnitudeSquared(),
-					 (simplex[3].Difference - origin).MagnitudeSquared(),
-					 CONVEX_EPSILON}
-				);
-				if (volume <= CONVEX_EPSILON * span * std::sqrt(span)) {
-					outside[0] = outside[1] = outside[2] = outside[3] = true;
-				} else if (OutsideFaces(simplex, outside) == 0) {
-					answer.Overlapping = true;
-					return answer;
-				}
-
-				// The face the origin is *nearest* to, over the faces it is
-				// outside of. Written as a search over the four rather than as a
-				// chain of tests, because the chain is where a tetrahedron case
-				// is traditionally wrong.
-				constexpr int FACES[4][3] = {{1, 2, 3}, {0, 3, 2}, {0, 1, 3}, {0, 2, 1}};
-				float nearest = -1.0f;
-
-				for (int face = 0; face < 4; face++) {
-					if (!outside[face]) {
-						continue;
-					}
-
-					const Vertex *corners[3] = {
-						&simplex[static_cast<size_t>(FACES[face][0])],
-						&simplex[static_cast<size_t>(FACES[face][1])],
-						&simplex[static_cast<size_t>(FACES[face][2])],
-					};
-
-					float triple[3] = {0.0f, 0.0f, 0.0f};
-					ClosestOnTriangle(
-						corners[0]->Difference, corners[1]->Difference, corners[2]->Difference, triple
-					);
-					const core::Vector3 point = corners[0]->Difference * triple[0] +
-												corners[1]->Difference * triple[1] +
-												corners[2]->Difference * triple[2];
-
-					const float reachSquared = point.MagnitudeSquared();
-					if (nearest >= 0.0f && reachSquared >= nearest) {
-						continue;
-					}
-
-					nearest = reachSquared;
-					closest = point;
-					keptCount = 0;
-					for (size_t index = 0; index < 3; index++) {
-						if (triple[index] > 0.0f) {
-							keptWeights[keptCount] = triple[index];
-							kept[keptCount++] = *corners[index];
-						}
-					}
-				}
-			}
-
-			if (keptCount == 0) {
-				// Every weight was zero, which only happens for a simplex whose
-				// vertices coincide. The shapes touch at a point.
-				answer.Overlapping = true;
-				return answer;
-			}
-
-			simplex = kept;
-			count = keptCount;
-			for (size_t index = 0; index < 4; index++) {
-				weights[index] = index < keptCount ? keptWeights[index] : 0.0f;
-			}
-		}
-
-		// The two surface points are the same combination of the same simplex
-		// the closest difference point is, which is why the witnesses were
-		// carried along rather than recovered afterwards.
-		for (size_t index = 0; index < count; index++) {
-			answer.OnFirst = answer.OnFirst + simplex[index].First * weights[index];
-			answer.OnSecond = answer.OnSecond + simplex[index].Second * weights[index];
-		}
-		answer.Distance = closest.Magnitude();
-		answer.Overlapping = answer.Distance <= CONVEX_EPSILON;
-		return answer;
+		return WalkToOrigin(first, second, beyond, touching, nullptr);
 	}
 
 	namespace {

@@ -226,6 +226,37 @@ TEST_CASE("a ball that bites into a box is found at any corner, edge or face", "
 	CHECK(wrongWay == 0);
 }
 
+TEST_CASE("two boxes that overlap are found however they are turned", "[convexquery]") {
+	// Against the exact axes, over enough placements to meet the rare ones a
+	// search circles in.
+	uint32_t state = 77;
+	const auto next = [&state](float low, float high) {
+		state = state * 1664525u + 1013904223u;
+		return low + (high - low) * static_cast<float>(state >> 8) / 16777216.0f;
+	};
+	const auto placed = [&](float reach) {
+		const Vector3 at{next(-reach, reach), next(-reach, reach), next(-reach, reach)};
+		const Vector3 half{next(0.1f, 1.0f), next(0.1f, 1.0f), next(0.1f, 1.0f)};
+		return Box(at, half, CFrame::Angles(next(-3.0f, 3.0f), next(-3.0f, 3.0f), next(-3.0f, 3.0f)));
+	};
+	size_t touching = 0, missed = 0, invented = 0, wrongDepth = 0;
+	for (int at = 0; at < 60000; at++) {
+		const ShapeInstance one = placed(0.0f), two = placed(1.5f);
+		const engine::physics::AxisChoice exact = engine::physics::BoxBoxAxis(one, two);
+		const ConvexPenetration hit = PenetrationBetween(one, two);
+		touching += exact.Touching;
+		missed += exact.Touching && exact.Depth > 1e-4f && !hit.Overlapping;
+		invented += !exact.Touching && hit.Overlapping && hit.Depth > 1e-4f;
+		// The exact pair keeps a face that is a little deeper than the best edge.
+		if (exact.Touching && hit.Overlapping)
+			wrongDepth += hit.Depth > exact.Depth + 1e-3f || hit.Depth < exact.Depth * 0.97f - 4e-3f;
+	}
+	CHECK(touching > 20000);
+	CHECK(missed == 0);
+	CHECK(invented == 0);
+	CHECK(wrongDepth == 0);
+}
+
 TEST_CASE("a turned box is handled as well as an axis-aligned one", "[convexquery]") {
 	// A rotation is where a general search earns its keep, and it is also where
 	// a support function that forgot to rotate the direction stops being wrong
