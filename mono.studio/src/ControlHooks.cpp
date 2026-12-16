@@ -195,7 +195,13 @@ namespace studio {
 							input.motion.windowID = window;
 							input.motion.x = x;
 							input.motion.y = y;
-							return push(input, "mouse motion");
+							if (host.ControlPointer.has_value()) {
+								input.motion.xrel = x - host.ControlPointer->X;
+								input.motion.yrel = y - host.ControlPointer->Y;
+							}
+							if (!push(input, "mouse motion")) return false;
+							host.ControlPointer = engine::core::Vector2{x, y};
+							return true;
 						};
 						switch (event.Kind) {
 						case engine::control::InputAutomationKind::MouseMove:

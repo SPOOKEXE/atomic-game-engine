@@ -1156,6 +1156,19 @@ TEST_CASE(
 			CHECK(input->WheelDelta == 0.0f);
 		});
 
+		// Over its own panel the motion reaches scripts with no button but the
+		// left one held, which is how an interface hears a drag.
+		ImGui::GetIO().MouseDelta = ImVec2(3.0f, -2.0f);
+		CHECK(editor.DrivePlayer(replica, true, false, true));
+		ImGui::GetIO().MouseDelta = ImVec2(0.0f, 0.0f);
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *input = store.Resource<engine::scene::InputState>();
+			REQUIRE(input != nullptr);
+			CHECK(input->IsButtonDown(engine::scene::MouseButton::Left));
+			CHECK(input->MouseDelta.X == 3.0f);
+			CHECK(input->MouseDelta.Y == -2.0f);
+		});
+
 		// Clearing selection releases held input and any press edges that have not
 		// reached a simulation tick yet.
 		editor.Universe->Enter(replica, [](Store &store) {

@@ -2903,6 +2903,11 @@ namespace client {
 				event.motion.windowID = windowId;
 				event.motion.x = input.X;
 				event.motion.y = input.Y;
+				if (ControlPointer.has_value()) {
+					event.motion.xrel = input.X - ControlPointer->X;
+					event.motion.yrel = input.Y - ControlPointer->Y;
+				}
+				ControlPointer = engine::core::Vector2{input.X, input.Y};
 				break;
 			case engine::control::InputAutomationKind::MouseButton:
 				event.type = input.State == engine::control::InputAutomationState::Up

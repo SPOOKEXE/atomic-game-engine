@@ -4116,6 +4116,10 @@ namespace studio {
 		// The synthetic click currently crossing the frame boundary.
 		std::optional<ControlClick> PendingControlClick;
 
+		// Where the last injected motion put the pointer. The next one takes its
+		// relative motion from here, as a device reports it.
+		std::optional<engine::core::Vector2> ControlPointer;
+
 		// A key injected through SDL. Like a click, its release waits until a
 		// presented ImGui frame has observed the press.
 		struct ControlKey {

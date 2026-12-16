@@ -816,6 +816,9 @@ namespace client {
 		// A tap releases on the next input frame so scripts and GUI see its down edge.
 		std::vector<engine::control::InputAutomationEvent> PendingControlInput;
 		std::vector<engine::control::InputAutomationEvent> DeferredControlRelease;
+		// Where the last injected motion put the pointer. The next one takes its
+		// relative motion from here, as a device reports it.
+		std::optional<engine::core::Vector2> ControlPointer;
 		// Emulated fingers, delivered as SDL finger events; a tap's lift waits
 		// for the next input frame for the same reason a click's release does.
 		std::vector<engine::control::TouchAutomationEvent> PendingControlTouch;

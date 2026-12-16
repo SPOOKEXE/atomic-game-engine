@@ -246,27 +246,23 @@ namespace studio {
 			if (!keyboard) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
 
-			// The pointer moves the camera while the right button is held or a
-			// script has locked it, which is the camera script's rule; this
-			// forwards the motion in both cases and the button state.
-			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
-				input->Buttons = static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Right));
-				input->LastSource = engine::scene::InputSource::MouseButton2;
-			}
-			if (mouse && ownsPointer &&
-				(ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
-				 input->Behaviour != engine::scene::MouseBehavior::Default))
+			// All pointer motion is forwarded, as in the client: whether it turns
+			// the camera is the camera script's rule, and `InputChanged` hears
+			// it either way.
+			if (mouse && ownsPointer) {
 				input->MouseDelta = {io.MouseDelta.x, io.MouseDelta.y};
-
-			// **The left button as well, as of v0.15**, because a played world
-			// is a game and its scripts read clicks. Forwarding only the right
-			// one made a studio Play a place where aiming worked and shooting
-			// silently did not - which is the class of divergence `just
-			// client-smoke` exists to catch, one input along.
-			if (mouse && ownsPointer && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-				input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(MouseButton::Left));
-				input->LastSource = engine::scene::InputSource::MouseButton1;
+				if (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f)
+					input->LastSource = engine::scene::InputSource::MouseMovement;
 			}
+			const auto forward =
+				[&](ImGuiMouseButton held, MouseButton button, engine::scene::InputSource source) {
+					if (!mouse || !ownsPointer || !ImGui::IsMouseDown(held)) return;
+					input->Buttons |= static_cast<uint8_t>(1u << static_cast<uint8_t>(button));
+					input->LastSource = source;
+				};
+			forward(ImGuiMouseButton_Middle, MouseButton::Middle, engine::scene::InputSource::MouseButton3);
+			forward(ImGuiMouseButton_Right, MouseButton::Right, engine::scene::InputSource::MouseButton2);
+			forward(ImGuiMouseButton_Left, MouseButton::Left, engine::scene::InputSource::MouseButton1);
 
 			input->WheelDelta = mouse && ownsPointer ? io.MouseWheel : 0.0f;
 			if (input->WheelDelta != 0.0f) {
