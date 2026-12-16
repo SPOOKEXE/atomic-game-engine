@@ -28,6 +28,23 @@
 #include <vector>
 
 namespace engine::render {
+	namespace {
+		// Runs a graph's final work for one view of a batch, without the nodes
+		// that hand finished images out of the frame.
+		class ViewOutputRunner final : public graph::NodeRunner {
+		  public:
+			explicit ViewOutputRunner(graph::NodeRunner &inner) : Inner(inner) {}
+
+			bool Run(const graph::RunContext &context) override {
+				static const core::Name CAPTURE("capture"), VIEWER("viewer");
+				return context.Kind == CAPTURE || context.Kind == VIEWER || Inner.Run(context);
+			}
+
+		  private:
+			graph::NodeRunner &Inner;
+		};
+	}
+
 	const ContextNodeTable<ViewRecording> &ViewRecording::BuiltInNodes() {
 		static const ContextNodeTable<ViewRecording> nodes = [] {
 			ContextNodeTable<ViewRecording> table;
@@ -484,6 +501,14 @@ namespace engine::render {
 			State->PreparedScopes.Complete(
 				Prepared.Pipeline, Input.World, dispatched && Prepared.Damage.Scene
 			);
+			// A view with its own target still needs that target's finished picture.
+			// Captures and viewers serve the whole batch, so they wait for the last view.
+			if (dispatched && !State->BatchFinal && Prepared.Offscreen) {
+				ViewOutputRunner output(runner);
+				dispatched = graph::ExecuteRenderFinal(
+					Prepared.Pipeline->Graph, Prepared.Pipeline->Projection, output
+				);
+			}
 			if (dispatched && State->BatchFinal) {
 				if (State->BatchPresentationCommand != nullptr) {
 					ClosePass();

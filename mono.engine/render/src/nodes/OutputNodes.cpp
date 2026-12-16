@@ -275,9 +275,11 @@ namespace engine::render {
 
 		SDL_GPUColorTargetInfo interfaceTarget{};
 		interfaceTarget.texture = target.Texture;
+		// The screen interface belongs to the batch's last view. Earlier targets get a clear layer.
+		const bool drawInterface = Prepared.DrawInterface && (!State->BatchActive || State->BatchFinal);
 		// A hook that draws only in the window's format draws beside the image and
 		// is copied into it.
-		if (Prepared.DrawInterface && !Input.GameInterfaceHook->DrawScreenInto(target.Format) &&
+		if (drawInterface && !Input.GameInterfaceHook->DrawScreenInto(target.Format) &&
 			target.Format != State->ColourFormat()) {
 			interfaceTarget.texture = State->EnsureInterfaceImage(target.Width, target.Height);
 			if (interfaceTarget.texture == nullptr) return false;
@@ -288,7 +290,7 @@ namespace engine::render {
 		interfaceTarget.cycle = true;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &interfaceTarget, 1, nullptr);
 		if (pass == nullptr) return false;
-		if (!Prepared.DrawInterface) {
+		if (!drawInterface) {
 			SDL_EndGPURenderPass(pass);
 			Live.ClearedInterfaceTexture = target.Texture;
 			if (Input.Source->SnapshotLayersKnown && !Input.Source->SnapshotScreenCommands) {

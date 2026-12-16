@@ -733,7 +733,7 @@ TEST_CASE(
 	CHECK(frame.ComputeDispatches >= 3);
 	if (genericField) CHECK(fixture.Render.MemoryStatistics().BufferBytes >= 3ull * 262144 * 32);
 	for (size_t index = 0; index < views.size(); ++index) {
-		// Frame composition runs only for the final view; compare each view's scene output.
+		// Compare each view before its frame composition, which shares one image.
 		const auto captured = render::test::CapturePresentationResource(
 			fixture.Render, core::Name("tonemapped"), index, 64, 64
 		);
