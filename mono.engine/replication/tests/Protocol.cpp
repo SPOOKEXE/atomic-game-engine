@@ -109,6 +109,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		}
 		structure.Destroyed = {engine::ecs::Entity{0}, engine::ecs::Entity{0x8877665544332211}};
 		structure.Forgotten = {engine::ecs::Entity{0xFEDCBA9876543210}};
+		structure.Owed.assign(count, std::byte{3});
 
 		ByteWriter scalar;
 		scalar.WriteUInt16(engine::replication::PROTOCOL_VERSION);
@@ -119,6 +120,8 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 			for (const auto entity : *entities)
 				scalar.WriteUInt64(entity.Id);
 		}
+		scalar.WriteUInt32(static_cast<uint32_t>(structure.Owed.size()));
+		scalar.WriteRaw(structure.Owed.data(), structure.Owed.size());
 		ByteWriter encoded;
 		WriteMessage(encoded, structure);
 		CHECK(
@@ -132,6 +135,7 @@ TEST_CASE("entity lists retain the scalar little endian wire", "[replication][pr
 		CHECK(decoded.Structure.Created == structure.Created);
 		CHECK(decoded.Structure.Destroyed == structure.Destroyed);
 		CHECK(decoded.Structure.Forgotten == structure.Forgotten);
+		CHECK(decoded.Structure.Owed == structure.Owed);
 
 		for (size_t length = 0; length < encoded.Size(); length++) {
 			ByteReader truncated(encoded.Bytes().first(length));

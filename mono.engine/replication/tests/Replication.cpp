@@ -2214,6 +2214,57 @@ TEST_CASE("a spawned entity is not put in the tree until its tick is whole", "[r
 	CHECK(pair.Client.ParentOf(child) == room);
 }
 
+// The budget may leave some of an entity's rows for later ticks, and each of those
+// ticks is whole. What is in the tree has every row the server has for it, because
+// a script acts on an instance the moment it sees one.
+TEST_CASE("a spawned entity is not put in the tree before all of its rows", "[replication]") {
+	AuthoritySettings settings;
+	settings.BytesPerTick = 400;
+	settings.ChunkBytes = 200;
+	Pair pair;
+	pair.Authority_ = Authority(settings);
+	pair.Handle = pair.Authority_.Admit();
+	for (const char *name : {"ecs.Hierarchy", "replication_test.Spot", "replication_test.Marked"})
+		pair.Authority_.Replicate(Name(name), ChangeDetection::Signature);
+	const Entity room = pair.Server.Create();
+	pair.Server.Set(room, engine::ecs::Hierarchy{});
+	pair.Server.Set(room, Spot{});
+	REQUIRE(pair.Join());
+
+	std::vector<Entity> made;
+	for (int index = 0; index < 60; index++) {
+		const Entity child = pair.Server.Create();
+		pair.Server.Set(child, engine::ecs::Hierarchy{});
+		REQUIRE(pair.Server.SetParent(child, room));
+		pair.Server.Set(child, Spot{1.0f, 2.0f});
+		pair.Server.Set(child, Marked{7});
+		made.push_back(child);
+	}
+
+	const bool lossy = GENERATE(false, true);
+	CAPTURE(lossy);
+	uint32_t sent = 0;
+	size_t shown = 0;
+	int ticks = 0;
+	for (; ticks < 600 && shown < made.size(); ticks++) {
+		// Only values can be lost. What was created goes on the reliable channel.
+		pair.Tick([&](size_t index) {
+			const auto kind = engine::replication::PeekMessageKind(pair.Authority_.Outgoing(pair.Handle)[index]);
+			return lossy && kind == engine::replication::MessageKind::Delta &&
+				   Random::Float(sent++, 7) < 0.3f;
+		});
+		shown = 0;
+		for (const Entity child : made) {
+			if (!pair.Client.Alive(child) || pair.Client.ParentOf(child) == Entity{}) continue;
+			shown++;
+			CHECK(pair.Client.Has<Spot>(child));
+			CHECK(pair.Client.Has<Marked>(child));
+		}
+	}
+	CHECK(shown == made.size());
+	CHECK(ticks > 3);
+}
+
 // **A bound, because content that never appears is worse than content that
 // appears in two steps.** The release is meant to come from a tick completing;
 // if partial deltas keep arriving and none ever does, holding for ever would
@@ -2237,7 +2288,7 @@ TEST_CASE("an entity held too long is shown anyway", "[replication]") {
 
 	// Nothing ever completes. Every one of these is a part of a later tick that
 	// says nothing about the child.
-	for (uint16_t part = 1; part <= 12; part++) {
+	for (uint16_t part = 1; part <= 130; part++) {
 		(void)pair.Replica_.Receive(
 			pair.Client, replication_test::ParentPart(tick + part, 0, false, Entity{}, Entity{})
 		);

@@ -420,27 +420,41 @@ namespace engine::replication {
 		// Links every waiting child whose parent is in the tree by now.
 		void LinkWaiting(ecs::Store &store);
 
-		// One entity waiting for the rest of its tick.
+		// Counts the rows `delta` brought for entities still arriving.
+		void TakeRows(const replication::Delta &delta);
+
+		// One entity waiting for the rest of its rows.
 		struct Arrival {
 			ecs::Entity Entity;
 
-			// Where it goes once the tick is whole, or null while the delta
+			// Where it goes once its rows are here, or null while the delta
 			// that says so has not arrived.
-			ecs::Entity Parent;
+			ecs::Entity Parent = ecs::NULL_ENTITY;
 
-			// Which delta this arrived on, so a stream that never completes
-			// cannot hide an object for ever. See `HOLD_DELTAS`.
+			// The publication that brought its latest row, so a stream that
+			// never completes cannot hide an object for ever. See
+			// `HOLD_PUBLICATIONS`.
 			uint64_t Since = 0;
+
+			// How many rows the server said it has, and which have come. Zero
+			// when it did not say. See `Structure::Owed`.
+			uint8_t Owed = 0;
+			std::vector<core::Name> Rows = {};
+
+			// Whether a whole tick may show it.
+			bool Whole() const {
+				return Rows.size() >= Owed;
+			}
 		};
 
-		// How many deltas an entity may be held for before it is shown anyway.
+		// How many publications may pass without a new row of an arriving entity
+		// before it is shown anyway.
 		//
-		// **A bound rather than a promise.** The release is meant to happen when
-		// a tick completes; if partial deltas keep arriving and none ever does,
-		// holding for ever would turn a bandwidth problem into content that is
-		// simply missing - which is the worse of the two failures, because
-		// nothing says it happened.
-		static constexpr uint64_t HOLD_DELTAS = 8;
+		// **A bound rather than a promise.** If a row never comes, holding for
+		// ever would turn a bandwidth problem into content that is simply
+		// missing - which is the worse of the two failures, because nothing says
+		// it happened.
+		static constexpr uint64_t HOLD_PUBLICATIONS = 120;
 
 		// The most entities that may be waiting for a parent at once.
 		//
@@ -480,9 +494,11 @@ namespace engine::replication {
 		// The answer to the last audit, waiting for `Dispute` to take it.
 		replication::Disputed Disputing_;
 
-		// Entities created and not yet shown. A vector rather than a map: a
-		// tick's spawns are a handful, and this is walked whole or not at all.
+		// Entities created and not yet shown, ascending by entity.
 		std::vector<Arrival> Arriving_;
+
+		// How many publications have been seen since this replica was made.
+		uint64_t Publications_ = 0;
 
 		// Entities whose parent was named before it could be linked, each once.
 		// The child, then the parent.

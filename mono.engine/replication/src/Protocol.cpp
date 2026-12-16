@@ -185,6 +185,7 @@ namespace engine::replication {
 		WriteEntities(writer, structure.Created);
 		WriteEntities(writer, structure.Destroyed);
 		WriteEntities(writer, structure.Forgotten);
+		WriteBytes(writer, structure.Owed);
 	}
 
 	void WriteMessage(core::ByteWriter &writer, const Input &input) {
@@ -364,7 +365,9 @@ namespace engine::replication {
 			read.Structure.Tick = reader.ReadUInt64();
 			if (reader.Failed() || !ReadEntities(reader, read.Structure.Created) ||
 				!ReadEntities(reader, read.Structure.Destroyed) ||
-				!ReadEntities(reader, read.Structure.Forgotten)) {
+				!ReadEntities(reader, read.Structure.Forgotten) || !ReadBytes(reader, read.Structure.Owed) ||
+				(!read.Structure.Owed.empty() &&
+				 read.Structure.Owed.size() != read.Structure.Created.size())) {
 				return false;
 			}
 			break;

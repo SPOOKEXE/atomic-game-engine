@@ -82,6 +82,7 @@ namespace engine::replication {
 			Counting.Revision = revision;
 			Counting.ConsumedInput = delta.ConsumedInput;
 			Counting.Counting = true;
+			Publications_++;
 		} else if (revision < Counting.Revision) {
 			return false;
 		}
@@ -250,6 +251,13 @@ namespace engine::replication {
 		}
 
 		if (Stage == SnapshotStage::Overlay) {
+			// It carries whole entities, so it can finish an arrival whose rows
+			// no delta counts.
+			for (Arrival &arriving : Arriving_) {
+				if (store.Alive(arriving.Entity) &&
+					store.ComponentsOf(arriving.Entity).size() >= arriving.Owed)
+					arriving.Owed = 0;
+			}
 			// Its rows may hold the node somebody waits for.
 			LinkWaiting(store);
 			Stats_.Overlays++;
@@ -390,21 +398,22 @@ namespace engine::replication {
 
 		Stats_.Deltas++;
 
+		TakeRows(delta);
+
 		// **Straight after the write and before anything can draw.** The rows
 		// this delta carried may have put an arriving entity into the tree; the
 		// hold takes it back out until the rest of its tick is here.
 		if (!Arriving_.empty()) {
 			HoldArrivals(store);
 
-			// The bound. An entity held past `HOLD_DELTAS` is shown wherever it
-			// has got to, because content that is simply missing is worse than
-			// content that arrived in two steps - `HOLD_DELTAS` carries why.
-			const uint64_t seen = Stats_.Deltas;
+			// The bound. An entity held past `HOLD_PUBLICATIONS` is shown
+			// wherever it has got to, because content that is simply missing is
+			// worse than content that arrived in two steps.
 			std::vector<Arrival> overdue;
 			std::erase_if(Arriving_, [&](const Arrival &arriving) {
-				if (seen - arriving.Since < HOLD_DELTAS) {
-					return false;
-				}
+				// Nothing of it has come, so there is nothing to show early.
+				if (arriving.Owed > 0 && arriving.Rows.empty()) return false;
+				if (Publications_ - arriving.Since < HOLD_PUBLICATIONS) return false;
 				overdue.push_back(arriving);
 				return true;
 			});
@@ -426,14 +435,34 @@ namespace engine::replication {
 		}
 
 		// **The tick is whole: everything the sender emitted for it is applied.**
-		// That is the moment "all the properties are set", so it is the moment
-		// the parents go back on.
+		// The parents go back on for every arrival whose rows are all here. One
+		// the budget left rows of for a later tick stays held.
 		ReleaseArrivals(store);
 
 		Applied_ = delta.Tick;
 		AppliedRevision_ = revision;
 		ConsumedInput_ = Counting.ConsumedInput;
 		return ApplyStatus::Ok;
+	}
+
+	void Replica::TakeRows(const replication::Delta &delta) {
+		if (Arriving_.empty()) return;
+		for (const ComponentDelta &component : delta.Components) {
+			const auto take = [&](ecs::Entity entity) {
+				const auto at = std::lower_bound(
+					Arriving_.begin(),
+					Arriving_.end(),
+					entity.Id,
+					[](const Arrival &arriving, uint64_t id) { return arriving.Entity.Id < id; }
+				);
+				if (at == Arriving_.end() || at->Entity != entity || at->Owed == 0) return;
+				if (std::ranges::find(at->Rows, component.Component) != at->Rows.end()) return;
+				at->Rows.push_back(component.Component);
+				at->Since = Publications_;
+			};
+			std::ranges::for_each(component.Entities, take);
+			std::ranges::for_each(component.Removed, take);
+		}
 	}
 
 	void Replica::HoldArrivals(ecs::Store &store) {
@@ -457,6 +486,7 @@ namespace engine::replication {
 
 	void Replica::ReleaseArrivals(ecs::Store &store) {
 		for (const Arrival &arriving : Arriving_) {
+			if (!arriving.Whole()) continue;
 			if (arriving.Parent == ecs::NULL_ENTITY) {
 				// It never had one. A replicated root is an ordinary thing -
 				// `Instance.new` with no parent is exactly this - and putting it
@@ -470,7 +500,7 @@ namespace engine::replication {
 				WaitForParent(arriving.Entity, arriving.Parent);
 			}
 		}
-		Arriving_.clear();
+		std::erase_if(Arriving_, [](const Arrival &arriving) { return arriving.Whole(); });
 	}
 
 	void Replica::TakeParents(const WriteOutcome &outcome) {
@@ -575,7 +605,14 @@ namespace engine::replication {
 			});
 		}
 		Stats_.Waiting = Waiting_.size();
-		for (const ecs::Entity entity : structure.Created) {
+		if (!structure.Created.empty() && !Arriving_.empty()) {
+			const std::unordered_set<ecs::Entity> created(structure.Created.begin(), structure.Created.end());
+			std::erase_if(Arriving_, [&created](const Arrival &arriving) {
+				return created.contains(arriving.Entity);
+			});
+		}
+		for (size_t at = 0; at < structure.Created.size(); at++) {
+			const ecs::Entity entity = structure.Created[at];
 			// One poll can drain a forget and a later reappearance. The newest
 			// structure says this row is visible again. Discard its old row before
 			// creating the new arrival, or a component removed while it was hidden
@@ -590,7 +627,18 @@ namespace engine::replication {
 			// `HoldArrivals` - and the moment to start holding is the moment the
 			// entity exists, because the delta that parents it may be the very
 			// next message.
-			Arriving_.push_back(Arrival{entity, ecs::NULL_ENTITY, Stats_.Deltas});
+			Arriving_.push_back(
+				Arrival{
+					.Entity = entity,
+					.Since = Publications_,
+					.Owed = structure.Owed.empty() ? uint8_t{0} : std::to_integer<uint8_t>(structure.Owed[at]),
+				}
+			);
+		}
+		if (!structure.Created.empty()) {
+			std::sort(Arriving_.begin(), Arriving_.end(), [](const Arrival &left, const Arrival &right) {
+				return left.Entity.Id < right.Entity.Id;
+			});
 		}
 		Forgotten_.insert(Forgotten_.end(), structure.Forgotten.begin(), structure.Forgotten.end());
 

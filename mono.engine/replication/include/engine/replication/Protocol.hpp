@@ -128,7 +128,8 @@ namespace engine::replication {
 	// lets a portal body carry the Materials its parts are bound to.
 	// Version 23 sends a `scene.RenderPass`'s `Output` and `Stage`.
 	// Version 24 packs a snapshot (`PackSnapshot`) before it is cut into chunks.
-	inline constexpr uint16_t PROTOCOL_VERSION = 24;
+	// Version 25 says how many rows each created entity has (`Structure::Owed`).
+	inline constexpr uint16_t PROTOCOL_VERSION = 25;
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.
@@ -324,6 +325,16 @@ namespace engine::replication {
 		// Carried at the sender's exact index *and* generation, because a handle
 		// stored inside a component has to mean the same entity at both ends.
 		std::vector<ecs::Entity> Created;
+
+		// How many component rows each of `Created` has on the server, the
+		// attribute row included, capped at 255. Empty, or as long as `Created`.
+		//
+		// The rows follow in deltas that the budget may spread over many ticks.
+		// This is how a receiver knows that it holds all of an entity. Zero
+		// says nothing, and the end of a whole tick has to do.
+		//
+		// @since v0.27
+		std::vector<std::byte> Owed = {};
 
 		// Entities that no longer exist anywhere.
 		std::vector<ecs::Entity> Destroyed;

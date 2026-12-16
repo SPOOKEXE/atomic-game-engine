@@ -92,6 +92,8 @@ world decided it (layout results, keyboard focus, cameras).
 - When the game takes input without applying it, call `HoldConsumedInput` before `ClearInputs`. Otherwise the client
   drops the input from its prediction and is pulled back.
 - A child whose parent has not arrived waits in `Waiting_`, because its row will not come again.
+- A created entity goes into the tree once it holds `Structure::Owed` rows, because a script acts on an instance as
+  soon as it sees one. A whole tick is not enough: the budget may leave rows for later ticks.
 
 ## Joining
 

@@ -1958,6 +1958,11 @@ namespace engine::replication {
 
 		// Forgets every slot, so each pose binds again.
 		static void ResetPoses(Client &client);
+
+		// Fills `Structure::Owed` from what the survey found each created
+		// entity to carry.
+		void CountOwed(const ecs::Store &store, Structure &structure) const;
+
 		void EmitStructure(Client &client, const Structure &structure);
 
 		// Builds this tick's audit for one client, if one is due.

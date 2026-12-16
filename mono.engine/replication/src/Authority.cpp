@@ -2255,10 +2255,35 @@ namespace engine::replication {
 		return placed;
 	}
 
+	void Authority::CountOwed(const ecs::Store &store, Structure &structure) const {
+		structure.Owed.assign(structure.Created.size(), std::byte{0});
+		const auto owe = [&structure](size_t at) {
+			std::byte &owed = structure.Owed[at];
+			if (owed != std::byte{255}) owed = std::byte(std::to_integer<uint8_t>(owed) + 1);
+		};
+		for (const Crossing &crossing : Crossings) {
+			if (!crossing.Sendable) continue;
+			if (crossing.Attributes) {
+				const auto *table = store.Resource<ecs::AttributeTable>();
+				for (size_t at = 0; table != nullptr && at < structure.Created.size(); at++)
+					if (table->Find(static_cast<uint32_t>(structure.Created[at].Id)) != nullptr) owe(at);
+				continue;
+			}
+			if (crossing.Resource) continue;
+			size_t cursor = 0;
+			for (size_t at = 0; at < structure.Created.size(); at++) {
+				const uint64_t entity = structure.Created[at].Id;
+				cursor = GallopTo(crossing.Carriers, cursor, entity, std::identity{});
+				if (cursor == crossing.Carriers.size()) break;
+				if (crossing.Carriers[cursor] == entity) owe(at);
+			}
+		}
+	}
+
 	void Authority::EmitStructure(Client &client, const Structure &structure) {
 		const size_t room =
 			Settings_.ChunkBytes > MESSAGE_OVERHEAD ? Settings_.ChunkBytes - MESSAGE_OVERHEAD : 0;
-		const size_t perMessage = std::max<size_t>(1, room / sizeof(uint64_t));
+		const size_t perMessage = std::max<size_t>(1, room / (sizeof(uint64_t) + sizeof(std::byte)));
 
 		const std::array<const std::vector<ecs::Entity> *, 3> lists{
 			&structure.Created, &structure.Destroyed, &structure.Forgotten
@@ -2278,6 +2303,8 @@ namespace engine::replication {
 				piece.Tick = structure.Tick;
 				if (list == 0) {
 					piece.Created.assign(first, last);
+					const auto owed = structure.Owed.begin() + static_cast<ptrdiff_t>(offset);
+					piece.Owed.assign(owed, owed + static_cast<ptrdiff_t>(take));
 				} else if (list == 1) {
 					piece.Destroyed.assign(first, last);
 				} else {
@@ -3173,6 +3200,7 @@ namespace engine::replication {
 				client.StructureKnownRevision = client.KnownRevision;
 			}
 			if (!structure.Created.empty() || !structure.Destroyed.empty() || !structure.Forgotten.empty()) {
+				CountOwed(store, structure);
 				EmitStructure(client, structure);
 			}
 		}
