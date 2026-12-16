@@ -249,6 +249,31 @@ TEST_CASE("a burst reports the contacts its poses have", "[render][bodies][gpu]"
 	CHECK(GpuBodyReportOf(device.Render, EVENT_WORLD, view.Source).LostEvents == 0);
 }
 
+TEST_CASE("two bodies thrown apart touch until they have parted", "[render][bodies][gpu]") {
+	test::FixtureDevice device;
+	device.Initialise();
+	Listening listening{device.Render};
+	GpuBodyFieldView view = EventField(16, {4.0f, 4.0f, 4.0f});
+	view.Gravity = {};
+	view.Field.Shapes[0] = Listener(Kind::Sphere, {0.25f, 0.25f, 0.25f});
+	Ask(view, 1, {-0.2498f, 0.0f, 0.0f}, 0);
+	Ask(view, 1, {0.2498f, 0.0f, 0.0f}, 0);
+	const auto only = [&] {
+		const std::vector<GpuBodyEvent> events = listening.Step(view);
+		REQUIRE(events.size() == 1);
+		return events[0].Kind;
+	};
+	CHECK(only() == GpuBodyTouch::Enter);
+	CHECK(only() == GpuBodyTouch::Stay);
+	// The blast acts in a step that starts with them touching.
+	scene::GpuBodyCommand &blast = Ask(view, 0, {}, 0);
+	blast.Kind = scene::GpuBodyCommandKind::Impulse;
+	blast.Region = {2.0f, 0.0f, 0.0f};
+	blast.Velocity = {20.0f, 0.0f, 0.0f};
+	CHECK(only() == GpuBodyTouch::Stay);
+	CHECK(only() == GpuBodyTouch::Exit);
+}
+
 TEST_CASE("contact events keep to their layers, their threshold and their list", "[render][bodies][gpu]") {
 	test::FixtureDevice device;
 	device.Initialise();

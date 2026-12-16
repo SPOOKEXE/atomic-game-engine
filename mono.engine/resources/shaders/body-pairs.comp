@@ -80,11 +80,12 @@ void main() {
 				if (dot(apart, apart) > limit * limit) continue;
 				// Two balls cannot meet when the step leaves their centres
 				// further apart along the line between them than both radii,
-				// whichever of them is stopped on the way.
+				// whichever of them is stopped on the way. Two that part still touch
+				// where they start from, as `MarginOf` has it.
 				vec3 way = apart / max(length(apart), 1e-6);
 				float ours = dot(b.Target.xyz, way);
 				float back = awake ? -dot(bodies.rows[other.Info.y].Target.xyz, way) : 0.0;
-				if (length(apart) - max(max(ours, back), ours + back) * body.Half.w > radius + other.Position.w + NEAR)
+				if (length(apart) - max(max(max(ours, back), ours + back), 0.0) * body.Half.w > radius + other.Position.w + NEAR)
 					continue;
 				if (awake && (theirs > reach || (theirs == reach && other.Info.x < b.Info.x))) continue;
 				if (CellOf(other.Position.xyz, level) != cell) continue;
