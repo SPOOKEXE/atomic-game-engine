@@ -148,6 +148,10 @@ TEST_CASE("the keycode table round-trips every named key", "[input]") {
 		{SDLK_F1, KeyCode::F1},
 		{SDLK_F12, KeyCode::F12},
 		{SDLK_SLASH, KeyCode::Slash},
+		{SDLK_SEMICOLON, KeyCode::Semicolon},
+		{SDLK_GRAVE, KeyCode::Backquote},
+		{SDLK_HOME, KeyCode::Home},
+		{SDLK_PAGEDOWN, KeyCode::PageDown},
 	};
 
 	for (const Mapping &mapping : MAPPINGS) {
@@ -159,7 +163,6 @@ TEST_CASE("the keycode table round-trips every named key", "[input]") {
 	// nearby**, which is what keeps `Enum.KeyCode` honest: a member that mapped
 	// to nothing would be offering an author completion for a key that never
 	// fires.
-	CHECK(KeyOf(SDLK_HOME) == KeyCode::Unknown);
 	CHECK(KeyOf(SDLK_F13) == KeyCode::Unknown);
 }
 

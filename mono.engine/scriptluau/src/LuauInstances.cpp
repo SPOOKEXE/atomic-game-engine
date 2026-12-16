@@ -251,20 +251,20 @@ namespace engine::script {
 			const char *field = luaL_checkstring(state, 2);
 			const std::string_view name(field);
 
-			// **A destroyed instance keeps its name until its removal is
-			// delivered**, so a `ChildRemoved` handler can read the child it
-			// was handed, as in Roblox. Its parent is nil. See `DepartedInstances`.
+			// **A destroyed instance has a nil parent for good**, which is how a
+			// script that held on to one finds out. It keeps its name until its
+			// removal is delivered, so a `ChildRemoved` handler can read the
+			// child it was handed. See `DepartedInstances`.
 			if (!store.Alive(held)) {
-				if (const DepartedInstance *departed = ContextOf(state).Departed.Find(held)) {
-					if (name == "Name") {
-						const std::string_view text = departed->Name.Text();
-						lua_pushlstring(state, text.data(), text.size());
-						return 1;
-					}
-					if (name == "Parent") {
-						lua_pushnil(state);
-						return 1;
-					}
+				if (name == "Parent") {
+					lua_pushnil(state);
+					return 1;
+				}
+				if (const DepartedInstance *departed = ContextOf(state).Departed.Find(held);
+					departed != nullptr && name == "Name") {
+					const std::string_view text = departed->Name.Text();
+					lua_pushlstring(state, text.data(), text.size());
+					return 1;
 				}
 			}
 
@@ -500,7 +500,16 @@ namespace engine::script {
 		int InstanceToString(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
 			const Entity instance = CheckInstance(state, 1);
-			lua_pushstring(state, InstanceNameOf(store, instance).Text().data());
+			core::Name name;
+			if (store.Alive(instance)) {
+				name = InstanceNameOf(store, instance);
+			} else if (const DepartedInstance *departed = ContextOf(state).Departed.Find(instance)) {
+				name = departed->Name;
+			}
+			// A metamethod has to answer with a string, so a name that is gone is
+			// spelled as what happened to it.
+			const std::string_view text = store.Alive(instance) || name.IsValid() ? name.Text() : "destroyed";
+			lua_pushlstring(state, text.data(), text.size());
 			return 1;
 		}
 

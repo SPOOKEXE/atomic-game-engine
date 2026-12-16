@@ -154,6 +154,38 @@ namespace engine::input {
 			return KeyCode::F12;
 		case SDLK_SLASH:
 			return KeyCode::Slash;
+		case SDLK_SEMICOLON:
+			return KeyCode::Semicolon;
+		case SDLK_APOSTROPHE:
+			return KeyCode::Quote;
+		case SDLK_COMMA:
+			return KeyCode::Comma;
+		case SDLK_PERIOD:
+			return KeyCode::Period;
+		case SDLK_MINUS:
+			return KeyCode::Minus;
+		case SDLK_EQUALS:
+			return KeyCode::Equals;
+		case SDLK_LEFTBRACKET:
+			return KeyCode::LeftBracket;
+		case SDLK_RIGHTBRACKET:
+			return KeyCode::RightBracket;
+		case SDLK_BACKSLASH:
+			return KeyCode::BackSlash;
+		case SDLK_GRAVE:
+			return KeyCode::Backquote;
+		case SDLK_INSERT:
+			return KeyCode::Insert;
+		case SDLK_DELETE:
+			return KeyCode::Delete;
+		case SDLK_HOME:
+			return KeyCode::Home;
+		case SDLK_END:
+			return KeyCode::End;
+		case SDLK_PAGEUP:
+			return KeyCode::PageUp;
+		case SDLK_PAGEDOWN:
+			return KeyCode::PageDown;
 
 		default:
 			break;

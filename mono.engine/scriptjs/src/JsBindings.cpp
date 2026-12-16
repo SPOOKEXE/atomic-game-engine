@@ -464,22 +464,21 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "not an instance");
 			}
 
-			// A destroyed instance whose removal is still being delivered
-			// answers its name, and a nil parent. See `DepartedInstances`.
+			// A destroyed instance has a nil parent for good, and keeps its
+			// name until its removal is delivered. See `DepartedInstances`.
 			if (!bound.World->Alive(instance)) {
-				if (const DepartedInstance *departed = bound.Departed.Find(instance)) {
-					const char *field = JS_ToCString(context, data[0]);
-					const std::string_view wanted = field != nullptr ? field : "";
-					JSValue answer = JS_UNDEFINED;
-					if (wanted == "Name") {
-						const std::string_view text = departed->Name.Text();
-						answer = JS_NewStringLen(context, text.data(), text.size());
-					} else if (wanted == "Parent") {
-						answer = JS_NULL;
-					}
-					JS_FreeCString(context, field);
-					if (!JS_IsUndefined(answer)) return answer;
+				const char *field = JS_ToCString(context, data[0]);
+				const std::string_view wanted = field != nullptr ? field : "";
+				JSValue answer = JS_UNDEFINED;
+				if (wanted == "Parent") {
+					answer = JS_NULL;
+				} else if (const DepartedInstance *departed = bound.Departed.Find(instance);
+						   departed != nullptr && wanted == "Name") {
+					const std::string_view text = departed->Name.Text();
+					answer = JS_NewStringLen(context, text.data(), text.size());
 				}
+				JS_FreeCString(context, field);
+				if (!JS_IsUndefined(answer)) return answer;
 			}
 
 			const char *name = JS_ToCString(context, data[0]);
@@ -790,6 +789,8 @@ namespace engine::script {
 			// than a failure.
 			JS_FreeValue(context, JS_GetException(context));
 
+			// A number is not a member name, and `JS_ToCString` would spell it as one.
+			if (!JS_IsString(value)) return false;
 			const char *text = JS_ToCString(context, value);
 			if (text == nullptr) {
 				return false;

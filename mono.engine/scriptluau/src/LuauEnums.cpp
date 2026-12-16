@@ -171,12 +171,11 @@ namespace engine::script {
 		// A bare string, because `part.AlphaMode = "Transparency"` is what Roblox
 		// accepts and what a migrating script already contains. Whether the
 		// member exists is `Store::SetProperty`'s check, so there is one answer
-		// rather than two.
-		if (const char *text = lua_tostring(state, index); text != nullptr) {
-			out = core::Name(text);
-			return true;
-		}
-		return false;
+		// rather than two. A number is not a member name, and `lua_tostring`
+		// alone would spell it as one.
+		if (lua_type(state, index) != LUA_TSTRING) return false;
+		out = core::Name(lua_tostring(state, index));
+		return true;
 	}
 
 	void OpenEnums(lua_State *state) {

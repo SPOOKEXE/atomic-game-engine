@@ -118,6 +118,22 @@ namespace engine::scene {
 		F12,
 		// "/", which opens the default chat entry.
 		Slash,
+		Semicolon,
+		Quote,
+		Comma,
+		Period,
+		Minus,
+		Equals,
+		LeftBracket,
+		RightBracket,
+		BackSlash,
+		Backquote,
+		Insert,
+		Delete,
+		Home,
+		End,
+		PageUp,
+		PageDown,
 
 		// The keyboard bitset ends here. Controller buttons live in
 		// `ControllerState`, so adding them does not move `InputState`'s saved

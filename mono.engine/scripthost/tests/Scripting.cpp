@@ -4445,6 +4445,61 @@ TEST_CASE("the tree signals fire at the barrier", "[scripting]") {
 	CHECK(store.FindFirstChild(log(), "ancestry-Mover-Away") != engine::ecs::NULL_ENTITY);
 }
 
+TEST_CASE("a script that kept a destroyed instance reads a nil parent", "[scripting]") {
+	// Past the delivery of the removal, when nothing of the instance is left.
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO(int(language));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		const bool luau = language == Language::Luau;
+		MustRun(
+			*runtime,
+			luau ? R"(
+			kept = Instance.new('Part', workspace)
+			game:GetService('RunService').Heartbeat:Connect(function()
+				if kept.Parent == nil then workspace.Name = 'gone ' .. tostring(kept) end
+			end)
+			kept:Destroy()
+		)"
+				 : R"(
+			const kept = Instance.new('Part', workspace);
+			game.GetService('RunService').Heartbeat.Connect(() => {
+				if (kept.Parent === null) workspace.Name = 'gone destroyed';
+			});
+			kept.Destroy();
+		)"
+		);
+		for (int tick = 0; tick < 4; tick++)
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "gone destroyed");
+	}
+}
+
+TEST_CASE("a render step takes a plain number for its priority", "[scripting]") {
+	RegisterClasses();
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO(int(language));
+		Store store("script_test");
+		const auto runtime = MakeRuntime(store, language);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local RunService = game:GetService('RunService')
+			RunService:BindToRenderStep('mine', 201, function() end)
+			assert(not pcall(function() RunService:BindToRenderStep('other', 'Sideways', function() end) end))
+		)"
+									   : R"(
+			const RunService = game.GetService('RunService');
+			RunService.BindToRenderStep('mine', 201, () => {});
+			let refused = false;
+			try { RunService.BindToRenderStep('other', 'Sideways', () => {}); } catch { refused = true; }
+			if (!refused) throw new Error('a priority nobody registered was taken');
+		)"
+		);
+	}
+}
+
 TEST_CASE("an ancestry change reaches the whole subtree", "[scripting]") {
 	// Moving a model changes the ancestry of every part in it, and a script
 	// watching a part has no other way to learn that its model moved.

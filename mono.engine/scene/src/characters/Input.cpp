@@ -48,7 +48,12 @@ namespace engine::scene {
 			"F4",		  "F5",			 "F6",
 			"F7",		  "F8",			 "F9",
 			"F10",		  "F11",		 "F12",
-			"Slash",
+			"Slash",	  "Semicolon",	 "Quote",
+			"Comma",	  "Period",		 "Minus",
+			"Equals",	  "LeftBracket", "RightBracket",
+			"BackSlash",  "Backquote",	 "Insert",
+			"Delete",	  "Home",		 "End",
+			"PageUp",	  "PageDown",
 
 			"ButtonA",	  "ButtonB",	 "ButtonX",
 			"ButtonY",	  "ButtonL1",	 "ButtonR1",
