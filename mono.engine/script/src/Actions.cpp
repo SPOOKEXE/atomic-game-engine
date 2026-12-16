@@ -169,7 +169,7 @@ namespace engine::script {
 	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input) {
 		if (input != nullptr && input->PointerElsewhere) return true;
 		for (const gui::GuiEvent &event : events) {
-			if (event.Kind != gui::EventKind::MouseLeave) {
+			if (event.Kind != gui::EventKind::MouseLeave && !event.Passive) {
 				return true;
 			}
 		}

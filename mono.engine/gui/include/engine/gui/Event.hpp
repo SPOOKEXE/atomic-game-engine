@@ -54,7 +54,8 @@ namespace engine::gui {
 		// The wheel turned over an element. The element drawn under the pointer
 		// gets it first and then each `GuiObject` above it, whether or not they
 		// take clicks, because a wheel is for the panel as much as for the button
-		// it happens to be over. A click target behind them hears it after.
+		// it happens to be over. Elements behind hear it too, down to the first
+		// one that takes clicks.
 		// `GuiEvent::Wheel` is how far.
 		//
 		// @since v0.27
@@ -171,6 +172,12 @@ namespace engine::gui {
 		//
 		// @since v0.27
 		float Wheel = 0.0f;
+
+		// Whether the element only noticed the pointer passing over it. It takes
+		// no clicks, so the game behind still has the pointer.
+		//
+		// @since v0.27
+		bool Passive = false;
 	};
 
 }

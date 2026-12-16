@@ -3187,8 +3187,12 @@ namespace studio {
 			// The image-space ray uses the same projection that draws the overlay.
 			// UI owns the pointer first, then a visible adornment may capture either
 			// mouse button until its matching release.
-			if ((events.empty() || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
-									!ImGui::IsMouseDown(ImGuiMouseButton_Right))) &&
+			const bool untaken =
+				std::all_of(events.begin(), events.end(), [](const engine::gui::GuiEvent &event) {
+					return event.Passive;
+				});
+			if ((untaken || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+							 !ImGui::IsMouseDown(ImGuiMouseButton_Right))) &&
 				selected) {
 				if (panel.IsValid()) {
 					engine::render::AdornmentPointer adornment;

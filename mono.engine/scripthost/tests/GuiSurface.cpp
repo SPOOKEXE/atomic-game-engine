@@ -427,10 +427,10 @@ TEST_CASE(
 		frame(200.0f, false, false, 0.0f);
 
 		CHECK(
-			world.Log() == "MouseMovement:Change:30,0 MouseButton1:Begin:30,0 MouseButton1:End:30,0 "
+			world.Log() == "MouseMovement:Change:30,0 panel 0 MouseButton1:Begin:30,0 MouseButton1:End:30,0 "
 						   "MouseButton2:Begin:30,0 MouseButton2:End:30,0 right "
 						   "MouseWheel:Change:30,2 panel 2 "
-						   "MouseButton2:Begin:30,0 MouseButton2:End:200,0 "
+						   "MouseButton2:Begin:30,0 MouseButton2:End:200,0 panel 0 "
 		);
 	}
 }

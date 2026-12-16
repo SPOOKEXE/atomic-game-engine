@@ -549,6 +549,7 @@ namespace engine::gui {
 		// caller that means to release it calls `gui::Focus` with a null entity.
 		void Forget() {
 			Over = ecs::NULL_ENTITY;
+			Trail.clear();
 			Holding = ecs::NULL_ENTITY;
 			HoldingCollection = ecs::NULL_ENTITY;
 			HoldingKey.clear();
@@ -729,6 +730,10 @@ namespace engine::gui {
 		std::vector<ModalContext> ModalContexts;
 		bool ModalOverflow = false;
 		ecs::Entity Over;
+
+		// Everything else under the pointer that hears it come, go and move: the
+		// elements above and behind `Over`, front first.
+		std::vector<ecs::Entity> Trail;
 		ecs::Entity Holding;
 		ecs::Entity HoldingCollection;
 		std::string HoldingKey;

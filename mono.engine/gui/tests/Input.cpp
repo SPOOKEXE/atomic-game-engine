@@ -719,7 +719,7 @@ TEST_CASE("the wheel scrolls the nearest able frame, inner first, and zooms a no
 		CHECK(world.Data.Get<Scrolling>(frame)->CanvasPosition.Y == Approx(10.0f));
 	}
 
-	SECTION("a frame that takes no clicks hears the wheel, and so does the target behind it") {
+	SECTION("a frame that takes no clicks hears the pointer pass and the wheel over the target behind it") {
 		World world("gui_input.wheel_over_label");
 		const Entity screen = world.Make("ScreenGui");
 		const Entity button = world.Make("TextButton", screen);
@@ -735,11 +735,24 @@ TEST_CASE("the wheel scrolls the nearest able frame, inner first, and zooms a no
 		pointer.Wheel = 2.0f;
 		std::vector<Entity> heard;
 		for (const GuiEvent &event : Send(world, pointer)) {
+			CHECK(event.Passive == (event.Instance != button));
 			if (event.Kind != EventKind::Scrolled) continue;
 			CHECK(event.Wheel == 2.0f);
 			heard.push_back(event.Instance);
 		}
-		CHECK(heard == std::vector<Entity>{mark, panel, button});
+		CHECK(heard == std::vector<Entity>{button, mark, panel});
+
+		// Going from the mark to its panel leaves the mark and nothing else.
+		pointer.Wheel = 0.0f;
+		pointer.Position = Vector2{70.0f, 70.0f};
+		const std::vector<GuiEvent> crossed = Send(world, pointer);
+		CHECK(world.Has(crossed, EventKind::MouseLeave, mark));
+		CHECK_FALSE(world.Has(crossed, EventKind::MouseLeave, panel));
+		CHECK_FALSE(world.Has(crossed, EventKind::MouseEnter, panel));
+		CHECK(world.Has(crossed, EventKind::MouseMoved, panel));
+
+		pointer.Inside = false;
+		CHECK(world.Has(Send(world, pointer), EventKind::MouseLeave, panel));
 	}
 
 	SECTION("a nested scrolling frame takes the wheel before its parent") {
@@ -885,16 +898,21 @@ TEST_CASE("dragging a scroll bar moves the canvas and presses nothing", "[gui][i
 		state->VerticalThumb.Min.Y + 5.0f,
 	};
 
+	// The frame may hear the pointer pass, and nothing is pressed.
+	const auto quiet = [](const std::vector<GuiEvent> &events) {
+		return std::all_of(events.begin(), events.end(), [](const GuiEvent &event) { return event.Passive; });
+	};
+
 	Pointer pointer;
 	pointer.Position = grab;
 	pointer.Down = true;
-	CHECK(Send(world, pointer).empty());
+	CHECK(quiet(Send(world, pointer)));
 	CHECK(world.Route.ScrollBarHeld() == frame);
 
 	// Dragged well past the end of its travel, which stops at the end of the
 	// canvas rather than running on.
 	pointer.Position = Vector2{grab.X, grab.Y + 500.0f};
-	CHECK(Send(world, pointer).empty());
+	CHECK(quiet(Send(world, pointer)));
 	CHECK(world.Data.Get<Scrolling>(frame)->CanvasPosition.Y == Approx(100.0f));
 
 	pointer.Down = false;

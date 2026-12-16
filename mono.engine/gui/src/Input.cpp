@@ -2013,6 +2013,69 @@ namespace engine::gui {
 			}
 		};
 
+		// Everything under the pointer besides the click target, front first and
+		// down to it. These take no clicks: they hear the pointer pass and the
+		// wheel turn, as a tooltip on a plain frame needs.
+		struct Under {
+			Entity Element;
+			Vector2 Local;
+			const DrawCommand *Command = nullptr;
+		};
+		std::vector<Under> below;
+		if (pointer.Inside) {
+			const auto add = [&](Entity source, const Vector2 &point, const DrawCommand *command) {
+				const Resolved *resolved = store.Get<Resolved>(source);
+				if (source == found || resolved == nullptr || store.Get<Element>(source) == nullptr) return;
+				const core::Rect bounds{
+					resolved->AbsolutePosition, resolved->AbsolutePosition + resolved->AbsoluteSize
+				};
+				if (!bounds.Contains(Unrotated(resolved->AbsoluteRotation, bounds, point)) ||
+					!AllowsModal(store, source))
+					return;
+				for (const Under &under : below)
+					if (under.Element == source) return;
+				below.push_back({source, point - bounds.Min, command});
+			};
+			for (size_t index = list.Commands.size(); index > 0; index--) {
+				const DrawCommand &command = list.Commands[index - 1];
+				if (!PointerAllowsCollector(store, pointer, command.Collector) ||
+					!ContainsCommand(store, list, command, pointer.Position))
+					continue;
+				const Vector2 point = LogicalPoint(list, command.Collector, pointer.Position);
+				const Reach reach = Reaches(store, command.Source);
+				for (Entity at = command.Source; at != NULL_ENTITY; at = store.ParentOf(at)) {
+					// A switched off element reports nothing, not even a pass.
+					if (at != command.Source || reach != Reach::Blocked)
+						add(at, point, at == command.Source ? &command : nullptr);
+				}
+				if (command.Source == found || reach != Reach::Through) break;
+			}
+		}
+		const auto pass = [&](EventKind kind, const Under &under) {
+			GuiEvent event{
+				kind, under.Element, pointer.Position, under.Local, false, NULL_ENTITY, {}, UINT32_MAX
+			};
+			if (under.Command != nullptr) {
+				event.Collection = under.Command->Collection;
+				event.Key = under.Command->Key;
+				event.Index = under.Command->Index;
+			}
+			event.Passive = true;
+			Events.push_back(std::move(event));
+		};
+		const auto leaveTrail = [&](bool all) {
+			std::erase_if(Trail, [&](Entity entity) {
+				const bool stays = !all && std::any_of(below.begin(), below.end(), [&](const Under &under) {
+					return under.Element == entity;
+				});
+				if (!stays && entity != found && store.Alive(entity)) {
+					emit(EventKind::MouseLeave, entity);
+					Events.back().Passive = true;
+				}
+				return !stays;
+			});
+		};
+
 		// The node canvas editor's bookkeeping: drop selected nodes that went
 		// away, remember where the pointer is over a canvas for Paste and
 		// Insert, and let a secondary press on a canvas pan or ask for the
@@ -2097,6 +2160,7 @@ namespace engine::gui {
 				emit(EventKind::MouseLeave, Over);
 				Over = NULL_ENTITY;
 			}
+			if (!pointer.Inside) leaveTrail(true);
 			WasDown = pointer.Down;
 			Last = pointer.Position;
 			Started = true;
@@ -2107,15 +2171,40 @@ namespace engine::gui {
 		// runs before the one that reacts to the arrival. The other order makes
 		// a swap between two adjacent buttons produce an enter against state
 		// the leave is about to undo.
+		//
+		// An element that goes from one of `Over` and `Trail` to the other was
+		// under the pointer all along, so it hears nothing.
+		const auto trailed = [&](Entity entity) {
+			return std::find(Trail.begin(), Trail.end(), entity) != Trail.end();
+		};
+		const auto isBelow = [&](Entity entity) {
+			return std::any_of(below.begin(), below.end(), [&](const Under &under) {
+				return under.Element == entity;
+			});
+		};
+		const bool moved = Started && (pointer.Position.X != Last.X || pointer.Position.Y != Last.Y);
+		const Entity wasOver = Over;
+		const bool arrived = found != Over && !trailed(found);
 		if (found != Over) {
-			emit(EventKind::MouseLeave, Over);
-			emit(EventKind::MouseEnter, found);
+			if (!isBelow(Over)) emit(EventKind::MouseLeave, Over);
 			Over = found;
-		} else if (Started && (pointer.Position.X != Last.X || pointer.Position.Y != Last.Y)) {
+		}
+		leaveTrail(false);
+		if (arrived) {
+			emit(EventKind::MouseEnter, found);
+		} else if (moved) {
 			// `Started` guards the first call: without it a router that has
 			// never seen a pointer reports a move from the origin, which fires
 			// a `MouseMoved` at whatever happens to be under (0, 0).
 			emit(EventKind::MouseMoved, found);
+		}
+		for (const Under &under : below) {
+			if (trailed(under.Element)) {
+				if (moved) pass(EventKind::MouseMoved, under);
+			} else {
+				if (under.Element != wasOver) pass(EventKind::MouseEnter, under);
+				Trail.push_back(under.Element);
+			}
 		}
 
 		// **A held bar is followed before anything else and instead of
@@ -2410,23 +2499,13 @@ namespace engine::gui {
 		// from under the button before it is pressed.
 		if (pointer.Wheel != 0.0f && pointer.Inside) {
 			Wheel(store, list, pointer);
-			const auto scrolled = [&](Entity over) {
-				const size_t before = Events.size();
-				emit(EventKind::Scrolled, over);
-				if (Events.size() > before) Events.back().Wheel = pointer.Wheel;
-			};
-			// What is drawn under the pointer hears the wheel even when it takes no
-			// clicks, then the click target behind it.
-			const Entity seen =
-				pointer.Collector == NULL_ENTITY ? PickVisibleScreen(list, pointer.Position) : NULL_ENTITY;
-			for (Entity over = seen; over != NULL_ENTITY; over = store.ParentOf(over)) {
-				if (store.Get<Element>(over) == nullptr || !AllowsModal(store, over)) continue;
-				scrolled(over);
+			if (found != NULL_ENTITY) {
+				emit(EventKind::Scrolled, found);
+				Events.back().Wheel = pointer.Wheel;
 			}
-			for (Entity over = found; over != NULL_ENTITY; over = store.ParentOf(over)) {
-				if (store.Get<Element>(over) == nullptr) continue;
-				if (over == seen || (seen != NULL_ENTITY && store.IsDescendantOf(seen, over))) break;
-				scrolled(over);
+			for (const Under &under : below) {
+				pass(EventKind::Scrolled, under);
+				Events.back().Wheel = pointer.Wheel;
 			}
 		}
 
