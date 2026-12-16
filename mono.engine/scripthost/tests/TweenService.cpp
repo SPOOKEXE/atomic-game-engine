@@ -613,8 +613,8 @@ TEST_CASE("the table is capped, and it reclaims a finished tween before it refus
 	// nothing here can tell an unplayed tween somebody still holds from one
 	// nobody does.
 	//
-	// The two halves are the policy: a finished tween is taken back, and a table
-	// of live ones refuses rather than evicting something that is still running.
+	// The policy: past `KEPT` a finished tween is taken back, live ones go on to
+	// `MAXIMUM`, and a table full of those refuses rather than evicting one.
 	Store store("tween_cap");
 	const Entity target = store.Create();
 
@@ -628,6 +628,13 @@ TEST_CASE("the table is capped, and it reclaims a finished tween before it refus
 		if (made == 0) {
 			first = tween;
 		}
+		if (made + 1 == TweenTable::KEPT) {
+			REQUIRE(table.Cancel(first));
+			first = table.Create(store, target, TweenInfo(1.0f), {}, dropped);
+			CHECK(table.Count() == TweenTable::KEPT);
+			CHECK(dropped.size() == 1);
+			dropped.clear();
+		}
 	}
 
 	CHECK(table.Count() == TweenTable::MAXIMUM);
@@ -637,7 +644,7 @@ TEST_CASE("the table is capped, and it reclaims a finished tween before it refus
 	CHECK(table.Create(store, target, TweenInfo(1.0f), {}, dropped) == NULL_ENTITY);
 	CHECK(dropped.empty());
 
-	// One finished record is all it takes, and the oldest is the one that goes.
+	// One finished record is all it takes, and it is the one that goes.
 	REQUIRE(table.Cancel(first));
 	CHECK(table.Create(store, target, TweenInfo(1.0f), {}, dropped) != NULL_ENTITY);
 	REQUIRE(dropped.size() == 1);

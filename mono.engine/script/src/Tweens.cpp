@@ -244,19 +244,18 @@ namespace engine::script {
 		}
 		// The goals are in today's coordinates, so the records have to be too.
 		FollowOrigin(store);
-		if (Records.size() >= MAXIMUM) {
-			// At the cap, the oldest *finished* record is reclaimed - see
-			// `MAXIMUM` for why a finished one, and why refusing is the right
-			// answer when every record is still live.
+		if (Records.size() >= KEPT) {
+			// The oldest *finished* record is reclaimed - see `KEPT` for why a
+			// finished one, and why a table of live ones grows to `MAXIMUM`.
 			const auto stale = std::find_if(Records.begin(), Records.end(), [](const Record &record) {
 				return record.State == TweenState::Completed || record.State == TweenState::Cancelled;
 			});
-			if (stale == Records.end()) {
+			if (stale != Records.end()) {
+				dropped.push_back(stale->Tween);
+				Records.erase(stale);
+			} else if (Records.size() >= MAXIMUM) {
 				return ecs::NULL_ENTITY;
 			}
-
-			dropped.push_back(stale->Tween);
-			Records.erase(stale);
 		}
 
 		// Unnamed: a name is for a thing a person or a save file has to be able
@@ -437,7 +436,7 @@ namespace engine::script {
 
 				if (phase.Finished) {
 					// Kept rather than dropped, so the handle can play it again
-					// - which is what `MAXIMUM` reclaims when it has to.
+					// - which is what `KEPT` reclaims when it has to.
 					record.State = TweenState::Completed;
 					completed.push_back(record.Tween);
 				}
@@ -455,15 +454,12 @@ namespace engine::script {
 	}
 
 	TweenTable::Record *TweenTable::Find(ecs::Entity tween) {
-		// A linear walk, and it stays one while the cap is a thousand: this is
-		// reached once per `Play`, `Pause` or `Cancel`, which are script calls
-		// rather than per-tick work.
-		for (Record &record : Records) {
-			if (record.Tween == tween) {
-				return &record;
-			}
-		}
-		return nullptr;
+		// A linear walk from the newest, because a script plays the tween it has
+		// just made: a burst of thousands finds each one at once.
+		const auto found = std::find_if(Records.rbegin(), Records.rend(), [&](const Record &record) {
+			return record.Tween == tween;
+		});
+		return found != Records.rend() ? &*found : nullptr;
 	}
 
 	const TweenTable::Record *TweenTable::Find(ecs::Entity tween) const {

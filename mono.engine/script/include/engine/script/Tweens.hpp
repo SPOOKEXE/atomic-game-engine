@@ -183,7 +183,8 @@ namespace engine::script {
 	// @since v0.16
 	class TweenTable {
 	  public:
-		// How many tweens one world may hold at once.
+		// How many tweens one world may hold before it takes finished ones back,
+		// and how many it may hold at all.
 		//
 		// **A cap, because a handle is not a lifetime.** A script can make a
 		// tween in a loop and drop every one of them on the floor; nothing here
@@ -192,13 +193,16 @@ namespace engine::script {
 		// them with its collector and this engine will not run one on a table a
 		// recording depends on the order of.
 		//
-		// **Full means the oldest *finished* tween is reclaimed, and only a
-		// table of live ones is refused.** A finished tween has already done
-		// what it was made for, so taking it back costs a replay nobody has
-		// asked for; refusing when every record is still running is the honest
-		// answer to a world that genuinely wants a thousand simultaneous
-		// tweens, and it names the cap rather than animating nothing.
-		static constexpr size_t MAXIMUM = 1024;
+		// **From `KEPT` on, a new tween reclaims the oldest *finished* one, and
+		// only `MAXIMUM` live ones are refused.** A finished tween has already
+		// done what it was made for, so taking it back costs a replay nobody has
+		// asked for. An interface recolouring every element it shows is a burst
+		// of a few thousand live tweens, so the refusal sits well above that,
+		// and it names the cap rather than animating nothing.
+		//@{
+		static constexpr size_t KEPT = 1024;
+		static constexpr size_t MAXIMUM = 8192;
+		//@}
 
 		// Makes a tween, minting the entity that names it.
 		//
