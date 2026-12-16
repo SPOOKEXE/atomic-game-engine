@@ -201,6 +201,12 @@ namespace engine::effects {
 			return FaceBasis{normal, right, up, reach(right), reach(up), reach(normal)};
 		}
 
+		// A centimetre at twenty metres, and a tenth more for each `ZIndex` step
+		// so a higher image clears a lower one on the same face.
+		float FacePull(int32_t zIndex) {
+			return 0.0005f * (1.0f + 0.1f * static_cast<float>(std::clamp(zIndex, 0, 50)));
+		}
+
 		template <class FaceImage>
 		bool BuildFaceImage(
 			const ecs::Store &store,
@@ -324,7 +330,7 @@ namespace engine::effects {
 			run.First = first;
 			run.Count = 4;
 			run.Texture = decal.Image;
-			run.ZOffset = static_cast<float>(std::max(decal.ZIndex, 0) + 1) * 0.0005f;
+			run.EyePull = FacePull(decal.ZIndex);
 			buffer->Runs.push_back(run);
 		});
 
@@ -353,7 +359,7 @@ namespace engine::effects {
 			run.First = first;
 			run.Count = 4;
 			run.Texture = texture.Image;
-			run.ZOffset = static_cast<float>(std::max(texture.ZIndex, 0) + 1) * 0.0005f;
+			run.EyePull = FacePull(texture.ZIndex);
 			run.RepeatV = true;
 			buffer->Runs.push_back(run);
 		});

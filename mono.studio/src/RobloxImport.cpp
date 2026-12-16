@@ -1056,6 +1056,13 @@ namespace studio {
 					ApplyAssetMappings(state.Replacements, path, property.Name, mapped.As<std::string>())
 				);
 			}
+			if (source.ClassName == "LineHandleAdornment" && property.Name == "Thickness" &&
+				mapped.Kind() == RobloxValueKind::Number) {
+				// Roblox gives it in pixels and the engine in metres. This is a
+				// pixel's width from some twenty metres away.
+				constexpr double METRES_PER_PIXEL = 0.02;
+				mapped.Set(mapped.As<double>() * METRES_PER_PIXEL);
+			}
 			if (descriptor->Spelling == "CollisionGroup" &&
 				mapped.Kind() == engine::bake::RobloxValueKind::Text) {
 				// Roblox stores the group name on each part. The computed engine

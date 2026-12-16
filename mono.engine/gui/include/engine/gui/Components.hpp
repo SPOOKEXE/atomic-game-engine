@@ -2318,7 +2318,7 @@ namespace engine::gui {
 		// Length along the handle's local Z axis, in studs.
 		float Length = 1.0f;
 
-		// Width passed to the overlay drawer.
+		// Width of the drawn line, in metres.
 		float Thickness = 1.0f;
 	};
 

@@ -1385,7 +1385,7 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc LINE_HANDLE_PROPERTY_DOCS[] = {
 			{"Length", "Length along its local Z axis, in metres."},
-			{"Thickness", "Width of the drawn line."},
+			{"Thickness", "Width of the drawn line, in metres."},
 		};
 
 		constexpr ecs::PropertyDoc CONE_HANDLE_PROPERTY_DOCS[] = {

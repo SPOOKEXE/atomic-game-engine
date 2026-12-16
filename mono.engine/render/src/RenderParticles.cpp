@@ -2572,7 +2572,7 @@ namespace engine::render {
 			glm::mat4 ViewProjection;
 			glm::vec4 CameraForward;
 
-			// x: Z offset. The rest is named so the struct's size is stated.
+			// x: Z offset. yzw: the eye `CameraForward.w` pulls towards.
 			glm::vec4 Options;
 		};
 	}
@@ -2641,7 +2641,8 @@ namespace engine::render {
 					blendedBound = true;
 				}
 
-				uniforms.Options = glm::vec4{run.ZOffset, 0.0f, 0.0f, 0.0f};
+				uniforms.CameraForward.w = run.EyePull;
+				uniforms.Options = glm::vec4{run.ZOffset, eye.Position.X, eye.Position.Y, eye.Position.Z};
 				SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 
 				SDL_GPUTexture *const texture = Textures.Find(

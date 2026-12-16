@@ -25,12 +25,11 @@ layout(location = 2) in uint inColour;
 layout(set = 1, binding = 0) uniform Frame {
 	mat4 ViewProjection;
 
-	// The eye's forward, for the Z offset. x, y, z used; w unused and named so
-	// the struct's size is stated rather than implied.
+	// xyz: the eye's forward, for the Z offset. w: the share of the distance to
+	// the eye an image on a face is pulled in by.
 	vec4 CameraForward;
 
-	// x: how far towards the eye to nudge, in metres. The rest is named for
-	// `CameraForward`'s reason.
+	// x: how far towards the eye to nudge, in metres. yzw: the eye.
 	vec4 Options;
 } frame;
 
@@ -54,5 +53,7 @@ void main() {
 	// endpoints are.
 	vec3 world = inPosition - frame.CameraForward.xyz * frame.Options.x;
 	outWorldPosition = world;
-	gl_Position = frame.ViewProjection * vec4(world, 1.0);
+	// Scaling about the eye changes the depth and not the pixel.
+	vec3 drawn = world + (frame.Options.yzw - world) * frame.CameraForward.w;
+	gl_Position = frame.ViewProjection * vec4(drawn, 1.0);
 }

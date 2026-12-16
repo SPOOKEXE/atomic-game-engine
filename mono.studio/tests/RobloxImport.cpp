@@ -6,6 +6,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Components.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/imagecodec/Image.hpp>
 #include <engine/scene/CollisionGroups.hpp>
 #include <engine/scene/Part.hpp>
@@ -726,6 +727,26 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 			REQUIRE(store.GetProperty(instance, engine::core::Name("CFrame"), &frame, sizeof(frame)));
 			CHECK(frame.Position == engine::core::Vector3{4.0f, -2.0f, 0.5f});
 		}
+	}
+
+	SECTION("a line handle's width in pixels becomes metres") {
+		engine::scene::EnsureClassTree();
+		engine::gui::RegisterGuiClasses();
+		engine::bake::RobloxInstance line;
+		line.ClassName = "LineHandleAdornment";
+		line.Name = "Line";
+		engine::bake::RobloxValue thickness;
+		thickness.Set(10.0);
+		line.Properties.push_back({"Thickness", std::move(thickness)});
+		engine::bake::RobloxModel model;
+		model.Roots.push_back(std::move(line));
+		engine::ecs::Store store("roblox-line-handle");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		const auto *shape = store.Get<engine::gui::LineHandleShape>(store.FindFirstRoot("Line"));
+		REQUIRE(shape != nullptr);
+		CHECK(shape->Thickness == Catch::Approx(0.2f));
 	}
 
 	SECTION("roblox sky faces and surface appearances map to supported parent properties") {

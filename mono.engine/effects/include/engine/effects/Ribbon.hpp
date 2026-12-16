@@ -319,8 +319,14 @@ namespace engine::effects {
 		// Which texture, by name. Invalid draws a flat colour.
 		core::Name Texture;
 
-		// How far towards the camera it is nudged.
+		// How far towards the camera it is nudged, in metres.
 		float ZOffset = 0.0f;
+
+		// The same as a share of the distance to the eye, for an image lying on
+		// a face: depth loses precision with distance, and a fixed nudge loses
+		// to it on a large floor. It shrinks towards the eye, so it covers the
+		// same pixels.
+		float EyePull = 0.0f;
 
 		// Whether it is added rather than blended.
 		bool Additive = false;
