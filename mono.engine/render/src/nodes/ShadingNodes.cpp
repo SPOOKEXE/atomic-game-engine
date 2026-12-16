@@ -2169,8 +2169,9 @@ namespace engine::render {
 		const bool skyFallback =
 			!environment.IsValid() && (modes.Skybox != 0 || modes.Atmosphere != 0 || cloudFallback);
 		// Stars need the sky pass even over an otherwise black environment.
-		Live.Activity.Sky =
-			(environment.IsValid() && (!blackSky || State->Stars.Enabled)) || skyFallback || cloudFallback;
+		const bool empty = Input.Source != nullptr && Input.Source->TransparentBackground;
+		Live.Activity.Sky = empty || (environment.IsValid() && (!blackSky || State->Stars.Enabled)) ||
+							skyFallback || cloudFallback;
 		if (!Live.Activity.Sky) return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		const auto target = GraphTexture(context.Writes[0], context, true);
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture) return false;
@@ -2186,10 +2187,13 @@ namespace engine::render {
 		const std::array bindings{
 			SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler},
 			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
-			SDL_GPUTextureSamplerBinding{environment.Texture, Live.Sampler},
+			SDL_GPUTextureSamplerBinding{
+				environment.IsValid() ? environment.Texture : State->FallbackTexture, Live.Sampler
+			},
 		};
 		SkyUniforms sky = SkyUniformsOf(Prepared.Uniforms, State->Stars, State->AnimationSeconds);
-		sky.Fog.w = 1.0f;
+		// One draws the sky behind everything, two leaves it empty.
+		sky.Fog.w = empty ? 2.0f : 1.0f;
 		Fullscreen(
 			context.Name,
 			State->SkyPipeline,

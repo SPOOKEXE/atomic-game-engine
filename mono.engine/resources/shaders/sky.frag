@@ -157,6 +157,10 @@ void main() {
 		outColour = lit;
 		return;
 	}
+	if (pass.Fog.w > 1.5) {
+		outColour = vec4(0.0);
+		return;
+	}
 
 	vec3 direction = ViewDirection(inUv);
 	vec2 environmentUv = vec2(

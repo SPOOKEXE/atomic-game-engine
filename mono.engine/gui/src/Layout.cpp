@@ -733,16 +733,42 @@ namespace engine::gui {
 			return static_cast<float>(Characters(text)) * AVERAGE_ADVANCE * size;
 		}
 
-		// How many lines a label occupies, counting only the breaks it carries.
+		// How much room a label's text takes at `size`.
 		//
-		// **Wrapping is deliberately not modelled here.** Where a line breaks
-		// depends on the width the element ends up with, which is what this is
-		// helping to decide; `Layout.hpp`'s note on the single pass is the same
-		// argument one property along. A wrapped label therefore reports the
-		// bounds of its unwrapped text, which is the honest answer to "how much
-		// room does this string want".
-		size_t TextLines(std::string_view text) {
-			return static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) + 1;
+		// @param width What a wrapped label breaks its lines at. Zero or less is a
+		//        width nothing has decided yet, and only the breaks the text
+		//        carries count.
+		Vector2 TextExtent(
+			const FontPackage *fonts,
+			const Label &label,
+			const detail::ResolvedShaping &shaping,
+			std::string_view text,
+			float size,
+			float width
+		) {
+			const float advance = ShapedAdvance(fonts, label, shaping, text, size);
+			auto lines = static_cast<size_t>(std::count(text.begin(), text.end(), '\n')) + 1;
+			float widest = advance;
+			if (label.Wrapped && width > 0.0f && advance > width) {
+				if (fonts != nullptr) {
+					const ShapedText laid = detail::LayoutTextCached(
+						*fonts,
+						TextShapeRequest{text, label.Font, shaping.Direction, size, shaping.Features.View()},
+						width,
+						true,
+						TextTruncate::None,
+						label.LineHeight
+					);
+					lines = std::max(lines, laid.Lines.size());
+					widest = 0.0f;
+					for (const ShapedLine &line : laid.Lines)
+						widest = std::max(widest, line.Advance);
+				} else {
+					lines = std::max(lines, static_cast<size_t>(std::ceil(advance / width)));
+					widest = width;
+				}
+			}
+			return Vector2{widest, static_cast<float>(lines) * LINE_SPACING * size};
 		}
 
 		// @param factor `UIScale`'s multiplier, or one where there is none.
@@ -1049,35 +1075,7 @@ namespace engine::gui {
 			// in a box that holds it, which is the only reading under which the
 			// pair means anything.
 			//
-			const Label *label = store.Get<Label>(instance);
-
-			if (element->Automatic != AutomaticSize::None && label != nullptr) {
-				const bool growX = Grows(element->Automatic, true);
-				const bool growY = Grows(element->Automatic, false);
-
-				const Insets insets = InsetsOf(scan.Mods.Inset, size, scan.Scale);
-
-				bool rightToLeft = false;
-				const std::string resolved = ResolveText(store, instance, *label, text, &rightToLeft);
-				const std::string visible = DrawnText(*label, resolved);
-				const float scale = (text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f) * scan.Scale;
-				const float advance = ShapedAdvance(
-					text.Fonts,
-					*label,
-					detail::ShapingOf(store, instance, rightToLeft),
-					visible,
-					static_cast<float>(label->Size) * scale
-				);
-				const float lineHeight = static_cast<float>(TextLines(visible)) * LINE_SPACING *
-										 static_cast<float>(label->Size) * scale;
-
-				if (growX) {
-					size.X = std::max(advance + insets.Left + insets.Right, 0.0f);
-				}
-				if (growY) {
-					size.Y = std::max(lineHeight + insets.Top + insets.Bottom, 0.0f);
-				}
-			} else if (element->Automatic != AutomaticSize::None && depth < MAXIMUM_DEPTH) {
+			if (element->Automatic != AutomaticSize::None && depth < MAXIMUM_DEPTH) {
 				const bool growX = Grows(element->Automatic, true);
 				const bool growY = Grows(element->Automatic, false);
 
@@ -1101,13 +1099,34 @@ namespace engine::gui {
 				// frame's canvas is larger than the frame by definition, and a
 				// frame that grew to its own canvas would have nothing left to
 				// scroll. Roblox splits the two properties for the same reason.
-				const Vector2 content = ContentExtent(store, scan, inner, depth + 1, arena);
+				Vector2 content = ContentExtent(store, scan, inner, depth + 1, arena);
 
+				// A button with an icon and a caption inside it holds its own
+				// text as well, so the larger of the two decides.
+				if (const Label *label = store.Get<Label>(instance)) {
+					bool rightToLeft = false;
+					const std::string resolved = ResolveText(store, instance, *label, text, &rightToLeft);
+					const std::string visible = DrawnText(*label, resolved);
+					if (!visible.empty() || scan.ChildCount == 0) {
+						const float scale = (text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f) * scan.Scale;
+						const Vector2 written = TextExtent(
+							text.Fonts,
+							*label,
+							detail::ShapingOf(store, instance, rightToLeft),
+							visible,
+							static_cast<float>(label->Size) * scale,
+							growX ? 0.0f : inner.X
+						);
+						content = Vector2{std::max(content.X, written.X), std::max(content.Y, written.Y)};
+					}
+				}
+
+				// The authored size is the least it may be.
 				if (growX) {
-					size.X = std::max(content.X + insets.Left + insets.Right, 0.0f);
+					size.X = std::max({size.X, content.X + insets.Left + insets.Right, 0.0f});
 				}
 				if (growY) {
-					size.Y = std::max(content.Y + insets.Top + insets.Bottom, 0.0f);
+					size.Y = std::max({size.Y, content.Y + insets.Top + insets.Bottom, 0.0f});
 				}
 			}
 
@@ -2129,12 +2148,15 @@ namespace engine::gui {
 
 				const auto drawn = static_cast<float>(value.TextSize);
 				const std::string visible = DrawnText(*label, text);
-				const auto lines = static_cast<float>(TextLines(visible));
-				const float advance = ShapedAdvance(scan.Text->Fonts, *label, shaping, visible, drawn);
-				value.TextBounds = Vector2{
-					advance,
-					lines * LINE_SPACING * drawn,
-				};
+				const Insets insets = InsetsOf(modifiers.Inset, rect.Size(), scan.Scale);
+				value.TextBounds = TextExtent(
+					scan.Text->Fonts,
+					*label,
+					shaping,
+					visible,
+					drawn,
+					rect.Width() - insets.Left - insets.Right
+				);
 				value.TextFits = value.TextBounds.X <= rect.Width() && value.TextBounds.Y <= rect.Height();
 			}
 

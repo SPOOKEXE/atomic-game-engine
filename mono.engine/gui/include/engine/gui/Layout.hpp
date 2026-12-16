@@ -21,7 +21,8 @@
 // the draw list. Backends consume the compiled glyph positions when available.
 //
 // `AutomaticSize` measures children and the visible string of a labelled
-// element. Markup and the visible grapheme limit are applied before measuring.
+// element, takes the larger, and never goes below the authored size. Markup and
+// the visible grapheme limit are applied before measuring.
 //
 // @tier L7 · shared
 

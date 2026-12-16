@@ -329,6 +329,14 @@ TEST_CASE("missing code points use the package replacement glyph", "[gui][text]"
 	REQUIRE(missing.Glyphs.size() == 1);
 	CHECK(missing.Glyphs.front().Index == replacement.Glyphs.front().Index);
 	CHECK(missing.Glyphs.front().SourceByte == 0);
+
+	// A variation selector draws nothing, so a face without one misses nothing.
+	const auto plain = ShapeText(package, TextShapeRequest{.Text = "A"});
+	const auto varied = ShapeText(package, TextShapeRequest{.Text = "A\xEF\xB8\x8F"});
+	CHECK(varied.Advance == plain.Advance);
+	CHECK(std::none_of(varied.Glyphs.begin(), varied.Glyphs.end(), [&](const auto &glyph) {
+		return glyph.Index == replacement.Glyphs.front().Index;
+	}));
 }
 
 TEST_CASE("canonical layout wraps at Unicode break boundaries and maps carets", "[gui][text]") {
@@ -444,6 +452,18 @@ TEST_CASE("canonical layout truncates only at grapheme boundaries", "[gui][text]
 	CHECK(std::count_if(layout.Glyphs.begin(), layout.Glyphs.end(), [](const auto &glyph) {
 			  return glyph.Synthetic;
 		  }) == 3);
+
+	// The cut keeps every character that fits, not only the first.
+	const auto kept = ShapeText(package, TextShapeRequest{.Text = "WEAP", .PixelSize = 18.0f});
+	const auto wider = LayoutText(
+		package,
+		TextShapeRequest{.Text = "WEAPONS", .PixelSize = 18.0f},
+		kept.Advance + dots.Advance + 0.5f,
+		false,
+		TextTruncate::AtEnd
+	);
+	REQUIRE(wider.Lines.size() == 1);
+	CHECK(wider.Lines.front().SourceEnd == 4);
 }
 
 TEST_CASE("rich-text style spans reshape their clusters and keep ligature sources", "[gui][text]") {

@@ -242,6 +242,14 @@ namespace engine::gui {
 			return order.front();
 		}
 
+		// Whether a face can draw `codepoint`. Variation selectors, joiners and the
+		// other default ignorable characters draw nothing, so no face has to hold
+		// them.
+		bool Draws(const OpenFace &face, utf8proc_int32_t codepoint) {
+			return FT_Get_Char_Index(face.Value, static_cast<FT_ULong>(codepoint)) != 0 ||
+				   utf8proc_get_property(codepoint)->ignorable != 0;
+		}
+
 		size_t FaceForGrapheme(
 			const std::vector<OpenFace> &faces,
 			const std::vector<size_t> &order,
@@ -253,9 +261,7 @@ namespace engine::gui {
 				const bool supportsEveryCodepoint = std::all_of(
 					codepoints.begin() + static_cast<std::ptrdiff_t>(begin),
 					codepoints.begin() + static_cast<std::ptrdiff_t>(end),
-					[&faces, face](utf8proc_int32_t codepoint) {
-						return FT_Get_Char_Index(faces[face].Value, static_cast<FT_ULong>(codepoint)) != 0;
-					}
+					[&faces, face](utf8proc_int32_t codepoint) { return Draws(faces[face], codepoint); }
 				);
 				if (supportsEveryCodepoint) {
 					return face;
@@ -293,10 +299,8 @@ namespace engine::gui {
 			hb_buffer_set_direction(buffer, rightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
 			for (size_t index = beginIndex; index < endIndex; index++) {
 				const utf8proc_int32_t codepoint = codepoints[index];
-				const hb_codepoint_t shaped =
-					FT_Get_Char_Index(face.Value, static_cast<FT_ULong>(codepoint)) != 0
-						? static_cast<hb_codepoint_t>(codepoint)
-						: static_cast<hb_codepoint_t>(0xFFFD);
+				const hb_codepoint_t shaped = Draws(face, codepoint) ? static_cast<hb_codepoint_t>(codepoint)
+																	 : static_cast<hb_codepoint_t>(0xFFFD);
 				hb_buffer_add(buffer, shaped, offsets[index]);
 			}
 			hb_buffer_guess_segment_properties(buffer);
@@ -1050,8 +1054,8 @@ namespace engine::gui {
 					);
 					fit = paragraph;
 					for (uint32_t boundary : out.GraphemeBoundaries) {
-						if (boundary <= paragraph || boundary > end ||
-							lineWidth(paragraph, boundary) + dots.Advance > available)
+						if (boundary <= paragraph) continue;
+						if (boundary > end || lineWidth(paragraph, boundary) + dots.Advance > available)
 							break;
 						fit = boundary;
 					}

@@ -271,13 +271,15 @@ TEST_CASE(
 		const auto centre = [&]() {
 			const auto image = capture(frames, store, commands, viewport, {});
 			const size_t at = 32 * image.RowStrideBytes + 32 * 4;
-			return std::array<int, 3>{
+			return std::array<int, 4>{
 				std::to_integer<int>(image.Bytes[at]),
 				std::to_integer<int>(image.Bytes[at + 1]),
-				std::to_integer<int>(image.Bytes[at + 2])
+				std::to_integer<int>(image.Bytes[at + 2]),
+				std::to_integer<int>(image.Bytes[at + 3])
 			};
 		};
-		CHECK(centre()[0] < 200);
+		// Nothing covers the pixel, so what is behind the frame shows through.
+		CHECK(centre() == std::array<int, 4>{0, 0, 0, 0});
 
 		scene::PartDesc desc;
 		desc.Size = {3, 3, 0.1f};
@@ -289,6 +291,7 @@ TEST_CASE(
 		CAPTURE(drawn[0], drawn[1], drawn[2]);
 		CHECK(drawn[0] > 150);
 		CHECK(drawn[1] < 80);
+		CHECK(drawn[3] == 255);
 
 		store.Set(card, scene::Transform{core::CFrame{core::Vector3{20, 0, 0}}});
 		CHECK(centre()[0] < 200);

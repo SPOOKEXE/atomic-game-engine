@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <limits>
 #include <string_view>
 
@@ -1429,27 +1430,15 @@ TEST_CASE(
 
 TEST_CASE("an automatic text element grows to its string one axis at a time", "[gui][layout][automatic]") {
 	SECTION("an element that draws text grows to its string") {
-		// **This case used to assert the opposite**, on the grounds that a string
-		// measured with `AVERAGE_ADVANCE` is an estimate and "a label grown to that
-		// estimate is a box its own text spills out of".
-		//
-		// It is not, and the reason is the invariant `Layout.hpp` already states:
-		// the backend draws at `Resolved::TextSize` and does not second-guess it.
-		// Nothing downstream re-measures with real metrics, so within this engine
-		// the estimate *is* the measurement - the one answer a hit test, a headless
-		// assertion and a renderer all agree on. A box grown to it fits by the same
-		// definition of fitting used everywhere else in the module.
-		//
-		// The other failure the old refusal named is still refused, and by
-		// construction rather than by a branch: a labelled element is sized from its
-		// *text*, so the children path that would have collapsed a `TextLabel` to
-		// nothing is not the one it takes.
+		// The backend draws at `Resolved::TextSize` and measures nothing again, so
+		// what layout measured is the one answer a hit test, a headless assertion
+		// and a renderer all agree on.
 		World world("gui_layout.automatic_text");
 		const Entity screen = world.Make("ScreenGui");
 		const Entity label = world.Make("TextLabel", screen);
 
 		Element element;
-		element.Size = UDim2{0.0f, 120.0f, 0.0f, 24.0f};
+		element.Size = UDim2{};
 		element.Automatic = AutomaticSize::XY;
 		world.Data.Set(label, element);
 
@@ -1488,6 +1477,44 @@ TEST_CASE("an automatic text element grows to its string one axis at a time", "[
 		// a mode.
 		CHECK(world.Where(label).AbsoluteSize.X == Approx(200.0f));
 		CHECK(world.Where(label).AbsoluteSize.Y == Approx(engine::gui::LINE_SPACING * 14.0f));
+	}
+
+	SECTION("a wrapped label grows by the lines its width makes") {
+		World world("gui_layout.automatic_text_wrapped");
+		const Entity label = world.Make("TextLabel", world.Make("ScreenGui"));
+		Element element;
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 4.0f};
+		element.Automatic = AutomaticSize::Y;
+		world.Data.Set(label, element);
+		Label text;
+		text.Text = std::string(30, 'a');
+		text.Wrapped = true;
+		world.Data.Set(label, text);
+
+		Layout(world.Data, world.Display);
+
+		const float lines = std::ceil(30.0f * engine::gui::AVERAGE_ADVANCE * 14.0f / 100.0f);
+		CHECK(world.Where(label).AbsoluteSize.Y == Approx(lines * engine::gui::LINE_SPACING * 14.0f));
+	}
+
+	SECTION("a button holds its children and never gets smaller than its size") {
+		World world("gui_layout.automatic_button");
+		const Entity button = world.Make("TextButton", world.Make("ScreenGui"));
+		Element element;
+		element.Size = UDim2{0.0f, 10.0f, 0.0f, 40.0f};
+		element.Automatic = AutomaticSize::XY;
+		world.Data.Set(button, element);
+		Label text;
+		text.Text = "";
+		world.Data.Set(button, text);
+		Element caption;
+		caption.Size = UDim2{0.0f, 90.0f, 0.0f, 20.0f};
+		world.Data.Set(world.Make("Frame", button), caption);
+
+		Layout(world.Data, world.Display);
+
+		CHECK(world.Where(button).AbsoluteSize.X == Approx(90.0f));
+		CHECK(world.Where(button).AbsoluteSize.Y == Approx(40.0f));
 	}
 
 	SECTION("TextScaled on a grown label returns the size asked for") {

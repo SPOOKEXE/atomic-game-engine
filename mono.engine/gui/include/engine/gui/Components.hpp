@@ -135,7 +135,7 @@ namespace engine::gui {
 		// Which of the parent's axes a scale resolves against.
 		SizeConstraint Constraint = SizeConstraint::RelativeXY;
 
-		// Which axes grow to fit the content.
+		// Which axes grow to fit the content. `Size` is the least they may be.
 		AutomaticSize Automatic = AutomaticSize::None;
 
 		// Explicit padding, for the reason every other `Reserved` gives.

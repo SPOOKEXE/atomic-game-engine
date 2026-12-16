@@ -1851,6 +1851,16 @@ namespace studio {
 					maps
 				);
 			}
+			// Roblox scales text up to 100 whatever `TextSize` says. Here
+			// `TextSize` is the largest size scaled text tries.
+			if (const engine::bake::RobloxValue *scaled =
+					PropertyValueOf(node, "TextScaled", RobloxValueKind::Bool);
+				scaled != nullptr && scaled->As<bool>()) {
+				engine::bake::RobloxProperty largest;
+				largest.Name = "TextSize";
+				largest.Value.Set(100.0);
+				ApplyRobloxProperty(state, node, path, instance, largest, "TextSize");
+			}
 			if (shaped) {
 				const auto text = [](std::string_view name, std::string_view value) {
 					engine::bake::RobloxProperty property;

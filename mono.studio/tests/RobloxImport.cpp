@@ -865,6 +865,28 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(report.ReusedRoots == 2);
 	}
 
+	SECTION("scaled roblox text keeps its room to grow") {
+		engine::game::RegisterGameClasses();
+		engine::bake::RobloxModel model;
+		for (const bool scaled : {true, false}) {
+			engine::bake::RobloxInstance label;
+			label.ClassName = "TextLabel";
+			label.Name = scaled ? "Scaled" : "Plain";
+			engine::bake::RobloxValue value;
+			value.Set(scaled);
+			label.Properties.push_back({"TextScaled", value});
+			value.Set(14.0);
+			label.Properties.push_back({"TextSize", value});
+			model.Roots.push_back(std::move(label));
+		}
+		engine::ecs::Store store("roblox-scaled-text");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		CHECK(store.Get<engine::gui::Label>(store.FindFirstRoot("Scaled"))->Size == 100);
+		CHECK(store.Get<engine::gui::Label>(store.FindFirstRoot("Plain"))->Size == 14);
+	}
+
 	SECTION("roblox import groups fallback classes and skipped properties") {
 		engine::scene::EnsureClassTree();
 

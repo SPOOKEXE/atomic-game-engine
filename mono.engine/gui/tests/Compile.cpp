@@ -1271,6 +1271,7 @@ TEST_CASE("a localized label resolves through the viewer's compile request", "[g
 	text.Text = "Play";
 	world.Data.Set(label, text);
 	Element automatic;
+	automatic.Size = UDim2{0.0f, 0.0f, 0.0f, 24.0f};
 	automatic.Automatic = AutomaticSize::X;
 	world.Data.Set(label, automatic);
 	LabelPresentation presentation;

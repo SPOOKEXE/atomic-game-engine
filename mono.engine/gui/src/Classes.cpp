@@ -1630,6 +1630,10 @@ namespace engine::gui {
 
 			const std::array scrolling{Components::Of<Scrolling>()};
 			const ClassId scrollingFrame = Classes::Register("ScrollingFrame", frame, scrolling);
+			// A canvas larger than its frame that drew past it would not be scrolling.
+			Element window;
+			window.ClipsDescendants = true;
+			Classes::Default<Element>(scrollingFrame, window);
 
 			const std::array nodeCanvas{Components::Of<NodeCanvas>(), Components::Of<NodeCanvasStyle>()};
 			const ClassId nodeCanvasClass = Classes::Register("NodeCanvas", frame, nodeCanvas);

@@ -166,6 +166,10 @@ namespace engine::render {
 			view.Lighting.Ambient = viewport->Ambient;
 			view.Lighting.Direct = viewport->LightColor;
 			view.OverrideLighting = true;
+			// A frame shows its models and whatever the interface put behind them,
+			// never the sky, air or clouds of the world it belongs to.
+			view.Lighting.EnvironmentState = {};
+			view.TransparentBackground = true;
 			ScenePresentationState presentation;
 			presentation.Lighting = baseLighting;
 			presentation.Resources = renderer.ResourceRevision();

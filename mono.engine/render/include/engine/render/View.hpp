@@ -554,6 +554,10 @@ namespace engine::render {
 		// Whether to replace the renderer's current lighting for this view.
 		bool OverrideLighting = false;
 
+		// Leaves a pixel no object covers empty instead of drawing a sky there, so
+		// the image can be laid over an interface.
+		bool TransparentBackground = false;
+
 		// Complete shadow domain in this world's coordinates.
 		// Must be finite, ordered and contain every drawable row in this view.
 		std::optional<core::AABB> DirectionalShadowBounds;
