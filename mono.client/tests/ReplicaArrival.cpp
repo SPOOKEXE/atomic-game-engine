@@ -50,6 +50,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <client/Replicated.hpp>
 #include <functional>
 #include <memory>
@@ -1103,4 +1104,42 @@ assert(walk.Value.AnimationBuffer == storage:FindFirstChild('DefaultAnimations')
 )");
 	INFO(link.ReplicaScripts->LastError());
 	CHECK(read);
+}
+
+// A component with a hand-written codec and no hash is left off the wire unless
+// somebody names it, and nothing is said when nobody does. An `AnimationBuffer`
+// crossed that way for versions: the clip's name arrived and its keys did not.
+TEST_CASE("every row a class holds crosses or is declared local", "[client][replication]") {
+	engine::scene::RegisterSceneComponents();
+	engine::scene::RegisterSceneClasses();
+	(void)engine::gui::RegisterGuiClasses();
+	engine::effects::RegisterEffectClasses();
+	(void)engine::script::ScriptClass();
+	std::vector<std::string_view> crossing;
+	for (const engine::replication::ReplicatedComponent &row :
+		 engine::replication::DefaultReplicatedComponents())
+		crossing.push_back(row.Name);
+
+	std::vector<std::string_view> forgotten;
+	for (size_t index = 0; index < engine::ecs::Classes::Count(); index++) {
+		const auto &info = engine::ecs::Classes::Describe(engine::ecs::ClassId{static_cast<uint32_t>(index)});
+		for (const engine::ecs::ComponentId component : info.Set->Ids()) {
+			const auto &type = engine::ecs::Components::Describe(component);
+			const std::string_view name = type.Name.Text();
+			if (type.Size == 0 || !type.Serialisable || engine::replication::LocalToTheClient(name) ||
+				std::ranges::find(crossing, name) != crossing.end() ||
+				std::ranges::find(forgotten, name) != forgotten.end())
+				continue;
+			forgotten.push_back(name);
+		}
+	}
+	std::ranges::sort(forgotten);
+	// Each machine's own particle block and trail points, and two objects one
+	// script makes and nobody else is told of.
+	CHECK(
+		forgotten ==
+		std::vector<std::string_view>{
+			"effects.EmitterSlot", "effects.TrailHistory", "script.TeleportOptions", "script.Translator"
+		}
+	);
 }

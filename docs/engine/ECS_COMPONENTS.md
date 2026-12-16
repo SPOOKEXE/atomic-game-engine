@@ -311,6 +311,7 @@ state until v0.19.
 | `scene.LocalMoveIntent` | 60 | 4 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | yes | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
+| `scene.LocalWeldOffsets` | 56 | 8 | yes | . | . | . | yes | Resource: on a replica, the offset each `WeldConstraint` the client made holds its parts at. Never saved or replicated. |
 | `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
 | `scene.LocalizationViewer` | 64 | 8 | yes | . | . | . | yes | On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in and the one the operating system asked for. Never saved or sent. |
 | `scene.MaterialBinding` | 8 | 8 | yes | yes | . | . | . | On a drawable pointed at a shared `Material` with `MaterialInstance`: which one. It wins over a `Material` child, and a part that was never pointed at one has no row. |
@@ -370,7 +371,7 @@ state until v0.19.
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | yes | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | yes | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |
 | `scene.ScreenSpaceReflectionSettings` | 1 | 1 | yes | yes | . | . | . | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none. |
-| `scene.ScriptedPoses` | 56 | 8 | . | . | . | . | yes | Resource: the bones a script posed over the animation this tick, each with the animated pose it covers. Never saved or replicated. |
+| `scene.ScriptedPoses` | 56 | 8 | yes | . | . | . | yes | Resource: the bones a script posed over the animation this tick, each with the animated pose it covers. Never saved or replicated. |
 | `scene.Seat` | 24 | 8 | yes | yes | . | . | . | On a `Seat`: the humanoid in it, the vehicle it drives and the occupant's lease on that vehicle. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | yes | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
@@ -533,4 +534,4 @@ state until v0.19.
 
 ---
 
-444 components registered by the engine, 0 without a description.
+445 components registered by the engine, 0 without a description.

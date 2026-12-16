@@ -25,6 +25,7 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/LocalWelds.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -941,6 +942,9 @@ namespace client {
 			SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
 		);
 
+		// A sword a client script welds to a hand rides the hand drawn this frame.
+		engine::scene::RegisterLocalWeldSystems(scheduler);
+
 		// **The camera is this machine's own, so it crosses throats here.** A
 		// scripted or following eye that flies into a mouth is carried along the
 		// throat by the same pass a simulating world runs; without it Studio's
@@ -972,6 +976,7 @@ namespace client {
 				{},
 				{"resolve-attachments",
 				 "pose-characters",
+				 "follow-local-welds",
 				 "aim-surface-cameras",
 				 "resolve-materials",
 				 "resolve-bones"}

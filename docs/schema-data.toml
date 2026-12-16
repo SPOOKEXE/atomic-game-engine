@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 435
+components = 436
 classes = 230
 properties = 4827
 enums = 128
@@ -2900,6 +2900,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.LocalWeldOffsets"]
+name = "scene.LocalWeldOffsets"
+kind = "Data"
+size = 56
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.LocalizationSource"]
 name = "scene.LocalizationSource"
 kind = "Data"
@@ -3614,7 +3626,7 @@ kind = "Data"
 size = 56
 alignment = 8
 trivial = false
-serialisable = false
+serialisable = true
 raw_serialisation = false
 padded = false
 wire_size = 0

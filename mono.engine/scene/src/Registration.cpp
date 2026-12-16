@@ -12,6 +12,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/ContactReporting.hpp>
+#include <engine/scene/LocalWelds.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
@@ -359,6 +360,20 @@ namespace engine::scene {
 				clips[index].Rig = reader.ReadName();
 				clips[index].Buffer = ecs::Entity{reader.ReadUInt64()};
 			}
+		}
+
+		// A resource a running world holds and a save leaves empty. It needs a codec
+		// all the same: a world holding a resource with none cannot be saved.
+		template <class Resource> void RegisterUnsaved(const char *name) {
+			ecs::Components::Register<Resource>(
+				name,
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					auto *rows = static_cast<Resource *>(destination);
+					for (size_t index = 0; index < count; index++)
+						rows[index] = {};
+				}
+			);
 		}
 
 		void WriteAnimationBuffers(core::ByteWriter &writer, const void *source, size_t count) {
@@ -2429,6 +2444,10 @@ namespace engine::scene {
 		 "Resource: an editor's previewed animation tracks and the bone poses they produce in a world "
 		 "that does not tick. Never saved, replicated or observed.",
 		 true},
+		{"scene.LocalWeldOffsets",
+		 "Resource: on a replica, the offset each `WeldConstraint` the client made holds its parts at. "
+		 "Never saved or replicated.",
+		 true},
 		{"scene.ScriptedPoses",
 		 "Resource: the bones a script posed over the animation this tick, each with the animated pose "
 		 "it covers. Never saved or replicated.",
@@ -3862,7 +3881,8 @@ namespace engine::scene {
 		// Studio's preview pose. Registered here so its first install after the
 		// table is sealed does not register it late; it is never written.
 		ecs::Components::Register<AnimationPreview>("scene.AnimationPreview");
-		ecs::Components::Register<ScriptedPoses>("scene.ScriptedPoses");
+		RegisterUnsaved<ScriptedPoses>("scene.ScriptedPoses");
+		RegisterUnsaved<LocalWeldOffsets>("scene.LocalWeldOffsets");
 
 		// Both sources cross as authored content. The resolved level stays per-view
 		// GPU state and is never serialized.

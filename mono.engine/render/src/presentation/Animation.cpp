@@ -398,11 +398,11 @@ namespace engine::render {
 						   std::ranges::find(localClips, playing.State->Clip) != localClips.end();
 				});
 			}
-			// A pending streamed clip cannot turn retained bones into a successful update.
-			if (cadenceState != nullptr && missingClip) {
-				history->Unavailable++;
-				return;
-			}
+			// With only clips whose content is not here, the bones stay as they
+			// are until it arrives. One such clip among others does not stop the
+			// rest of them.
+			if (missingClip && cadenceState != nullptr) history->Unavailable++;
+			if (missingClip && tracks.empty()) return;
 
 			const float rootMotion =
 				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
@@ -435,7 +435,8 @@ namespace engine::render {
 				}
 			});
 			evaluated++;
-			if (cadenceState != nullptr && admission.Due) {
+			// A pose short of a clip is not a finished update.
+			if (cadenceState != nullptr && admission.Due && !missingClip) {
 				if (admission.CriticalReasons != 0 && cadenceState->CriticalReasons == 0)
 					history->Promotions++;
 				(void)scene::CommitUpdate(

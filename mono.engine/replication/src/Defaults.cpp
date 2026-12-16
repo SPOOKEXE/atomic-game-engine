@@ -234,6 +234,8 @@ namespace engine::replication {
 		// the dirty bit is set on the tick somebody wrote and never again.
 		// `gui.NodeCanvasNodeStatus` carries a node's status line and is written
 		// when a graph run changes it, so its dirty bit is set per change too.
+		// An `AnimationBuffer` is a clip's bytes and a track layer its bone mask;
+		// without them a client holds the `Animation` and samples nothing.
 		// The node canvas style rows and widgets are authored text in the same
 		// way; a link's value text changes once per run that changes it.
 		return component == "gui.Label" || component == "gui.LabelLocalizationArguments" ||
@@ -242,7 +244,8 @@ namespace engine::replication {
 			   component == "gui.NodeCanvasGroup" || component == "gui.NodeCanvasNodeStyle" ||
 			   component == "gui.NodeCanvasPortStyle" || component == "gui.NodeCanvasLinkStyle" ||
 			   component == "gui.NodeCanvasWidget" || component == "gui.VirtualCollection" ||
-			   component == "script.Program" || component == "scene.EditableMesh" ||
+			   component == "script.Program" || component == "scene.AnimationBuffer" ||
+			   component == "scene.AnimationTrackLayer" || component == "scene.EditableMesh" ||
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
@@ -275,6 +278,8 @@ namespace engine::replication {
 		if (component == "scene.RegionVisits") return true;
 		// A fit box belongs to the machine moving the mesh's vertices.
 		if (component == "scene.EditableMeshFit") return true;
+		// What a machine's own scripts posed and welded on the rigs it draws.
+		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// **The client makes its own main camera, and the component that says
