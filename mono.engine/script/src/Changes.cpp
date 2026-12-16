@@ -79,7 +79,8 @@ namespace engine::script {
 								   property.Type != PropertyType::ColorSequence;
 				if (!property.Writable && property.Get != nullptr && plain &&
 					property.Size <= WatchedValue::BYTES) {
-					WatchedValue value{instance, property.Name, property.Get, {}};
+					const auto reading = property.Settled != nullptr ? property.Settled : property.Get;
+					WatchedValue value{instance, property.Name, reading, {}};
 					value.Last = value.Read(store);
 					Values.try_emplace(KeyOf(instance, listened), value);
 				}

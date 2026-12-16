@@ -192,8 +192,13 @@ namespace engine::gui {
 			}
 		}
 
+		const bool moved = entry->CursorPosition != cursor || entry->SelectionStart != anchor;
 		entry->CursorPosition = cursor;
 		entry->SelectionStart = anchor;
+
+		// Typing happens between ticks, and a script's listener waits for the next.
+		if (result.Changed) store.KeepChanged<Label>(result.Instance);
+		if (moved) store.KeepChanged<Entry>(result.Instance);
 
 		// **Last, because releasing the focus is what puts the caret back to -1**
 		// and a write after it would undo what "unfocused" means in that field.

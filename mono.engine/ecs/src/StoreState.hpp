@@ -457,6 +457,8 @@ namespace engine::ecs {
 		// set bit, so removing and re-adding a component does not list them twice.
 		// Empty unless that happened since the last clear.
 		std::vector<std::unordered_set<uint64_t>> ListedWithoutBit;
+		// Writes `KeepChanged` holds until the next signal flush.
+		std::vector<std::pair<Entity, ComponentId>> KeptChanges;
 		uint64_t WatchEpoch = 0;
 		uint64_t Changes = 0;
 

@@ -2177,6 +2177,26 @@ namespace engine::ecs {
 		// @param component The component.
 		void MarkChangedRaw(Entity entity, ComponentId component);
 
+		// `MarkChanged<T>` that outlives the next `ClearChanges`.
+		//
+		// For a write made between two ticks, as a key typed into a text box or
+		// a scrolled frame is. The next tick starts by clearing, so without this
+		// nobody would be told of the write. It is marked again after each clear
+		// until `FlushSignals` has reported it.
+		//
+		// @param entity The row.
+		// @since v0.27
+		template <class T> void KeepChanged(Entity entity) {
+			KeepChangedRaw(entity, Components::Of<T>());
+		}
+
+		// `KeepChanged<T>`, for a component named at run time.
+		//
+		// @param entity    The row.
+		// @param component The component.
+		// @since v0.27
+		void KeepChangedRaw(Entity entity, ComponentId component);
+
 		// `MarkChanged<T>` for every row that carries `T` and `With`, lacks
 		// `Without`, and passes `keep(entity)`, in table order. The same marks,
 		// counters and changed-entity order as calling `MarkChanged<T>` on each

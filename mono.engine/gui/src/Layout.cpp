@@ -439,7 +439,11 @@ namespace engine::gui {
 				ENGINE_HEAP_SCOPE("gui child scan");
 				store.EachChild(instance, [&context](Entity child) {
 					const Store &childStore = context.Host;
-					if (IsPlayerGuiSource(childStore, child)) return;
+					// Every walk starts under a collector that is not a source, so only
+					// the child itself can be one.
+					if (const auto *source = childStore.Get<PlayerGuiSource>(child);
+						source != nullptr && source->Active)
+						return;
 					std::vector<Entity> &children = context.Children;
 					Scan &scan = context.Result;
 					if (childStore.Get<Element>(child) != nullptr) {
@@ -1203,7 +1207,6 @@ namespace engine::gui {
 			const Pass &walk,
 			float inherited
 		) {
-			if (IsPlayerGuiSource(store, instance)) return Vector2::Zero;
 			const Element *element = store.Get<Element>(instance);
 			if (element == nullptr) {
 				return Vector2::Zero;
@@ -2390,7 +2393,6 @@ namespace engine::gui {
 		) {
 			const Pass &walk = *scan.Walk;
 			if (walk.Skips(instance, depth)) return 0;
-			if (IsPlayerGuiSource(store, instance)) return 0;
 			if (depth > MAXIMUM_DEPTH) {
 				// `Store::SetParent` refuses a cycle, so reaching this means
 				// something built a tree deeper than any interface is, or built

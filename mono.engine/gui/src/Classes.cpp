@@ -565,6 +565,9 @@ namespace engine::gui {
 		template <auto Member> PropertyDescriptor PlacedField(std::string_view name) {
 			using Value = typename MemberOf<decltype(Member)>::Value;
 			PropertyDescriptor property = DerivedField<Member>(name);
+			// A listener hears what the last layout settled on. Asking for the value
+			// now would lay out again for each listener on each tick.
+			property.Settled = property.Get;
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
 				ScrollState scroll;
 				const Resolved placed = ReadResolved(store, instance, &scroll);

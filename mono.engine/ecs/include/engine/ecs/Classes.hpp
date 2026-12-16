@@ -304,6 +304,13 @@ namespace engine::ecs {
 		// @since v0.27
 		bool (*Applies)(const Store &store, Entity instance) = nullptr;
 
+		// A cheaper reading for whoever asks every tick whether the value moved:
+		// what the last pass over the world settled on. Null when `Get` is as
+		// cheap. It may trail `Get` until the next pass.
+		//
+		// @since v0.27
+		bool (*Settled)(const Store &store, Entity instance, void *out) = nullptr;
+
 		// The components the getter reads and the setter touches.
 		//
 		// Not decoration. The manifest reports them, a future editor needs to

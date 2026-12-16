@@ -1735,9 +1735,10 @@ namespace engine::ecs {
 	size_t Store::FlushSignals() {
 		RequireOwningThread("FlushSignals");
 
-		if (State->Listeners.empty() || State->Flushing) {
-			return 0;
-		}
+		if (State->Flushing) return 0;
+		// Every kept write is marked now, so what follows reports it.
+		State->KeptChanges.clear();
+		if (State->Listeners.empty()) return 0;
 
 		State->Flushing = true;
 		size_t fired = 0;
@@ -1796,6 +1797,13 @@ namespace engine::ecs {
 		// and then hands back a pointer; the pointer is what this call does not
 		// want, and every other line of it is exactly right.
 		(void)engine::ecs::GetComponentMutable(*State, entity, component);
+	}
+
+	void Store::KeepChangedRaw(Entity entity, ComponentId component) {
+		MarkChangedRaw(entity, component);
+		const std::pair kept{entity, component};
+		if (std::find(State->KeptChanges.begin(), State->KeptChanges.end(), kept) == State->KeptChanges.end())
+			State->KeptChanges.push_back(kept);
 	}
 
 	void Store::MarkChangedWhereRaw(
@@ -1936,6 +1944,8 @@ namespace engine::ecs {
 			State->ChangedEntities[watched.Index].clear();
 		}
 		State->ListedWithoutBit.clear();
+		for (const auto &[entity, component] : State->KeptChanges)
+			MarkChangedRaw(entity, component);
 	}
 
 	uint64_t Store::ChangeVersion() const {

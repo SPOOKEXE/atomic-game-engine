@@ -547,10 +547,12 @@ namespace engine::gui {
 		// on one.
 		if (Scrolls(*scrolling, *state, true)) {
 			Move(*scrolling, *state, 0.0f, -notches * WHEEL_PIXELS);
+			store.KeepChanged<Scrolling>(frame);
 			return true;
 		}
 		if (Scrolls(*scrolling, *state, false)) {
 			Move(*scrolling, *state, -notches * WHEEL_PIXELS, 0.0f);
+			store.KeepChanged<Scrolling>(frame);
 			return true;
 		}
 		return false;
@@ -878,6 +880,7 @@ namespace engine::gui {
 			const float began = std::atan2(DragFrom.Y - centre.Y, DragFrom.X - centre.X);
 			const float now = std::atan2(point.Y - centre.Y, point.X - centre.X);
 			element->Rotation = DragAngle + (now - began) * TO_DEGREES;
+			store.KeepChanged<Element>(Dragged);
 			return;
 		}
 
@@ -889,6 +892,7 @@ namespace engine::gui {
 			detector->Response == DragResponse::CustomScale) {
 			return;
 		}
+		store.KeepChanged<Element>(Dragged);
 
 		Vector2 moved{point.X - DragFrom.X, point.Y - DragFrom.Y};
 
@@ -1091,6 +1095,7 @@ namespace engine::gui {
 		axis(true);
 		axis(false);
 		motion->Overshoot = motion->Pull;
+		store.KeepChanged<Scrolling>(Canvas);
 	}
 
 	void Router::ReleaseCanvas(Store &store) {
@@ -1304,11 +1309,10 @@ namespace engine::gui {
 			return;
 		}
 
-		if (DragVertical) {
-			writable->CanvasPosition.Y = wanted;
-		} else {
-			writable->CanvasPosition.X = wanted;
-		}
+		float &axis = DragVertical ? writable->CanvasPosition.Y : writable->CanvasPosition.X;
+		if (axis == wanted) return;
+		axis = wanted;
+		store.KeepChanged<Scrolling>(Dragging);
 	}
 
 	Entity Router::CapturedCollector(const Store &store) const {
@@ -2334,6 +2338,7 @@ namespace engine::gui {
 				if (const auto caret = FindPointerTextCaret(list, pointer, wanted)) {
 					entry->CursorPosition = *caret;
 					entry->SelectionStart = -1;
+					store.KeepChanged<Entry>(wanted);
 				}
 			}
 		} else if (!pointer.Down && WasDown) {

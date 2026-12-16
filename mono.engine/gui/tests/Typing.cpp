@@ -110,7 +110,14 @@ TEST_CASE("typing appends at the caret", "[gui][typing]") {
 	// person moved back inserts in the middle, which is the whole difference
 	// between a text field and an append-only log.
 	world.PlaceCaret(1);
+
+	// Typed between two ticks, and a listener hears of it from the second.
+	size_t heard = 0;
+	world.Data.OnChanged<Label>([&](Store &, Entity, const Label &) { heard++; });
 	world.Send("oh ");
+	world.Data.ClearChanges();
+	world.Data.FlushSignals();
+	CHECK(heard == 1);
 	CHECK(world.Text() == "oh hi!");
 	CHECK(world.Cursor() == 4);
 }
