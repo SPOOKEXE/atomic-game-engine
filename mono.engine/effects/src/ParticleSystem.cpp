@@ -917,6 +917,15 @@ namespace engine::effects {
 		// Membership epochs read zero for a component nobody observes.
 		store.Observe<scene::OutsideWorld>();
 
+		// A script that clones a stored emitter, parents it into the world and
+		// calls `Emit` does all three in one resume. The copy still carries the
+		// template's `OutsideWorld` until the next sync, and its burst would be
+		// dropped as storage, so a queued request brings the markers up to date.
+		if (store.ComponentChangeVersion<EmitterSlot>() != system->EmitterSlotChangeVersion) {
+			scene::SyncWorldMembership(store);
+			system = store.ResourceMutable<ParticleSystem>();
+		}
+
 		const scene::TextureCatalogue *catalogue = store.Resource<scene::TextureCatalogue>();
 		const uint64_t textureRevision = catalogue == nullptr ? 0 : catalogue->Revision;
 		const bool catalogueChanged = system->TextureRevision != textureRevision;

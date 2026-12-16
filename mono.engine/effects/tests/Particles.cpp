@@ -303,6 +303,26 @@ TEST_CASE(
 	CHECK(store.Get<EmitterSlot>(emitter)->Index == NO_SLOT);
 }
 
+// `template:Clone()`, `Parent = part`, `Emit(10)` in one resume, before any sync.
+TEST_CASE("a burst asked of an emitter just taken out of storage is not lost", "[effects][activation]") {
+	Store store("effects_test");
+	engine::scene::RegisterSceneClasses();
+	const Entity workspace = engine::scene::InstallServices(store);
+	const Entity storage =
+		engine::scene::ServiceOf(store, engine::ecs::Classes::Find(engine::core::Name("ReplicatedStorage")));
+	const Entity emitter = MakeEmitter(store);
+	const Entity part = store.ParentOf(emitter);
+	REQUIRE(store.SetParent(part, storage));
+	Settings(store, emitter).Enabled = false;
+	engine::scene::SyncWorldMembership(store);
+	Frame(store, 1.0f / 60.0f);
+
+	REQUIRE(store.SetParent(part, workspace));
+	REQUIRE(engine::effects::EmitParticles(store, emitter, 10));
+	Frame(store, 1.0f / 60.0f);
+	CHECK(store.Resource<ParticleSystem>()->Statistics.Live == 10);
+}
+
 TEST_CASE("a disabled emitter keeps its block until its particles are gone", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
