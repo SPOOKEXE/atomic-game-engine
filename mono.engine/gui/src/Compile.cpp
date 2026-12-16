@@ -28,9 +28,11 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -447,13 +449,13 @@ namespace engine::gui {
 			return true;
 		}
 
-		template <typename Baseline, typename SignatureFor>
+		template <typename Baseline, typename SignaturesFor>
 		bool BuildDamage(
 			const DrawList &list,
 			const std::vector<Baseline> &previous,
 			std::vector<Baseline> &next,
 			std::vector<Compiled::DamageRegion> &damage,
-			SignatureFor signatureFor
+			SignaturesFor signaturesFor
 		) {
 			next.clear();
 			damage.clear();
@@ -485,9 +487,7 @@ namespace engine::gui {
 			// A global compile stamp can change for one collector. Check each
 			// painted collector only on a compile miss so retained targets for
 			// unchanged siblings keep their pixels.
-			for (Baseline &region : next) {
-				region.Signature = signatureFor(region.Collector);
-			}
+			signaturesFor(next);
 			for (const Baseline &region : previous) {
 				const auto match = std::find_if(next.begin(), next.end(), [&](const Baseline &candidate) {
 					return candidate.Collector == region.Collector && candidate.Spatial == region.Spatial;
@@ -1046,23 +1046,95 @@ namespace engine::gui {
 		// restricted to exactly the right set of rows - and a pass that covered
 		// *every* instance would rebuild the UI whenever a part moved.
 		template <class T>
-		uint64_t FoldRows(Store &store, uint64_t running, Entity collector = ecs::NULL_ENTITY) {
+		uint64_t FoldRow(uint64_t running, Entity entity, const T &component, const Hierarchy &node) {
+			running = Fold(running, entity);
+			running = Fold(running, node.Parent);
+			running = Fold(running, node.FirstChild);
+			running = Fold(running, node.NextSibling);
+			return Fold(running, component);
+		}
+
+		template <class T> uint64_t FoldRows(Store &store, uint64_t running) {
 			store.Each<const T, const Hierarchy>(
 				[&](Entity entity, const T &component, const Hierarchy &node) {
 					if (SourceRow(store, entity)) return;
-					if (collector != ecs::NULL_ENTITY && entity != collector &&
-						!store.IsDescendantOf(entity, collector)) {
-						return;
-					}
-					running = Fold(running, entity);
-					running = Fold(running, node.Parent);
-					running = Fold(running, node.FirstChild);
-					running = Fold(running, node.NextSibling);
-					running = Fold(running, component);
+					running = FoldRow(running, entity, component, node);
 				}
 			);
 			return running;
 		}
+
+		// One running stamp per collector, filled by walking the rows once.
+		//
+		// A row belongs to every collector at or above it. The nearest one is
+		// remembered per instance, so the climb up the tree happens once rather
+		// than once for each component and each collector. A null collector
+		// stands for the whole world and has to be the only one.
+		class CollectorStamps {
+		  public:
+			CollectorStamps(Store &store, std::span<const Entity> collectors)
+				: Source(store), Collectors(collectors), Values(collectors.size()), Moving(collectors.size()),
+				  Outer(collectors.size(), NONE),
+				  Whole(collectors.size() == 1 && collectors[0] == ecs::NULL_ENTITY) {
+				if (Whole) return;
+				for (size_t index = 0; index < collectors.size(); index++) {
+					Nearest.emplace(collectors[index], static_cast<int32_t>(index));
+				}
+				for (size_t index = 0; index < collectors.size(); index++) {
+					Outer[index] = NearestTo(store.ParentOf(collectors[index]));
+				}
+			}
+
+			template <class Visit> void Owners(Entity entity, Visit visit) {
+				if (Whole) {
+					visit(size_t{0});
+					return;
+				}
+				for (int32_t at = NearestTo(entity); at != NONE; at = Outer[static_cast<size_t>(at)]) {
+					visit(static_cast<size_t>(at));
+				}
+			}
+
+			template <class T> void Rows() {
+				Source.Each<const T, const Hierarchy>(
+					[&](Entity entity, const T &component, const Hierarchy &node) {
+						if (SourceRow(Source, entity)) return;
+						Owners(entity, [&](size_t index) {
+							Values[index] = FoldRow(Values[index], entity, component, node);
+						});
+					}
+				);
+			}
+
+			Store &Source;
+			std::span<const Entity> Collectors;
+			std::vector<uint64_t> Values;
+			std::vector<uint8_t> Moving;
+
+		  private:
+			static constexpr int32_t NONE = -1;
+
+			int32_t NearestTo(Entity entity) {
+				Climbed.clear();
+				int32_t found = NONE;
+				for (Entity at = entity; at != ecs::NULL_ENTITY; at = Source.ParentOf(at)) {
+					if (const auto known = Nearest.find(at); known != Nearest.end()) {
+						found = known->second;
+						break;
+					}
+					Climbed.push_back(at);
+				}
+				for (const Entity at : Climbed) {
+					Nearest.emplace(at, found);
+				}
+				return found;
+			}
+
+			std::vector<int32_t> Outer;
+			std::unordered_map<Entity, int32_t> Nearest;
+			std::vector<Entity> Climbed;
+			bool Whole;
+		};
 
 		// --- the flatten -----------------------------------------------------
 
@@ -2583,7 +2655,7 @@ namespace engine::gui {
 			if (masks) endOperation(DrawOperationKind::EndMask);
 		}
 
-		uint64_t ScanSignature(Store &store, const CompileRequest &request, Entity collector, bool &moving) {
+		uint64_t FoldRequest(Store &store, const CompileRequest &request, Entity collector) {
 			uint64_t stamp = Fold(0, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&store)));
 			stamp = Fold(stamp, collector);
 			stamp = Fold(stamp, request.Display.Width);
@@ -2608,19 +2680,6 @@ namespace engine::gui {
 				stamp, request.Catalogue != nullptr ? request.Catalogue->Revision() : static_cast<uint64_t>(0)
 			);
 			stamp = Fold(stamp, request.Fonts != nullptr ? request.Fonts->Signature() : uint64_t{0});
-			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
-				if (SourceRow(store, entity)) return;
-				if (collector != ecs::NULL_ENTITY && entity != collector &&
-					!store.IsDescendantOf(entity, collector)) {
-					return;
-				}
-				stamp = Fold(stamp, binding.Theme);
-				if (store.Alive(binding.Theme)) {
-					if (const UITheme *theme = store.Get<UITheme>(binding.Theme); theme != nullptr) {
-						stamp = FoldStyleSet(stamp, theme->Tokens);
-					}
-				}
-			});
 			const auto localInteraction = [&](Entity target) {
 				if (SourceRow(store, target)) return ecs::NULL_ENTITY;
 				if (collector == ecs::NULL_ENTITY || target == collector ||
@@ -2662,99 +2721,119 @@ namespace engine::gui {
 			stamp = Fold(stamp, request.Viewer);
 			stamp = Fold(stamp, request.ScreenGuis);
 			stamp = Fold(stamp, request.PluginOverlays);
+			return stamp;
+		}
 
+		// What each collector would paint, folded to one number apiece. `moving`
+		// says whether anything under the collector is mid-animation, in which
+		// case the clock is part of the number.
+		void ScanSignatures(CollectorStamps &stamps, const CompileRequest &request) {
+			Store &store = stamps.Source;
+			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
+				stamps.Values[index] = FoldRequest(store, request, stamps.Collectors[index]);
+			}
+			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
+				if (SourceRow(store, entity)) return;
+				const UITheme *theme =
+					store.Alive(binding.Theme) ? store.Get<UITheme>(binding.Theme) : nullptr;
+				stamps.Owners(entity, [&](size_t index) {
+					uint64_t &stamp = stamps.Values[index];
+					stamp = Fold(stamp, binding.Theme);
+					if (theme != nullptr) stamp = FoldStyleSet(stamp, theme->Tokens);
+				});
+			});
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
 					if (SourceRow(store, entity)) return;
-					if (collector != ecs::NULL_ENTITY && !store.IsDescendantOf(entity, collector)) {
-						return;
-					}
-					stamp = Fold(stamp, entity);
-					stamp = Fold(stamp, label.Value);
+					stamps.Owners(entity, [&](size_t index) {
+						stamps.Values[index] = Fold(Fold(stamps.Values[index], entity), label.Value);
+					});
 				}
 			);
 
-			stamp = FoldRows<Element>(store, stamp, collector);
-			stamp = FoldRows<Background>(store, stamp, collector);
-			stamp = FoldRows<Label>(store, stamp, collector);
-			stamp = FoldRows<LabelPresentation>(store, stamp, collector);
-			stamp = FoldRows<LabelShaping>(store, stamp, collector);
-			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, collector);
-			stamp = FoldRows<LocalizationScope>(store, stamp, collector);
-			stamp = FoldRows<StyleClass>(store, stamp, collector);
-			stamp = FoldRows<UIStyle>(store, stamp, collector);
-			stamp = FoldRows<ThemeBinding>(store, stamp, collector);
-			stamp = FoldRows<Picture>(store, stamp, collector);
-			stamp = FoldRows<VideoSource>(store, stamp, collector);
-			stamp = FoldRows<Button>(store, stamp, collector);
-			stamp = FoldRows<Scrolling>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvas>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasNode>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasNodeStatus>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasGroup>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasPort>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasLink>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasNodeStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasPortStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasLinkStyle>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasWaypoint>(store, stamp, collector);
-			stamp = FoldRows<NodeCanvasWidget>(store, stamp, collector);
-			stamp = FoldRows<Entry>(store, stamp, collector);
-			stamp = FoldRows<BindingOutput>(store, stamp, collector);
-			stamp = FoldRows<VirtualCollection>(store, stamp, collector);
-			stamp = FoldRows<Layer>(store, stamp, collector);
-			stamp = FoldRows<Surface>(store, stamp, collector);
-			stamp = FoldRows<Billboard>(store, stamp, collector);
-			stamp = FoldRows<Group>(store, stamp, collector);
-			stamp = FoldRows<Mask>(store, stamp, collector);
-			stamp = FoldRows<Viewport>(store, stamp, collector);
-			stamp = FoldRows<Padding>(store, stamp, collector);
-			stamp = FoldRows<ListLayout>(store, stamp, collector);
-			stamp = FoldRows<GridLayout>(store, stamp, collector);
-			stamp = FoldRows<TableLayout>(store, stamp, collector);
-			stamp = FoldRows<PageLayout>(store, stamp, collector);
-			stamp = FoldRows<PageMotion>(store, stamp, collector);
-			stamp = FoldRows<ScrollMotion>(store, stamp, collector);
-			stamp = FoldRows<AnimationPlayback>(store, stamp, collector);
-			stamp = FoldRows<PresentationState>(store, stamp, collector);
+			stamps.Rows<Element>();
+			stamps.Rows<Background>();
+			stamps.Rows<Label>();
+			stamps.Rows<LabelPresentation>();
+			stamps.Rows<LabelShaping>();
+			stamps.Rows<LabelLocalizationArguments>();
+			stamps.Rows<LocalizationScope>();
+			stamps.Rows<StyleClass>();
+			stamps.Rows<UIStyle>();
+			stamps.Rows<ThemeBinding>();
+			stamps.Rows<Picture>();
+			stamps.Rows<VideoSource>();
+			stamps.Rows<Button>();
+			stamps.Rows<Scrolling>();
+			stamps.Rows<NodeCanvas>();
+			stamps.Rows<NodeCanvasNode>();
+			stamps.Rows<NodeCanvasNodeStatus>();
+			stamps.Rows<NodeCanvasGroup>();
+			stamps.Rows<NodeCanvasPort>();
+			stamps.Rows<NodeCanvasLink>();
+			stamps.Rows<NodeCanvasStyle>();
+			stamps.Rows<NodeCanvasNodeStyle>();
+			stamps.Rows<NodeCanvasPortStyle>();
+			stamps.Rows<NodeCanvasLinkStyle>();
+			stamps.Rows<NodeCanvasWaypoint>();
+			stamps.Rows<NodeCanvasWidget>();
+			stamps.Rows<Entry>();
+			stamps.Rows<BindingOutput>();
+			stamps.Rows<VirtualCollection>();
+			stamps.Rows<Layer>();
+			stamps.Rows<Surface>();
+			stamps.Rows<Billboard>();
+			stamps.Rows<Group>();
+			stamps.Rows<Mask>();
+			stamps.Rows<Viewport>();
+			stamps.Rows<Padding>();
+			stamps.Rows<ListLayout>();
+			stamps.Rows<GridLayout>();
+			stamps.Rows<TableLayout>();
+			stamps.Rows<PageLayout>();
+			stamps.Rows<PageMotion>();
+			stamps.Rows<ScrollMotion>();
+			stamps.Rows<AnimationPlayback>();
+			stamps.Rows<PresentationState>();
+			stamps.Rows<DragDetector>();
+			stamps.Rows<AspectRatio>();
+			stamps.Rows<SizeLimits>();
+			stamps.Rows<TextSizeLimits>();
+			stamps.Rows<Corner>();
+			stamps.Rows<Stroke>();
+			stamps.Rows<Scale>();
+			stamps.Rows<FlexItem>();
+			stamps.Rows<Gradient>();
+			stamps.Rows<Selection>();
+			stamps.Rows<GuiServiceState>();
+			stamps.Rows<TextCompositionState>();
 
-			moving = false;
+			const auto move = [&](Entity entity, bool moving) {
+				if (!moving || SourceRow(store, entity)) return;
+				stamps.Owners(entity, [&](size_t index) { stamps.Moving[index] = 1; });
+			};
 			store.Each<const PageMotion>([&](Entity entity, const PageMotion &motion) {
-				if (SourceRow(store, entity)) return;
-				moving =
-					moving || ((collector == ecs::NULL_ENTITY || store.IsDescendantOf(entity, collector)) &&
-							   motion.From != motion.To);
+				move(entity, motion.From != motion.To);
 			});
 			store.Each<const ScrollMotion>([&](Entity entity, const ScrollMotion &motion) {
-				if (SourceRow(store, entity)) return;
-				const bool included =
-					collector == ecs::NULL_ENTITY || store.IsDescendantOf(entity, collector);
-				moving = moving || (included && (motion.Held || motion.ReleasedAt >= 0.0));
+				move(entity, motion.Held || motion.ReleasedAt >= 0.0);
 			});
 			store.Each<const PresentationState>([&](Entity entity, const PresentationState &state) {
-				if (SourceRow(store, entity)) return;
-				const bool included =
-					collector == ecs::NULL_ENTITY || store.IsDescendantOf(entity, collector);
-				moving = moving || (included && state.Moving);
+				move(entity, state.Moving);
 			});
-			if (moving) {
-				stamp = Fold(stamp, static_cast<float>(request.Seconds));
+			for (size_t index = 0; index < stamps.Values.size(); index++) {
+				if (stamps.Moving[index] != 0) {
+					stamps.Values[index] = Fold(stamps.Values[index], static_cast<float>(request.Seconds));
+				}
 			}
+		}
 
-			stamp = FoldRows<DragDetector>(store, stamp, collector);
-			stamp = FoldRows<AspectRatio>(store, stamp, collector);
-			stamp = FoldRows<SizeLimits>(store, stamp, collector);
-			stamp = FoldRows<TextSizeLimits>(store, stamp, collector);
-			stamp = FoldRows<Corner>(store, stamp, collector);
-			stamp = FoldRows<Stroke>(store, stamp, collector);
-			stamp = FoldRows<Scale>(store, stamp, collector);
-			stamp = FoldRows<FlexItem>(store, stamp, collector);
-			stamp = FoldRows<Gradient>(store, stamp, collector);
-			stamp = FoldRows<Selection>(store, stamp, collector);
-			stamp = FoldRows<GuiServiceState>(store, stamp, collector);
-			stamp = FoldRows<TextCompositionState>(store, stamp, collector);
-			return stamp;
+		// One collector, or the whole world for a null one.
+		uint64_t ScanSignature(Store &store, const CompileRequest &request, Entity collector, bool &moving) {
+			CollectorStamps stamps(store, std::span<const Entity>(&collector, 1));
+			ScanSignatures(stamps, request);
+			moving = stamps.Moving[0] != 0;
+			return stamps.Values[0];
 		}
 
 		uint64_t ScanLayoutSignature(Store &store, const CompileRequest &request) {
@@ -2787,33 +2866,33 @@ namespace engine::gui {
 					stamp = Fold(stamp, label.Value);
 				}
 			);
-			stamp = FoldRows<Element>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<Element>(store, stamp);
 			stamp = FoldLayoutRows(store, stamp);
-			stamp = FoldRows<LabelPresentation>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<LabelShaping>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<LabelLocalizationArguments>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<LocalizationScope>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<BindingOutput>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<TextCompositionState>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Scrolling>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<VirtualCollection>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<LabelPresentation>(store, stamp);
+			stamp = FoldRows<LabelShaping>(store, stamp);
+			stamp = FoldRows<LabelLocalizationArguments>(store, stamp);
+			stamp = FoldRows<LocalizationScope>(store, stamp);
+			stamp = FoldRows<BindingOutput>(store, stamp);
+			stamp = FoldRows<TextCompositionState>(store, stamp);
+			stamp = FoldRows<Scrolling>(store, stamp);
+			stamp = FoldRows<VirtualCollection>(store, stamp);
 			stamp = FoldLayoutVirtualAnchorRows(store, stamp);
-			stamp = FoldRows<Layer>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Surface>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Billboard>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Padding>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<ListLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<GridLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<TableLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<PageLayout>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<PageMotion>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<ScrollMotion>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<Layer>(store, stamp);
+			stamp = FoldRows<Surface>(store, stamp);
+			stamp = FoldRows<Billboard>(store, stamp);
+			stamp = FoldRows<Padding>(store, stamp);
+			stamp = FoldRows<ListLayout>(store, stamp);
+			stamp = FoldRows<GridLayout>(store, stamp);
+			stamp = FoldRows<TableLayout>(store, stamp);
+			stamp = FoldRows<PageLayout>(store, stamp);
+			stamp = FoldRows<PageMotion>(store, stamp);
+			stamp = FoldRows<ScrollMotion>(store, stamp);
 			stamp = FoldLayoutPresentationRows(store, stamp);
-			stamp = FoldRows<AspectRatio>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<SizeLimits>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<TextSizeLimits>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<Scale>(store, stamp, ecs::NULL_ENTITY);
-			stamp = FoldRows<FlexItem>(store, stamp, ecs::NULL_ENTITY);
+			stamp = FoldRows<AspectRatio>(store, stamp);
+			stamp = FoldRows<SizeLimits>(store, stamp);
+			stamp = FoldRows<TextSizeLimits>(store, stamp);
+			stamp = FoldRows<Scale>(store, stamp);
+			stamp = FoldRows<FlexItem>(store, stamp);
 			if (LayoutMoving(store)) {
 				stamp = Fold(stamp, request.Seconds);
 			}
@@ -2831,12 +2910,25 @@ namespace engine::gui {
 			// stamp folds more than the collector does, which can only damage
 			// more often - the safe direction.
 			const bool single = store.CountMatching<Layer>() == 1;
-			if (BuildDamage(List, DamagePrevious, next, regions, [&](Entity collector) {
+			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
 					if (single) {
-						return Stamp;
+						for (DamageBaseline &region : painted)
+							region.Signature = Stamp;
+						return;
 					}
-					bool moving = false;
-					return ScanSignature(store, request, collector, moving);
+					std::vector<Entity> collectors;
+					for (const DamageBaseline &region : painted) {
+						// One collector can paint both on screen and in space.
+						if (std::ranges::find(collectors, region.Collector) == collectors.end()) {
+							collectors.push_back(region.Collector);
+						}
+					}
+					CollectorStamps stamps(store, collectors);
+					ScanSignatures(stamps, request);
+					for (DamageBaseline &region : painted) {
+						const auto at = std::ranges::find(collectors, region.Collector);
+						region.Signature = stamps.Values[static_cast<size_t>(at - collectors.begin())];
+					}
 				})) {
 				DamagePrevious = std::move(next);
 				DamageRegions = std::move(regions);
@@ -3178,9 +3270,11 @@ namespace engine::gui {
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;
-			if (BuildDamage(List, DamagePrevious, next, regions, [&](Entity owner) {
-					bool moving = false;
-					return ScanSignature(store, request, owner, moving);
+			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
+					for (DamageBaseline &region : painted) {
+						bool moving = false;
+						region.Signature = ScanSignature(store, request, region.Collector, moving);
+					}
 				})) {
 				DamagePrevious = std::move(next);
 				DamageRegions = std::move(regions);
