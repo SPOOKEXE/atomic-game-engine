@@ -2179,8 +2179,8 @@ namespace engine::ecs {
 
 		// `MarkChanged<T>` that outlives the next `ClearChanges`.
 		//
-		// For a write made between two ticks, as a key typed into a text box or
-		// a scrolled frame is. The next tick starts by clearing, so without this
+		// For a write made between two ticks, as a key typed into a text box, a
+		// scrolled frame or a value the other end of a connection sent is. The next tick starts by clearing, so without this
 		// nobody would be told of the write. It is marked again after each clear
 		// until `FlushSignals` has reported it.
 		//
@@ -2433,6 +2433,12 @@ namespace engine::ecs {
 		//
 		// @return The listener count.
 		size_t Listeners() const;
+
+		// Whether a change signal is registered for one component.
+		//
+		// @param component The component.
+		// @since v0.27
+		bool Listened(ComponentId component) const;
 
 		// Fires every change signal for what has been written since the last
 		// clear.

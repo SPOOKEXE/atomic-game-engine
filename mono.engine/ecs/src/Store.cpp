@@ -1732,11 +1732,21 @@ namespace engine::ecs {
 		return State->Listeners.size();
 	}
 
+	bool Store::Listened(ComponentId component) const {
+		return std::any_of(
+			State->Listeners.begin(), State->Listeners.end(), [component](const StoreState::Listener &listener) {
+				return listener.Subject == component;
+			}
+		);
+	}
+
 	size_t Store::FlushSignals() {
 		RequireOwningThread("FlushSignals");
 
 		if (State->Flushing) return 0;
 		// Every kept write is marked now, so what follows reports it.
+		for (const auto &[entity, component] : State->KeptChanges)
+			State->KeptEntities[component.Index].clear();
 		State->KeptChanges.clear();
 		if (State->Listeners.empty()) return 0;
 
@@ -1801,9 +1811,10 @@ namespace engine::ecs {
 
 	void Store::KeepChangedRaw(Entity entity, ComponentId component) {
 		MarkChangedRaw(entity, component);
-		const std::pair kept{entity, component};
-		if (std::find(State->KeptChanges.begin(), State->KeptChanges.end(), kept) == State->KeptChanges.end())
-			State->KeptChanges.push_back(kept);
+		if (State->KeptEntities.size() <= component.Index)
+			State->KeptEntities.resize(static_cast<size_t>(component.Index) + 1);
+		if (State->KeptEntities[component.Index].insert(entity.Id).second)
+			State->KeptChanges.emplace_back(entity, component);
 	}
 
 	void Store::MarkChangedWhereRaw(

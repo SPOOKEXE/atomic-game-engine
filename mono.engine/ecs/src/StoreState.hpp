@@ -459,6 +459,8 @@ namespace engine::ecs {
 		std::vector<std::unordered_set<uint64_t>> ListedWithoutBit;
 		// Writes `KeepChanged` holds until the next signal flush.
 		std::vector<std::pair<Entity, ComponentId>> KeptChanges;
+		// Per component, the entity ids `KeptChanges` already holds.
+		std::vector<std::unordered_set<uint64_t>> KeptEntities;
 		uint64_t WatchEpoch = 0;
 		uint64_t Changes = 0;
 

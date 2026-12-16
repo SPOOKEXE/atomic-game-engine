@@ -940,6 +940,30 @@ TEST_CASE("only what changed is sent after the join", "[replication]") {
 	REQUIRE(pair.Client.Get<Spot>(entities[8])->X == 8.0f);
 }
 
+TEST_CASE("a replica's listener hears a value the server changed", "[replication]") {
+	Pair pair;
+	const Entity still = pair.Server.Create();
+	const Entity moved = pair.Server.Create();
+	pair.Server.Set<Spot>(still, Spot{1.0f, 0.0f});
+	pair.Server.Set<Spot>(moved, Spot{2.0f, 0.0f});
+	REQUIRE(pair.Join());
+
+	std::vector<Entity> heard;
+	(void)pair.Client.OnChanged<Spot>([&](Store &, Entity entity, const Spot &) { heard.push_back(entity); });
+	pair.Server.GetMutable<Spot>(moved)->X = 9.0f;
+	pair.Tick();
+
+	// The delta landed between two ticks, and a tick clears before it runs.
+	pair.Client.ClearChanges();
+	pair.Client.FlushSignals();
+	REQUIRE(heard == std::vector<Entity>{moved});
+
+	// Told once, not on every tick after.
+	pair.Client.ClearChanges();
+	pair.Client.FlushSignals();
+	REQUIRE(heard.size() == 1);
+}
+
 TEST_CASE("an entity created after the join reaches the client", "[replication]") {
 	Pair pair;
 	pair.Server.Set<Spot>(pair.Server.Create(), Spot{1.0f, 0.0f});

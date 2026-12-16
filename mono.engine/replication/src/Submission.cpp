@@ -37,6 +37,16 @@ namespace engine::replication {
 			return hash;
 		}
 
+		// Whether two values of one component cross as the same bytes.
+		bool SameOnWire(const ecs::TypeDescriptor &descriptor, const void *left, const void *right) {
+			if (left == nullptr) return false;
+			const auto write = descriptor.Wire.Present() ? descriptor.Wire.Write : descriptor.Write;
+			core::ByteWriter first;
+			core::ByteWriter second;
+			write(first, left, 1);
+			write(second, right, 1);
+			return std::ranges::equal(first.Bytes(), second.Bytes());
+		}
 	}
 
 	WriteOutcome WriteComponents(
@@ -102,6 +112,10 @@ namespace engine::replication {
 			const bool traceComponent = traceRows && component.Component.Text() == "scene.Humanoid";
 			core::ByteReader values(component.Values);
 			std::vector<std::byte> scratch(descriptor.Size);
+			// A delta lands between two ticks, and the next one starts by
+			// clearing: a script's listener hears the write only if it is kept.
+			// An unconfirmed value is sent again, and that is no news.
+			const bool heard = store.Listened(id);
 			const world::OriginPlace place =
 				moved == core::Vector3{} ? nullptr : world::OriginPlaceOf(component.Component);
 
@@ -231,7 +245,9 @@ namespace engine::replication {
 						outcome.Deferred.push_back(DeferredParent{entity, node->Parent});
 					}
 				} else {
+					const bool news = heard && !SameOnWire(descriptor, store.GetComponent(entity, id), scratch.data());
 					store.SetComponent(entity, id, scratch.data());
+					if (news) store.KeepChangedRaw(entity, id);
 				}
 
 				if (traceComponent && (beforeHash != incomingHash || !permitted || !store.Alive(entity))) {
