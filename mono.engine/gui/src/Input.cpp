@@ -957,11 +957,14 @@ namespace engine::gui {
 			return;
 		}
 
+		// The pointer moved in screen pixels and an offset grows by the parent's scale.
+		const Resolved *parent = store.Get<Resolved>(store.ParentOf(Dragged));
+		const float scale = parent != nullptr && parent->Scale > 0.0f ? parent->Scale : 1.0f;
 		element->Position = core::UDim2{
 			DragStart.X.Scale,
-			DragStart.X.Offset + moved.X,
+			DragStart.X.Offset + moved.X / scale,
 			DragStart.Y.Scale,
-			DragStart.Y.Offset + moved.Y,
+			DragStart.Y.Offset + moved.Y / scale,
 		};
 	}
 

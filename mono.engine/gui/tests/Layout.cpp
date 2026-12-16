@@ -789,6 +789,31 @@ TEST_CASE("an aspect ratio derives one axis and size limits clamp after it", "[g
 		CHECK(world.Where(frame).AbsoluteSize.Y == Approx(180.0f));
 	}
 
+	SECTION("a fitted ratio stays inside, and one scaled with its parent keeps its dominant axis") {
+		World world("gui_layout.aspect_types");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		const Entity constraint = world.Make("UIAspectRatioConstraint", frame);
+
+		Element element;
+		element.Size = UDim2{0.0f, 320.0f, 0.0f, 90.0f};
+		world.Data.Set(frame, element);
+		Layout(world.Data, world.Display);
+		CHECK(world.Where(frame).AbsoluteSize == Vector2{90.0f, 90.0f});
+
+		AspectRatio ratio;
+		ratio.Ratio = 2.0f;
+		ratio.Type = AspectType::ScaleWithParentSize;
+		world.Data.Set(constraint, ratio);
+		Layout(world.Data, world.Display);
+		CHECK(world.Where(frame).AbsoluteSize == Vector2{320.0f, 160.0f});
+
+		ratio.Dominant = DominantAxis::Height;
+		world.Data.Set(constraint, ratio);
+		Layout(world.Data, world.Display);
+		CHECK(world.Where(frame).AbsoluteSize == Vector2{180.0f, 90.0f});
+	}
+
 	SECTION("size limits clamp after the aspect ratio, not before") {
 		World world("gui_layout.limits");
 		const Entity screen = world.Make("ScreenGui");
@@ -1493,6 +1518,55 @@ TEST_CASE("an automatic text element grows to its string one axis at a time", "[
 		// Not shrunk: the box was grown to exactly what this size needs.
 		CHECK(world.Where(label).TextSize == 20);
 	}
+}
+
+TEST_CASE("UIScale grows everything inside the element it is on", "[gui][layout]") {
+	World world("gui_layout.uiscale_subtree");
+	const Entity screen = world.Make("ScreenGui");
+	const auto at = [&](Entity entity, UDim2 position, UDim2 size) {
+		Element element;
+		element.Position = position;
+		element.Size = size;
+		world.Data.Set(entity, element);
+	};
+	const Entity outer = world.Make("Frame", screen);
+	at(outer, {0.0f, 10.0f, 0.0f, 10.0f}, {0.0f, 200.0f, 0.0f, 100.0f});
+	world.Data.Set(world.Make("UIScale", outer), Scale{0.5f});
+	Padding padding;
+	padding.Left = UDim{0.0f, 20.0f};
+	world.Data.Set(world.Make("UIPadding", outer), padding);
+	ListLayout list;
+	list.Padding = UDim{0.0f, 8.0f};
+	world.Data.Set(world.Make("UIListLayout", outer), list);
+
+	const Entity first = world.Make("Frame", outer);
+	at(first, {}, {0.5f, 10.0f, 0.0f, 30.0f});
+	const Entity second = world.Make("TextLabel", outer);
+	at(second, {}, {0.0f, 60.0f, 0.0f, 30.0f});
+	Label text;
+	text.Text = "Caption";
+	text.Size = 24;
+	world.Data.Set(second, text);
+
+	const Entity inner = world.Make("Frame", first);
+	at(inner, {0.0f, 4.0f, 0.0f, 6.0f}, {0.0f, 10.0f, 0.0f, 10.0f});
+	world.Data.Set(world.Make("UIScale", inner), Scale{4.0f});
+
+	Layout(world.Data, world.Display);
+
+	// Its own position is its parent's business, so only the size shrank.
+	CHECK(world.Where(outer).AbsolutePosition.X == Approx(10.0f));
+	CHECK(world.Where(outer).AbsoluteSize.X == Approx(100.0f));
+	// Padding of 20 is 10 here, and half of the 90 left plus ten halved is 50.
+	CHECK(world.Where(first).AbsolutePosition.X == Approx(20.0f));
+	CHECK(world.Where(first).AbsoluteSize.X == Approx(50.0f));
+	CHECK(world.Where(second).AbsolutePosition.Y == Approx(world.Where(first).AbsolutePosition.Y + 19.0f));
+	CHECK(world.Where(second).AbsoluteSize.X == Approx(30.0f));
+	CHECK(world.Where(second).TextSize == 12);
+	// Nested scales multiply.
+	CHECK(world.Where(inner).AbsolutePosition.X == Approx(world.Where(first).AbsolutePosition.X + 2.0f));
+	CHECK(world.Where(inner).AbsoluteSize.X == Approx(20.0f));
+	CHECK(world.Where(inner).Scale == Approx(2.0f));
 }
 
 TEST_CASE("UIScale and the text size limit work in the pixels text ends up at", "[gui][layout]") {

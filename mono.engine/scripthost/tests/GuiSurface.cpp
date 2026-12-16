@@ -1131,3 +1131,42 @@ TEST_CASE("the host menu opening and closing fires MenuIsOpen's signal", "[scrip
 		CHECK(world.Log() == "true;false;");
 	}
 }
+
+TEST_CASE(
+	"a script hears the size a layout gives an element, the first one included", "[gui][scripting][layout]"
+) {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+
+		Interface world("guisurface.size_signal");
+		const Entity frame = world.Box("Frame", "Sized", 0.0f, 0.0f, 120.0f, 32.0f);
+		REQUIRE(frame != NULL_ENTITY);
+		const auto runtime = MakeRuntime(world.Data, language);
+		const bool ran = runtime->Run(
+			language == Language::Luau
+				? "local frame = game:GetService('Players').LocalPlayer:FindFirstChild('Sized', true)\n"
+				  "frame:GetPropertyChangedSignal('AbsoluteSize'):Connect(function()\n"
+				  "  frame:SetAttribute('Heard', frame.AbsoluteSize.X)\n"
+				  "end)\n"
+				: "const frame = game.GetService('Players').LocalPlayer.FindFirstChild('Sized', true);\n"
+				  "frame.GetPropertyChangedSignal('AbsoluteSize').Connect(() => {\n"
+				  "  frame.SetAttribute('Heard', frame.AbsoluteSize.X);\n"
+				  "});\n"
+		);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+
+		const auto heard = [&] {
+			// A host lays out after the barrier, and the next tick starts clean.
+			world.Compile();
+			world.Data.ClearChanges();
+			world.Data.FlushSignals();
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+			engine::ecs::AttributeValue value;
+			return engine::ecs::GetAttribute(world.Data, frame, Name("Heard"), value) ? value.Double : -1.0;
+		};
+		CHECK(heard() == 120.0);
+		world.Data.GetMutable<engine::gui::Element>(frame)->Size = UDim2{0.0f, 200.0f, 0.0f, 32.0f};
+		CHECK(heard() == 200.0);
+	}
+}

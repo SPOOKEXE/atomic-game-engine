@@ -1218,8 +1218,10 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc UI_ASPECT_PROPERTY_DOCS[] = {
 			{"AspectRatio", "Width divided by height that the parent is held to."},
-			{"AspectType", "Whether the ratio fits inside the parent's size or scales with its parent's."},
-			{"DominantAxis", "Which axis the other is derived from."},
+			{"AspectType",
+			 "FitWithinMaxSize is the largest shape inside the parent's size; ScaleWithParentSize keeps "
+			 "DominantAxis."},
+			{"DominantAxis", "Which axis ScaleWithParentSize keeps; the other is derived from it."},
 		};
 
 		constexpr ecs::PropertyDoc UI_SIZE_PROPERTY_DOCS[] = {
@@ -1250,7 +1252,7 @@ namespace engine::gui {
 		};
 
 		constexpr ecs::PropertyDoc UI_SCALE_PROPERTY_DOCS[] = {
-			{"Scale", "Multiplier on the parent's resolved size and text size, applied after layout."},
+			{"Scale", "Multiplier on the parent and everything inside it, text and offsets included."},
 		};
 
 		constexpr ecs::PropertyDoc UI_GRADIENT_PROPERTY_DOCS[] = {

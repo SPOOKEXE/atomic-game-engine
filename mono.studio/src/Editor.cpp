@@ -2887,6 +2887,14 @@ namespace studio {
 		engine::core::CFrame behaviourEye;
 		{
 			ENGINE_PROFILE_CAT("present views", engine::core::ProfileCategory::ECS);
+			// A client's scripts read the size of the panel they are shown in, as
+			// they read a window's. Written on the replica's own camera, which the
+			// per-frame eye below never replaces for longer than this block.
+			if (IsReplicaWorld(shown)) {
+				Universe->Enter(shown, [&](Store &store) {
+					(void)engine::scene::SetViewportSize(store, targetSize.Width, targetSize.Height);
+				});
+			}
 			if (shown.IsValid() && shown != visual) {
 				Universe->Present(
 					shown,

@@ -1852,11 +1852,11 @@ namespace engine::gui {
 		// Width divided by height.
 		float Ratio = 1.0f;
 
-		// Whether the ratio fits inside the resolved size or scales with the
-		// parent's.
+		// Whether the shape is the largest that fits inside the resolved size, or
+		// keeps the resolved `Dominant` axis and lets the other one overflow.
 		AspectType Type = AspectType::FitWithinMaxSize;
 
-		// Which axis the other is derived from.
+		// Which axis `ScaleWithParentSize` keeps.
 		DominantAxis Dominant = DominantAxis::Width;
 
 		// Explicit padding, for the reason every other `Reserved` gives.
@@ -1997,14 +1997,13 @@ namespace engine::gui {
 		uint8_t Reserved[3] = {};
 	};
 
-	// Multiplies the parent's resolved size and text size.
+	// Grows the parent and everything inside it, pixels and writing alike.
 	//
 	// @since v0.8
 	struct Scale {
-		// What the parent's resolved size and text size are multiplied by.
-		//
-		// Applied after layout rather than during it, so scaling a container
-		// does not re-flow what is inside it.
+		// What the parent's resolved size is multiplied by, and every offset,
+		// padding, text size, corner and stroke from there down. Nested scales
+		// multiply. `SizeLimits` and `TextSizeLimits` stay in screen pixels.
 		float Factor = 1.0f;
 	};
 
@@ -2099,6 +2098,10 @@ namespace engine::gui {
 		// and this is how it does so without a second traversal deciding what is
 		// on top.
 		int32_t Order = 0;
+
+		// Every `UIScale` on this element and above it, multiplied together.
+		// What an authored pixel - a corner, a border line - is drawn at.
+		float Scale = 1.0f;
 
 		// Whether this element descends from an enabled collector and every
 		// ancestor between was visible.

@@ -1164,8 +1164,8 @@ namespace engine::gui {
 		 "properties.",
 		 true},
 		{"gui.Scale",
-		 "`UIScale`: a factor multiplied into the parent's resolved size and text size after layout, so "
-		 "scaling a container does not re-flow its contents."},
+		 "`UIScale`: a factor that grows the parent and everything inside it, offsets, padding, corners, "
+		 "strokes and text sizes alike."},
 		{"gui.ScrollMotion",
 		 "Local overscroll state for a `ScrollingFrame`: how far a drag has pulled the canvas past its end, "
 		 "and the spring returning it after release.",

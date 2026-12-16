@@ -184,7 +184,7 @@ namespace engine::script {
 			// be watched later is the cost that makes a feature not worth
 			// having.
 			if (signal.Kind == SignalKind::Changed || signal.Kind == SignalKind::PropertyChanged) {
-				context.Changes.Watch(*context.World, signal.Subject);
+				context.Changes.Watch(*context.World, signal.Subject, signal.Property);
 			}
 			WatchTreeFor(context, signal.Kind);
 
@@ -218,7 +218,7 @@ namespace engine::script {
 			WarnCapability(state, context, signal);
 
 			if (signal.Kind == SignalKind::Changed || signal.Kind == SignalKind::PropertyChanged) {
-				context.Changes.Watch(*context.World, signal.Subject);
+				context.Changes.Watch(*context.World, signal.Subject, signal.Property);
 			}
 			WatchTreeFor(context, signal.Kind);
 

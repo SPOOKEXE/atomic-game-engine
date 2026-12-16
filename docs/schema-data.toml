@@ -1007,7 +1007,7 @@ described = false
 ["components"."gui.Resolved"]
 name = "gui.Resolved"
 kind = "Data"
-size = 60
+size = 64
 alignment = 4
 trivial = true
 serialisable = true

@@ -175,6 +175,16 @@ namespace engine::gui {
 			return parent;
 		}
 
+		// `UDim` and `UDim2` against `span`, with the pixels grown by the `UIScale`s above.
+		// The fraction is not: `span` already has them in it.
+		float Pixels(const core::UDim &value, float span, float scale) {
+			return value.Scale * span + value.Offset * scale;
+		}
+
+		Vector2 Pixels(const core::UDim2 &value, const Vector2 &span, float scale) {
+			return Vector2{Pixels(value.X, span.X, scale), Pixels(value.Y, span.Y, scale)};
+		}
+
 		// Everything the layout of a container needs from its modifiers.
 		struct Modifiers {
 			const Padding *Inset = nullptr;
@@ -228,6 +238,10 @@ namespace engine::gui {
 
 			// The modifier children, which are the ones with no `Element`.
 			Modifiers Mods;
+
+			// Every `UIScale` from the collector down to this node, multiplied
+			// together. What the pixels of its padding, layout and children grow by.
+			float Scale = 1.0f;
 
 			// Where this node's `GuiObject` children sit in the arena, as an
 			// index and a count rather than pointers or a span.
@@ -430,13 +444,13 @@ namespace engine::gui {
 			float Bottom = 0.0f;
 		};
 
-		Insets InsetsOf(const Padding *padding, const Vector2 &size) {
+		Insets InsetsOf(const Padding *padding, const Vector2 &size, float scale) {
 			Insets out;
 			if (padding != nullptr) {
-				out.Left = padding->Left.Resolve(size.X);
-				out.Right = padding->Right.Resolve(size.X);
-				out.Top = padding->Top.Resolve(size.Y);
-				out.Bottom = padding->Bottom.Resolve(size.Y);
+				out.Left = Pixels(padding->Left, size.X, scale);
+				out.Right = Pixels(padding->Right, size.X, scale);
+				out.Top = Pixels(padding->Top, size.Y, scale);
+				out.Bottom = Pixels(padding->Bottom, size.Y, scale);
 			}
 			return out;
 		}
@@ -516,7 +530,7 @@ namespace engine::gui {
 			Vector2 origin = own.Min;
 
 			{
-				const Insets insets = InsetsOf(modifiers.Inset, size);
+				const Insets insets = InsetsOf(modifiers.Inset, size, scan.Scale);
 				origin = Vector2{origin.X + insets.Left, origin.Y + insets.Top};
 				size = Vector2{
 					size.X - insets.Left - insets.Right,
@@ -558,7 +572,7 @@ namespace engine::gui {
 			Vector2 window = padded;
 			Vector2 canvas;
 			for (int pass = 0; pass < 2; pass++) {
-				canvas = scrolling->CanvasSize.Resolve(window);
+				canvas = Pixels(scrolling->CanvasSize, window, scan.Scale);
 				if (growsX) {
 					canvas.X = automatic.X;
 				}
@@ -647,25 +661,18 @@ namespace engine::gui {
 
 		// Applies the constraints that reshape a resolved size.
 		//
-		// Order is load-bearing: the scale multiplies what the `UDim2` said,
-		// the aspect ratio reshapes that, and the size limits clamp the result.
-		// Clamping before the aspect ratio would produce a rectangle that obeys
-		// neither, which is the arrangement that reads as "the constraint does
-		// not work".
-		Vector2 Constrain(Vector2 size, const Modifiers &modifiers, const Vector2 &parent) {
-			if (modifiers.Factor != nullptr) {
-				size = size * modifiers.Factor->Factor;
-			}
-
+		// Order is load-bearing: the aspect ratio reshapes what the `UDim2` and
+		// the scale said, and the size limits clamp the result. Clamping before
+		// the aspect ratio would produce a rectangle that obeys neither, which is
+		// the arrangement that reads as "the constraint does not work".
+		Vector2 Constrain(Vector2 size, const Modifiers &modifiers) {
 			if (const AspectRatio *aspect = modifiers.Aspect; aspect != nullptr && aspect->Ratio > 0.0f) {
-				if (aspect->Type == AspectType::ScaleWithParentSize) {
-					// The parent's extent along the dominant axis decides both,
-					// so the element keeps its shape as the parent resizes
-					// rather than as its own `UDim2` resolves.
-					const float span = aspect->Dominant == DominantAxis::Width ? parent.X : parent.Y;
-					size = aspect->Dominant == DominantAxis::Width ? Vector2{span, span / aspect->Ratio}
-																   : Vector2{span * aspect->Ratio, span};
-				} else if (aspect->Dominant == DominantAxis::Width) {
+				// `FitWithinMaxSize` is the largest shape inside the resolved size, so
+				// only `ScaleWithParentSize` asks which axis is the one to keep.
+				const bool keepWidth = aspect->Type == AspectType::ScaleWithParentSize
+										   ? aspect->Dominant == DominantAxis::Width
+										   : size.X / aspect->Ratio <= size.Y;
+				if (keepWidth) {
 					size.Y = size.X / aspect->Ratio;
 				} else {
 					size.X = size.Y * aspect->Ratio;
@@ -802,7 +809,8 @@ namespace engine::gui {
 			int depth,
 			Scan &scan,
 			std::vector<Entity> &arena,
-			const TextResolutionRequest &text
+			const TextResolutionRequest &text,
+			float inherited
 		);
 
 		// How many cells a grid puts on one line.
@@ -857,8 +865,8 @@ namespace engine::gui {
 				// **The cell decides both axes, so no child is measured at all**
 				// - the same reason `RunGrid` does not consult `Measure`. What is
 				// needed is the count, and how the count wraps.
-				const Vector2 cell = modifiers.Grid->CellSize.Resolve(basis);
-				const Vector2 gap = modifiers.Grid->CellPadding.Resolve(basis);
+				const Vector2 cell = Pixels(modifiers.Grid->CellSize, basis, scan.Scale);
+				const Vector2 gap = Pixels(modifiers.Grid->CellPadding, basis, scan.Scale);
 				const bool horizontal = modifiers.Grid->Direction == FillDirection::Horizontal;
 
 				int32_t counted = 0;
@@ -900,9 +908,9 @@ namespace engine::gui {
 			// children stay one line, which is also what resolves the
 			// circularity of "wrap against the width the wrapping decides".
 			const float gap =
-				stacked ? modifiers.List->Padding.Resolve(horizontal ? basis.X : basis.Y) : 0.0f;
+				stacked ? Pixels(modifiers.List->Padding, horizontal ? basis.X : basis.Y, scan.Scale) : 0.0f;
 			const float lineGap =
-				stacked ? modifiers.List->Padding.Resolve(horizontal ? basis.Y : basis.X) : 0.0f;
+				stacked ? Pixels(modifiers.List->Padding, horizontal ? basis.Y : basis.X, scan.Scale) : 0.0f;
 			const float wrapSpan = horizontal ? basis.X : basis.Y;
 			const bool wraps = stacked && modifiers.List->Wraps && wrapSpan > 0.0f;
 
@@ -930,7 +938,7 @@ namespace engine::gui {
 				}
 
 				Scan found;
-				const Vector2 size = Measure(store, node, basis, depth, found, arena, *scan.Text);
+				const Vector2 size = Measure(store, node, basis, depth, found, arena, *scan.Text, scan.Scale);
 
 				if (stacked) {
 					const float mainSize = horizontal ? size.X : size.Y;
@@ -961,7 +969,7 @@ namespace engine::gui {
 				// deliberately ignored: a child at a negative position hangs out
 				// of its parent rather than pushing the parent's origin, which is
 				// what keeps this a growth rule and not a reflow.
-				const Vector2 anchored = PresentationPosition(*child, found.Mods).Resolve(basis);
+				const Vector2 anchored = Pixels(PresentationPosition(*child, found.Mods), basis, scan.Scale);
 				along = std::max(along, anchored.X + (1.0f - child->AnchorPoint.X) * size.X);
 				across = std::max(across, anchored.Y + (1.0f - child->AnchorPoint.Y) * size.Y);
 			}
@@ -1002,6 +1010,7 @@ namespace engine::gui {
 		// @param scan Filled in with the whole of what the walk found - the
 		//        modifiers this uses, and the child run `Place` will - so that
 		//        placing the node afterwards costs no second walk.
+		// @param inherited The `Scan::Scale` of the node this one sits in.
 		Vector2 Measure(
 			const Store &store,
 			Entity instance,
@@ -1009,7 +1018,8 @@ namespace engine::gui {
 			int depth,
 			Scan &scan,
 			std::vector<Entity> &arena,
-			const TextResolutionRequest &text
+			const TextResolutionRequest &text,
+			float inherited
 		) {
 			if (IsPlayerGuiSource(store, instance)) return Vector2::Zero;
 			const Element *element = store.Get<Element>(instance);
@@ -1019,7 +1029,11 @@ namespace engine::gui {
 
 			scan = ScanChildren(store, instance, arena);
 			scan.Text = &text;
-			Vector2 size = PresentationSize(*element, scan.Mods).Resolve(Basis(element->Constraint, parent));
+			const float factor = scan.Mods.Factor != nullptr ? scan.Mods.Factor->Factor : 1.0f;
+			scan.Scale = inherited * factor;
+			Vector2 size =
+				Pixels(PresentationSize(*element, scan.Mods), Basis(element->Constraint, parent), inherited) *
+				factor;
 
 			// **Automatic sizing and TextScaled use the same measurement path as
 			// the resolved text bounds.** A validated font package supplies
@@ -1041,12 +1055,12 @@ namespace engine::gui {
 				const bool growX = Grows(element->Automatic, true);
 				const bool growY = Grows(element->Automatic, false);
 
-				const Insets insets = InsetsOf(scan.Mods.Inset, size);
+				const Insets insets = InsetsOf(scan.Mods.Inset, size, scan.Scale);
 
 				bool rightToLeft = false;
 				const std::string resolved = ResolveText(store, instance, *label, text, &rightToLeft);
 				const std::string visible = DrawnText(*label, resolved);
-				const float scale = text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f;
+				const float scale = (text.LayoutScale > 0.0f ? text.LayoutScale : 1.0f) * scan.Scale;
 				const float advance = ShapedAdvance(
 					text.Fonts,
 					*label,
@@ -1077,7 +1091,7 @@ namespace engine::gui {
 				// fills the grown parent when it is placed.
 				const Vector2 own{growX ? 0.0f : size.X, growY ? 0.0f : size.Y};
 
-				const Insets insets = InsetsOf(scan.Mods.Inset, own);
+				const Insets insets = InsetsOf(scan.Mods.Inset, own, scan.Scale);
 				const Vector2 inner{
 					own.X - insets.Left - insets.Right,
 					own.Y - insets.Top - insets.Bottom,
@@ -1101,7 +1115,11 @@ namespace engine::gui {
 			// an automatic container is a bound on what it grows to - which is
 			// the only reading under which putting both on one element means
 			// anything.
-			return Constrain(size, scan.Mods, parent);
+			size = Constrain(size, scan.Mods);
+
+			// A canvas zooms its own content, which is laid out at its own size.
+			if (store.Get<NodeCanvas>(instance) != nullptr) scan.Scale = 1.0f;
+			return size;
 		}
 
 		// The item list one level of the walk uses, reused across frames.
@@ -1168,7 +1186,7 @@ namespace engine::gui {
 				if (named) {
 					item.Label = store.InstanceNameOf(child);
 				}
-				item.Size = Measure(store, child, area, depth, item.Found, arena, *scan.Text);
+				item.Size = Measure(store, child, area, depth, item.Found, arena, *scan.Text, scan.Scale);
 				items.push_back(item);
 			}
 		}
@@ -1378,7 +1396,8 @@ namespace engine::gui {
 			const Rect &area,
 			const Rect &clip,
 			int depth,
-			float rotation
+			float rotation,
+			float scale
 		) {
 			Sort(items, layout.Order);
 
@@ -1389,8 +1408,8 @@ namespace engine::gui {
 
 			// One `Padding` serves both axes, resolved against each: the gap
 			// between items along a line, and between lines across them.
-			const float gap = layout.Padding.Resolve(mainSpan);
-			const float lineGap = layout.Padding.Resolve(crossSpan);
+			const float gap = Pixels(layout.Padding, mainSpan, scale);
+			const float lineGap = Pixels(layout.Padding, crossSpan, scale);
 
 			// The flex pair is named by axis and the layout runs by role, so
 			// which one is "along the fill" depends on the direction.
@@ -1518,13 +1537,14 @@ namespace engine::gui {
 			const Rect &area,
 			const Rect &clip,
 			int depth,
-			float rotation
+			float rotation,
+			float scale
 		) {
 			Sort(items, layout.Order);
 
 			const Vector2 span = area.Size();
-			const Vector2 cell = layout.CellSize.Resolve(span);
-			const Vector2 gap = layout.CellPadding.Resolve(span);
+			const Vector2 cell = Pixels(layout.CellSize, span, scale);
+			const Vector2 gap = Pixels(layout.CellPadding, span, scale);
 
 			// **The cell's own size is what the child gets, not what it asked
 			// for.** That is the difference between a grid and a list: a grid
@@ -1631,13 +1651,14 @@ namespace engine::gui {
 			const Rect &clip,
 			int depth,
 			float rotation,
+			float scale,
 			std::vector<Entity> &arena
 		) {
 			Sort(rows, layout.Order);
 
 			const bool stacked = layout.Direction == FillDirection::Vertical;
 			const Vector2 span = area.Size();
-			const Vector2 gap = layout.Padding.Resolve(span);
+			const Vector2 gap = Pixels(layout.Padding, span, scale);
 			const bool named = layout.Order == SortOrder::Name;
 
 			// Along a row and across the rows. For a horizontal table the two
@@ -1734,6 +1755,7 @@ namespace engine::gui {
 				value.AbsoluteRotation = rotation;
 				value.Clip = clip;
 				value.Depth = depth;
+				value.Scale = rows[line].Found.Scale;
 				value.Rendered = true;
 				store.Set(rows[line].Node, value);
 				placed++;
@@ -1946,14 +1968,15 @@ namespace engine::gui {
 			const Rect &area,
 			const Rect &clip,
 			int depth,
-			float rotation
+			float rotation,
+			float scale
 		) {
 			Sort(items, layout.Order);
 
 			const Vector2 span = area.Size();
 			const bool horizontal = layout.Direction == FillDirection::Horizontal;
 			const float step =
-				(horizontal ? span.X : span.Y) + layout.Padding.Resolve(horizontal ? span.X : span.Y);
+				(horizontal ? span.X : span.Y) + Pixels(layout.Padding, horizontal ? span.X : span.Y, scale);
 
 			// Which page is under the container. An unset or stale `CurrentPage`
 			// is the first one, which is what an author who set nothing means and
@@ -2087,6 +2110,7 @@ namespace engine::gui {
 			value.AbsoluteRotation = total;
 			value.Clip = clip;
 			value.Depth = depth;
+			value.Scale = scan.Scale;
 			value.Rendered = true;
 
 			if (const Label *label = store.Get<Label>(instance)) {
@@ -2099,7 +2123,7 @@ namespace engine::gui {
 					text,
 					rect.Size(),
 					modifiers.TextLimits,
-					(modifiers.Factor != nullptr ? modifiers.Factor->Factor : 1.0f) * scan.Text->LayoutScale,
+					scan.Scale * scan.Text->LayoutScale,
 					scan.Text->Fonts
 				);
 
@@ -2152,6 +2176,7 @@ namespace engine::gui {
 			size_t placed = 1;
 			if (modifiers.Collection != nullptr && modifiers.CollectionTemplate != ecs::NULL_ENTITY &&
 				modifiers.Collection->FixedExtent > 0.0f) {
+				// A collection's strides are pixels on screen, so its cells are too.
 				Scan templateScan;
 				const Vector2 templateSize = Measure(
 					store,
@@ -2160,7 +2185,8 @@ namespace engine::gui {
 					depth + 1,
 					templateScan,
 					arena,
-					*scan.Text
+					*scan.Text,
+					1.0f
 				);
 				const Vector2 pageOffset =
 					VirtualCellPosition(*modifiers.Collection, modifiers.Collection->Page.First);
@@ -2209,19 +2235,22 @@ namespace engine::gui {
 			}
 
 			if (modifiers.List != nullptr) {
-				placed += RunList(store, *modifiers.List, items, area, inner, depth + 1, total);
+				placed += RunList(store, *modifiers.List, items, area, inner, depth + 1, total, scan.Scale);
 			} else if (modifiers.Grid != nullptr) {
-				placed += RunGrid(store, *modifiers.Grid, items, area, inner, depth + 1, total);
+				placed += RunGrid(store, *modifiers.Grid, items, area, inner, depth + 1, total, scan.Scale);
 			} else if (modifiers.Table != nullptr) {
-				placed += RunTable(store, *modifiers.Table, items, area, inner, depth + 1, total, arena);
+				placed += RunTable(
+					store, *modifiers.Table, items, area, inner, depth + 1, total, scan.Scale, arena
+				);
 			} else if (modifiers.Page != nullptr) {
-				placed +=
-					RunPages(store, modifiers.PageOn, *modifiers.Page, items, area, inner, depth + 1, total);
+				placed += RunPages(
+					store, modifiers.PageOn, *modifiers.Page, items, area, inner, depth + 1, total, scan.Scale
+				);
 			} else {
 				for (const Item &item : items) {
 					const Element *child = store.Get<Element>(item.Node);
 					const Vector2 anchored =
-						PresentationPosition(*child, item.Found.Mods).Resolve(area.Size());
+						Pixels(PresentationPosition(*child, item.Found.Mods), area.Size(), scan.Scale);
 					const Vector2 corner{
 						area.Min.X + anchored.X - child->AnchorPoint.X * item.Size.X,
 						area.Min.Y + anchored.Y - child->AnchorPoint.Y * item.Size.Y,
@@ -2483,7 +2512,7 @@ namespace engine::gui {
 				const ArenaScope scope(arena);
 
 				Scan scan;
-				const Vector2 size = Measure(store, root, canvas.Size(), 1, scan, arena, text);
+				const Vector2 size = Measure(store, root, canvas.Size(), 1, scan, arena, text, 1.0f);
 				const Vector2 anchored = PresentationPosition(*element, scan.Mods).Resolve(canvas.Size());
 				const Vector2 corner{
 					canvas.Min.X + anchored.X - element->AnchorPoint.X * size.X,

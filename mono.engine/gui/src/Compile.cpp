@@ -1232,10 +1232,11 @@ namespace engine::gui {
 		// @param stroke    What was authored.
 		// @param reference The length a fraction is of - the smaller of the
 		//        element's sides, or its text size when the glyphs took it.
+		// @param scale     `Resolved::Scale`, which an authored pixel grows by.
 		// @return Pixels, never negative.
-		float StrokeThickness(const Stroke &stroke, float reference) {
+		float StrokeThickness(const Stroke &stroke, float reference, float scale) {
 			if (stroke.Sizing != StrokeSizing::ScaledSize) {
-				return std::max(stroke.Thickness, 0.0f);
+				return std::max(stroke.Thickness * scale, 0.0f);
 			}
 			return std::max(stroke.Thickness, 0.0f) * std::max(reference, 0.0f);
 		}
@@ -1393,7 +1394,8 @@ namespace engine::gui {
 					// Against the *smaller* axis, which is what stops a scale
 					// of 0.5 turning a wide element into an ellipse.
 					radius =
-						corner->Radius.Resolve(std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y));
+						corner->Radius.Scale * std::min(resolved.AbsoluteSize.X, resolved.AbsoluteSize.Y) +
+						corner->Radius.Offset * resolved.Scale;
 					cornered = true;
 				}
 				if (const Stroke *found = store.Get<Stroke>(child);
@@ -1869,7 +1871,9 @@ namespace engine::gui {
 						strokes.rbegin(), strokes.rend(), [&resolved](const StrokeChild &stroke) {
 							return stroke.Value->Apply == StrokeMode::Contextual &&
 								   StrokeThickness(
-									   *stroke.Value, static_cast<float>(std::max(resolved.TextSize, 0))
+									   *stroke.Value,
+									   static_cast<float>(std::max(resolved.TextSize, 0)),
+									   resolved.Scale
 								   ) > 0.0f;
 						}
 					);
@@ -1901,7 +1905,8 @@ namespace engine::gui {
 			const bool hasText = content != nullptr && !content->Text.empty();
 			for (const StrokeChild &child : strokes) {
 				const Stroke *stroke = child.Value;
-				const float ringStroke = StrokeThickness(*stroke, std::min(bounds.Width(), bounds.Height()));
+				const float ringStroke =
+					StrokeThickness(*stroke, std::min(bounds.Width(), bounds.Height()), resolved.Scale);
 				if ((hasText && stroke->Apply == StrokeMode::Contextual) || ringStroke <= 0.0f) {
 					continue;
 				}
@@ -2292,7 +2297,11 @@ namespace engine::gui {
 				const Mask *mask = store.Get<Mask>(child);
 				if (mask == nullptr || !mask->Enabled || masks) return;
 				const float extent = std::min(facetResolved.AbsoluteSize.X, facetResolved.AbsoluteSize.Y);
-				const float radius = std::clamp(mask->Radius.Resolve(extent), 0.0f, extent * 0.5f);
+				const float radius = std::clamp(
+					mask->Radius.Scale * extent + mask->Radius.Offset * facetResolved.Scale,
+					0.0f,
+					extent * 0.5f
+				);
 				if (maskDepth < 8) {
 					beginOperation(DrawOperationKind::BeginMask, radius, 0.0f);
 					masks = true;

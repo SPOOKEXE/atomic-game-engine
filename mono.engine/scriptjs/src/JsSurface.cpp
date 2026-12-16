@@ -277,7 +277,7 @@ namespace engine::script {
 			// and paying it for every part in a scene because one of them might
 			// be watched later is what makes a feature not worth having.
 			if (signal->Kind == SignalKind::Changed || signal->Kind == SignalKind::PropertyChanged) {
-				bound.Changes.Watch(*bound.World, signal->Subject);
+				bound.Changes.Watch(*bound.World, signal->Subject, signal->Property);
 			}
 			WatchJsTreeFor(context, signal->Kind);
 			if (IsGuiInputSignal(signal->Kind)) {
@@ -1259,7 +1259,7 @@ namespace engine::script {
 
 	std::string PumpJsChanges(JSContext *context) {
 		JsContext &bound = JsOf(context);
-		if (bound.World != nullptr) bound.Changes.PollAttributes(*bound.World);
+		if (bound.World != nullptr) bound.Changes.Poll(*bound.World);
 		if (bound.Changes.Empty()) {
 			return {};
 		}
