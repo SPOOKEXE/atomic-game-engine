@@ -1144,6 +1144,18 @@ TEST_CASE("a collector draws only from a container, and a disabled one hides its
 		CHECK(world.Data.Get<Resolved>(billboard)->Rendered);
 	}
 
+	SECTION("a billboard copied into a ViewportFrame does not draw in the world") {
+		World world("gui_layout.viewport");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("ViewportFrame", screen);
+		const Entity billboard = world.Make("BillboardGui", frame);
+
+		Layout(world.Data, world.Display);
+
+		CHECK(world.Where(frame).Rendered);
+		CHECK_FALSE(world.Where(billboard).Rendered);
+	}
+
 	SECTION("a disabled collector takes its whole tree off screen") {
 		World world("gui_layout.disabled");
 		const Entity screen = world.Make("ScreenGui");

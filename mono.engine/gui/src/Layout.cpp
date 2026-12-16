@@ -69,6 +69,7 @@ namespace engine::gui {
 			ClassId ScreenGui;
 			ClassId SurfaceGui;
 			ClassId BillboardGui;
+			ClassId ViewportFrame;
 
 			LayoutIds() {
 				RegisterGuiClasses();
@@ -77,6 +78,7 @@ namespace engine::gui {
 				ScreenGui = GuiClass("ScreenGui");
 				SurfaceGui = GuiClass("SurfaceGui");
 				BillboardGui = GuiClass("BillboardGui");
+				ViewportFrame = GuiClass("ViewportFrame");
 			}
 		};
 
@@ -129,6 +131,9 @@ namespace engine::gui {
 		//   - a `ScreenGui` also draws from `PluginGuiService` when no other
 		//     collector holds it: that is a plugin's overlay on the viewport,
 		//     Roblox's `CoreGui`. One inside a dock widget belongs to the widget.
+		//   - nothing draws from inside a `ViewportFrame`. Its parts are in a
+		//     scene of their own, so a nameplate on a character copied into one
+		//     would hang in the world where nobody stands.
 		//
 		// Walked upward rather than tested against the immediate parent: a
 		// `ScreenGui` inside a `Folder` inside `StarterGui` is contained, and
@@ -143,6 +148,7 @@ namespace engine::gui {
 
 			for (Entity above = store.ParentOf(collector); above != ecs::NULL_ENTITY;
 				 above = store.ParentOf(above)) {
+				if (store.IsA(above, LayoutClasses().ViewportFrame)) return false;
 				const core::Name name = store.InstanceNameOf(above);
 
 				if (name == roots.StarterGui || name == roots.PlayerGui) {
