@@ -446,10 +446,11 @@ namespace engine::script {
 				return 0;
 			}
 
-			// A destroyed instance has no parent already, so detaching it again is
-			// what every cleanup path does and changes nothing.
-			if (!store.Alive(instance) && std::string_view(field) == "Parent") {
-				if (lua_isnil(state, 3)) return 0;
+			// Nothing is left of a destroyed instance to change, so a late write
+			// is dropped, as Roblox's reaches an object nobody can see. Putting
+			// it back in the tree is the one request that has to be refused.
+			if (!store.Alive(instance)) {
+				if (std::string_view(field) != "Parent" || lua_isnil(state, 3)) return 0;
 				luaL_errorL(state, "a destroyed instance cannot be given a Parent");
 			}
 

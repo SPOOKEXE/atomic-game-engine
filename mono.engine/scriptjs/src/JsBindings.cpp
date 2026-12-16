@@ -528,11 +528,13 @@ namespace engine::script {
 			}
 
 			const char *name = JS_ToCString(context, data[0]);
-			// A destroyed instance has no parent already, so detaching it again
-			// is what every cleanup path does and changes nothing.
-			if (!bound.World->Alive(instance) && name != nullptr && std::string_view(name) == "Parent") {
+			// Nothing is left of a destroyed instance to change, so a late write
+			// is dropped. Putting it back in the tree is refused. The Luau half
+			// says why.
+			if (!bound.World->Alive(instance)) {
+				const bool parent = name != nullptr && std::string_view(name) == "Parent";
 				JS_FreeCString(context, name);
-				if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) return JS_UNDEFINED;
+				if (!parent || JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) return JS_UNDEFINED;
 				return JS_ThrowTypeError(context, "a destroyed instance cannot be given a Parent");
 			}
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);

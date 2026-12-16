@@ -2103,6 +2103,72 @@ TEST_CASE("controller events agree in both script languages", "[scripting][gamep
 	}
 }
 
+TEST_CASE("a key typed into a box is reported as taken and moves nobody", "[scripting][input]") {
+	using engine::scene::InputState;
+	using engine::scene::KeyCode;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "typed_luau" : "typed_js");
+		store.SetResource(InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		const Entity log = MakeLog(store);
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+			local log = workspace:FindFirstChild('Log')
+			local UIS = game:GetService('UserInputService')
+			UIS.InputBegan:Connect(function(input, processed)
+				log.Name = log.Name .. '+' .. input.KeyCode.Name .. ':' .. tostring(processed)
+					.. ':' .. tostring(UIS:IsKeyDown(input.KeyCode)) .. ';'
+			end)
+			UIS.InputEnded:Connect(function(input, processed)
+				log.Name = log.Name .. '-' .. input.KeyCode.Name .. ':' .. tostring(processed) .. ';'
+			end)
+			)"
+									   : R"(
+			const log = workspace.FindFirstChild('Log');
+			const UIS = game.GetService('UserInputService');
+			UIS.InputBegan.Connect((input, processed) => {
+				log.Name = log.Name + '+' + input.KeyCode.Name + ':' + String(processed)
+					+ ':' + String(UIS.IsKeyDown(input.KeyCode)) + ';';
+			});
+			UIS.InputEnded.Connect((input, processed) => {
+				log.Name = log.Name + '-' + input.KeyCode.Name + ':' + String(processed) + ';';
+			});
+			)"
+		);
+
+		// One host frame: the keys physically down, and whether a box is focused.
+		engine::scene::KeyBits raw;
+		const auto frame = [&](std::initializer_list<KeyCode> keys, bool typing) {
+			const engine::scene::KeyBits before = raw;
+			raw = {};
+			for (const KeyCode key : keys)
+				raw.Set(key, true);
+			auto *input = store.ResourceMutable<InputState>();
+			const engine::scene::KeyBits typed = input->Typing;
+			input->Previous = input->Down;
+			input->Down = raw;
+			input->Typing = {};
+			if (typing) input->TypeKeys(typed, before);
+			REQUIRE(runtime->Heartbeat(0.016f));
+		};
+
+		// W was walking when the box took the keyboard: it ends, and holding it
+		// types nothing. Return gives the keyboard back while it is still down.
+		frame({KeyCode::W}, false);
+		frame({KeyCode::W}, true);
+		frame({KeyCode::W, KeyCode::T}, true);
+		frame({KeyCode::T, KeyCode::Return}, true);
+		frame({KeyCode::Return}, false);
+		frame({}, false);
+		CHECK(
+			Trace(store, log) == "+W:false:true;-W:false;+T:true:false;+Return:true:false;-T:true;-Return:true;"
+		);
+	}
+}
+
 TEST_CASE("an emulated device answers for the hardware in both languages", "[scripting][device]") {
 	using engine::scene::DeviceFamily;
 	using engine::scene::DeviceInput;
@@ -4567,7 +4633,7 @@ TEST_CASE("the tree signals fire at the barrier", "[scripting]") {
 	CHECK(store.FindFirstChild(log(), "ancestry-Mover-Away") != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("a destroyed instance's parent reads nil and may be cleared again", "[scripting]") {
+TEST_CASE("a destroyed instance reads no parent, holds nobody and drops what is written to it", "[scripting]") {
 	// Past the delivery of the removal, when nothing of the instance is left.
 	RegisterClasses();
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
@@ -4582,6 +4648,11 @@ TEST_CASE("a destroyed instance's parent reads nil and may be cleared again", "[
 			game:GetService('RunService').Heartbeat:Connect(function()
 				kept.Parent = nil
 				assert(not pcall(function() kept.Parent = workspace end))
+				kept.Transparency = 0.5
+				local late = Instance.new('Part', workspace)
+				late.Name = 'Late'
+				late.Parent = kept
+				assert(late.Parent == nil and workspace:FindFirstChild('Late') == nil)
 				if kept.Parent == nil then workspace.Name = 'gone ' .. tostring(kept) end
 			end)
 			kept:Destroy()
@@ -4592,7 +4663,12 @@ TEST_CASE("a destroyed instance's parent reads nil and may be cleared again", "[
 				kept.Parent = null;
 				let refused = false;
 				try { kept.Parent = workspace; } catch { refused = true; }
-				if (refused && kept.Parent === null) workspace.Name = 'gone destroyed';
+				kept.Transparency = 0.5;
+				const late = Instance.new('Part', workspace);
+				late.Name = 'Late';
+				late.Parent = kept;
+				const loose = late.Parent === null && workspace.FindFirstChild('Late') === null;
+				if (refused && loose && kept.Parent === null) workspace.Name = 'gone destroyed';
 			});
 			kept.Destroy();
 		)"

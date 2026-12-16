@@ -73,6 +73,9 @@ namespace engine::script {
 	);
 
 	// Writes a writable descriptor obtained from this shim.
+	//
+	// A destroyed instance given as a `Parent` is written as no parent: late
+	// work on a destroyed container is ordinary, and what it builds is loose.
 	bool WriteInstanceProperty(
 		ecs::Store &store,
 		ecs::Entity instance,

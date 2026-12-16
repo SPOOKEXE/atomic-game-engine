@@ -212,6 +212,11 @@ namespace engine::script {
 		bool clientExecution
 	) {
 		if (!property.Scriptable || !property.Writable) return false;
+		static const core::Name PARENT("Parent");
+		const ecs::Entity nowhere;
+		if (property.Name == PARENT && value != nullptr && bytes == sizeof(ecs::Entity) &&
+			!store.Alive(*static_cast<const ecs::Entity *>(value)))
+			value = &nowhere;
 		const bool client = clientExecution || store.AdoptOnly();
 		if (!client && ecs::IsClientLocalInstance(store, instance)) return false;
 		if (!client && property.Type == ecs::PropertyType::Reference && value != nullptr &&
