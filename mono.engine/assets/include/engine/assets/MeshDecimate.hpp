@@ -82,8 +82,9 @@ namespace engine::assets {
 	//
 	// Collapses only edges whose endpoints have identical skin influences and
 	// belong to one submesh. That keeps a joint palette meaningful and prevents
-	// one material run from moving another run's vertices. The result has its
-	// bounds derived from its surviving vertices.
+	// one material run from moving another run's vertices. The result keeps its
+	// source's bounds, whatever vertices survive: a part is placed and sized by
+	// its mesh's box, so any other box would shift and stretch the level.
 	//
 	// @param source Input mesh. Must be valid.
 	// @param ratio Fraction of triangles to retain, in the range (0, 1].

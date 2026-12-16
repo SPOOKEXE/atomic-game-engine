@@ -23,6 +23,7 @@ namespace engine::ecs {
 
 namespace engine::scene {
 	struct EditableMesh;
+	struct EditableMeshFit;
 }
 
 namespace engine::render {
@@ -124,6 +125,7 @@ namespace engine::render {
 		// @param base The source mesh name.
 		// @param mesh The editable source, unchanged in topology since its
 		//        levels were requested.
+		// @param fit The box the source is placed by, or null for its own.
 		// @param patched Incremented per level moved.
 		// @return `false` when a level cannot follow and the caller must call
 		//         `RefreshSource` instead.
@@ -132,6 +134,7 @@ namespace engine::render {
 			Renderer &renderer,
 			const core::Name &base,
 			const scene::EditableMesh &mesh,
+			const scene::EditableMeshFit *fit,
 			core::Name owner,
 			size_t &patched
 		);

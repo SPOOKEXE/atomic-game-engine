@@ -104,6 +104,23 @@ TEST_CASE("mesh decimation is deterministic and keeps a valid material run", "[a
 	}
 }
 
+TEST_CASE("a reduced mesh keeps its source's box, loose vertices included", "[assets][mesh-decimate]") {
+	using namespace engine::assets;
+	// Two vertices no triangle uses hold the box open, as an author pins a mesh
+	// that moves inside its part.
+	MeshData source = Grid(8);
+	source.Vertices.push_back(At(-5.0f, -2.0f, -5.0f));
+	source.Vertices.push_back(At(20.0f, 9.0f, 20.0f));
+	source.ComputeBounds();
+	for (const bool surface : {false, true}) {
+		MeshData reduced;
+		REQUIRE((surface ? ReduceMesh(source, 0.3f, reduced) : DecimateMesh(source, 0.3f, reduced)));
+		CHECK(reduced.Indices.size() < source.Indices.size());
+		CHECK(reduced.Minimum == source.Minimum);
+		CHECK(reduced.Maximum == source.Maximum);
+	}
+}
+
 TEST_CASE("an automatic mesh ladder publishes independent valid mesh data", "[assets][mesh-decimate]") {
 	using namespace engine::assets;
 	const MeshData source = QuadPair();

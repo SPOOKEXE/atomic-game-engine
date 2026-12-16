@@ -590,7 +590,8 @@ namespace engine::assets {
 			if (!reduced.IsValid()) {
 				return false;
 			}
-			reduced.ComputeBounds();
+			reduced.Minimum = source.Minimum;
+			reduced.Maximum = source.Maximum;
 			out = std::move(reduced);
 			if (options.Sources != nullptr) *options.Sources = std::move(sources);
 			return true;
