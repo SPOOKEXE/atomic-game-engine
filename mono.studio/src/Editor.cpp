@@ -77,6 +77,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/ui/Fonts.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/weather/Clock.hpp>
 
@@ -930,6 +931,7 @@ namespace studio {
 				"be drawn"
 			);
 		}
+		GameInterface.SetFontPackage(engine::ui::GuiFontPackage());
 		State->Videos.IndexPackaged();
 		GameInterface.SetImageSource([this](const engine::core::Name &name) {
 			engine::render::InterfaceImage image;

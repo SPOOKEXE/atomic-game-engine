@@ -171,6 +171,7 @@ default (regular) instance.
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | SIL OFL 1.1 | the script editor's monospace face | as above |
 | [Roboto](https://github.com/googlefonts/roboto-classic) | SIL OFL 1.1 | the display face | as above |
 | [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) | SIL OFL 1.1 | fallback coverage, loaded as a separate face | as above |
+| [Noto Sans Symbols and Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1 | symbols and dingbats in game text | as above |
 
 ---
 

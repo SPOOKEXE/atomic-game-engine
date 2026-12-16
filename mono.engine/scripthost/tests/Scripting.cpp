@@ -4445,7 +4445,7 @@ TEST_CASE("the tree signals fire at the barrier", "[scripting]") {
 	CHECK(store.FindFirstChild(log(), "ancestry-Mover-Away") != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("a script that kept a destroyed instance reads a nil parent", "[scripting]") {
+TEST_CASE("a destroyed instance's parent reads nil and may be cleared again", "[scripting]") {
 	// Past the delivery of the removal, when nothing of the instance is left.
 	RegisterClasses();
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
@@ -4458,6 +4458,8 @@ TEST_CASE("a script that kept a destroyed instance reads a nil parent", "[script
 			luau ? R"(
 			kept = Instance.new('Part', workspace)
 			game:GetService('RunService').Heartbeat:Connect(function()
+				kept.Parent = nil
+				assert(not pcall(function() kept.Parent = workspace end))
 				if kept.Parent == nil then workspace.Name = 'gone ' .. tostring(kept) end
 			end)
 			kept:Destroy()
@@ -4465,7 +4467,10 @@ TEST_CASE("a script that kept a destroyed instance reads a nil parent", "[script
 				 : R"(
 			const kept = Instance.new('Part', workspace);
 			game.GetService('RunService').Heartbeat.Connect(() => {
-				if (kept.Parent === null) workspace.Name = 'gone destroyed';
+				kept.Parent = null;
+				let refused = false;
+				try { kept.Parent = workspace; } catch { refused = true; }
+				if (refused && kept.Parent === null) workspace.Name = 'gone destroyed';
 			});
 			kept.Destroy();
 		)"

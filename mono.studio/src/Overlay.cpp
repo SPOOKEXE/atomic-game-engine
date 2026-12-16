@@ -2987,6 +2987,7 @@ namespace studio {
 		// The clock a page slide and a rubber band are measured against. See
 		// `CompileRequest::Seconds` for why it is handed in.
 		request.Seconds = engine::core::Clock::Seconds();
+		request.Fonts = GameInterface.FontPackageForCompile();
 
 		// **Fed back from the previous frame's routing, deliberately.** The
 		// hover is computed from the list a compile produced, so a compile that

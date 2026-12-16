@@ -377,28 +377,9 @@ namespace client {
 		BundledFontsAttempted = true;
 
 		engine::gui::FontPackage interfaceFonts;
-		size_t fontPackageBytes = 0;
 		{
 			ENGINE_PROFILE_CAT("client.font package", engine::core::ProfileCategory::Assets);
-			for (const auto &[file, face] : std::array{
-					 std::pair{"Inter.ttf", engine::gui::FontFace::Regular},
-					 std::pair{"Roboto.ttf", engine::gui::FontFace::Bold},
-					 std::pair{"NotoSans.ttf", engine::gui::FontFace::Italic},
-					 std::pair{"JetBrainsMono.ttf", engine::gui::FontFace::Code},
-				 }) {
-				std::ifstream input(engine::core::Paths::Fonts() / file, std::ios::binary | std::ios::ate);
-				if (!input) continue;
-				const std::streamsize size = input.tellg();
-				if (size <= 0 || static_cast<uint64_t>(size) > engine::gui::MAXIMUM_FONT_PACKAGE_BYTES ||
-					static_cast<uint64_t>(size) >
-						engine::gui::MAXIMUM_FONT_PACKAGE_TOTAL_BYTES - fontPackageBytes)
-					continue;
-				std::vector<std::byte> bytes(static_cast<size_t>(size));
-				input.seekg(0);
-				if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) continue;
-				if (interfaceFonts.Add(engine::core::Name(std::string("fonts/") + file), face, bytes))
-					fontPackageBytes += bytes.size();
-			}
+			interfaceFonts = engine::gui::BundledFontPackage();
 		}
 		if (interfaceFonts.Faces().empty()) {
 			ENGINE_WARN("no GUI font package; text shaping uses the fallback path");

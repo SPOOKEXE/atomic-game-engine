@@ -118,6 +118,13 @@ namespace engine::gui {
 		uint64_t Fingerprint = 1469598103934665603ull;
 	};
 
+	// The faces staged beside the program, one per `FontFace` role, then the
+	// symbol faces every role falls back to.
+	//
+	// Reads the files on each call. A missing file leaves its face out, and a
+	// package with no face at all means text is drawn unshaped.
+	FontPackage BundledFontPackage();
+
 	// One glyph placed in logical pixels. `SourceByte` identifies its UTF-8
 	// cluster in the original string; the index is local to `Face`.
 	struct ShapedGlyph {

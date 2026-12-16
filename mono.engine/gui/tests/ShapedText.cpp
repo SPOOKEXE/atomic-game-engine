@@ -603,3 +603,32 @@ TEST_CASE("OpenType features choose the shaped glyphs", "[gui][text]") {
 	CHECK(CaretFor(joined, 1).X > CaretFor(joined, 0).X);
 	CHECK(CaretFor(joined, 1).X < CaretFor(joined, 2).X);
 }
+
+TEST_CASE("bundled faces cover the symbols game text uses", "[gui][text]") {
+	using namespace engine::gui;
+	const FontPackage package = BundledFontPackage();
+	if (package.Faces().size() < 6) SKIP("the bundled faces are not staged");
+	for (const FontFace role : {FontFace::Regular, FontFace::Bold, FontFace::Code}) {
+		for (const std::string_view text : {"⚔", "✦", "◈", "·", "\xE2\x80\x94"}) {
+			INFO(text);
+			const ShapedText shaped =
+				ShapeText(package, TextShapeRequest{.Text = text, .Role = role, .PixelSize = 16.0f});
+			REQUIRE(shaped.Glyphs.size() == 1);
+			CHECK(shaped.Glyphs[0].Index != 0);
+		}
+	}
+}
+
+TEST_CASE("text keeps shaping past the sizes the face cache holds", "[gui][text]") {
+	using namespace engine::gui;
+	const FontPackage package = BundledFontPackage();
+	if (package.Faces().empty()) SKIP("the bundled faces are not staged");
+	float previous = 0.0f;
+	for (int size = 8; size < 120; size++) {
+		const ShapedText shaped =
+			ShapeText(package, TextShapeRequest{.Text = "Hello", .PixelSize = static_cast<float>(size)});
+		REQUIRE(shaped.Status == TextShapeStatus::Ok);
+		REQUIRE(shaped.Advance > previous);
+		previous = shaped.Advance;
+	}
+}

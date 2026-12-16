@@ -1,3 +1,4 @@
+#include <engine/core/Paths.hpp>
 #include <engine/gui/ShapedText.hpp>
 
 #include <ft2build.h>
@@ -5,11 +6,14 @@
 
 #include <SheenBidi/SheenBidi.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <fstream>
 #include <hb-ft.h>
 #include <hb.h>
 #include <limits>
 #include <linebreak.h>
+#include <mutex>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,6 +43,18 @@ namespace engine::gui {
 			return library.Value;
 		}
 
+		// FreeType asks for opening and closing faces of one library to be
+		// serialised. Using separate faces on separate threads needs nothing.
+		std::mutex &LibraryGuard() {
+			static std::mutex guard;
+			return guard;
+		}
+
+		void CloseFace(FT_Face face) {
+			const std::scoped_lock held(LibraryGuard());
+			FT_Done_Face(face);
+		}
+
 		struct OpenFace {
 			const FontPackageFace *Definition = nullptr;
 			FT_Face Value = nullptr;
@@ -56,6 +72,7 @@ namespace engine::gui {
 			if (Library() == nullptr || definition.Bytes.empty()) {
 				return false;
 			}
+			const std::scoped_lock held(LibraryGuard());
 			return FT_New_Memory_Face(
 					   Library(),
 					   reinterpret_cast<const FT_Byte *>(definition.Bytes.data()),
@@ -70,11 +87,21 @@ namespace engine::gui {
 		// far more than shaping a label, and a label whose text changes every
 		// frame is shaped every frame. An entry is keyed by the package's content
 		// signature and the face's byte address and length, so it is reused only
-		// while those same bytes are live. A full cache is emptied, not evicted.
+		// while those same bytes are live. A cache without room for the next
+		// request is emptied before it, never during it: one request holds a face
+		// of every family at once.
 		class FaceCache {
 		  public:
 			~FaceCache() {
 				Clear();
+			}
+
+			// Makes room for `count` more faces. Every face handed out before is
+			// closed when there was none.
+			void Reserve(size_t count) {
+				if (Entries.size() + count > CAPACITY) {
+					Clear();
+				}
 			}
 
 			// The face at that size, opened on a miss. A null face when the bytes
@@ -91,16 +118,13 @@ namespace engine::gui {
 					return {};
 				}
 				if (FT_Set_Pixel_Sizes(face, 0, pixels) != 0) {
-					FT_Done_Face(face);
+					CloseFace(face);
 					return {};
 				}
 				hb_font_t *font = hb_ft_font_create_referenced(face);
 				if (font == nullptr) {
-					FT_Done_Face(face);
+					CloseFace(face);
 					return {};
-				}
-				if (Entries.size() == CAPACITY) {
-					Clear();
 				}
 				Entries.push_back(
 					Entry{package, definition.Bytes.data(), definition.Bytes.size(), pixels, face, font}
@@ -109,8 +133,9 @@ namespace engine::gui {
 			}
 
 		  private:
-			// A few faces at a few sizes each, with room to spare.
-			static constexpr size_t CAPACITY = 64;
+			// Every bundled family at some forty sizes, which is more than a busy
+			// interface shows.
+			static constexpr size_t CAPACITY = 256;
 
 			struct Entry {
 				uint64_t Package = 0;
@@ -124,7 +149,7 @@ namespace engine::gui {
 			void Clear() {
 				for (const Entry &entry : Entries) {
 					hb_font_destroy(entry.Font);
-					FT_Done_Face(entry.Face);
+					CloseFace(entry.Face);
 				}
 				Entries.clear();
 			}
@@ -391,7 +416,7 @@ namespace engine::gui {
 		if (!Open(candidate, face)) {
 			return false;
 		}
-		FT_Done_Face(face);
+		CloseFace(face);
 		const auto fold = [this](uint8_t byte) { Fingerprint = (Fingerprint ^ byte) * 1099511628211ull; };
 		const auto foldSize = [&fold](size_t size) {
 			const uint64_t width = size;
@@ -407,6 +432,28 @@ namespace engine::gui {
 			fold(std::to_integer<uint8_t>(byte));
 		Entries.push_back(std::move(candidate));
 		return true;
+	}
+
+	FontPackage BundledFontPackage() {
+		FontPackage package;
+		for (const auto &[file, role] : std::array{
+				 std::pair{"Inter.ttf", FontFace::Regular},
+				 std::pair{"Roboto.ttf", FontFace::Bold},
+				 std::pair{"NotoSans.ttf", FontFace::Italic},
+				 std::pair{"JetBrainsMono.ttf", FontFace::Code},
+				 std::pair{"NotoSansSymbols2.ttf", FontFace::Regular},
+				 std::pair{"NotoSansSymbols.ttf", FontFace::Regular},
+			 }) {
+			std::ifstream input(core::Paths::Fonts() / file, std::ios::binary | std::ios::ate);
+			if (!input) continue;
+			const std::streamsize size = input.tellg();
+			if (size <= 0 || static_cast<uint64_t>(size) > MAXIMUM_FONT_PACKAGE_BYTES) continue;
+			std::vector<std::byte> bytes(static_cast<size_t>(size));
+			input.seekg(0);
+			if (!input.read(reinterpret_cast<char *>(bytes.data()), size)) continue;
+			(void)package.Add(core::Name(std::string("fonts/") + file), role, bytes);
+		}
+		return package;
 	}
 
 	const std::vector<FontPackageFace> &FontPackage::Faces() const {
@@ -453,6 +500,7 @@ namespace engine::gui {
 
 		std::vector<OpenFace> faces;
 		faces.reserve(package.Faces().size());
+		OpenFaces().Reserve(package.Faces().size());
 		for (const FontPackageFace &definition : package.Faces()) {
 			const OpenFace face =
 				OpenFaces().Find(package.Signature(), definition, static_cast<FT_UInt>(pixelHeight));
