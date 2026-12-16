@@ -180,10 +180,13 @@ part:SetAttribute('owner', label)
 local copy = part:Clone()
 copy.Name = label .. 'Clone'
 copy.Parent = workspace
+local spare = Instance.new('Part', workspace)
+spare:Destroy()
 local connection
 connection = game:GetService('RunService').Heartbeat:Connect(function()
     assert(game:GetService('RunService'):IsServer() == server)
     part.CFrame = CFrame.new(4, 5, 6)
+    spare:Destroy()
     local later = Instance.new('Part', workspace)
     later.Name = label .. 'Later'
     if not server then
@@ -206,10 +209,13 @@ part.SetAttribute('owner', label);
 const copy = part.Clone();
 copy.Name = label + 'Clone';
 copy.Parent = workspace;
+const spare = Instance.new('Part', workspace);
+spare.Destroy();
 let connection;
 connection = game.GetService('RunService').Heartbeat.Connect(function() {
     if (game.GetService('RunService').IsServer() !== server) throw new Error('callback side lost');
     part.CFrame = CFrame.new(4, 5, 6);
+    spare.Destroy();
     const later = Instance.new('Part', workspace);
     later.Name = label + 'Later';
     if (!server) {

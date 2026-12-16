@@ -1109,6 +1109,8 @@ namespace engine::script {
 
 		// `instance:Destroy()`
 		void Destroy(ScriptCall &call) {
+			// Cleanup code destroys a container and then what it held.
+			if (!call.World().Alive(call.Subject())) return;
 			RequireOwnedSubtree(call, call.Subject());
 			const Entity instance = call.Subject();
 
