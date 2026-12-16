@@ -3523,9 +3523,9 @@ namespace studio {
 							);
 							jointFrames = list->JointFrames;
 							engine::render::ParticleFrame &frame = ParticleFrames[Universe->NameOf(shown)];
-							(void)CollectStudioParticleBatches(
-								store, frame, particlesEnabled, IsRunning(shown)
-							);
+							// A client's world is always live: a burst from a
+							// disabled emitter shows there too.
+							(void)CollectStudioParticleBatches(store, frame, particlesEnabled, true);
 							frame.Detach();
 							DrawnParticles = &frame;
 							store.Observe<engine::scene::GpuParticleField>();
