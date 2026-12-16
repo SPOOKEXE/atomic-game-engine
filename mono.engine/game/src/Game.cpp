@@ -71,6 +71,7 @@ namespace engine::game {
 		// Large published places port to world documents of a few hundred
 		// MiB, about one XML element per 85 bytes. The element cap is raised
 		// with the byte cap so neither binds first on a real world.
+		// A game document holds its worlds, so it has the same two limits.
 		constexpr size_t MAXIMUM_WORLD_BYTES = 512u * 1024u * 1024u;
 		constexpr uint32_t MAXIMUM_WORLD_ELEMENTS = 16u * 1000u * 1000u;
 		constexpr uint32_t UNIVERSE_FORMAT_VERSION = 1;
@@ -2775,7 +2776,9 @@ namespace engine::game {
 		}
 
 		XmlDocument document;
-		if (!Parse(text, GAME_ROOT, document, error)) {
+		if (!Parse(
+				text, GAME_ROOT, document, error, FORMAT_VERSION, MAXIMUM_WORLD_BYTES, MAXIMUM_WORLD_ELEMENTS
+			)) {
 			return 0;
 		}
 
@@ -2885,7 +2888,9 @@ namespace engine::game {
 		}
 
 		XmlDocument document;
-		if (!Parse(text, GAME_ROOT, document, error)) {
+		if (!Parse(
+				text, GAME_ROOT, document, error, FORMAT_VERSION, MAXIMUM_WORLD_BYTES, MAXIMUM_WORLD_ELEMENTS
+			)) {
 			return false;
 		}
 

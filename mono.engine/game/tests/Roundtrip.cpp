@@ -2741,3 +2741,23 @@ TEST_CASE("a loaded SoftBody starts hidden for its viewer", "[game][roundtrip][d
 	// default and draws no default cube before its first step.
 	CHECK(engine::scene::LocalTransparencyOf(store, body) == Catch::Approx(1.0f));
 }
+
+// A world file may hold 512 MiB, and a game that holds such a world has to open
+// again after it is saved.
+TEST_CASE("a game as large as a world may be opens again", "[game][roundtrip]") {
+	RegisterEverything();
+	Universe source;
+	AddWorld(source, "Start");
+	const auto path = ScratchFile("engine-game-large.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Large"), path, error));
+	std::ofstream(path, std::ios::binary | std::ios::app) << std::string(65u * 1024u * 1024u, '\n');
+
+	Universe loaded;
+	GameInfo info;
+	const bool opened = LoadGame(loaded, path, info, error);
+	std::filesystem::remove(path);
+	INFO(error);
+	REQUIRE(opened);
+	CHECK(loaded.Find(Name("Start")).IsValid());
+}
