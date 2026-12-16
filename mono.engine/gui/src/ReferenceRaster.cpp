@@ -323,7 +323,18 @@ namespace engine::gui {
 					0,
 					&opened
 				) != 0 ||
-				FT_Set_Pixel_Sizes(opened, 0, pixelSize) != 0 ||
+				FT_Set_Char_Size(
+					opened,
+					0,
+					EmForLine(
+						opened->units_per_EM,
+						opened->ascender,
+						opened->descender,
+						static_cast<float>(pixelSize)
+					),
+					72,
+					72
+				) != 0 ||
 				FT_Load_Glyph(opened, glyph.Index, FT_LOAD_RENDER) != 0) {
 				if (opened != nullptr) {
 					FT_Done_Face(opened);

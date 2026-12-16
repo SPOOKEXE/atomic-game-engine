@@ -59,6 +59,14 @@ replicates it.
 
 - `Measure` has no side effects and is called speculatively. `Place` writes.
 - `Element::Rotation` does not affect layout.
+- A modifier (`UIPadding`, `UIScale`, a size constraint) has one reader in
+  `Layout.cpp`. Elements, collectors and grid cells share `Arrange` and
+  `Constrain`; add a rule there, never in a caller.
+- A script reads placement through `ReadResolved`, which lays out on demand when
+  `LayoutMemory` says the last pass is stale. A host that runs a full pass calls
+  `detail::ConfirmLayout`, or the next read does the work again.
+- `TextSize` is the height of one line, ascender to descender, as in Roblox. Size a
+  face through `EmForLine`, or the drawn text and the measured text differ.
 - Text is shaped once, here. A backend draws the compiled glyph positions at
   `Resolved::TextSize` and never measures or reshapes. `AVERAGE_ADVANCE` is only the
   fallback for a caller with no font package.

@@ -542,7 +542,7 @@ TEST_CASE(
 	const Resolved *resolved = world.Data.Get<Resolved>(button);
 	REQUIRE(resolved != nullptr);
 	CHECK(resolved->AbsolutePosition == Vector2{10.0f, 20.0f});
-	CHECK(resolved->AbsoluteSize.X == Approx(31.2f));
+	CHECK(resolved->AbsoluteSize.X == Approx(4.0f * AVERAGE_ADVANCE * 15.0f));
 	CHECK(resolved->TextSize == 15);
 
 	const auto command = std::find_if(
@@ -2411,4 +2411,71 @@ TEST_CASE("virtual collections cull by extent and compile grid facets row-major"
 		CHECK(facets[2]->Bounds.Min == Vector2{80.0f, 0.0f});
 		CHECK(facets[3]->Bounds.Min == Vector2{0.0f, 20.0f});
 	}
+}
+
+TEST_CASE("text sits inside its padding, runs past its edge and drops lines with no room", "[gui][compile]") {
+	const FontPackage fonts = BundledFontPackage();
+	REQUIRE_FALSE(fonts.Faces().empty());
+	World world("gui_compile.text_box");
+	world.Request.Fonts = &fonts;
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	const Entity padding = world.Make("UIPadding", label);
+	Element box;
+	box.Position = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
+	box.Size = UDim2{0.0f, 80.0f, 0.0f, 50.0f};
+	world.Data.Set(label, box);
+	world.Data.Set(padding, Padding{{}, {}, {0.0f, 10.0f}, {0.0f, 4.0f}});
+	Label text;
+	text.Text = "several words that are far too long for this box";
+	text.Size = 20;
+	world.Data.Set(label, text);
+
+	const auto run = [&]() -> DrawCommand {
+		world.Rebuild();
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == label && command.Kind == DrawKind::Text) return command;
+		}
+		FAIL("the label drew no text");
+		return {};
+	};
+
+	// One line: placed in the padded box, and not cut at the label's edge.
+	const DrawCommand line = run();
+	CHECK(line.Bounds.Min == Vector2{110.0f, 100.0f});
+	CHECK(line.Bounds.Max == Vector2{176.0f, 150.0f});
+	CHECK(line.Shaping.Advance > 80.0f);
+	CHECK(line.Clip.Max.X > 180.0f);
+
+	// An element that clips keeps its own text in.
+	box.ClipsDescendants = true;
+	world.Data.Set(label, box);
+	CHECK(run().Clip.Max.X == 180.0f);
+
+	// Two lines of twenty fit in fifty pixels, and the third is not drawn.
+	text.Wrapped = true;
+	world.Data.Set(label, text);
+	const DrawCommand wrapped = run();
+	REQUIRE(wrapped.Shaping.Lines.size() == 2);
+	const ShapedLine &last = wrapped.Shaping.Lines.back();
+	CHECK(wrapped.Shaping.Glyphs.size() == last.GlyphOffset + last.GlyphCount);
+	CHECK_FALSE(world.Data.Get<Resolved>(label)->TextFits);
+
+	text.Truncate = TextTruncate::AtEnd;
+	world.Data.Set(label, text);
+	const DrawCommand cut = run();
+	CHECK(cut.Shaping.Lines.size() == 2);
+	CHECK(cut.Text.ends_with("..."));
+
+	// Scaled text wraps too, and everything it draws fits.
+	text.Truncate = TextTruncate::None;
+	text.Wrapped = false;
+	text.Scaled = true;
+	world.Data.Set(label, text);
+	const DrawCommand scaled = run();
+	const Resolved placed = *world.Data.Get<Resolved>(label);
+	CHECK(scaled.Shaping.Lines.size() > 1);
+	CHECK(scaled.Shaping.Lines.back().SourceEnd == text.Text.size());
+	CHECK(placed.TextFits);
+	CHECK(placed.TextSize > 5);
 }

@@ -99,20 +99,20 @@ TEST_CASE(
 	}
 	{
 		// A new draw list evicts a page, and the next packing goes into that page.
-		const auto wide = engine::gui::ShapeText(package, {.Text = "W", .PixelSize = 400.0f});
+		const auto wide = engine::gui::ShapeText(package, {.Text = "W", .PixelSize = 480.0f});
 		const auto narrow = engine::gui::ShapeText(package, {.Text = "i", .PixelSize = 100.0f});
 		REQUIRE(wide.Status == engine::gui::TextShapeStatus::Ok);
 		REQUIRE(narrow.Status == engine::gui::TextShapeStatus::Ok);
 		REQUIRE(wide.Glyphs.size() == 1);
 		REQUIRE(narrow.Glyphs.size() == 1);
-		engine::render::ShapedGlyphAtlas atlas(400.0f);
-		for (int size = 400; size < 404; size++) {
+		engine::render::ShapedGlyphAtlas atlas(480.0f);
+		for (int size = 480; size < 484; size++) {
 			const auto resolved = atlas.Resolve(package, wide.Glyphs, 1, static_cast<float>(size));
 			REQUIRE(resolved.size() == 1);
 			REQUIRE(resolved.front().Present);
 		}
 		REQUIRE(atlas.PageCount() == engine::render::ShapedGlyphAtlas::MAXIMUM_PAGES);
-		const auto replacement = atlas.Resolve(package, wide.Glyphs, 2, 404.0f);
+		const auto replacement = atlas.Resolve(package, wide.Glyphs, 2, 484.0f);
 		REQUIRE(replacement.size() == 1);
 		REQUIRE(replacement.front().Present);
 		REQUIRE(replacement.front().Page == 0);

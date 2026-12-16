@@ -27,6 +27,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <string>
@@ -1330,6 +1331,84 @@ namespace engine::gui {
 		};
 		thread_local const NodeCanvasScope *ActiveNodeCanvas = nullptr;
 
+		// The box a text is placed in. A rotated element turns about its own
+		// middle and a command about the middle of its bounds, so the box is moved
+		// to where the element's turn would put it.
+		Rect TextBoxOf(const Resolved &resolved, const Rect &bounds) {
+			const Rect box{bounds.Min + resolved.TextMin, bounds.Min + resolved.TextMax};
+			if (resolved.AbsoluteRotation == 0.0f) return box;
+			const float angle = resolved.AbsoluteRotation * std::numbers::pi_v<float> / 180.0f;
+			const Vector2 from = box.Center() - bounds.Center();
+			const Vector2 turned{
+				from.X * std::cos(angle) - from.Y * std::sin(angle),
+				from.X * std::sin(angle) + from.Y * std::cos(angle)
+			};
+			const Vector2 shift = turned - from;
+			return Rect{box.Min + shift, box.Max + shift};
+		}
+
+		// Drops the wrapped lines a box has no room for, always keeping the first.
+		// A label that truncates ends the last line it keeps with an ellipsis.
+		void DropLines(
+			const FontPackage &fonts,
+			const TextShapeRequest &shape,
+			float width,
+			float height,
+			const Label &label,
+			std::span<const TextStyleSpan> styles,
+			DrawCommand &run
+		) {
+			const auto room = [height](const ShapedText &text) {
+				size_t lines = 0;
+				while (lines < text.Lines.size()) {
+					const ShapedLine &line = text.Lines[lines];
+					if (lines > 0 &&
+						line.Baseline + line.Ascent + line.Descent > height + detail::TEXT_WIDTH_SLACK)
+						break;
+					lines++;
+				}
+				return lines;
+			};
+			const size_t kept = room(run.Shaping);
+			if (kept == run.Shaping.Lines.size()) return;
+
+			if (label.Truncate == TextTruncate::AtEnd) {
+				const std::vector<uint32_t> &stops = run.Shaping.GraphemeBoundaries;
+				size_t stop = static_cast<size_t>(
+					std::lower_bound(stops.begin(), stops.end(), run.Shaping.Lines[kept - 1].SourceEnd) -
+					stops.begin()
+				);
+				for (; stop > 0; stop--) {
+					std::string_view head = shape.Text.substr(0, stops[stop]);
+					while (head.ends_with(' ') || head.ends_with('\n'))
+						head.remove_suffix(1);
+					const std::string cut = std::string(head) + "...";
+					std::vector<TextStyleSpan> spans(styles.begin(), styles.end());
+					std::erase_if(spans, [&](const TextStyleSpan &span) {
+						return span.Begin >= head.size();
+					});
+					for (TextStyleSpan &span : spans)
+						span.End = std::min(span.End, static_cast<uint32_t>(head.size()));
+					TextShapeRequest shorter = shape;
+					shorter.Text = cut;
+					ShapedText laid =
+						LayoutText(fonts, shorter, width, true, TextTruncate::None, label.LineHeight, spans);
+					if (laid.Status != TextShapeStatus::Ok) return;
+					if (laid.Lines.size() > kept) continue;
+					run.Text = cut;
+					run.Shaping = std::move(laid);
+					return;
+				}
+			}
+
+			ShapedText &shaping = run.Shaping;
+			shaping.Lines.resize(kept);
+			const uint32_t glyphs = shaping.Lines.back().GlyphOffset + shaping.Lines.back().GlyphCount;
+			shaping.Glyphs.resize(glyphs);
+			std::erase_if(shaping.Runs, [&](const ShapedRun &piece) { return piece.GlyphOffset >= glyphs; });
+			std::erase_if(shaping.CaretStops, [&](const ShapedCaretStop &stop) { return stop.Line >= kept; });
+		}
+
 		void Emit(
 			const Store &store,
 			Entity instance,
@@ -1780,8 +1859,11 @@ namespace engine::gui {
 					static_cast<float>(resolved.TextSize) * ActiveNodeCanvas->Zoom >= SMALLEST_CANVAS_TEXT;
 				// A node widget's value sits in its own part of the row.
 				const NodeCanvasWidget *widgetValue = store.Get<NodeCanvasWidget>(instance);
-				const Rect textBounds =
-					widgetValue != nullptr ? detail::NodeCanvasWidgetValueRect(*widgetValue, bounds) : bounds;
+				const Rect textBounds = widgetValue != nullptr
+											? detail::NodeCanvasWidgetValueRect(*widgetValue, bounds)
+											: TextBoxOf(resolved, bounds);
+				const bool wraps = detail::WrapsText(*label);
+				const float textWidth = textBounds.Width() + detail::TEXT_WIDTH_SLACK;
 				if (!shown.empty() && transparency < 1.0f && legible && textBounds.Width() > 0.0f) {
 					DrawCommand run = base;
 					run.Bounds = textBounds;
@@ -1820,20 +1902,34 @@ namespace engine::gui {
 						run.Shaping = shapeStyles.empty() ? detail::LayoutTextCached(
 																*request.Fonts,
 																shape,
-																textBounds.Width(),
-																label->Wrapped,
+																textWidth,
+																wraps,
 																label->Truncate,
 																label->LineHeight
 															)
 														  : LayoutText(
 																*request.Fonts,
 																shape,
-																textBounds.Width(),
-																label->Wrapped,
+																textWidth,
+																wraps,
 																label->Truncate,
 																label->LineHeight,
 																shapeStyles
 															);
+						// Wrapped text shows only the lines its box has room for. A box
+						// somebody types in keeps them all and clips, so a caret can
+						// stand on any of them.
+						if (wraps && entry == nullptr) {
+							DropLines(
+								*request.Fonts,
+								shape,
+								textWidth,
+								textBounds.Height(),
+								*label,
+								shapeStyles,
+								run
+							);
+						}
 						ApplyTextStyles(
 							run.Shaping,
 							shapeStyles,
@@ -1848,7 +1944,7 @@ namespace engine::gui {
 					run.Font = label->Font;
 					run.XAlignment = label->XAlignment;
 					run.YAlignment = label->YAlignment;
-					run.Wrapped = label->Wrapped;
+					run.Wrapped = wraps;
 					run.Truncate = label->Truncate;
 					run.LineHeight = label->LineHeight;
 					run.StrokeTint = tintByGroup(label->StrokeColor);
@@ -1882,13 +1978,12 @@ namespace engine::gui {
 						run.StrokeTransparency = fadeByGroup(front->Value->Transparency);
 					}
 
-					// **Text clips to the element as well as to its
-					// ancestors**, whatever `ClipsDescendants` says. Roblox does
-					// the same, and the reason is that a string is the one thing
-					// routinely bigger than the box it was put in - an
-					// unclipped overflow reads as a corrupt layout rather than
-					// as text that did not fit.
-					run.Clip = resolved.Clip.Intersection(bounds);
+					// Text longer than its box runs past the edge, as in Roblox,
+					// unless the element clips what is inside it. A text box
+					// always keeps its text in.
+					const bool contained =
+						element->ClipsDescendants || entry != nullptr || widgetValue != nullptr;
+					run.Clip = contained ? resolved.Clip.Intersection(bounds) : resolved.Clip;
 					out.Commands.push_back(run);
 				}
 			}
@@ -3042,6 +3137,7 @@ namespace engine::gui {
 		core::Metrics::Count("gui.compile.asked", 1.0);
 
 		if (Fresh && stamp == Stamp) {
+			detail::ConfirmLayout(store);
 			DamageRegions.clear();
 			DynamicEpoch = store.ChangeVersion();
 			DynamicFresh = true;
@@ -3071,6 +3167,8 @@ namespace engine::gui {
 		if (layoutChanged) {
 			WorkDone.Layouts++;
 			Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
+		} else {
+			detail::ConfirmLayout(store);
 		}
 
 		List.Commands.clear();

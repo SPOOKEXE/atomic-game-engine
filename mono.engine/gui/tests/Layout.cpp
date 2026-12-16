@@ -2123,3 +2123,203 @@ TEST_CASE(
 	REQUIRE(ledger().CapacityHandles == warmed.CapacityHandles);
 	if (layout_fixture::CanonicalEnabled()) layout_fixture::DumpResolved(large.Data, 6, 4);
 }
+
+TEST_CASE("a read between two layouts counts every write since", "[gui][layout][read]") {
+	World world("gui_layout.read");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity panel = world.Make("Frame", screen);
+	const Entity list = world.Make("UIListLayout", panel);
+	const Entity first = world.Make("Frame", panel);
+	const Entity second = world.Make("Frame", panel);
+	const Entity scrolling = world.Make("ScrollingFrame", panel);
+	world.Data.Set(list, ListLayout{});
+	const auto size = [&](Entity instance, UDim2 value, bool visible = true) {
+		Element element = *world.Data.Get<Element>(instance);
+		element.Size = value;
+		element.Visible = visible;
+		world.Data.Set(instance, element);
+	};
+	size(panel, UDim2{0.5f, 0.0f, 0.5f, 0.0f});
+	size(first, UDim2{1.0f, 0.0f, 0.0f, 30.0f});
+	size(second, UDim2{0.5f, 10.0f, 0.0f, 40.0f});
+
+	// Nothing has laid the world out, so there is no screen to answer from.
+	CHECK(ReadResolved(world.Data, second).AbsoluteSize == Vector2::Zero);
+
+	Layout(world.Data, world.Display);
+	CHECK(ReadResolved(world.Data, second).AbsoluteSize == world.Where(second).AbsoluteSize);
+
+	// The parent shrank and the sibling above grew. Neither is laid out yet.
+	size(panel, UDim2{0.25f, 0.0f, 0.5f, 0.0f});
+	size(first, UDim2{1.0f, 0.0f, 0.0f, 50.0f});
+	const Resolved moved = ReadResolved(world.Data, second);
+	CHECK(moved.AbsoluteSize == Vector2{110.0f, 40.0f});
+	CHECK(moved.AbsolutePosition == Vector2{0.0f, 50.0f});
+	// The row itself waits for the next layout.
+	CHECK(world.Where(second).AbsoluteSize.X == Approx(210.0f));
+
+	// A hidden panel still knows how big it would be, and so does what is in it.
+	size(panel, UDim2{0.5f, 0.0f, 0.5f, 0.0f}, false);
+	size(second, UDim2{0.5f, 0.0f, 0.0f, 40.0f}, false);
+	Layout(world.Data, world.Display);
+	CHECK(ReadResolved(world.Data, panel).AbsoluteSize == Vector2{400.0f, 300.0f});
+	CHECK(ReadResolved(world.Data, second).AbsoluteSize == Vector2{200.0f, 40.0f});
+	CHECK_FALSE(ReadResolved(world.Data, second).Rendered);
+
+	// A property read takes the same path, for a canvas as for a size.
+	Scrolling area;
+	area.CanvasSize = UDim2{0.0f, 0.0f, 0.0f, 900.0f};
+	world.Data.Set(scrolling, area);
+	size(scrolling, UDim2{0.0f, 100.0f, 0.0f, 100.0f});
+	Vector2 canvas;
+	REQUIRE(
+		world.Data.GetProperty(scrolling, engine::core::Name("AbsoluteCanvasSize"), &canvas, sizeof(canvas))
+	);
+	CHECK(canvas.Y == Approx(900.0f));
+}
+
+TEST_CASE("modifiers directly under a screen gui arrange its children", "[gui][layout]") {
+	World world("gui_layout.collector_modifiers");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity padding = world.Make("UIPadding", screen);
+	const Entity list = world.Make("UIListLayout", screen);
+	const Entity scale = world.Make("UIScale", screen);
+	const Entity first = world.Make("Frame", screen);
+	const Entity second = world.Make("Frame", screen);
+
+	world.Data.Set(padding, Padding{UDim{0.0f, 10.0f}, {}, UDim{0.0f, 20.0f}, {}});
+	ListLayout stacked;
+	stacked.Padding = UDim{0.0f, 5.0f};
+	world.Data.Set(list, stacked);
+	world.Data.Set(scale, Scale{2.0f});
+	for (const Entity frame : {first, second}) {
+		Element element;
+		element.Size = UDim2{0.5f, 0.0f, 0.0f, 30.0f};
+		world.Data.Set(frame, element);
+	}
+
+	Layout(world.Data, world.Display);
+
+	// Pixels double and fractions stay a share of the padded screen.
+	CHECK(world.Where(first).AbsolutePosition == Vector2{40.0f, 20.0f});
+	CHECK(world.Where(first).AbsoluteSize == Vector2{380.0f, 60.0f});
+	CHECK(world.Where(second).AbsolutePosition == Vector2{40.0f, 90.0f});
+}
+
+TEST_CASE("scaled text wraps to its largest size without splitting a word", "[gui][layout]") {
+	World world("gui_layout.scaled_wrap");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	const Entity padding = world.Make("UIPadding", label);
+	Element element;
+	element.Size = UDim2{0.0f, 120.0f, 0.0f, 100.0f};
+	world.Data.Set(label, element);
+	Label text;
+	text.Text = "abcdef ghijkl";
+	text.Size = 100;
+	text.Scaled = true;
+	world.Data.Set(label, text);
+
+	// Six characters a line, so the width is what stops it and not the height.
+	Layout(world.Data, world.Display);
+	const int32_t wide = world.Where(label).TextSize;
+	CHECK(wide == static_cast<int32_t>(120.0f / (6.0f * AVERAGE_ADVANCE)));
+	CHECK(world.Where(label).TextBounds.Y == Approx(2.0f * static_cast<float>(wide)));
+	CHECK(world.Where(label).TextFits);
+
+	// The padding is taken off the box the text fits in.
+	world.Data.Set(padding, Padding{{}, {}, UDim{0.0f, 30.0f}, UDim{0.0f, 30.0f}});
+	Layout(world.Data, world.Display);
+	CHECK(world.Where(label).TextSize == static_cast<int32_t>(60.0f / (6.0f * AVERAGE_ADVANCE)));
+
+	// A box with room for one line only gets one line.
+	element.Size = UDim2{0.0f, 460.0f, 0.0f, 20.0f};
+	world.Data.Set(label, element);
+	Layout(world.Data, world.Display);
+	CHECK(world.Where(label).TextSize == 20);
+}
+
+TEST_CASE("a size limit decides where automatic content wraps", "[gui][layout][automatic]") {
+	World world("gui_layout.limited_wrap");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity label = world.Make("TextLabel", screen);
+	const Entity limits = world.Make("UISizeConstraint", label);
+	world.Data.Set(limits, SizeLimits{.Min = {}, .Max = {100.0f, 1.0e6f}});
+	Label text;
+	text.Text = "thirty characters of plain text";
+	text.Wrapped = true;
+	text.Size = 10;
+	world.Data.Set(label, text);
+	const float lines = std::ceil(31.0f * AVERAGE_ADVANCE * 10.0f / 100.0f);
+
+	for (const AutomaticSize grows : {AutomaticSize::XY, AutomaticSize::Y}) {
+		Element element;
+		element.Size = UDim2{grows == AutomaticSize::Y ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+		element.Automatic = grows;
+		world.Data.Set(label, element);
+		Layout(world.Data, world.Display);
+		CHECK(world.Where(label).AbsoluteSize.X == Approx(100.0f));
+		CHECK(world.Where(label).AbsoluteSize.Y == Approx(lines * 10.0f));
+	}
+}
+
+TEST_CASE("a scrolling frame's padding scrolls and its bars stay on the frame", "[gui][layout]") {
+	World world("gui_layout.scroll_padding");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity frame = world.Make("ScrollingFrame", screen);
+	const Entity padding = world.Make("UIPadding", frame);
+	const Entity child = world.Make("Frame", frame);
+	Element element;
+	element.Size = UDim2{0.0f, 200.0f, 0.0f, 100.0f};
+	world.Data.Set(frame, element);
+	world.Data.Set(
+		padding, Padding{UDim{0.0f, 10.0f}, UDim{0.0f, 10.0f}, UDim{0.0f, 10.0f}, UDim{0.0f, 10.0f}}
+	);
+	element.Size = UDim2{1.0f, 0.0f, 0.0f, 300.0f};
+	world.Data.Set(child, element);
+	Scrolling scrolling;
+	scrolling.CanvasSize = UDim2{};
+	scrolling.AutomaticCanvas = AutomaticSize::Y;
+	scrolling.BarThickness = 8;
+	world.Data.Set(frame, scrolling);
+
+	Layout(world.Data, world.Display);
+	const ScrollState *state = world.Data.Get<ScrollState>(frame);
+	REQUIRE(state != nullptr);
+	CHECK(state->CanvasSize.Y == Approx(320.0f));
+	CHECK(state->WindowSize.Y == Approx(100.0f));
+	CHECK(state->VerticalThumb.Max.X == Approx(200.0f));
+	CHECK(state->VerticalThumb.Min.Y == Approx(0.0f));
+	CHECK(world.Where(child).AbsolutePosition == Vector2{10.0f, 10.0f});
+
+	// The authored canvas is the least the automatic one may be.
+	scrolling.CanvasSize = UDim2{0.0f, 0.0f, 0.0f, 500.0f};
+	world.Data.Set(frame, scrolling);
+	Layout(world.Data, world.Display);
+	CHECK(world.Data.Get<ScrollState>(frame)->CanvasSize.Y == Approx(500.0f));
+}
+
+TEST_CASE("constraints shape a grid's cells and one cell's own element", "[gui][layout]") {
+	World world("gui_layout.grid_constraints");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity panel = world.Make("Frame", screen);
+	const Entity grid = world.Make("UIGridLayout", panel);
+	const Entity square = world.Make("UIAspectRatioConstraint", grid);
+	const Entity first = world.Make("Frame", panel);
+	const Entity second = world.Make("Frame", panel);
+	const Entity limits = world.Make("UISizeConstraint", first);
+	Element element;
+	element.Size = UDim2{0.0f, 400.0f, 0.0f, 400.0f};
+	world.Data.Set(panel, element);
+	GridLayout layout;
+	layout.CellSize = UDim2{0.25f, 0.0f, 0.0f, 300.0f};
+	layout.CellPadding = UDim2{};
+	world.Data.Set(grid, layout);
+	world.Data.Set(square, AspectRatio{});
+	world.Data.Set(limits, SizeLimits{.Min = {}, .Max = {60.0f, 60.0f}});
+
+	Layout(world.Data, world.Display);
+	CHECK(world.Where(first).AbsoluteSize == Vector2{60.0f, 60.0f});
+	CHECK(world.Where(second).AbsoluteSize == Vector2{100.0f, 100.0f});
+	CHECK(world.Where(second).AbsolutePosition == Vector2{100.0f, 0.0f});
+}

@@ -102,6 +102,7 @@ state until v0.19.
 | `gui.LabelPresentation` | 4 | 4 | yes | . | . | . | . | Optional text presentation metadata: a stable localization key and style class, plus the explicit choice to use the style text colour. |
 | `gui.LabelShaping` | 40 | 8 | yes | . | . | . | . | The paragraph direction and OpenType feature list a text is shaped with. |
 | `gui.Layer` | 20 | 4 | yes | yes | . | . | . | What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, whether it resets on spawn, and the top-bar inset. |
+| `gui.LayoutMemory` | 160 | 8 | yes | . | . | . | yes | Resource: the display, fonts and language the last layout used, so a script can read a size between two layouts. |
 | `gui.LineHandleShape` | 8 | 4 | yes | yes | . | . | . | The length and overlay thickness of a `LineHandleAdornment`. |
 | `gui.ListLayout` | 16 | 4 | yes | yes | . | . | . | `UIListLayout`: stacks the parent's children along one axis, with padding, alignment, sort order, flex behaviour and wrapping. |
 | `gui.LoadedImages` | 80 | 8 | yes | . | . | . | . | Which images named by this world's interface this machine can draw. |
@@ -128,7 +129,7 @@ state until v0.19.
 | `gui.PlayerGuiTemplateOrigin` | 4 | 4 | yes | . | . | . | yes | Stable path from a StarterGui template, used to reconnect a retained local collector when the server replaces its source rows. |
 | `gui.PointerInteraction` | 16 | 8 | yes | . | . | . | . | The element the local viewer's pointer is over and the one it holds, read by `GuiState`. |
 | `gui.PresentationState` | 656 | 8 | yes | . | yes | . | yes | The local, derived override sample of an `AnimationPlayback`, rebuilt from the caller's explicit UI timeline and never saved or replicated. |
-| `gui.Resolved` | 64 | 4 | yes | . | . | . | yes | Where the layout pass actually put a 2D element: absolute position, size and rotation, the clip rectangle, the drawn text size and the paint order. |
+| `gui.Resolved` | 80 | 4 | yes | . | . | . | yes | Where the layout pass actually put a 2D element: absolute position, size and rotation, the clip rectangle, the drawn text size and the paint order. |
 | `gui.ResolvedStyle` | 792 | 8 | yes | . | yes | . | yes | Viewer-local result of resolving theme tokens, class rules, interaction state and direct properties. |
 | `gui.Scale` | 4 | 4 | yes | yes | . | . | . | `UIScale`: a factor that grows the parent and everything inside it, offsets, padding, corners, strokes and text sizes alike. |
 | `gui.ScrollMotion` | 48 | 8 | yes | . | . | . | yes | Local overscroll state for a `ScrollingFrame`: how far a drag has pulled the canvas past its end, and the spring returning it after release. |
@@ -530,4 +531,4 @@ state until v0.19.
 
 ---
 
-441 components registered by the engine, 0 without a description.
+442 components registered by the engine, 0 without a description.

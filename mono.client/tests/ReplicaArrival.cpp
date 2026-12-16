@@ -471,7 +471,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.ProceduralQueueOwner" || name == "script.BakedProceduralReference" ||
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
-			name == "script.Translator" || name == "script.RemoteTraffic" ||
+			name == "gui.LayoutMemory" || name == "script.Translator" || name == "script.RemoteTraffic" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||

@@ -528,7 +528,8 @@ namespace engine::replication {
 			component == "gui.VirtualAnchorState" || component == "gui.PresentationState" ||
 			component == "gui.ResolvedStyle" || component == "gui.PointerInteraction" ||
 			component == "gui.LoadedImages" || component == "gui.VideoPlayback" ||
-			component == "gui.VideoEvents" || component == "gui.LocalizationCache") {
+			component == "gui.VideoEvents" || component == "gui.LocalizationCache" ||
+			component == "gui.LayoutMemory") {
 			return true;
 		}
 

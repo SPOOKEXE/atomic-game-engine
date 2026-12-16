@@ -228,7 +228,8 @@ namespace engine::gui {
 		// 0 is opaque and 1 is invisible.
 		float Transparency = 0.0f;
 
-		// The em size in pixels, before `Scaled` is applied.
+		// The line height in pixels, before `Scaled` is applied. Glyphs are drawn
+		// so that the font's ascent and descent together fill it, as in Roblox.
 		int32_t Size = 14;
 
 		// Which face to draw with, by role.
@@ -243,7 +244,8 @@ namespace engine::gui {
 		// Whether long text breaks onto further lines.
 		bool Wrapped = false;
 
-		// Whether the size shrinks until the text fits.
+		// Whether the text wraps and its size shrinks until it fits, without
+		// splitting a word.
 		//
 		// **Overrides `Size` rather than clamping it**, which is Roblox's
 		// behaviour: with this set, `Size` is the maximum and the drawn size is
@@ -260,7 +262,7 @@ namespace engine::gui {
 		// 1 draws no stroke, which is Roblox's default and its sense.
 		float StrokeTransparency = 1.0f;
 
-		// Line spacing as a multiple of the em size.
+		// Line spacing as a multiple of `Size`.
 		float LineHeight = 1.0f;
 
 		// How many characters of the string are shown, or -1 for all of it.
@@ -2085,6 +2087,15 @@ namespace engine::gui {
 		// @since v0.18
 		core::Vector2 TextBounds;
 
+		// The box text is placed in, from the element's own corner: the element
+		// inside its `UIPadding`. Only set on an element with text.
+		//
+		// @since v0.27
+		//@{
+		core::Vector2 TextMin;
+		core::Vector2 TextMax;
+		//@}
+
 		// How deep in the tree, counted from the collector. The tiebreak that
 		// makes paint order total.
 		int32_t Depth = 0;
@@ -2112,7 +2123,7 @@ namespace engine::gui {
 		// after being detached.
 		bool Rendered = false;
 
-		// Whether `TextBounds` fits inside `AbsoluteSize`.
+		// Whether `TextBounds` fits between `TextMin` and `TextMax`.
 		//
 		// Roblox's `TextFits`, and it is stored rather than left for a caller to
 		// derive so that the comparison happens once, in the pass that produced

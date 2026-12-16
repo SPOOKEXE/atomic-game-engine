@@ -1024,8 +1024,10 @@ namespace engine::render {
 								originX = command.Bounds.Max.X - line.Advance;
 							}
 							const float baseline = top + line.Baseline + line.Ascent;
-							const float left = originX + placed.X + glyph.OffsetX + offsetX;
-							const float top = baseline + placed.Y + glyph.OffsetY + offsetY;
+							// Coverage was rasterised on whole pixels. A quad between two
+							// of them blurs and loses its last row and column.
+							const float left = std::round(originX + placed.X + glyph.OffsetX) + offsetX;
+							const float top = std::round(baseline + placed.Y + glyph.OffsetY) + offsetY;
 							const float extent = static_cast<float>(ShapedGlyphAtlas::PAGE_EXTENT);
 							Push(
 								Rect{{left, top}, {left + glyph.Width, top + glyph.Height}},

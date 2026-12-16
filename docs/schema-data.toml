@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 432
+components = 433
 classes = 230
 properties = 4206
 enums = 121
@@ -692,6 +692,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."gui.LayoutMemory"]
+name = "gui.LayoutMemory"
+kind = "Data"
+size = 160
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."gui.LineHandleShape"]
 name = "gui.LineHandleShape"
 kind = "Data"
@@ -1007,7 +1019,7 @@ described = false
 ["components"."gui.Resolved"]
 name = "gui.Resolved"
 kind = "Data"
-size = 64
+size = 80
 alignment = 4
 trivial = true
 serialisable = true

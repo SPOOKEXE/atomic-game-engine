@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -114,9 +115,24 @@ namespace engine::gui {
 		uint64_t Signature() const;
 
 	  private:
-		std::vector<FontPackageFace> Entries;
+		// Shared, so a copy of a package costs no font bytes.
+		std::shared_ptr<const std::vector<FontPackageFace>> Entries;
 		uint64_t Fingerprint = 1469598103934665603ull;
 	};
+
+	// The em size, in 26.6 fixed point, that makes a face's ascent and descent
+	// together fill `linePixels`.
+	//
+	// Every place that opens a face to shape or rasterise it sizes it with this,
+	// or the glyphs would not match their advances.
+	//
+	// @param unitsPerEm The face's units per em, and `ascender` and `descender` in
+	//        those units, the descender negative.
+	constexpr int32_t EmForLine(uint16_t unitsPerEm, int16_t ascender, int16_t descender, float linePixels) {
+		const int line = int{ascender} - int{descender};
+		const float share = line > 0 ? static_cast<float>(unitsPerEm) / static_cast<float>(line) : 1.0f;
+		return static_cast<int32_t>(linePixels * share * 64.0f + 0.5f);
+	}
 
 	// The faces staged beside the program, one per `FontFace` role, then the
 	// symbol faces every role falls back to.
@@ -262,7 +278,7 @@ namespace engine::gui {
 		FontFace Role = FontFace::Regular;
 		// Paragraph direction policy.
 		TextDirection Direction = TextDirection::Automatic;
-		// Requested em size in logical pixels.
+		// Requested line height in logical pixels. `EmForLine` gives the em.
 		float PixelSize = 16.0f;
 		// OpenType settings applied to every glyph. Entries past
 		// MAXIMUM_TEXT_FEATURES are ignored.

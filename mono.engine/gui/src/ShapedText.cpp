@@ -13,6 +13,7 @@
 #include <hb.h>
 #include <limits>
 #include <linebreak.h>
+#include <memory>
 #include <mutex>
 #include <numeric>
 #include <unordered_map>
@@ -67,6 +68,13 @@ namespace engine::gui {
 			uint32_t End = 0;
 		};
 
+		// Sizes a face so one line of it is `pixels` tall.
+		bool SizeToLine(FT_Face face, FT_UInt pixels) {
+			const FT_F26Dot6 em =
+				EmForLine(face->units_per_EM, face->ascender, face->descender, static_cast<float>(pixels));
+			return FT_Set_Char_Size(face, 0, em, 72, 72) == 0;
+		}
+
 		bool Open(const FontPackageFace &definition, FT_Face &out) {
 			out = nullptr;
 			if (Library() == nullptr || definition.Bytes.empty()) {
@@ -117,7 +125,7 @@ namespace engine::gui {
 				if (!Open(definition, face)) {
 					return {};
 				}
-				if (FT_Set_Pixel_Sizes(face, 0, pixels) != 0) {
+				if (!SizeToLine(face, pixels)) {
 					CloseFace(face);
 					return {};
 				}
@@ -396,17 +404,18 @@ namespace engine::gui {
 	}
 
 	bool FontPackage::Add(core::Name name, FontFace role, std::span<const std::byte> bytes) {
+		const std::vector<FontPackageFace> &known = Faces();
 		const size_t usedBytes = std::accumulate(
-			Entries.begin(), Entries.end(), size_t{0}, [](size_t total, const FontPackageFace &entry) {
+			known.begin(), known.end(), size_t{0}, [](size_t total, const FontPackageFace &entry) {
 				return total + entry.Bytes.size();
 			}
 		);
 		if (!name.IsValid() || bytes.empty() || bytes.size() > MAXIMUM_FONT_PACKAGE_BYTES ||
-			Entries.size() == MAXIMUM_FONT_PACKAGE_FACES ||
+			known.size() == MAXIMUM_FONT_PACKAGE_FACES ||
 			bytes.size() > MAXIMUM_FONT_PACKAGE_TOTAL_BYTES - usedBytes || Library() == nullptr) {
 			return false;
 		}
-		if (std::any_of(Entries.begin(), Entries.end(), [name](const FontPackageFace &entry) {
+		if (std::any_of(known.begin(), known.end(), [name](const FontPackageFace &entry) {
 				return entry.Name == name;
 			})) {
 			return false;
@@ -434,7 +443,9 @@ namespace engine::gui {
 		foldSize(bytes.size());
 		for (std::byte byte : bytes)
 			fold(std::to_integer<uint8_t>(byte));
-		Entries.push_back(std::move(candidate));
+		auto grown = std::make_shared<std::vector<FontPackageFace>>(known);
+		grown->push_back(std::move(candidate));
+		Entries = std::move(grown);
 		return true;
 	}
 
@@ -461,7 +472,8 @@ namespace engine::gui {
 	}
 
 	const std::vector<FontPackageFace> &FontPackage::Faces() const {
-		return Entries;
+		static const std::vector<FontPackageFace> none;
+		return Entries != nullptr ? *Entries : none;
 	}
 
 	uint64_t FontPackage::Signature() const {

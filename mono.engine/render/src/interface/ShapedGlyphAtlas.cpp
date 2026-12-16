@@ -75,7 +75,11 @@ namespace engine::render {
 			open = Faces.end() - 1;
 		}
 		if (open->PixelSize != pixelSize) {
-			if (FT_Set_Pixel_Sizes(open->Face.get(), 0, pixelSize) != 0) {
+			FT_FaceRec_ &face = *open->Face;
+			const FT_F26Dot6 em = gui::EmForLine(
+				face.units_per_EM, face.ascender, face.descender, static_cast<float>(pixelSize)
+			);
+			if (FT_Set_Char_Size(&face, 0, em, 72, 72) != 0) {
 				open->PixelSize = 0;
 				return nullptr;
 			}

@@ -8,6 +8,7 @@
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/ImageLoads.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/RichText.hpp>
 #include <engine/gui/Services.hpp>
@@ -558,6 +559,24 @@ namespace engine::gui {
 			return property;
 		}
 
+		// A `DerivedField` the layout decides, read as it stands now rather than as
+		// the last layout left it. `ReadResolved` says what that costs.
+		template <auto Member> PropertyDescriptor PlacedField(std::string_view name) {
+			using Value = typename MemberOf<decltype(Member)>::Value;
+			PropertyDescriptor property = DerivedField<Member>(name);
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				ScrollState scroll;
+				const Resolved placed = ReadResolved(store, instance, &scroll);
+				if constexpr (std::is_same_v<typename MemberOf<decltype(Member)>::Component, ScrollState>) {
+					*static_cast<Value *>(out) = scroll.*Member;
+				} else {
+					*static_cast<Value *>(out) = placed.*Member;
+				}
+				return true;
+			};
+			return property;
+		}
+
 		// A label's text with its markup stripped, read-only.
 		//
 		// **Computed on the read rather than stored.** It is a pure function of
@@ -881,31 +900,39 @@ namespace engine::gui {
 		};
 
 		// On TextButton, TextLabel and TextBox alike.
-		constexpr ecs::PropertyDoc TEXT_PROPERTY_DOCS[] = {
-			{"Text", "The string shown; read as markup when RichText is on."},
-			{"LocalizationKey", "Catalogue key looked up in the viewer's locale; Text is the fallback."},
-			{"LocalizationArgumentCount", "How many localization arguments the message uses, 0 to 8."},
-			{"TextColor3", "Glyph colour."},
-			{"TextTransparency", "How see-through the glyphs are, 0 solid to 1 invisible."},
-			{"TextSize", "Text size, in pixels; with TextScaled on it is the largest size tried."},
-			{"TextWrapped", "Breaks long text onto further lines."},
-			{"TextScaled", "Shrinks the text until it fits, with TextSize as the largest size."},
-			{"TextStrokeColor3", "Colour of the outline drawn behind the glyphs."},
-			{"TextStrokeTransparency", "How see-through the glyph outline is; 1, the default, draws none."},
-			{"LineHeight", "Line spacing as a multiple of the text size."},
-			{"MaxVisibleGraphemes", "How many characters are shown, counted as codepoints; -1 shows all."},
-			{"RichText", "Reads Text as markup tags rather than literal characters."},
-			{"ContentText", "Text with its markup stripped, as a person sees it. Read-only."},
-			{"TextBounds", "Room the text takes at its drawn size, in pixels. Read-only."},
-			{"TextFits", "Whether the text fits inside the element. Read-only."},
-			{"Font", "Font face by role: Regular, Bold, Italic or Code."},
-			{"TextXAlignment", "Horizontal placement of the text inside the element."},
-			{"TextYAlignment", "Vertical placement of the text inside the element."},
-			{"TextTruncate", "What happens to text that still does not fit; AtEnd cuts it off at the end."},
-			{"TextDirection", "Base reading direction; Auto takes it from the first strong character."},
-			{"OpenTypeFeatures",
-			 "Comma-separated OpenType features to shape with, such as zero, ss03, -kern."},
-			{"OpenTypeFeaturesError", "Why OpenTypeFeatures was refused; empty when accepted. Read-only."},
+		constexpr ecs::PropertyDoc TEXT_PROPERTY_DOCS[] =
+			{
+				{"Text", "The string shown; read as markup when RichText is on."},
+				{"LocalizationKey", "Catalogue key looked up in the viewer's locale; Text is the fallback."},
+				{"LocalizationArgumentCount", "How many localization arguments the message uses, 0 to 8."},
+				{"TextColor3", "Glyph colour."},
+				{"TextTransparency", "How see-through the glyphs are, 0 solid to 1 invisible."},
+				{"TextSize",
+				 "Height of one line of text, in pixels. With TextScaled on it is the largest size tried."},
+				{"TextWrapped", "Breaks long text onto further lines."},
+				{"TextScaled",
+				 "Wraps and shrinks the text until it fits inside the padding, with TextSize as the largest "
+				 "size."},
+				{"TextStrokeColor3", "Colour of the outline drawn behind the glyphs."},
+				{"TextStrokeTransparency",
+				 "How see-through the glyph outline is; 1, the default, draws none."},
+				{"LineHeight", "Distance between lines as a multiple of TextSize."},
+				{"MaxVisibleGraphemes",
+				 "How many characters are shown, counted as codepoints; -1 shows all."},
+				{"RichText", "Reads Text as markup tags rather than literal characters."},
+				{"ContentText", "Text with its markup stripped, as a person sees it. Read-only."},
+				{"TextBounds", "Room the text takes at its drawn size, in pixels. Read-only."},
+				{"TextFits", "Whether the text fits inside the element. Read-only."},
+				{"Font", "Font face by role: Regular, Bold, Italic or Code."},
+				{"TextXAlignment", "Horizontal placement of the text inside the element."},
+				{"TextYAlignment", "Vertical placement of the text inside the element."},
+				{"TextTruncate",
+				 "What happens to text that still does not fit; AtEnd cuts it off at the end."},
+				{"TextDirection", "Base reading direction; Auto takes it from the first strong character."},
+				{"OpenTypeFeatures",
+				 "Comma-separated OpenType features to shape with, such as zero, ss03, -kern."},
+				{"OpenTypeFeaturesError",
+				 "Why OpenTypeFeatures was refused; empty when accepted. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc TEXT_BOX_PROPERTY_DOCS[] = {
@@ -960,7 +987,7 @@ namespace engine::gui {
 			{"BottomImage", "Image for the bar's bottom cap."},
 			{"ScrollingDirection", "Which axes may scroll: X, Y or XY."},
 			{"AutomaticCanvasSize",
-			 "Which canvas axes grow to fit the content, replacing CanvasSize on that axis."},
+			 "Which canvas axes grow to fit the content, with CanvasSize as the smallest extent."},
 			{"ElasticBehavior", "Whether a drag may pull the canvas past its end before it springs back."},
 			{"HorizontalScrollBarInset",
 			 "Whether the horizontal bar takes room from the content: never, while shown, or always."},
@@ -1832,9 +1859,9 @@ namespace engine::gui {
 			// is almost every class.
 
 			// The three every 2D thing reports and nothing may assign.
-			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsolutePosition>("AbsolutePosition"));
-			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsoluteSize>("AbsoluteSize"));
-			Classes::Computed(guiBase2d, DerivedField<&Resolved::AbsoluteRotation>("AbsoluteRotation"));
+			Classes::Computed(guiBase2d, PlacedField<&Resolved::AbsolutePosition>("AbsolutePosition"));
+			Classes::Computed(guiBase2d, PlacedField<&Resolved::AbsoluteSize>("AbsoluteSize"));
+			Classes::Computed(guiBase2d, PlacedField<&Resolved::AbsoluteRotation>("AbsoluteRotation"));
 
 			Classes::Computed(
 				guiBase2d, LocalizationScopeField<&LocalizationScope::AutoLocalize>("AutoLocalize")
@@ -1924,8 +1951,8 @@ namespace engine::gui {
 				// What the layout measured, read-only for `AbsoluteSize`'s
 				// reason: a script assigning either would be overwritten by the
 				// next pass.
-				Classes::Computed(owner, DerivedField<&Resolved::TextBounds>("TextBounds"));
-				Classes::Computed(owner, DerivedField<&Resolved::TextFits>("TextFits"));
+				Classes::Computed(owner, PlacedField<&Resolved::TextBounds>("TextBounds"));
+				Classes::Computed(owner, PlacedField<&Resolved::TextFits>("TextFits"));
 				Classes::Computed(owner, EnumField<&Label::Font>("Font"));
 				Classes::Computed(owner, EnumField<&Label::XAlignment>("TextXAlignment"));
 				Classes::Computed(owner, EnumField<&Label::YAlignment>("TextYAlignment"));
@@ -2005,8 +2032,8 @@ namespace engine::gui {
 
 			// What the layout worked out, read-only for `Resolved`'s reason: a
 			// script assigning either would be overwritten by the next pass.
-			Classes::Computed(scrollingFrame, DerivedField<&ScrollState::CanvasSize>("AbsoluteCanvasSize"));
-			Classes::Computed(scrollingFrame, DerivedField<&ScrollState::WindowSize>("AbsoluteWindowSize"));
+			Classes::Computed(scrollingFrame, PlacedField<&ScrollState::CanvasSize>("AbsoluteCanvasSize"));
+			Classes::Computed(scrollingFrame, PlacedField<&ScrollState::WindowSize>("AbsoluteWindowSize"));
 
 			Classes::Property<&NodeCanvas::Pan>(nodeCanvasClass, "CanvasPosition");
 			Classes::Property<&NodeCanvas::Zoom>(nodeCanvasClass, "Zoom");

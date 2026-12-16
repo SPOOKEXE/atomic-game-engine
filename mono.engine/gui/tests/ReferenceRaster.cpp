@@ -274,7 +274,7 @@ TEST_CASE(
 		}
 	}
 	CHECK(outsideClip == 0);
-	CHECK(ReferenceImageHash(image) == UINT64_C(1764399604101926117));
+	CHECK(ReferenceImageHash(image) == UINT64_C(15614348581866484202));
 }
 
 TEST_CASE(

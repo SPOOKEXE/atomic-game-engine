@@ -7,6 +7,7 @@
 #include <engine/gui/Binding.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/ImageLoads.hpp>
+#include <engine/gui/Layout.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/SettingsMenu.hpp>
 #include <engine/gui/Style.hpp>
@@ -1081,6 +1082,10 @@ namespace engine::gui {
 		{"gui.Layer",
 		 "What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, "
 		 "whether it resets on spawn, and the top-bar inset."},
+		{"gui.LayoutMemory",
+		 "Resource: the display, fonts and language the last layout used, so a script can read a size "
+		 "between two layouts.",
+		 true},
 		{"gui.LocalizationCache",
 		 "Resource: the message catalogue built from the world's `LocalizationTable`s, and the versions it "
 		 "was built from.",
@@ -1514,6 +1519,9 @@ namespace engine::gui {
 		);
 		ecs::Components::Register<VideoEvents>(
 			"gui.VideoEvents", WriteTransientStates<VideoEvents>, ReadTransientStates<VideoEvents>
+		);
+		ecs::Components::Register<LayoutMemory>(
+			"gui.LayoutMemory", WriteTransientStates<LayoutMemory>, ReadTransientStates<LayoutMemory>
 		);
 	}
 }

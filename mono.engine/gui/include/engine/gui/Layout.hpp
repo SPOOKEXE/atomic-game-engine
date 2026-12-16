@@ -28,10 +28,15 @@
 
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/gui/Components.hpp>
+#include <engine/gui/ShapedText.hpp>
 #include <engine/gui/TextResolution.hpp>
 
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
@@ -124,9 +129,9 @@ namespace engine::gui {
 	core::Vector2 ScreenPresentationSize(const Screen &screen);
 
 	// Fallback glyph-width multiple without a validated font package.
-	constexpr float AVERAGE_ADVANCE = 0.52f;
+	constexpr float AVERAGE_ADVANCE = 0.45f;
 	// Fallback line-height multiple without shaped text metrics.
-	constexpr float LINE_SPACING = 1.2f;
+	constexpr float LINE_SPACING = 1.0f;
 
 	// The containers a `LayerCollector` may draw from, by name.
 	//
@@ -231,4 +236,47 @@ namespace engine::gui {
 	// Preserves the first visible keyed row's screen offset after its source
 	// publishes new measured extents. Called before a compile signature is read.
 	void ReconcileVirtualCollectionAnchors(ecs::Store &store, ecs::Entity collector);
+
+	// What the last layout of a world was asked for, kept so a read between two
+	// layouts resolves against the same screen and the same fonts.
+	//
+	// A resource of this machine. It never crosses and is never saved.
+	//
+	// @since v0.27
+	struct LayoutMemory {
+		// The display the world's collectors were laid out on.
+		Screen Display;
+
+		// The display of each collector a host laid out alone, such as a panel.
+		std::vector<std::pair<ecs::Entity, Screen>> Panels;
+
+		// The viewer's fonts and language.
+		FontPackage Fonts;
+		std::string Locale;
+		bool StudioMissingLocalizationMarker = false;
+
+		// What the layout components had been through when it finished.
+		uint64_t Versions = 0;
+	};
+
+	// Where an element is now, with every write since the last layout counted.
+	//
+	// A script that sets `Size` and reads `AbsoluteSize` on the next line gets
+	// the new size, and so does one that asks about an element a hidden parent
+	// keeps off the screen. A world nothing has laid out answers with the row it
+	// has, as does an element under no collector.
+	//
+	// Cheap while nothing changed. Otherwise it costs the element's ancestors and
+	// what they must measure to arrange themselves, never the whole tree.
+	//
+	// @param scroll When given, receives the window and canvas of a scrolling
+	//        frame, or the defaults.
+	// @since v0.27
+	Resolved ReadResolved(const ecs::Store &store, ecs::Entity instance, ScrollState *scroll = nullptr);
+
+	namespace detail {
+		// Says the last layout still describes the world. A compile that found
+		// nothing to lay out calls it, so a read does not resolve again.
+		void ConfirmLayout(ecs::Store &store);
+	}
 }

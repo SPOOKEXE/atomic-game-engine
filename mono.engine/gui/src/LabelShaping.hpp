@@ -32,4 +32,14 @@ namespace engine::gui::detail {
 			out.Direction = TextDirection::RightToLeft;
 		return out;
 	}
+
+	// How much wider than its room text may be before it breaks or counts as not
+	// fitting. A box sized from the text's own width loses a little to rounding,
+	// and without this its last word would wrap.
+	inline constexpr float TEXT_WIDTH_SLACK = 0.05f;
+
+	// Whether long text breaks onto further lines. Scaled text always does.
+	inline bool WrapsText(const Label &label) {
+		return label.Wrapped || label.Scaled;
+	}
 }
