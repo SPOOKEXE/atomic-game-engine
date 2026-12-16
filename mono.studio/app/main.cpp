@@ -72,6 +72,10 @@ int main(int argc, char **argv) {
 	arguments.Value("rbxl-to-aworld", "PATH", "Convert one Roblox place to a .aworld without opening Studio");
 	arguments.Value("report-rows", "N", "Rows per section in the --rbxl-to-aworld report (default 25)");
 	arguments.Flag("no-terrain", "Skip terrain for --rbxl-to-aworld");
+	arguments.Flag(
+		"keep-scripts-enabled",
+		"With --rbxl-to-aworld: leave each script as the place had it (default: every script disabled)"
+	);
 	arguments.Value(
 		"roblox-assets",
 		"PATH",
@@ -210,6 +214,7 @@ int main(int argc, char **argv) {
 		engine::parallel::Jobs::Start(engine::parallel::WorkersPerHost(1));
 		studio::RobloxImportOptions portOptions;
 		portOptions.ConvertTerrain = !arguments.Has("no-terrain");
+		portOptions.DisableScripts = !arguments.Has("keep-scripts-enabled");
 		if (auto place = arguments.Get("roblox-place")) {
 			portOptions.BasePlace = std::filesystem::path(*place);
 		}
