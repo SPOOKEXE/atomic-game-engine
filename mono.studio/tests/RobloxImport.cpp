@@ -542,6 +542,27 @@ TEST_CASE("roblox smooth terrain decodes and becomes one mesh part", "[studio][r
 		CHECK(mesh.Solid.Maximum == engine::core::Vector3{4.0f, 4.0f, 4.0f});
 	}
 
+	SECTION("roblox smooth terrain stores its voxels x fastest, then z, then y") {
+		// Two voxels along x, three rows along z, then one voxel a layer up.
+		std::string grid{"\x01\x05", 2};
+		ChunkPosition(grid, 0, 0, 0);
+		for (int row = 0; row < 3; ++row) {
+			grid.push_back(static_cast<char>(0x82)); // grass, full, run follows
+			grid.push_back(1);						 // two voxels
+			AirRuns(grid, 30);
+		}
+		AirRuns(grid, 1024 - 3 * 32);
+		grid.push_back(static_cast<char>(0x02));
+		AirRuns(grid, 32768 - 1025);
+
+		studio::RobloxTerrainMesh mesh;
+		std::string error;
+		REQUIRE(studio::BuildRobloxTerrainMesh(grid, mesh, error));
+		CHECK(mesh.SolidVoxels == 7);
+		CHECK(mesh.Solid.Minimum == engine::core::Vector3{0.0f, 0.0f, 0.0f});
+		CHECK(mesh.Solid.Maximum == engine::core::Vector3{8.0f, 8.0f, 12.0f});
+	}
+
 	SECTION("roblox terrain hides faces between neighbours, across chunks too") {
 		// Voxel x = 31 of chunk 0 and x = 0 of chunk 1 touch across the chunk edge;
 		// the face between them must not be drawn. A water voxel beside the second

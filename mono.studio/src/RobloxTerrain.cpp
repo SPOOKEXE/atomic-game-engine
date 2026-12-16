@@ -12,7 +12,8 @@
 // - then chunks until the end of the buffer. Each chunk starts with its grid
 //   position as three int32, byte-interleaved big-endian (x0 y0 z0 x1 y1 z1 ...),
 //   stored as a delta from the previous chunk's position;
-// - then runs covering exactly 32768 voxels, x fastest, then y, then z. A run
+// - then runs covering exactly 32768 voxels, x fastest, then z, then y: the one
+//   order of the axes in which neighbouring chunks' edges agree. A run
 //   is a flag byte: bits 0-5 the material, 0x40 an occupancy byte follows
 //   (otherwise full), 0x80 a count byte follows (run length is count + 1,
 //   otherwise 1). The occupancy byte comes before the count byte. Newer
@@ -433,8 +434,8 @@ namespace studio {
 						}
 						return (
 							*held
-						)[static_cast<size_t>(local[0]) + static_cast<size_t>(local[1]) * CHUNK +
-						  static_cast<size_t>(local[2]) * CHUNK * CHUNK];
+						)[static_cast<size_t>(local[0]) + static_cast<size_t>(local[2]) * CHUNK +
+						  static_cast<size_t>(local[1]) * CHUNK * CHUNK];
 					};
 					MeshChunk(
 						position,
