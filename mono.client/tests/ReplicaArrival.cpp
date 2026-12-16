@@ -20,6 +20,9 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/Particles.hpp>
+#include <engine/effects/Registration.hpp>
+#include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -109,6 +112,7 @@ namespace {
 			engine::scene::RegisterSceneClasses();
 			engine::physics::RegisterPhysicsComponents();
 			(void)engine::gui::RegisterGuiClasses();
+			engine::effects::RegisterEffectClasses();
 			(void)engine::script::ScriptClass();
 
 			REQUIRE(engine::scene::InstallServices(World) != NULL_ENTITY);
@@ -352,16 +356,17 @@ namespace {
 		engine::scene::RegisterSceneComponents();
 		engine::physics::RegisterPhysicsComponents();
 		(void)engine::gui::RegisterGuiClasses();
+		engine::effects::RegisterEffectClasses();
 		(void)engine::script::ScriptClass();
 	}
 }
 
-TEST_CASE("every interface and script component is classified", "[client][replication][defaults]") {
+TEST_CASE("every interface, script and effect component is classified", "[client][replication][defaults]") {
 	RegisterEverything();
 
-	// **`AGENTS.md` rule 6 for the two sets that started crossing at v0.15**, and
+	// **`AGENTS.md` rule 6 for the sets that cross**, and
 	// the same check `engine.replication.defaults` makes for `ecs.` - here rather
-	// than there because `replication` links neither `gui` nor `script` and must
+	// than there because `replication` links none of those modules and must
 	// not, so that suite can only ask about spellings it registers itself.
 	//
 	// A component added to either module is a red suite until somebody decides
@@ -374,7 +379,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			engine::ecs::Components::Describe(engine::ecs::ComponentId{static_cast<uint32_t>(index)});
 
 		const std::string_view name = type.Name.Text();
-		if (!name.starts_with("gui.") && !name.starts_with("script.")) {
+		if (!name.starts_with("gui.") && !name.starts_with("script.") && !name.starts_with("effects.")) {
 			continue;
 		}
 
@@ -466,7 +471,11 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "script.ProceduralQueueOwner" || name == "script.BakedProceduralReference" ||
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
-			name == "script.Translator" || name == "script.RemoteTraffic";
+			name == "script.Translator" || name == "script.RemoteTraffic" ||
+			// What each machine that draws makes for itself.
+			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
+			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
+			name == "effects.TrailHistory";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
@@ -605,6 +614,49 @@ TEST_CASE("a disabled script arrives disabled", "[client][replication][scripting
 	// switched off.
 	CHECK(link.Replica.Has<engine::script::Disabled>(off));
 	CHECK(link.Log().empty());
+}
+
+TEST_CASE("an effect authored on the authority arrives with its settings", "[client][replication][effects]") {
+	Link link;
+
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const auto make = [&](const char *type, const char *name) {
+		const Entity made =
+			link.World.CreateInstance(engine::ecs::Classes::Find(Name(type)), std::string(name));
+		REQUIRE(made != NULL_ENTITY);
+		REQUIRE(link.World.SetParent(made, workspace));
+		return made;
+	};
+	const Entity first = make("Attachment", "First");
+	const Entity second = make("Attachment", "Second");
+	const Entity beam = make("Beam", "Bolt");
+	link.World.GetMutable<engine::effects::Beam>(beam)->Attachment0 = first;
+	link.World.GetMutable<engine::effects::Beam>(beam)->Attachment1 = second;
+	const Entity decal = make("Decal", "Sign");
+	link.World.GetMutable<engine::effects::Decal>(decal)->Image = Name("sign.atex");
+	const Entity emitter = make("ParticleEmitter", "Smoke");
+	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
+
+	REQUIRE(link.Join());
+	link.Settle();
+
+	const auto *arrived = link.Replica.Get<engine::effects::Beam>(beam);
+	REQUIRE(arrived != nullptr);
+	CHECK(arrived->Attachment0 == first);
+	CHECK(arrived->Attachment1 == second);
+	const auto *sign = link.Replica.Get<engine::effects::Decal>(decal);
+	REQUIRE(sign != nullptr);
+	CHECK(sign->Image == Name("sign.atex"));
+	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
+
+	// One switched while a client watches, and one made then.
+	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;
+	const Entity late = make("Decal", "Late");
+	link.World.GetMutable<engine::effects::Decal>(late)->Image = Name("late.atex");
+	link.Settle();
+	CHECK(link.Replica.Get<engine::effects::ParticleEmitter>(emitter)->Rate == 30.0f);
+	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {

@@ -67,8 +67,8 @@ world decided it (layout results, keyboard focus, cameras).
 - A component or tag that an entity stops carrying crosses as a removal in the delta.
 - World resources reach every client, because interest filters entities. Never replicate the script `SourceCache`: it
   would send server scripts to everybody. `script.Program` is the per-instance row that interest can hide.
-- `effects.` stays out of the delta. The join snapshot still carries it, so a replica must register it: one unknown
-  component in a snapshot fails the join.
+- Of `effects.`, only the five authored rows in `EFFECT_COMPONENTS` cross in a delta. The join snapshot carries every
+  component, so a replica must register the module: one unknown component in a snapshot fails the join.
 - `gui.Label` on an entity with `gui.Entry` is left out of the delta and the audit, because a `TextBox` holds what a
   person is typing. The cost: a script's later write to `TextBox.Text` does not reach a joined client.
 - Attributes cross per instance as changes against the revision that client holds, never as the whole table per tick.

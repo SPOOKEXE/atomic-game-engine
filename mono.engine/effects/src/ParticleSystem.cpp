@@ -924,6 +924,17 @@ namespace engine::effects {
 		const bool activationChanged = system->ActivationPolicyRevision != activationRevision;
 		system->ActivationPolicyRevision = activationRevision;
 
+		// An emitter that arrived from an authority has no slot of its own yet.
+		{
+			static thread_local std::vector<ecs::Entity> slotless;
+			slotless.clear();
+			store.Query<const ParticleEmitter>().Without<EmitterSlot>().Each(
+				[](ecs::Entity entity, const ParticleEmitter &) { slotless.push_back(entity); }
+			);
+			for (const ecs::Entity entity : slotless)
+				store.Set(entity, EmitterSlot{});
+		}
+
 		// **No emitter and nothing left to reclaim: nothing below can matter.**
 		// The parent gather would otherwise collect and sort every moved
 		// transform in the world each tick, which in a world of twenty thousand

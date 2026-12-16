@@ -56,7 +56,8 @@ state until v0.19.
 | `effects.ParticleSystem` | 440 | 8 | yes | . | . | . | yes | Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the free lists that hand slots and blocks out, and last step's statistics. |
 | `effects.RibbonBuffer` | 48 | 8 | yes | . | . | . | yes | Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails were built into, ready for the renderer. |
 | `effects.Texture` | 44 | 4 | yes | . | . | . | . | A tiled image projected onto one face of its parent BasePart, including tile size, offset, colour, transparency and draw order. |
-| `effects.Trail` | 1152 | 8 | yes | . | yes | . | . | A trail following two attachments: its authored colour, transparency, lifetime and texture, plus the ring of recorded edge points it is drawn from. |
+| `effects.Trail` | 696 | 8 | yes | . | yes | . | . | A trail following two attachments: its authored colour, transparency, lifetime and texture. |
+| `effects.TrailHistory` | 456 | 4 | yes | . | . | . | yes | The ring of recorded edge points one trail is drawn from, kept by each machine that draws it. |
 
 ## `graph`
 
@@ -529,4 +530,4 @@ state until v0.19.
 
 ---
 
-440 components registered by the engine, 0 without a description.
+441 components registered by the engine, 0 without a description.

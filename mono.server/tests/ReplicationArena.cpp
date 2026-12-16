@@ -569,25 +569,26 @@ end)
 		},
 		1200
 	));
-	// The same commands came back as pushes, to their sender alone.
-	for (int tick = 0; tick < 30; tick++) {
-		first.Tick();
-		second.Tick();
-		refresh();
-	}
+	// The same commands came back as pushes, to their sender alone. A push and the
+	// label edit above cross on different lanes, so either may be first.
 	const auto pushed = [&](size_t index, const char *expected) {
-		const bool right = runtimes[index]->Run(
+		return runtimes[index]->Run(
 			std::string(
 				"assert(game:GetService('Players').LocalPlayer.PlayerGui.Persistent:GetAttribute('Pushed') "
 				"== "
 			) +
 			expected + ")"
 		);
-		INFO(runtimes[index]->LastError());
-		CHECK(right);
 	};
-	pushed(0, "'server-edit'");
-	pushed(1, "nil");
+	CHECK(first.Wait(
+		[&] {
+			second.Tick();
+			refresh();
+			return pushed(0, "'server-edit'");
+		},
+		1200
+	));
+	CHECK(pushed(1, "nil"));
 	for (size_t index = 0; index < clients.size(); ++index) {
 		REQUIRE(runtimes[index]->Heartbeat(1.0f / 60.0f));
 		CHECK(

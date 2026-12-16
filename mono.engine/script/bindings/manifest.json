@@ -3281,7 +3281,7 @@
 			"name": "Trail",
 			"parent": "Instance",
 			"constructible": true,
-			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.Trail"],
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.Trail", "effects.TrailHistory"],
 			"properties": [
 				{"name": "Additive", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["effects.Trail"], "writes": ["effects.Trail"]},
 				{"name": "Attachment0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["effects.Trail"], "writes": ["effects.Trail"]},

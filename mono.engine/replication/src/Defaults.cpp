@@ -23,20 +23,6 @@ namespace engine::replication {
 		// `gui.Element` on it, so a client held the shape of an interface and
 		// none of it - which reads as the server having authored nothing.
 		//
-		// **`effects.` stays out on purpose.** The join snapshot carries those rows,
-		// because `Store::Save` writes every component and a replica registers the
-		// module. A delta does not:
-		//
-		// - **The rows would arrive empty.** `Beam::Attachment0`,
-		//   `Trail::Attachment0` and `EmitterSlot::Index` are dropped by their own
-		//   writers, because a handle and a pool index are facts about one process.
-		//   A replicated beam has no endpoints and draws nothing.
-		// - **They are the widest rows in the engine**, trivially copyable, so each
-		//   would take the signature path and be hashed per row per tick.
-		//
-		// What crosses is the *instance*, and the client makes the component from its
-		// class.
-		//
 		// A script-declared component never needs a prefix or an entry here. The
 		// `replicated` tag is what shares it: `Authority::DiscoverSchemas` picks
 		// it up, sends the definition by name, and the join snapshot carries it
@@ -49,6 +35,17 @@ namespace engine::replication {
 		};
 		bool PartOfWeather(std::string_view component) {
 			for (const auto named : WEATHER_COMPONENTS)
+				if (component == named) return true;
+			return false;
+		}
+
+		// The authored half of an effect. The particle pool, the slots into it, the
+		// ribbon vertices and the points a trail recorded are each machine's own.
+		constexpr std::string_view EFFECT_COMPONENTS[] = {
+			"effects.Beam", "effects.Decal", "effects.ParticleEmitter", "effects.Texture", "effects.Trail"
+		};
+		bool PartOfAnEffect(std::string_view component) {
+			for (const std::string_view named : EFFECT_COMPONENTS)
 				if (component == named) return true;
 			return false;
 		}
@@ -577,7 +574,7 @@ namespace engine::replication {
 									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
 									  name == "world.WorldOrigin";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
-									PartOfAScript(name) || PartOfWeather(name);
+									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name);
 				if (!shared || LocalToTheClient(name)) {
 					continue;
 				}
@@ -614,7 +611,11 @@ namespace engine::replication {
 				// prefix can infer - and `CannotBeSigned` is where the three
 				// that have been made are written down, one line from the
 				// argument for each.
-				const bool observed = resource || WrittenEveryTick(name) || CannotBeSigned(name);
+				// An effect can be signed and is observed all the same: its row is
+				// the widest there is and is written about once, so hashing every
+				// emitter every tick would learn nothing.
+				const bool observed =
+					resource || WrittenEveryTick(name) || CannotBeSigned(name) || PartOfAnEffect(name);
 				if (!type.Trivial && !observed) {
 					continue;
 				}

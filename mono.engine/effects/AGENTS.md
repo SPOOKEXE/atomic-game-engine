@@ -43,15 +43,13 @@ the world.
 Not `render`, `assets` or `physics`. The host turns the stream into a
 `render::ParticleBatch`, and a texture is a `core::Name`.
 
-## Nothing here replicates
+## What replicates
 
-`replication::DefaultReplicatedComponents` leaves `effects.` out on purpose:
+`ParticleEmitter`, `Beam`, `Trail`, `Decal` and `Texture` cross to clients, and only the authored half:
 
-- Beam and trail attachments and `EmitterSlot::Index` are dropped by their writers,
-  because they describe one process. A replicated beam would have no endpoints.
-- These are the widest rows in the engine, and each would be hashed every tick.
-
-What crosses is the instance and its class.
+- They are observed, never signed: they are the widest rows in the engine and are written about once.
+- The particle pool, `EmitterSlot`, `TrailHistory` and `RibbonBuffer` belong to one process. A client adds its own when
+  an effect arrives, so a new per-run field goes in one of those and not in an authored row.
 
 ## Measuring
 

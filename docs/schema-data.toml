@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 431
+components = 432
 classes = 230
 properties = 4206
 enums = 121
@@ -263,12 +263,24 @@ described = false
 ["components"."effects.Trail"]
 name = "effects.Trail"
 kind = "Data"
-size = 1152
+size = 696
 alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = false
 padded = true
+wire_size = 0
+described = false
+
+["components"."effects.TrailHistory"]
+name = "effects.TrailHistory"
+kind = "Data"
+size = 456
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
 wire_size = 0
 described = false
 
@@ -48211,7 +48223,7 @@ writes = []
 name = "Trail"
 creatable = true
 inherits = "Instance"
-components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.Trail"]
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "effects.Trail", "effects.TrailHistory"]
 property_count = 16
 
 ["classes"."Trail"."properties"."Parent"]
