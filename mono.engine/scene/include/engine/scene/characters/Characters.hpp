@@ -306,6 +306,17 @@ namespace engine::scene {
 		// a recording reproduces - a set or a map would make it whatever the
 		// hash happened to be.
 		std::vector<CharacterChange> Pending;
+
+		// What a replica's last drain saw each player holding.
+		struct Seen {
+			ecs::Entity Player;
+			PlayerCharacters Held;
+		};
+
+		// A replica adopts `PlayerCharacters` rather than changing it through
+		// the calls that record, so its drain compares against this instead.
+		// Empty in an authority.
+		std::vector<Seen> Known;
 	};
 
 	// Hands over what has happened and empties the list.
@@ -314,6 +325,10 @@ namespace engine::scene {
 	// respawn somebody, and a swap leaves the list empty before the first one
 	// runs - so the spawn it causes belongs to the next drain instead of being
 	// appended to the list being walked.
+	//
+	// In a replica the list is what changed in the adopted rows since the last
+	// drain. A player first seen already holding a character reports nothing:
+	// whoever meets that player reads `Character`.
 	//
 	// @param store The world.
 	// @param out   Filled with what happened, in order. Cleared first.

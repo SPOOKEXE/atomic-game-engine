@@ -708,3 +708,41 @@ TEST_CASE("a character arriving and leaving is recorded once, in order", "[scene
 	changes = Possessions(store);
 	CHECK(changes.empty());
 }
+
+TEST_CASE("A replica reports the characters it adopts", "[scene][characters]") {
+	// The rows arrive from a snapshot, as a client's do, so nothing here goes
+	// through the calls that record a change.
+	World world;
+	Store &store = world.Store_;
+	const Entity player = AddPlayer(store, "Adopted");
+	const Entity first = LoadCharacter(store, player);
+	REQUIRE(first != NULL_ENTITY);
+	const auto held = *store.Get<engine::scene::PlayerCharacters>(player);
+	(void)Possessions(store);
+
+	store.SetAdoptOnly(true);
+
+	// Met already holding one.
+	CHECK(Possessions(store).empty());
+
+	const auto adopt = [&](Entity active) {
+		store.SetAdoptOnly(false);
+		auto row = held;
+		row.Active = active;
+		store.Set(player, row);
+		store.SetAdoptOnly(true);
+		return Possessions(store);
+	};
+
+	std::vector<engine::scene::CharacterChange> changes = adopt(NULL_ENTITY);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Removing);
+	CHECK(changes[0].Character == first);
+
+	changes = adopt(first);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Kind == engine::scene::CharacterChangeKind::Added);
+	CHECK(changes[0].Player == player);
+	CHECK(changes[0].Character == first);
+	CHECK(Possessions(store).empty());
+}

@@ -250,6 +250,46 @@ namespace engine::scene {
 			store.SetResource(changes);
 		}
 
+		// Compares every player's adopted row with what the last drain saw,
+		// appends the differences to `out` and returns whether `changes` moved.
+		//
+		// A character whose model has not arrived yet, or has gone, counts as
+		// none, so the arrival is reported on the tick a handler can read it.
+		bool
+		NoteAdoptedCharacters(ecs::Store &store, CharacterChanges &changes, std::vector<CharacterChange> &out) {
+			bool moved = std::erase_if(changes.Known, [&](const CharacterChanges::Seen &seen) {
+							 return !store.Alive(seen.Player);
+						 }) > 0;
+			store.Each<const PlayerCharacters>([&](ecs::Entity player, const PlayerCharacters &row) {
+				PlayerCharacters held = row;
+				if (held.Active != ecs::NULL_ENTITY && !store.Alive(held.Active)) held.Active = ecs::NULL_ENTITY;
+
+				const auto seen = std::ranges::find(changes.Known, player, &CharacterChanges::Seen::Player);
+				if (seen == changes.Known.end()) {
+					changes.Known.push_back({player, held});
+					moved = true;
+					return;
+				}
+				const PlayerCharacters before = seen->Held;
+				const bool roster =
+					before.Count != held.Count || !std::ranges::equal(before.Roster, held.Roster);
+				if (!roster && before.Active == held.Active) return;
+
+				seen->Held = held;
+				moved = true;
+				if (roster) out.push_back({player, held.Active, CharacterChangeKind::Roster, {}});
+				if (before.Active == held.Active) return;
+				// A destroyed body already fired from the store's removal hook.
+				if (before.Active != ecs::NULL_ENTITY && store.Alive(before.Active)) {
+					out.push_back({player, before.Active, CharacterChangeKind::Removing, {}});
+				}
+				if (held.Active != ecs::NULL_ENTITY) {
+					out.push_back({player, held.Active, CharacterChangeKind::Added, {}});
+				}
+			});
+			return moved;
+		}
+
 		// How many ticks a delay in seconds is.
 		//
 		// **`DebrisQueue`'s conversion, and it is the same one for the same
@@ -769,6 +809,13 @@ namespace engine::scene {
 
 	void TakeCharacterChanges(ecs::Store &store, std::vector<CharacterChange> &out) {
 		out.clear();
+
+		if (store.AdoptOnly()) {
+			CharacterChanges changes;
+			if (const CharacterChanges *held = store.Resource<CharacterChanges>()) changes = *held;
+			if (NoteAdoptedCharacters(store, changes, out)) store.SetResource(changes);
+			return;
+		}
 
 		auto *changes = store.ResourceMutable<CharacterChanges>();
 		if (changes == nullptr) {
