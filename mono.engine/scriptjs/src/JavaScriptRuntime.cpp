@@ -1084,32 +1084,6 @@ namespace engine::script {
 			note(FireJsSignal(Context, kind, use.Tool, 0, nullptr));
 		}
 
-		// RemoteEvent calls from the other end of the link, as the Luau side delivers them.
-		const auto remoteKind = [](bool toServer) {
-			return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
-		};
-		for (const RemoteEventArrival &call :
-			 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
-				 return signals.Connected(remoteKind(toServer), event);
-			 })) {
-			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
-				budget->Base = budget->Taken;
-			std::vector<JSValue> arguments;
-			arguments.reserve(call.Arguments.Items.size() + 1);
-			if (call.ToServer) arguments.push_back(MakeJsInstance(Context, call.Sender));
-			for (const ScriptValue &argument : call.Arguments.Items)
-				arguments.push_back(FromScriptValue(Context, argument));
-			note(FireJsSignal(
-				Context,
-				remoteKind(call.ToServer),
-				call.Event,
-				static_cast<int>(arguments.size()),
-				arguments.data()
-			));
-			for (JSValue &argument : arguments)
-				JS_FreeValue(Context, argument);
-		}
-
 		// Chat entries, beside the interactions, as the Luau side delivers them.
 		const ecs::Entity chat = scene::ChatServiceOf(Store);
 		for (const TextChatMessage &message : TakeTextChatRecords(Store, TextChatCursor)) {
@@ -1197,6 +1171,32 @@ namespace engine::script {
 			std::vector<gui::GuiEvent> events;
 			events.swap(PendingGuiEvents);
 			note(PumpJsGuiEvents(Context, events));
+		}
+
+		// RemoteEvent calls from the other end of the link, as the Luau side delivers them.
+		const auto remoteKind = [](bool toServer) {
+			return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
+		};
+		for (const RemoteEventArrival &call :
+			 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
+				 return signals.Connected(remoteKind(toServer), event);
+			 })) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			std::vector<JSValue> arguments;
+			arguments.reserve(call.Arguments.Items.size() + 1);
+			if (call.ToServer) arguments.push_back(MakeJsInstance(Context, call.Sender));
+			for (const ScriptValue &argument : call.Arguments.Items)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context,
+				remoteKind(call.ToServer),
+				call.Event,
+				static_cast<int>(arguments.size()),
+				arguments.data()
+			));
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
 		}
 
 		note(PumpJsTasks(Context));

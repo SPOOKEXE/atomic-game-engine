@@ -560,6 +560,11 @@ namespace engine::script {
 		// authored event route for scripted tutorials and tests.
 		virtual std::string DispatchPointerSignal(SignalKind kind, ecs::Entity subject, float x, float y) = 0;
 
+		// Delivers a signal that hands its handler one `InputObject`, which is
+		// what `InputBegan`, `InputEnded` and `InputChanged` of a `GuiObject` do.
+		virtual std::string
+		DispatchInputSignal(SignalKind kind, ecs::Entity subject, const InputReport &report) = 0;
+
 		// Delivers a drag signal with its canvas position and total displacement.
 		// Virtual drag methods use this route so handlers receive the same four
 		// values as a detector driven by the pointer router.

@@ -118,6 +118,46 @@ namespace engine::script {
 		return report;
 	}
 
+	InputReport GuiReport(const gui::GuiEvent &event, const scene::InputState *input) {
+		InputReport report;
+		report.Position = core::Vector3{event.Position.X, event.Position.Y, 0.0f};
+		const bool touched = input != nullptr && input->LastSource == scene::InputSource::Touch;
+		const scene::InputSource primary =
+			touched ? scene::InputSource::Touch : scene::InputSource::MouseButton1;
+		switch (event.Kind) {
+		case gui::EventKind::InputBegan:
+			report.Source = primary;
+			report.State = core::Name("Begin");
+			break;
+		case gui::EventKind::InputEnded:
+			report.Source = primary;
+			report.State = core::Name("End");
+			break;
+		case gui::EventKind::MouseButton2Began:
+			report.Source = scene::InputSource::MouseButton2;
+			report.State = core::Name("Begin");
+			break;
+		case gui::EventKind::MouseButton2Ended:
+			report.Source = scene::InputSource::MouseButton2;
+			report.State = core::Name("End");
+			break;
+		case gui::EventKind::Scrolled:
+			report.Source = scene::InputSource::MouseWheel;
+			report.State = core::Name("Change");
+			report.Position.Z = event.Wheel;
+			report.Delta.Z = event.Wheel;
+			break;
+		default:
+			report.Source = touched ? scene::InputSource::Touch : scene::InputSource::MouseMovement;
+			report.State = core::Name("Change");
+			if (input != nullptr) {
+				report.Delta = core::Vector3{input->MouseDelta.X, input->MouseDelta.Y, 0.0f};
+			}
+			break;
+		}
+		return report;
+	}
+
 	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event) {
 		if (event.Kind == scene::TouchEventKind::Pinch) {
 			return gui::ScreenTakesInputAt(store, event.Position) ||

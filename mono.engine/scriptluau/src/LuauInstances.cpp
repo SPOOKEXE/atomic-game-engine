@@ -193,6 +193,7 @@ namespace engine::script {
 			{"Focused", SignalKind::GuiFocused},
 			{"FreeFalling", SignalKind::HumanoidFreeFalling},
 			{"InputBegan", SignalKind::GuiInputBegan},
+			{"InputChanged", SignalKind::GuiInputChanged},
 			{"InputEnded", SignalKind::GuiInputEnded},
 			{"InsertRequested", SignalKind::GuiNodeInsertRequested},
 			{"Interacted", SignalKind::AffordanceInteracted},
@@ -1261,6 +1262,10 @@ namespace engine::script {
 				firstError = std::move(message);
 			}
 		};
+		const auto fireInput = [&](SignalKind kind, const gui::GuiEvent &event) {
+			PushInputObject(state, GuiReport(event, context.World->Resource<scene::InputState>()));
+			note(FireSignal(state, kind, event.Instance, 1));
+		};
 
 		for (const gui::GuiEvent &event : events) {
 			// **An element may have been destroyed since the router named it.**
@@ -1285,25 +1290,38 @@ namespace engine::script {
 				lua_pushnumber(state, event.Position.X);
 				lua_pushnumber(state, event.Position.Y);
 				note(FireSignal(state, kind, event.Instance, 2));
+				if (event.Kind == gui::EventKind::MouseMoved) {
+					fireInput(SignalKind::GuiInputChanged, event);
+				}
 				break;
 			}
 
+			case gui::EventKind::Scrolled:
+				fireInput(SignalKind::GuiInputChanged, event);
+				break;
+
 			case gui::EventKind::InputBegan:
-				note(FireSignal(state, SignalKind::GuiInputBegan, event.Instance, 0));
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton1Down, event.Instance, 0));
 				break;
 
 			case gui::EventKind::InputEnded:
-				note(FireSignal(state, SignalKind::GuiInputEnded, event.Instance, 0));
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton1Up, event.Instance, 0));
 				break;
 
 			case gui::EventKind::MouseButton2Began:
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton2Down, event.Instance, 0));
 				break;
 
 			case gui::EventKind::MouseButton2Ended:
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireSignal(state, SignalKind::GuiMouseButton2Up, event.Instance, 0));
+				break;
+
+			case gui::EventKind::MouseButton2Activated:
+				note(FireSignal(state, SignalKind::GuiMouseButton2Click, event.Instance, 0));
 				break;
 
 			case gui::EventKind::MouseButton1Changed:

@@ -710,14 +710,18 @@ declare interface PropertyChangedSignal {
 	Equals(other: PropertyChangedSignal): boolean;
 }
 
-// The 2D tree's input, in two shapes because the arguments differ. See the Luau
-// half for why the three input signals take none: Roblox hands them an
-// `InputObject`, and `gui::GuiEvent` carries nothing one could be built from
-// without inventing the field a handler reads it for.
+// The 2D tree's input, in three shapes because the arguments differ. See the
+// Luau half for why `GuiSignal` takes none.
 declare interface GuiSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
 	Equals(other: GuiSignal): boolean;
+}
+
+declare interface InputObjectSignal {
+	Connect(handler: (input: InputObject) => void): RBXScriptConnection;
+	Once(handler: (input: InputObject) => void): RBXScriptConnection;
+	Equals(other: InputObjectSignal): boolean;
 }
 
 // `(x, y)` in canvas pixels, which is Roblox's signature exactly.
@@ -2518,8 +2522,9 @@ declare interface Instance {
 	readonly OnMouse2Down: GuiSignal;
 	readonly OnMouse2Up: GuiSignal;
 	readonly OnMouse2Changed: PointerSignal;
-	readonly InputBegan: GuiSignal;
-	readonly InputEnded: GuiSignal;
+	readonly InputBegan: InputObjectSignal;
+	readonly InputChanged: InputObjectSignal;
+	readonly InputEnded: InputObjectSignal;
 	readonly MouseEnter: PointerSignal;
 	readonly MouseLeave: PointerSignal;
 	readonly MouseMoved: PointerSignal;

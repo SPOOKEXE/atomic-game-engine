@@ -1242,20 +1242,11 @@ namespace engine::script {
 	// that list out from under the walk. `Runtime::DeliverGuiEvents` writes them
 	// down and this hands them over at the barrier.
 	//
-	// **The arguments each signal gets, and the one that is deliberately
-	// empty.** `MouseEnter`, `MouseLeave` and `MouseMoved` are called with
-	// `(x, y)` in canvas pixels, which is Roblox's signature exactly.
-	// `Activated`, `InputBegan` and `InputEnded` are called with **nothing**:
-	// Roblox passes an `InputObject`, and an argument nobody can rely on is worse
-	// than an argument that is not there.
-	//
-	// **The datatype exists since v0.16 and this still passes nothing**, which is
-	// a narrower gap than it was and worth stating rather than closing by reflex.
-	// `gui::GuiEvent` carries a kind, an entity and two points - no key, no
-	// button, no `Enum.UserInputType` - so an `InputObject` built here would have
-	// to *invent* the field a handler reads it for. What closing this needs is
-	// `gui::Router` recording which button produced an event, which is a change
-	// in `gui` and not one here.
+	// **The arguments each signal gets.** `MouseEnter`, `MouseLeave` and
+	// `MouseMoved` are called with `(x, y)` in canvas pixels, which is Roblox's
+	// signature exactly. `InputBegan`, `InputChanged` and `InputEnded` get the
+	// `InputObject` that `GuiReport` builds. `Activated` gets nothing, because a
+	// key or a gamepad can activate a button with no pointer report behind it.
 	//
 	// @param state  The VM to deliver into.
 	// @param events What the host collected since the last beat.

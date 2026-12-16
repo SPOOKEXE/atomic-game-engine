@@ -134,6 +134,18 @@ namespace engine::script {
 	// `Enum.UserInputType.Touch` input in window pixels.
 	InputReport TouchReport(const scene::TouchEvent &event);
 
+	// The `InputObject` a `GuiObject`'s `InputBegan`, `InputEnded` and
+	// `InputChanged` hand over for one router event, in canvas pixels.
+	//
+	// A press made by a finger reads as `Enum.UserInputType.Touch`, because the
+	// router has one pointer and only the input state knows what moved it.
+	//
+	// @param event What the router said happened.
+	// @param input This world's input state, or null when nobody writes one.
+	// @return The report a handler is given.
+	// @since v0.27
+	InputReport GuiReport(const gui::GuiEvent &event, const scene::InputState *input);
+
 	// Whether a touch event belongs to the 2D interface: the finger landed on
 	// an element that takes input, or, for a pinch, either finger is on one.
 	// What a touch's `gameProcessedEvent` is, decided by position rather than

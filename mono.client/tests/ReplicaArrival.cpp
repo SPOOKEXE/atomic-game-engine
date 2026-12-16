@@ -443,6 +443,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 		// `Translator` is made by each run and each client for itself.
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
+		// `RemoteEvent` calls wait in queues that belong to one end of one link.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -465,7 +466,7 @@ TEST_CASE("every interface and script component is classified", "[client][replic
 			name == "script.ProceduralQueueOwner" || name == "script.BakedProceduralReference" ||
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
-			name == "script.Translator";
+			name == "script.Translator" || name == "script.RemoteTraffic";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}

@@ -1589,8 +1589,6 @@ TEST_CASE(
 			panelFrame(centre, false);
 			panelFrame(centre, true);
 			panelFrame(centre, false);
-			// The release fires the control's request, which the server hears one beat later.
-			panelFrame(centre, false);
 		};
 		press("COND");
 

@@ -828,6 +828,12 @@ namespace engine::script {
 				return FireSignal(State, kind, subject, 2);
 			}
 
+			std::string
+			DispatchInputSignal(SignalKind kind, ecs::Entity subject, const InputReport &report) override {
+				PushInputObject(State, report);
+				return FireSignal(State, kind, subject, 1);
+			}
+
 			std::string DispatchDragSignal(
 				SignalKind kind, ecs::Entity subject, float x, float y, float dx, float dy
 			) override {

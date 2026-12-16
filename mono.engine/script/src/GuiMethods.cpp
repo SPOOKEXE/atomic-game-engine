@@ -279,6 +279,25 @@ namespace engine::script {
 			};
 		}
 
+		// Fires one of the three input signals with the `InputObject` the pointer
+		// router would have built for `kind` at `point`.
+		void FireInput(
+			ScriptCall &call,
+			SignalKind signal,
+			gui::EventKind kind,
+			const core::Vector2 &point,
+			float wheel = 0.0f
+		) {
+			gui::GuiEvent event;
+			event.Kind = kind;
+			event.Instance = call.Subject();
+			event.Position = point;
+			event.Wheel = wheel;
+			RaiseIfHandlerFailed(
+				call, call.DispatchInputSignal(signal, call.Subject(), GuiReport(event, nullptr))
+			);
+		}
+
 		// `guiObject:VirtualHover()`
 		//
 		// A virtual event has no device position. The laid-out centre is the one
@@ -307,6 +326,7 @@ namespace engine::script {
 			RaiseIfHandlerFailed(
 				call, call.DispatchPointerSignal(SignalKind::GuiMouseMoved, call.Subject(), point.X, point.Y)
 			);
+			FireInput(call, SignalKind::GuiInputChanged, gui::EventKind::MouseMoved, point);
 		}
 
 		// `textBox:VirtualFocus()`
@@ -358,7 +378,15 @@ namespace engine::script {
 		// `scrollingFrame:VirtualScroll(notches)`
 		void VirtualScroll(ScriptCall &call) {
 			RequireScrollingFrame(call, "VirtualScroll");
-			(void)gui::Scroll(call.World(), call.Subject(), static_cast<float>(call.AsNumber(0)));
+			const float notches = static_cast<float>(call.AsNumber(0));
+			(void)gui::Scroll(call.World(), call.Subject(), notches);
+			FireInput(
+				call,
+				SignalKind::GuiInputChanged,
+				gui::EventKind::Scrolled,
+				VirtualPointerPosition(call.World(), call.Subject()),
+				notches
+			);
 		}
 
 		uint32_t Unsigned32(ScriptCall &call, size_t index, const char *name) {
@@ -523,13 +551,23 @@ namespace engine::script {
 
 		void VirtualLeftHold(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualLeftHold");
-			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiInputBegan, call.Subject()));
+			FireInput(
+				call,
+				SignalKind::GuiInputBegan,
+				gui::EventKind::InputBegan,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton1Down, call.Subject()));
 		}
 
 		void VirtualLeftRelease(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualLeftRelease");
-			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiInputEnded, call.Subject()));
+			FireInput(
+				call,
+				SignalKind::GuiInputEnded,
+				gui::EventKind::InputEnded,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton1Up, call.Subject()));
 		}
 
@@ -545,11 +583,23 @@ namespace engine::script {
 
 		void VirtualRightHold(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualRightHold");
+			FireInput(
+				call,
+				SignalKind::GuiInputBegan,
+				gui::EventKind::MouseButton2Began,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton2Down, call.Subject()));
 		}
 
 		void VirtualRightRelease(ScriptCall &call) {
 			RequireGuiButton(call, "VirtualRightRelease");
+			FireInput(
+				call,
+				SignalKind::GuiInputEnded,
+				gui::EventKind::MouseButton2Ended,
+				VirtualPointerPosition(call.World(), call.Subject())
+			);
 			RaiseIfHandlerFailed(call, call.DispatchSignal(SignalKind::GuiMouseButton2Up, call.Subject()));
 		}
 

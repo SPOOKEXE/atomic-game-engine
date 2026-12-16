@@ -2022,10 +2022,25 @@ namespace engine::gui {
 				}
 			}
 		}
+		const bool secondaryWasDown = SecondaryWasDown;
 		if (RouteSecondary(store, list, pointer)) {
 			Last = pointer.Position;
 			Started = true;
 			return;
+		}
+
+		// A secondary press no node canvas wanted is an ordinary one, under the
+		// primary button's rule: it ends on the element it began on, and counts
+		// as a click only when the button comes up there.
+		if (SecondaryHolding != NULL_ENTITY && (!pointer.SecondaryDown || pointer.Cancelled)) {
+			const Entity released = std::exchange(SecondaryHolding, NULL_ENTITY);
+			emit(EventKind::MouseButton2Ended, released);
+			if (released == found && !pointer.Cancelled) {
+				emit(EventKind::MouseButton2Activated, released);
+			}
+		} else if (pointer.SecondaryDown && !secondaryWasDown && pointer.Inside && !pointer.Cancelled) {
+			SecondaryHolding = found;
+			emit(EventKind::MouseButton2Began, found);
 		}
 
 		const auto lostOwner = [&](Entity owner) {
@@ -2387,6 +2402,12 @@ namespace engine::gui {
 		// from under the button before it is pressed.
 		if (pointer.Wheel != 0.0f && pointer.Inside) {
 			Wheel(store, list, pointer);
+			for (Entity over = found; over != NULL_ENTITY; over = store.ParentOf(over)) {
+				if (store.Get<Element>(over) == nullptr) continue;
+				const size_t before = Events.size();
+				emit(EventKind::Scrolled, over);
+				if (Events.size() > before) Events.back().Wheel = pointer.Wheel;
+			}
 		}
 
 		Last = pointer.Position;

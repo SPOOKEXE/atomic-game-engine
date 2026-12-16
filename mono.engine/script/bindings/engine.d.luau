@@ -536,21 +536,22 @@ declare extern type AncestrySignal with
 	function Once(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
 end
 
--- The 2D tree's input, in two shapes because the arguments differ.
+-- The 2D tree's input, in three shapes because the arguments differ.
 --
--- **`GuiSignal` takes no arguments and that is deliberate rather than
--- unfinished.** Roblox hands `Activated`, `InputBegan` and `InputEnded` an
--- `InputObject`, and a handler that cannot rely on an argument is better than
--- one relying on an argument that will move.
---
--- **The datatype exists since v0.16 and this still takes none**, which is a
--- narrower gap than it was. `gui::GuiEvent` carries a kind, an entity and two
--- points - no key, no button, no `Enum.UserInputType` - so an `InputObject`
--- built for these would have to *invent* the field a handler reads it for. What
--- closing it needs is `gui::Router` recording which button produced an event.
+-- `GuiSignal` takes no arguments: Roblox hands `Activated` an `InputObject`,
+-- and here a key, a gamepad or a screen reader can activate a button with no
+-- pointer report behind it.
 declare extern type GuiSignal with
 	function Connect(self, handler: () -> ()): RBXScriptConnection
 	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- What a `GuiObject`'s `InputBegan`, `InputChanged` and `InputEnded` call a
+-- handler with: which button, finger, motion or wheel notch it was, in canvas
+-- pixels.
+declare extern type InputObjectSignal with
+	function Connect(self, handler: (input: InputObject) -> ()): RBXScriptConnection
+	function Once(self, handler: (input: InputObject) -> ()): RBXScriptConnection
 end
 
 -- `tween.Completed`, which takes no arguments.
@@ -2733,8 +2734,9 @@ declare extern type Instance with
 	OnMouse2Down: GuiSignal
 	OnMouse2Up: GuiSignal
 	OnMouse2Changed: PointerSignal
-	InputBegan: GuiSignal
-	InputEnded: GuiSignal
+	InputBegan: InputObjectSignal
+	InputChanged: InputObjectSignal
+	InputEnded: InputObjectSignal
 	MouseEnter: PointerSignal
 	MouseLeave: PointerSignal
 	MouseMoved: PointerSignal

@@ -4965,7 +4965,7 @@ TEST_CASE(
 			typed:VirtualSubmit()
 			scroll:VirtualScroll(-1)
 			assert(scroll.CanvasPosition.Y == 60)
-			assert(record.Name == 'RecordHUVB1EUB1EUAM2R2RCBCEFLSXTQ', record.Name)
+			assert(record.Name == 'RecordHUVB1EUB1EUAMB2ERB2ERCBCEFLSXTQ', record.Name)
 		)"
 														: R"(
 				const record = Instance.new('Part');
@@ -5046,7 +5046,7 @@ TEST_CASE(
 				typed.VirtualSubmit();
 				scroll.VirtualScroll(-1);
 				if (scroll.CanvasPosition.Y !== 60) throw new Error('bad virtual scroll');
-				if (record.Name !== 'RecordHUVB1EUB1EUAM2R2RCBCEFLSXTQ') throw new Error(record.Name);
+				if (record.Name !== 'RecordHUVB1EUB1EUAMB2ERB2ERCBCEFLSXTQ') throw new Error(record.Name);
 			)";
 
 		MustRun(*runtime, source);

@@ -123,8 +123,9 @@
 				{"kind":"method","name":"GetWetness","parameters":[{"name":"at","type":"(Vector2 | Vector3)?"}],"returns":"{ Covered: number, Drops: number, Film: number, Readings: number, Soak: number }"},
 				{"kind":"method","name":"HasComponent","parameters":[{"name":"component","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"HasTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
-				{"kind":"event","name":"InputBegan","type":"GuiSignal","parameters":[]},
-				{"kind":"event","name":"InputEnded","type":"GuiSignal","parameters":[]},
+				{"kind":"event","name":"InputBegan","type":"InputObjectSignal","parameters":[{"name":"input","type":"InputObject"}]},
+				{"kind":"event","name":"InputChanged","type":"InputObjectSignal","parameters":[{"name":"input","type":"InputObject"}]},
+				{"kind":"event","name":"InputEnded","type":"InputObjectSignal","parameters":[{"name":"input","type":"InputObject"}]},
 				{"kind":"method","name":"IsA","parameters":[{"name":"className","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"IsAncestorOf","parameters":[{"name":"descendant","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"IsDescendantOf","parameters":[{"name":"ancestor","type":"Instance"}],"returns":"boolean"},
@@ -4043,6 +4044,14 @@
 				{"kind":"property","name":"Position","type":"Vector3","writable":false},
 				{"kind":"property","name":"UserInputState","type":"Enum.UserInputState","writable":false},
 				{"kind":"property","name":"UserInputType","type":"Enum.UserInputType","writable":false}
+			]
+		},
+		{
+			"name": "InputObjectSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(input: InputObject) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(input: InputObject) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{

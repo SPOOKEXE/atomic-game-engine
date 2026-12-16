@@ -908,6 +908,14 @@ namespace engine::script {
 				return error;
 			}
 
+			std::string
+			DispatchInputSignal(SignalKind kind, ecs::Entity subject, const InputReport &report) override {
+				JSValue argument = MakeJsInputObject(Context, report);
+				const std::string error = FireJsSignal(Context, kind, subject, 1, &argument);
+				JS_FreeValue(Context, argument);
+				return error;
+			}
+
 			std::string DispatchDragSignal(
 				SignalKind kind, ecs::Entity subject, float x, float y, float dx, float dy
 			) override {

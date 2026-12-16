@@ -142,12 +142,15 @@ namespace {
 		// exactly the bug that shipped - so the pointer goes in and a signal
 		// comes out.
 		void Frame(Runtime &runtime, float x, float y, bool down) {
-			Compile();
-
 			engine::gui::Pointer pointer;
 			pointer.Position = Vector2{x, y};
 			pointer.Down = down;
+			Step(runtime, pointer);
+		}
 
+		// `Frame` for a pointer that does more than point and press.
+		void Step(Runtime &runtime, const engine::gui::Pointer &pointer) {
+			Compile();
 			runtime.DeliverGuiEvents(Route.Update(Data, List.Commands(), pointer));
 
 			Data.FlushSignals();
@@ -356,6 +359,79 @@ TEST_CASE("every gui signal a button has actually fires, in both languages", "[s
 		// `MouseButton1Click` a second name for one event rather than a member
 		// that exists and never fires - the failure this suite is named after.
 		CHECK(world.Log() == "enter moved began down ended up activated clicked leave ");
+	}
+}
+
+TEST_CASE(
+	"a gui input handler is told which button, where, and how far the wheel", "[scripting][guisurface]"
+) {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.inputobject");
+		const Entity panel = world.Box("Frame", "Panel", 0.0f, 0.0f, 300.0f, 300.0f);
+		const Entity button = world.Make("TextButton", "Button", panel);
+		engine::gui::Element element;
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, 100.0f};
+		world.Data.Set(button, element);
+
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const std::string connect =
+			language == Language::Luau
+				? Note(language) +
+					  "local gui = game:GetService('Players').LocalPlayer\n"
+					  "local button = gui:FindFirstChild('Button', true)\n"
+					  "local panel = gui:FindFirstChild('Panel', true)\n"
+					  "local function say(input)\n"
+					  "	note(input.UserInputType.Name .. ':' .. input.UserInputState.Name .. ':' ..\n"
+					  "		input.Position.X .. ',' .. input.Position.Z .. ' ')\n"
+					  "end\n"
+					  "button.InputBegan:Connect(say)\n"
+					  "button.InputChanged:Connect(say)\n"
+					  "button.InputEnded:Connect(say)\n"
+					  "button.MouseButton2Click:Connect(function() note('right ') end)\n"
+					  "panel.InputChanged:Connect(function(input) note('panel ' .. input.Position.Z .. ' ') "
+					  "end)\n"
+				: Note(language) +
+					  "const gui = game.GetService('Players').LocalPlayer\n"
+					  "const button = gui.FindFirstChild('Button', true)\n"
+					  "const panel = gui.FindFirstChild('Panel', true)\n"
+					  "const say = input => note(input.UserInputType.Name + ':' + input.UserInputState.Name "
+					  "+ ':' +\n"
+					  "	input.Position.X + ',' + input.Position.Z + ' ')\n"
+					  "button.InputBegan.Connect(say)\n"
+					  "button.InputChanged.Connect(say)\n"
+					  "button.InputEnded.Connect(say)\n"
+					  "button.MouseButton2Click.Connect(() => note('right '))\n"
+					  "panel.InputChanged.Connect(input => note('panel ' + input.Position.Z + ' '))\n";
+		const bool connected = runtime->Run(connect.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(connected);
+
+		const auto frame = [&](float x, bool primary, bool secondary, float wheel) {
+			engine::gui::Pointer pointer;
+			pointer.Position = Vector2{x, 20.0f};
+			pointer.Down = primary;
+			pointer.SecondaryDown = secondary;
+			pointer.Wheel = wheel;
+			world.Step(*runtime, pointer);
+		};
+		frame(20.0f, false, false, 0.0f);
+		frame(30.0f, true, false, 0.0f);
+		frame(30.0f, false, false, 0.0f);
+		frame(30.0f, false, true, 0.0f);
+		frame(30.0f, false, false, 0.0f);
+		frame(30.0f, false, false, 2.0f);
+		// A secondary press let go of elsewhere ends where it began and is no click.
+		frame(30.0f, false, true, 0.0f);
+		frame(200.0f, false, false, 0.0f);
+
+		CHECK(
+			world.Log() == "MouseMovement:Change:30,0 MouseButton1:Begin:30,0 MouseButton1:End:30,0 "
+						   "MouseButton2:Begin:30,0 MouseButton2:End:30,0 right "
+						   "MouseWheel:Change:30,2 panel 2 "
+						   "MouseButton2:Begin:30,0 MouseButton2:End:200,0 "
+		);
 	}
 }
 

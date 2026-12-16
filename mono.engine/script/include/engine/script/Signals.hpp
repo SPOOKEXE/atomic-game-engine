@@ -186,6 +186,12 @@ namespace engine::script {
 		// drag off a button and back one interaction rather than two.
 		GuiInputEnded,
 
+		// `guiObject.InputChanged` - the pointer moved or the wheel turned over
+		// it. All three carry an `InputObject` built by `GuiReport`.
+		//
+		// @since v0.27
+		GuiInputChanged,
+
 		// The explicit primary-button edges. Both the pointer router and the
 		// virtual controls fire these beside the generic input pair.
 		//@{

@@ -1828,28 +1828,6 @@ namespace engine::script {
 			}
 		}
 		{
-			// RemoteEvent calls from the other end of the link. Each gets its own
-			// step budget, so one caller's slow handler cannot spend another's.
-			ENGINE_PROFILE_CAT("script remote events", core::ProfileCategory::Script);
-			const auto kindOf = [](bool toServer) {
-				return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
-			};
-			const SignalTable &signals = ContextOf(State).Signals;
-			for (const RemoteEventArrival &call :
-				 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
-					 return signals.Connected(kindOf(toServer), event);
-				 })) {
-				BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
-				const int count = static_cast<int>(call.Arguments.Items.size()) + (call.ToServer ? 1 : 0);
-				// Arguments come off the wire, so their count is the caller's choice.
-				if (lua_checkstack(State, count + LUA_MINSTACK) == 0) continue;
-				if (call.ToServer) PushInstanceValue(State, call.Sender);
-				for (const ScriptValue &argument : call.Arguments.Items)
-					PushScriptValue(State, argument);
-				note(FireSignal(State, kindOf(call.ToServer), call.Event, count));
-			}
-		}
-		{
 			// Chat entries logged since the last barrier: this host's own sends
 			// as `SendingMessage`, everything else as `MessageReceived`.
 			ENGINE_PROFILE_CAT("script text chat", core::ProfileCategory::Script);
@@ -1983,6 +1961,30 @@ namespace engine::script {
 			std::vector<gui::GuiEvent> events;
 			events.swap(PendingGuiEvents);
 			note(PumpGuiEvents(State, events));
+		}
+		{
+			// RemoteEvent calls from the other end of the link. Each gets its own
+			// step budget, so one caller's slow handler cannot spend another's. After
+			// the interface, so in a world that is both ends a click and the request
+			// it sends share a beat.
+			ENGINE_PROFILE_CAT("script remote events", core::ProfileCategory::Script);
+			const auto kindOf = [](bool toServer) {
+				return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
+			};
+			const SignalTable &signals = ContextOf(State).Signals;
+			for (const RemoteEventArrival &call :
+				 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
+					 return signals.Connected(kindOf(toServer), event);
+				 })) {
+				BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+				const int count = static_cast<int>(call.Arguments.Items.size()) + (call.ToServer ? 1 : 0);
+				// Arguments come off the wire, so their count is the caller's choice.
+				if (lua_checkstack(State, count + LUA_MINSTACK) == 0) continue;
+				if (call.ToServer) PushInstanceValue(State, call.Sender);
+				for (const ScriptValue &argument : call.Arguments.Items)
+					PushScriptValue(State, argument);
+				note(FireSignal(State, kindOf(call.ToServer), call.Event, count));
+			}
 		}
 		{
 			ENGINE_PROFILE_CAT("script tasks", core::ProfileCategory::Script);

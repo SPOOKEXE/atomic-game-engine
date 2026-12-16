@@ -563,6 +563,7 @@ namespace engine::gui {
 			Canvas = ecs::NULL_ENTITY;
 			DropNodeCanvasGesture();
 			SecondaryWasDown = false;
+			SecondaryHolding = ecs::NULL_ENTITY;
 		}
 
 		// The `ScrollingFrame` whose bar is being dragged, or null.
@@ -786,6 +787,9 @@ namespace engine::gui {
 		// @since v0.26
 		std::shared_ptr<detail::NodeCanvasEditor> Graph;
 		bool SecondaryWasDown = false;
+
+		// The element the secondary button went down on, or null.
+		ecs::Entity SecondaryHolding;
 
 		// What `PublishInteraction` last wrote.
 		//@{

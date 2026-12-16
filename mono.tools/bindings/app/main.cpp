@@ -1156,21 +1156,22 @@ declare extern type AncestrySignal with
 	function Once(self, handler: (instance: Instance, parent: Instance) -> ()): RBXScriptConnection
 end
 
--- The 2D tree's input, in two shapes because the arguments differ.
+-- The 2D tree's input, in three shapes because the arguments differ.
 --
--- **`GuiSignal` takes no arguments and that is deliberate rather than
--- unfinished.** Roblox hands `Activated`, `InputBegan` and `InputEnded` an
--- `InputObject`, and a handler that cannot rely on an argument is better than
--- one relying on an argument that will move.
---
--- **The datatype exists since v0.16 and this still takes none**, which is a
--- narrower gap than it was. `gui::GuiEvent` carries a kind, an entity and two
--- points - no key, no button, no `Enum.UserInputType` - so an `InputObject`
--- built for these would have to *invent* the field a handler reads it for. What
--- closing it needs is `gui::Router` recording which button produced an event.
+-- `GuiSignal` takes no arguments: Roblox hands `Activated` an `InputObject`,
+-- and here a key, a gamepad or a screen reader can activate a button with no
+-- pointer report behind it.
 declare extern type GuiSignal with
 	function Connect(self, handler: () -> ()): RBXScriptConnection
 	function Once(self, handler: () -> ()): RBXScriptConnection
+end
+
+-- What a `GuiObject`'s `InputBegan`, `InputChanged` and `InputEnded` call a
+-- handler with: which button, finger, motion or wheel notch it was, in canvas
+-- pixels.
+declare extern type InputObjectSignal with
+	function Connect(self, handler: (input: InputObject) -> ()): RBXScriptConnection
+	function Once(self, handler: (input: InputObject) -> ()): RBXScriptConnection
 end
 
 -- `tween.Completed`, which takes no arguments.
@@ -4039,11 +4040,6 @@ declare task: {
 				// rather than to `Activated`; this engine's router produces
 				// exactly one primary button, so the two questions have one
 				// answer. `LuauInstances.cpp` says the same from the run time's side.
-				//
-				// **`InputChanged` is deliberately not here.** Roblox's fires for
-				// pointer motion and for the wheel over an element, `gui::Router`
-				// produces motion only, and `MouseMoved` already carries it with
-				// the position an argument-less signal could not.
 				out << "\tMouseButton1Click: GuiSignal\n";
 				out << "\tMouseButton1Down: GuiSignal\n";
 				out << "\tMouseButton1Up: GuiSignal\n";
@@ -4057,8 +4053,9 @@ declare task: {
 				out << "\tOnMouse2Up: GuiSignal\n";
 				out << "\tOnMouse2Changed: PointerSignal\n";
 
-				out << "\tInputBegan: GuiSignal\n";
-				out << "\tInputEnded: GuiSignal\n";
+				out << "\tInputBegan: InputObjectSignal\n";
+				out << "\tInputChanged: InputObjectSignal\n";
+				out << "\tInputEnded: InputObjectSignal\n";
 				out << "\tMouseEnter: PointerSignal\n";
 				out << "\tMouseLeave: PointerSignal\n";
 				out << "\tMouseMoved: PointerSignal\n";
@@ -5306,14 +5303,18 @@ declare interface PropertyChangedSignal {
 	Equals(other: PropertyChangedSignal): boolean;
 }
 
-// The 2D tree's input, in two shapes because the arguments differ. See the Luau
-// half for why the three input signals take none: Roblox hands them an
-// `InputObject`, and `gui::GuiEvent` carries nothing one could be built from
-// without inventing the field a handler reads it for.
+// The 2D tree's input, in three shapes because the arguments differ. See the
+// Luau half for why `GuiSignal` takes none.
 declare interface GuiSignal {
 	Connect(handler: () => void): RBXScriptConnection;
 	Once(handler: () => void): RBXScriptConnection;
 	Equals(other: GuiSignal): boolean;
+}
+
+declare interface InputObjectSignal {
+	Connect(handler: (input: InputObject) => void): RBXScriptConnection;
+	Once(handler: (input: InputObject) => void): RBXScriptConnection;
+	Equals(other: InputObjectSignal): boolean;
 }
 
 // `(x, y)` in canvas pixels, which is Roblox's signature exactly.
@@ -7422,8 +7423,7 @@ declare const task: {
 				// the engine accepts.
 				out << "\treadonly Activated: GuiSignal;\n";
 
-				// Roblox's second name for the one event, matching the Luau half
-				// - and `InputChanged` is absent here for the reason given there.
+				// Roblox's second name for the one event, matching the Luau half.
 				out << "\treadonly MouseButton1Click: GuiSignal;\n";
 				out << "\treadonly MouseButton1Down: GuiSignal;\n";
 				out << "\treadonly MouseButton1Up: GuiSignal;\n";
@@ -7437,8 +7437,9 @@ declare const task: {
 				out << "\treadonly OnMouse2Up: GuiSignal;\n";
 				out << "\treadonly OnMouse2Changed: PointerSignal;\n";
 
-				out << "\treadonly InputBegan: GuiSignal;\n";
-				out << "\treadonly InputEnded: GuiSignal;\n";
+				out << "\treadonly InputBegan: InputObjectSignal;\n";
+				out << "\treadonly InputChanged: InputObjectSignal;\n";
+				out << "\treadonly InputEnded: InputObjectSignal;\n";
 				out << "\treadonly MouseEnter: PointerSignal;\n";
 				out << "\treadonly MouseLeave: PointerSignal;\n";
 				out << "\treadonly MouseMoved: PointerSignal;\n";

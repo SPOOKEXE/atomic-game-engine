@@ -1644,6 +1644,13 @@ namespace engine::script {
 			}
 		};
 
+		const auto fireInput = [&](SignalKind kind, const gui::GuiEvent &event) {
+			JSValue argument =
+				MakeJsInputObject(context, GuiReport(event, bound.World->Resource<scene::InputState>()));
+			note(FireJsSignal(context, kind, event.Instance, 1, &argument));
+			JS_FreeValue(context, argument);
+		};
+
 		for (const gui::GuiEvent &event : events) {
 			// The Luau pump's reason, unchanged: a handler earlier in this loop
 			// may have destroyed what a later one is about, and a close button
@@ -1668,25 +1675,38 @@ namespace engine::script {
 				note(FireJsSignal(context, kind, event.Instance, 2, arguments));
 				JS_FreeValue(context, arguments[0]);
 				JS_FreeValue(context, arguments[1]);
+				if (event.Kind == gui::EventKind::MouseMoved) {
+					fireInput(SignalKind::GuiInputChanged, event);
+				}
 				break;
 			}
 
+			case gui::EventKind::Scrolled:
+				fireInput(SignalKind::GuiInputChanged, event);
+				break;
+
 			case gui::EventKind::InputBegan:
-				note(FireJsSignal(context, SignalKind::GuiInputBegan, event.Instance, 0, nullptr));
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton1Down, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::InputEnded:
-				note(FireJsSignal(context, SignalKind::GuiInputEnded, event.Instance, 0, nullptr));
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton1Up, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::MouseButton2Began:
+				fireInput(SignalKind::GuiInputBegan, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton2Down, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::MouseButton2Ended:
+				fireInput(SignalKind::GuiInputEnded, event);
 				note(FireJsSignal(context, SignalKind::GuiMouseButton2Up, event.Instance, 0, nullptr));
+				break;
+
+			case gui::EventKind::MouseButton2Activated:
+				note(FireJsSignal(context, SignalKind::GuiMouseButton2Click, event.Instance, 0, nullptr));
 				break;
 
 			case gui::EventKind::MouseButton1Changed:
@@ -1953,6 +1973,7 @@ namespace engine::script {
 			),
 
 			JS_CGETSET_DEF("InputBegan", InstanceTreeSignal<SignalKind::GuiInputBegan>, nullptr),
+			JS_CGETSET_DEF("InputChanged", InstanceTreeSignal<SignalKind::GuiInputChanged>, nullptr),
 			JS_CGETSET_DEF("InputEnded", InstanceTreeSignal<SignalKind::GuiInputEnded>, nullptr),
 			JS_CGETSET_DEF("MouseEnter", InstanceTreeSignal<SignalKind::GuiMouseEnter>, nullptr),
 			JS_CGETSET_DEF("MouseLeave", InstanceTreeSignal<SignalKind::GuiMouseLeave>, nullptr),

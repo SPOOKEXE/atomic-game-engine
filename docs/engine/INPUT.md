@@ -46,6 +46,12 @@ script, in the shipped client and in a Studio viewport.
 
 ## Rules
 
+- A `GuiObject`'s `InputBegan`, `InputChanged` and `InputEnded` hand over an
+  `InputObject` in canvas pixels. A wheel turn goes to the element under the
+  pointer and then to each `GuiObject` above it. `Activated` takes no argument,
+  because a key can activate a button too.
+- A right click on an element fires `MouseButton2Click`, unless a node canvas
+  took the press.
 - Hover follows the mouse into any Studio viewport. It needs no click first.
 - A press, keys and typing go to the selected viewport only. Clicking a
   viewport selects it in the same frame as the press.
