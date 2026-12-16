@@ -2360,6 +2360,23 @@
 			"members": [
 				{"kind":"property","name":"Active","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"AnchorPoint","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
+				{"kind":"property","name":"ArrangeCellPadding","type":"UDim2","writable":true,"valueType":"UDim2","storage":"computed"},
+				{"kind":"property","name":"ArrangeCellSize","type":"UDim2","writable":true,"valueType":"UDim2","storage":"computed"},
+				{"kind":"property","name":"ArrangeFillDirection","type":"Enum.FillDirection","writable":true,"valueType":"Enum.FillDirection","storage":"computed"},
+				{"kind":"property","name":"ArrangeHorizontalAlignment","type":"Enum.HorizontalAlignment","writable":true,"valueType":"Enum.HorizontalAlignment","storage":"computed"},
+				{"kind":"property","name":"ArrangeHorizontalFlex","type":"Enum.UIFlexAlignment","writable":true,"valueType":"Enum.UIFlexAlignment","storage":"computed"},
+				{"kind":"property","name":"ArrangeItemLineAlignment","type":"Enum.ItemLineAlignment","writable":true,"valueType":"Enum.ItemLineAlignment","storage":"computed"},
+				{"kind":"property","name":"ArrangeMaxCells","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"ArrangeMode","type":"Enum.ArrangeMode","writable":true,"valueType":"Enum.ArrangeMode","storage":"computed"},
+				{"kind":"property","name":"ArrangePadding","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
+				{"kind":"property","name":"ArrangeSortOrder","type":"Enum.SortOrder","writable":true,"valueType":"Enum.SortOrder","storage":"computed"},
+				{"kind":"property","name":"ArrangeStartCorner","type":"Enum.StartCorner","writable":true,"valueType":"Enum.StartCorner","storage":"computed"},
+				{"kind":"property","name":"ArrangeVerticalAlignment","type":"Enum.VerticalAlignment","writable":true,"valueType":"Enum.VerticalAlignment","storage":"computed"},
+				{"kind":"property","name":"ArrangeVerticalFlex","type":"Enum.UIFlexAlignment","writable":true,"valueType":"Enum.UIFlexAlignment","storage":"computed"},
+				{"kind":"property","name":"ArrangeWraps","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"AspectDominantAxis","type":"Enum.DominantAxis","writable":true,"valueType":"Enum.DominantAxis","storage":"computed"},
+				{"kind":"property","name":"AspectMode","type":"Enum.AspectMode","writable":true,"valueType":"Enum.AspectMode","storage":"computed"},
+				{"kind":"property","name":"AspectRatioValue","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"AutomaticSize","type":"Enum.AutomaticSize","writable":true,"valueType":"Enum.AutomaticSize","storage":"field"},
 				{"kind":"property","name":"BackgroundColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"BackgroundTransparency","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -2367,6 +2384,8 @@
 				{"kind":"property","name":"BorderMode","type":"Enum.BorderMode","writable":true,"valueType":"Enum.BorderMode","storage":"field"},
 				{"kind":"property","name":"BorderSizePixel","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"ClipsDescendants","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CornerMode","type":"Enum.CornerMode","writable":true,"valueType":"Enum.CornerMode","storage":"computed"},
+				{"kind":"property","name":"CornerSize","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
 				{"kind":"property","name":"GuiState","type":"Enum.GuiState","writable":false,"valueType":"Enum.GuiState","storage":"computed"},
 				{"kind":"property","name":"Interactable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"LayoutOrder","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2374,13 +2393,28 @@
 				{"kind":"property","name":"NextSelectionLeft","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"NextSelectionRight","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"NextSelectionUp","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"OutlineColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"computed"},
+				{"kind":"property","name":"OutlineLineJoin","type":"Enum.LineJoinMode","writable":true,"valueType":"Enum.LineJoinMode","storage":"computed"},
+				{"kind":"property","name":"OutlineMode","type":"Enum.OutlineMode","writable":true,"valueType":"Enum.OutlineMode","storage":"computed"},
+				{"kind":"property","name":"OutlineThickness","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"OutlineTransparency","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"PaddingAll","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
+				{"kind":"property","name":"PaddingBottom","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
+				{"kind":"property","name":"PaddingLeft","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
+				{"kind":"property","name":"PaddingMode","type":"Enum.PaddingMode","writable":true,"valueType":"Enum.PaddingMode","storage":"computed"},
+				{"kind":"property","name":"PaddingRight","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
+				{"kind":"property","name":"PaddingTop","type":"UDim","writable":true,"valueType":"UDim","storage":"computed"},
 				{"kind":"property","name":"Position","type":"UDim2","writable":true,"valueType":"UDim2","storage":"field"},
 				{"kind":"property","name":"Rotation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ScaleFactor","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"Selectable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"SelectionImageObject","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"SelectionOrder","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Size","type":"UDim2","writable":true,"valueType":"UDim2","storage":"field"},
 				{"kind":"property","name":"SizeConstraint","type":"Enum.SizeConstraint","writable":true,"valueType":"Enum.SizeConstraint","storage":"field"},
+				{"kind":"property","name":"SizeLimitMax","type":"Vector2","writable":true,"valueType":"Vector2","storage":"computed"},
+				{"kind":"property","name":"SizeLimitMin","type":"Vector2","writable":true,"valueType":"Vector2","storage":"computed"},
+				{"kind":"property","name":"SizeLimitMode","type":"Enum.SizeLimitMode","writable":true,"valueType":"Enum.SizeLimitMode","storage":"computed"},
 				{"kind":"method","name":"VirtualHover","parameters":[],"returns":"()"},
 				{"kind":"method","name":"VirtualMove","parameters":[{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"VirtualUnhover","parameters":[],"returns":"()"},
@@ -2596,6 +2630,9 @@
 				{"kind":"property","name":"TextBounds","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
 				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"TextDirection","type":"Enum.TextDirection","writable":true,"valueType":"Enum.TextDirection","storage":"field"},
+				{"kind":"property","name":"TextFitMax","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"TextFitMin","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"TextFitMode","type":"Enum.TextFitMode","writable":true,"valueType":"Enum.TextFitMode","storage":"computed"},
 				{"kind":"property","name":"TextFits","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"TextScaled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"TextSize","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2657,6 +2694,9 @@
 				{"kind":"property","name":"TextBounds","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"},
 				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"TextDirection","type":"Enum.TextDirection","writable":true,"valueType":"Enum.TextDirection","storage":"field"},
+				{"kind":"property","name":"TextFitMax","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"TextFitMin","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"TextFitMode","type":"Enum.TextFitMode","writable":true,"valueType":"Enum.TextFitMode","storage":"computed"},
 				{"kind":"property","name":"TextFits","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"TextScaled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"TextSize","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -2720,6 +2760,9 @@
 				{"kind":"property","name":"TextColor3","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"TextDirection","type":"Enum.TextDirection","writable":true,"valueType":"Enum.TextDirection","storage":"field"},
 				{"kind":"property","name":"TextEditable","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"TextFitMax","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"TextFitMin","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"TextFitMode","type":"Enum.TextFitMode","writable":true,"valueType":"Enum.TextFitMode","storage":"computed"},
 				{"kind":"property","name":"TextFits","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
 				{"kind":"property","name":"TextScaled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"TextSize","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -4968,6 +5011,23 @@
 			]
 		},
 		{
+			"name": "ArrangeMode",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"Vertical","value":1},
+				{"name":"Horizontal","value":2},
+				{"name":"Grid","value":3}
+			]
+		},
+		{
+			"name": "AspectMode",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"Fit","value":1},
+				{"name":"FillParent","value":2}
+			]
+		},
+		{
 			"name": "AspectType",
 			"items": [
 				{"name":"FitWithinMaxSize","value":0},
@@ -5130,6 +5190,14 @@
 			"items": [
 				{"name":"Sink","value":0},
 				{"name":"Pass","value":1}
+			]
+		},
+		{
+			"name": "CornerMode",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"Rounded","value":1},
+				{"name":"Pill","value":2}
 			]
 		},
 		{
@@ -5591,6 +5659,22 @@
 			]
 		},
 		{
+			"name": "OutlineMode",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"Border","value":1},
+				{"name":"Text","value":2}
+			]
+		},
+		{
+			"name": "PaddingMode",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"All","value":1},
+				{"name":"Sides","value":2}
+			]
+		},
+		{
 			"name": "PartType",
 			"items": [
 				{"name":"Ball","value":0},
@@ -5781,6 +5865,15 @@
 			]
 		},
 		{
+			"name": "SizeLimitMode",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"Minimum","value":1},
+				{"name":"Maximum","value":2},
+				{"name":"Range","value":3}
+			]
+		},
+		{
 			"name": "SkyboxComputeShader",
 			"items": [
 				{"name":"Gradient","value":0},
@@ -5934,6 +6027,14 @@
 				{"name":"Auto","value":0},
 				{"name":"LeftToRight","value":1},
 				{"name":"RightToLeft","value":2}
+			]
+		},
+		{
+			"name": "TextFitMode",
+			"items": [
+				{"name":"Overflow","value":0},
+				{"name":"Wrap","value":1},
+				{"name":"Scale","value":2}
 			]
 		},
 		{

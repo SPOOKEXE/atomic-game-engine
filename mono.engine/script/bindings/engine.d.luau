@@ -780,6 +780,12 @@ end
 declare extern type Enum_ApplyStrokeMode extends EnumItem with
 end
 
+declare extern type Enum_ArrangeMode extends EnumItem with
+end
+
+declare extern type Enum_AspectMode extends EnumItem with
+end
+
 declare extern type Enum_AspectType extends EnumItem with
 end
 
@@ -838,6 +844,9 @@ declare extern type Enum_ConstraintMotion extends EnumItem with
 end
 
 declare extern type Enum_ContextActionResult extends EnumItem with
+end
+
+declare extern type Enum_CornerMode extends EnumItem with
 end
 
 declare extern type Enum_DeformColliderShape extends EnumItem with
@@ -951,6 +960,12 @@ end
 declare extern type Enum_NormalId extends EnumItem with
 end
 
+declare extern type Enum_OutlineMode extends EnumItem with
+end
+
+declare extern type Enum_PaddingMode extends EnumItem with
+end
+
 declare extern type Enum_PartType extends EnumItem with
 end
 
@@ -1014,6 +1029,9 @@ end
 declare extern type Enum_SizeConstraint extends EnumItem with
 end
 
+declare extern type Enum_SizeLimitMode extends EnumItem with
+end
+
 declare extern type Enum_SkyboxComputeShader extends EnumItem with
 end
 
@@ -1066,6 +1084,9 @@ declare extern type Enum_TensionSource extends EnumItem with
 end
 
 declare extern type Enum_TextDirection extends EnumItem with
+end
+
+declare extern type Enum_TextFitMode extends EnumItem with
 end
 
 declare extern type Enum_TextTruncate extends EnumItem with
@@ -1161,6 +1182,17 @@ declare Enum: {
 	ApplyStrokeMode: {
 		Contextual: Enum_ApplyStrokeMode,
 		Border: Enum_ApplyStrokeMode,
+	},
+	ArrangeMode: {
+		None: Enum_ArrangeMode,
+		Vertical: Enum_ArrangeMode,
+		Horizontal: Enum_ArrangeMode,
+		Grid: Enum_ArrangeMode,
+	},
+	AspectMode: {
+		None: Enum_AspectMode,
+		Fit: Enum_AspectMode,
+		FillParent: Enum_AspectMode,
 	},
 	AspectType: {
 		FitWithinMaxSize: Enum_AspectType,
@@ -1266,6 +1298,11 @@ declare Enum: {
 	ContextActionResult: {
 		Sink: Enum_ContextActionResult,
 		Pass: Enum_ContextActionResult,
+	},
+	CornerMode: {
+		None: Enum_CornerMode,
+		Rounded: Enum_CornerMode,
+		Pill: Enum_CornerMode,
 	},
 	DeformColliderShape: {
 		Sphere: Enum_DeformColliderShape,
@@ -1614,6 +1651,16 @@ declare Enum: {
 		Bottom: Enum_NormalId,
 		Front: Enum_NormalId,
 	},
+	OutlineMode: {
+		None: Enum_OutlineMode,
+		Border: Enum_OutlineMode,
+		Text: Enum_OutlineMode,
+	},
+	PaddingMode: {
+		None: Enum_PaddingMode,
+		All: Enum_PaddingMode,
+		Sides: Enum_PaddingMode,
+	},
 	PartType: {
 		Ball: Enum_PartType,
 		Block: Enum_PartType,
@@ -1741,6 +1788,12 @@ declare Enum: {
 		RelativeXX: Enum_SizeConstraint,
 		RelativeYY: Enum_SizeConstraint,
 	},
+	SizeLimitMode: {
+		None: Enum_SizeLimitMode,
+		Minimum: Enum_SizeLimitMode,
+		Maximum: Enum_SizeLimitMode,
+		Range: Enum_SizeLimitMode,
+	},
 	SkyboxComputeShader: {
 		Gradient: Enum_SkyboxComputeShader,
 		Sunset: Enum_SkyboxComputeShader,
@@ -1842,6 +1895,11 @@ declare Enum: {
 		Auto: Enum_TextDirection,
 		LeftToRight: Enum_TextDirection,
 		RightToLeft: Enum_TextDirection,
+	},
+	TextFitMode: {
+		Overflow: Enum_TextFitMode,
+		Wrap: Enum_TextFitMode,
+		Scale: Enum_TextFitMode,
 	},
 	TextTruncate: {
 		None: Enum_TextTruncate,
@@ -4416,6 +4474,23 @@ end
 declare extern type GuiObject extends GuiBase2d with
 	Active: boolean
 	AnchorPoint: Vector2
+	ArrangeCellPadding: UDim2
+	ArrangeCellSize: UDim2
+	ArrangeFillDirection: Enum_FillDirection
+	ArrangeHorizontalAlignment: Enum_HorizontalAlignment
+	ArrangeHorizontalFlex: Enum_UIFlexAlignment
+	ArrangeItemLineAlignment: Enum_ItemLineAlignment
+	ArrangeMaxCells: number
+	ArrangeMode: Enum_ArrangeMode
+	ArrangePadding: UDim
+	ArrangeSortOrder: Enum_SortOrder
+	ArrangeStartCorner: Enum_StartCorner
+	ArrangeVerticalAlignment: Enum_VerticalAlignment
+	ArrangeVerticalFlex: Enum_UIFlexAlignment
+	ArrangeWraps: boolean
+	AspectDominantAxis: Enum_DominantAxis
+	AspectMode: Enum_AspectMode
+	AspectRatioValue: number
 	AutomaticSize: Enum_AutomaticSize
 	BackgroundColor3: Color3
 	BackgroundTransparency: number
@@ -4423,6 +4498,8 @@ declare extern type GuiObject extends GuiBase2d with
 	BorderMode: Enum_BorderMode
 	BorderSizePixel: number
 	ClipsDescendants: boolean
+	CornerMode: Enum_CornerMode
+	CornerSize: UDim
 	read GuiState: Enum_GuiState
 	Interactable: boolean
 	LayoutOrder: number
@@ -4430,13 +4507,28 @@ declare extern type GuiObject extends GuiBase2d with
 	NextSelectionLeft: Instance
 	NextSelectionRight: Instance
 	NextSelectionUp: Instance
+	OutlineColor3: Color3
+	OutlineLineJoin: Enum_LineJoinMode
+	OutlineMode: Enum_OutlineMode
+	OutlineThickness: number
+	OutlineTransparency: number
+	PaddingAll: UDim
+	PaddingBottom: UDim
+	PaddingLeft: UDim
+	PaddingMode: Enum_PaddingMode
+	PaddingRight: UDim
+	PaddingTop: UDim
 	Position: UDim2
 	Rotation: number
+	ScaleFactor: number
 	Selectable: boolean
 	SelectionImageObject: Instance
 	SelectionOrder: number
 	Size: UDim2
 	SizeConstraint: Enum_SizeConstraint
+	SizeLimitMax: Vector2
+	SizeLimitMin: Vector2
+	SizeLimitMode: Enum_SizeLimitMode
 	Visible: boolean
 	ZIndex: number
 	function VirtualHover(self): ()
@@ -4620,6 +4712,9 @@ declare extern type TextButton extends GuiButton with
 	read TextBounds: Vector2
 	TextColor3: Color3
 	TextDirection: Enum_TextDirection
+	TextFitMax: number
+	TextFitMin: number
+	TextFitMode: Enum_TextFitMode
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4675,6 +4770,9 @@ declare extern type TextLabel extends GuiLabel with
 	read TextBounds: Vector2
 	TextColor3: Color3
 	TextDirection: Enum_TextDirection
+	TextFitMax: number
+	TextFitMin: number
+	TextFitMode: Enum_TextFitMode
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number
@@ -4731,6 +4829,9 @@ declare extern type TextBox extends GuiObject with
 	TextColor3: Color3
 	TextDirection: Enum_TextDirection
 	TextEditable: boolean
+	TextFitMax: number
+	TextFitMin: number
+	TextFitMode: Enum_TextFitMode
 	read TextFits: boolean
 	TextScaled: boolean
 	TextSize: number

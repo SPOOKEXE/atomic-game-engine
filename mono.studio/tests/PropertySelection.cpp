@@ -3,6 +3,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Registration.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -199,4 +200,26 @@ TEST_CASE("inspector metadata groups rows by their declaring owner", "[studio][p
 		CHECK(row->Readable == 1);
 		CHECK(row->Value.Float == 0);
 	}
+}
+
+TEST_CASE("a setting shows only while its mode uses it", "[studio][properties]") {
+	engine::gui::RegisterGuiClasses();
+	Store store("property_modes");
+	const Entity label = store.CreateInstance(engine::gui::GuiClass("TextLabel"), "Title");
+	const Entity frame = store.CreateInstance(engine::gui::GuiClass("Frame"), "Panel");
+	const auto shown = [&](std::span<const Entity> selected, std::string_view property) {
+		const std::vector<SelectionPropertyGroup> groups = studio::BuildPropertySelection(store, selected);
+		const SelectionPropertyGroup *group = Group(groups, "GuiObject");
+		return group != nullptr && Row(*group, property) != nullptr;
+	};
+
+	const std::array both{label, frame};
+	CHECK(shown(both, "PaddingMode"));
+	CHECK_FALSE(shown(both, "PaddingLeft"));
+
+	const Name sides("Sides");
+	REQUIRE(store.SetProperty(frame, Name("PaddingMode"), &sides, sizeof(sides)));
+	CHECK(shown(both, "PaddingLeft"));
+	CHECK_FALSE(shown(both, "PaddingAll"));
+	CHECK_FALSE(shown(std::span(both).first(1), "PaddingLeft"));
 }

@@ -2009,6 +2009,58 @@ namespace engine::gui {
 		float Factor = 1.0f;
 	};
 
+	// The modifiers an element carries itself, each behind a mode.
+	//
+	// Every `GuiObject` offers the modes as properties. The row exists only on an
+	// element where one of them was changed. A mode that is not `None` is read in
+	// place of the matching modifier child; `None` leaves the child in charge. The
+	// values behind a mode stay when it is switched off.
+	//
+	// @since v0.27
+	struct ElementModifiers {
+		// Space held back inside the edges. `PaddingMode::All` keeps the four equal.
+		Padding Inset;
+
+		// What places the children, by `Arrange`. The two share every setting they
+		// have in common, and `Arrange` decides the list's direction.
+		//@{
+		ListLayout List;
+		GridLayout Grid;
+		//@}
+
+		// The shape, read while `Shape` is set. `Shape` decides its type.
+		AspectRatio Aspect;
+
+		// The size limits, read by `Limits`.
+		SizeLimits Size;
+
+		// The sizes `TextScaled` may pick. A largest of zero is `TextSize`.
+		TextSizeLimits Text{1, 0};
+
+		// The corner radius while `Corners` is `Rounded`.
+		Corner Round;
+
+		// The outline, drawn while `Outlined` is set, which decides what it goes around.
+		Stroke Outline;
+
+		// Multiplies the element and everything inside it, as a `UIScale` child does.
+		// One leaves the child in charge.
+		Scale Zoom;
+
+		// Which of the above count.
+		//@{
+		PaddingMode Padded = PaddingMode::None;
+		ArrangeMode Arrange = ArrangeMode::None;
+		AspectMode Shape = AspectMode::None;
+		SizeLimitMode Limits = SizeLimitMode::None;
+		CornerMode Corners = CornerMode::None;
+		OutlineMode Outlined = OutlineMode::None;
+		//@}
+
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[2] = {};
+	};
+
 	// An authored presentation clip attached below the GuiObject it affects.
 	// `StartedAt` uses the caller-supplied compile timeline. A negative value
 	// starts the clip on its first local sample, which is how a restored or

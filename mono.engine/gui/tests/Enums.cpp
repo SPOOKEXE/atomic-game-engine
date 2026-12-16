@@ -50,6 +50,14 @@ TEST_CASE("every stored enum set keeps Roblox's order", "[gui][enums]") {
 	Expect<ItemLineAlignment, 5>({"Automatic", "Start", "Center", "End", "Stretch"});
 	Expect<FlexMode, 5>({"None", "Grow", "Shrink", "Fill", "Custom"});
 
+	// The modes an element's own modifiers are behind.
+	Expect<PaddingMode, 3>({"None", "All", "Sides"});
+	Expect<ArrangeMode, 4>({"None", "Vertical", "Horizontal", "Grid"});
+	Expect<AspectMode, 3>({"None", "Fit", "FillParent"});
+	Expect<SizeLimitMode, 4>({"None", "Minimum", "Maximum", "Range"});
+	Expect<CornerMode, 3>({"None", "Rounded", "Pill"});
+	Expect<OutlineMode, 3>({"None", "Border", "Text"});
+
 	// `Automatic` at zero is what `LineAlignmentFor` leans on when it maps an
 	// alignment ordinal one past it - pinned so a reorder fails here rather
 	// than as every child of every list sliding one alignment over.

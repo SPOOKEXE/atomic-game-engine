@@ -546,6 +546,94 @@ namespace engine::gui {
 		return "None";
 	}
 
+	const char *Describe(PaddingMode value) {
+		switch (value) {
+		case PaddingMode::None:
+			return "None";
+		case PaddingMode::All:
+			return "All";
+		case PaddingMode::Sides:
+			return "Sides";
+		}
+		return "None";
+	}
+
+	const char *Describe(ArrangeMode value) {
+		switch (value) {
+		case ArrangeMode::None:
+			return "None";
+		case ArrangeMode::Vertical:
+			return "Vertical";
+		case ArrangeMode::Horizontal:
+			return "Horizontal";
+		case ArrangeMode::Grid:
+			return "Grid";
+		}
+		return "None";
+	}
+
+	const char *Describe(AspectMode value) {
+		switch (value) {
+		case AspectMode::None:
+			return "None";
+		case AspectMode::Fit:
+			return "Fit";
+		case AspectMode::FillParent:
+			return "FillParent";
+		}
+		return "None";
+	}
+
+	const char *Describe(SizeLimitMode value) {
+		switch (value) {
+		case SizeLimitMode::None:
+			return "None";
+		case SizeLimitMode::Minimum:
+			return "Minimum";
+		case SizeLimitMode::Maximum:
+			return "Maximum";
+		case SizeLimitMode::Range:
+			return "Range";
+		}
+		return "None";
+	}
+
+	const char *Describe(CornerMode value) {
+		switch (value) {
+		case CornerMode::None:
+			return "None";
+		case CornerMode::Rounded:
+			return "Rounded";
+		case CornerMode::Pill:
+			return "Pill";
+		}
+		return "None";
+	}
+
+	const char *Describe(OutlineMode value) {
+		switch (value) {
+		case OutlineMode::None:
+			return "None";
+		case OutlineMode::Border:
+			return "Border";
+		case OutlineMode::Text:
+			return "Text";
+		}
+		return "None";
+	}
+
+	const char *Describe(TextFitMode value) {
+		switch (value) {
+		case TextFitMode::Overflow:
+			return "Overflow";
+		case TextFitMode::Wrap:
+			return "Wrap";
+		case TextFitMode::Scale:
+			return "Scale";
+		}
+		return "Overflow";
+	}
+
 	const char *Describe(ZIndexBehavior value) {
 		switch (value) {
 		case ZIndexBehavior::Global:

@@ -823,6 +823,8 @@ declare namespace Enum {
 	interface AnimationBlendMode extends EnumItem { readonly __enum: "AnimationBlendMode"; }
 	interface AnimationPriority extends EnumItem { readonly __enum: "AnimationPriority"; }
 	interface ApplyStrokeMode extends EnumItem { readonly __enum: "ApplyStrokeMode"; }
+	interface ArrangeMode extends EnumItem { readonly __enum: "ArrangeMode"; }
+	interface AspectMode extends EnumItem { readonly __enum: "AspectMode"; }
 	interface AspectType extends EnumItem { readonly __enum: "AspectType"; }
 	interface AtmosphereProceduralShader extends EnumItem { readonly __enum: "AtmosphereProceduralShader"; }
 	interface AuthoredAffordanceKind extends EnumItem { readonly __enum: "AuthoredAffordanceKind"; }
@@ -843,6 +845,7 @@ declare namespace Enum {
 	interface CollisionDetection extends EnumItem { readonly __enum: "CollisionDetection"; }
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
+	interface CornerMode extends EnumItem { readonly __enum: "CornerMode"; }
 	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
 	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
@@ -880,6 +883,8 @@ declare namespace Enum {
 	interface NodeState extends EnumItem { readonly __enum: "NodeState"; }
 	interface NodeWidgetKind extends EnumItem { readonly __enum: "NodeWidgetKind"; }
 	interface NormalId extends EnumItem { readonly __enum: "NormalId"; }
+	interface OutlineMode extends EnumItem { readonly __enum: "OutlineMode"; }
+	interface PaddingMode extends EnumItem { readonly __enum: "PaddingMode"; }
 	interface PartType extends EnumItem { readonly __enum: "PartType"; }
 	interface ParticleChannel extends EnumItem { readonly __enum: "ParticleChannel"; }
 	interface ParticleEmitterShape extends EnumItem { readonly __enum: "ParticleEmitterShape"; }
@@ -901,6 +906,7 @@ declare namespace Enum {
 	interface ServiceScope extends EnumItem { readonly __enum: "ServiceScope"; }
 	interface ShapeKind extends EnumItem { readonly __enum: "ShapeKind"; }
 	interface SizeConstraint extends EnumItem { readonly __enum: "SizeConstraint"; }
+	interface SizeLimitMode extends EnumItem { readonly __enum: "SizeLimitMode"; }
 	interface SkyboxComputeShader extends EnumItem { readonly __enum: "SkyboxComputeShader"; }
 	interface SoftBodyPreview extends EnumItem { readonly __enum: "SoftBodyPreview"; }
 	interface SortOrder extends EnumItem { readonly __enum: "SortOrder"; }
@@ -919,6 +925,7 @@ declare namespace Enum {
 	interface TeleportState extends EnumItem { readonly __enum: "TeleportState"; }
 	interface TensionSource extends EnumItem { readonly __enum: "TensionSource"; }
 	interface TextDirection extends EnumItem { readonly __enum: "TextDirection"; }
+	interface TextFitMode extends EnumItem { readonly __enum: "TextFitMode"; }
 	interface TextTruncate extends EnumItem { readonly __enum: "TextTruncate"; }
 	interface TextXAlignment extends EnumItem { readonly __enum: "TextXAlignment"; }
 	interface TextYAlignment extends EnumItem { readonly __enum: "TextYAlignment"; }
@@ -970,6 +977,17 @@ declare namespace Enum {
 	const ApplyStrokeMode: {
 		readonly Contextual: ApplyStrokeMode;
 		readonly Border: ApplyStrokeMode;
+	};
+	const ArrangeMode: {
+		readonly None: ArrangeMode;
+		readonly Vertical: ArrangeMode;
+		readonly Horizontal: ArrangeMode;
+		readonly Grid: ArrangeMode;
+	};
+	const AspectMode: {
+		readonly None: AspectMode;
+		readonly Fit: AspectMode;
+		readonly FillParent: AspectMode;
 	};
 	const AspectType: {
 		readonly FitWithinMaxSize: AspectType;
@@ -1075,6 +1093,11 @@ declare namespace Enum {
 	const ContextActionResult: {
 		readonly Sink: ContextActionResult;
 		readonly Pass: ContextActionResult;
+	};
+	const CornerMode: {
+		readonly None: CornerMode;
+		readonly Rounded: CornerMode;
+		readonly Pill: CornerMode;
 	};
 	const DeformColliderShape: {
 		readonly Sphere: DeformColliderShape;
@@ -1423,6 +1446,16 @@ declare namespace Enum {
 		readonly Bottom: NormalId;
 		readonly Front: NormalId;
 	};
+	const OutlineMode: {
+		readonly None: OutlineMode;
+		readonly Border: OutlineMode;
+		readonly Text: OutlineMode;
+	};
+	const PaddingMode: {
+		readonly None: PaddingMode;
+		readonly All: PaddingMode;
+		readonly Sides: PaddingMode;
+	};
 	const PartType: {
 		readonly Ball: PartType;
 		readonly Block: PartType;
@@ -1550,6 +1583,12 @@ declare namespace Enum {
 		readonly RelativeXX: SizeConstraint;
 		readonly RelativeYY: SizeConstraint;
 	};
+	const SizeLimitMode: {
+		readonly None: SizeLimitMode;
+		readonly Minimum: SizeLimitMode;
+		readonly Maximum: SizeLimitMode;
+		readonly Range: SizeLimitMode;
+	};
 	const SkyboxComputeShader: {
 		readonly Gradient: SkyboxComputeShader;
 		readonly Sunset: SkyboxComputeShader;
@@ -1651,6 +1690,11 @@ declare namespace Enum {
 		readonly Auto: TextDirection;
 		readonly LeftToRight: TextDirection;
 		readonly RightToLeft: TextDirection;
+	};
+	const TextFitMode: {
+		readonly Overflow: TextFitMode;
+		readonly Wrap: TextFitMode;
+		readonly Scale: TextFitMode;
 	};
 	const TextTruncate: {
 		readonly None: TextTruncate;
@@ -4120,6 +4164,23 @@ declare interface GuiBase2d extends GuiBase {
 declare interface GuiObject extends GuiBase2d {
 	Active: boolean;
 	AnchorPoint: Vector2;
+	ArrangeCellPadding: UDim2;
+	ArrangeCellSize: UDim2;
+	ArrangeFillDirection: Enum.FillDirection;
+	ArrangeHorizontalAlignment: Enum.HorizontalAlignment;
+	ArrangeHorizontalFlex: Enum.UIFlexAlignment;
+	ArrangeItemLineAlignment: Enum.ItemLineAlignment;
+	ArrangeMaxCells: number;
+	ArrangeMode: Enum.ArrangeMode;
+	ArrangePadding: UDim;
+	ArrangeSortOrder: Enum.SortOrder;
+	ArrangeStartCorner: Enum.StartCorner;
+	ArrangeVerticalAlignment: Enum.VerticalAlignment;
+	ArrangeVerticalFlex: Enum.UIFlexAlignment;
+	ArrangeWraps: boolean;
+	AspectDominantAxis: Enum.DominantAxis;
+	AspectMode: Enum.AspectMode;
+	AspectRatioValue: number;
 	AutomaticSize: Enum.AutomaticSize;
 	BackgroundColor3: Color3;
 	BackgroundTransparency: number;
@@ -4127,6 +4188,8 @@ declare interface GuiObject extends GuiBase2d {
 	BorderMode: Enum.BorderMode;
 	BorderSizePixel: number;
 	ClipsDescendants: boolean;
+	CornerMode: Enum.CornerMode;
+	CornerSize: UDim;
 	readonly GuiState: Enum.GuiState;
 	Interactable: boolean;
 	LayoutOrder: number;
@@ -4134,13 +4197,28 @@ declare interface GuiObject extends GuiBase2d {
 	NextSelectionLeft: Instance;
 	NextSelectionRight: Instance;
 	NextSelectionUp: Instance;
+	OutlineColor3: Color3;
+	OutlineLineJoin: Enum.LineJoinMode;
+	OutlineMode: Enum.OutlineMode;
+	OutlineThickness: number;
+	OutlineTransparency: number;
+	PaddingAll: UDim;
+	PaddingBottom: UDim;
+	PaddingLeft: UDim;
+	PaddingMode: Enum.PaddingMode;
+	PaddingRight: UDim;
+	PaddingTop: UDim;
 	Position: UDim2;
 	Rotation: number;
+	ScaleFactor: number;
 	Selectable: boolean;
 	SelectionImageObject: Instance;
 	SelectionOrder: number;
 	Size: UDim2;
 	SizeConstraint: Enum.SizeConstraint;
+	SizeLimitMax: Vector2;
+	SizeLimitMin: Vector2;
+	SizeLimitMode: Enum.SizeLimitMode;
 	Visible: boolean;
 	ZIndex: number;
 	VirtualHover(): void;
@@ -4305,6 +4383,9 @@ declare interface TextButton extends GuiButton {
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
 	TextDirection: Enum.TextDirection;
+	TextFitMax: number;
+	TextFitMin: number;
+	TextFitMode: Enum.TextFitMode;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -4355,6 +4436,9 @@ declare interface TextLabel extends GuiLabel {
 	readonly TextBounds: Vector2;
 	TextColor3: Color3;
 	TextDirection: Enum.TextDirection;
+	TextFitMax: number;
+	TextFitMin: number;
+	TextFitMode: Enum.TextFitMode;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;
@@ -4408,6 +4492,9 @@ declare interface TextBox extends GuiObject {
 	TextColor3: Color3;
 	TextDirection: Enum.TextDirection;
 	TextEditable: boolean;
+	TextFitMax: number;
+	TextFitMin: number;
+	TextFitMode: Enum.TextFitMode;
 	readonly TextFits: boolean;
 	TextScaled: boolean;
 	TextSize: number;

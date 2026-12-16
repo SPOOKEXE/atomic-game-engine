@@ -277,6 +277,36 @@ namespace engine::ecs {
 		return true;
 	}
 
+	bool Classes::SetApplies(
+		ClassId owner, std::string_view propertyName, bool (*applies)(const Store &, Entity)
+	) {
+		auto &table = Get();
+		std::lock_guard lock(table.Guard);
+
+		if (!owner.IsValid() || owner.Index >= table.Entries.size()) {
+			return false;
+		}
+
+		Entry &entry = table.Entries[owner.Index];
+		const auto property = std::find_if(
+			entry.Declared.begin(),
+			entry.Declared.end(),
+			[propertyName](const PropertyDescriptor &candidate) { return candidate.Spelling == propertyName; }
+		);
+		if (property == entry.Declared.end()) {
+			return false;
+		}
+
+		if (property->Applies == applies) {
+			return true;
+		}
+
+		property->Applies = applies;
+		table.Revision++;
+		publishedRevision.fetch_add(1, std::memory_order_release);
+		return true;
+	}
+
 	bool Classes::Document(ClassId owner, std::span<const PropertyDoc> docs) {
 		auto &table = Get();
 		std::lock_guard lock(table.Guard);

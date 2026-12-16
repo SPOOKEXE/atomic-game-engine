@@ -1,3 +1,4 @@
+#include "ElementModifiers.hpp"
 #include "Modal.hpp"
 
 #include <engine/ecs/Classes.hpp>
@@ -900,39 +901,34 @@ namespace engine::gui {
 		};
 
 		// On TextButton, TextLabel and TextBox alike.
-		constexpr ecs::PropertyDoc TEXT_PROPERTY_DOCS[] =
-			{
-				{"Text", "The string shown; read as markup when RichText is on."},
-				{"LocalizationKey", "Catalogue key looked up in the viewer's locale; Text is the fallback."},
-				{"LocalizationArgumentCount", "How many localization arguments the message uses, 0 to 8."},
-				{"TextColor3", "Glyph colour."},
-				{"TextTransparency", "How see-through the glyphs are, 0 solid to 1 invisible."},
-				{"TextSize",
-				 "Height of one line of text, in pixels. With TextScaled on it is the largest size tried."},
-				{"TextWrapped", "Breaks long text onto further lines."},
-				{"TextScaled",
-				 "Wraps and shrinks the text until it fits inside the padding, with TextSize as the largest "
-				 "size."},
-				{"TextStrokeColor3", "Colour of the outline drawn behind the glyphs."},
-				{"TextStrokeTransparency",
-				 "How see-through the glyph outline is; 1, the default, draws none."},
-				{"LineHeight", "Distance between lines as a multiple of TextSize."},
-				{"MaxVisibleGraphemes",
-				 "How many characters are shown, counted as codepoints; -1 shows all."},
-				{"RichText", "Reads Text as markup tags rather than literal characters."},
-				{"ContentText", "Text with its markup stripped, as a person sees it. Read-only."},
-				{"TextBounds", "Room the text takes at its drawn size, in pixels. Read-only."},
-				{"TextFits", "Whether the text fits inside the element. Read-only."},
-				{"Font", "Font face by role: Regular, Bold, Italic or Code."},
-				{"TextXAlignment", "Horizontal placement of the text inside the element."},
-				{"TextYAlignment", "Vertical placement of the text inside the element."},
-				{"TextTruncate",
-				 "What happens to text that still does not fit; AtEnd cuts it off at the end."},
-				{"TextDirection", "Base reading direction; Auto takes it from the first strong character."},
-				{"OpenTypeFeatures",
-				 "Comma-separated OpenType features to shape with, such as zero, ss03, -kern."},
-				{"OpenTypeFeaturesError",
-				 "Why OpenTypeFeatures was refused; empty when accepted. Read-only."},
+		constexpr ecs::PropertyDoc TEXT_PROPERTY_DOCS[] = {
+			{"Text", "The string shown; read as markup when RichText is on."},
+			{"LocalizationKey", "Catalogue key looked up in the viewer's locale; Text is the fallback."},
+			{"LocalizationArgumentCount", "How many localization arguments the message uses, 0 to 8."},
+			{"TextColor3", "Glyph colour."},
+			{"TextTransparency", "How see-through the glyphs are, 0 solid to 1 invisible."},
+			{"TextSize",
+			 "Height of one line of text, in pixels. With TextScaled on it is the largest size tried."},
+			{"TextWrapped", "Breaks long text onto further lines."},
+			{"TextScaled",
+			 "Wraps and shrinks the text until it fits inside the padding, with TextSize as the largest "
+			 "size."},
+			{"TextStrokeColor3", "Colour of the outline drawn behind the glyphs."},
+			{"TextStrokeTransparency", "How see-through the glyph outline is; 1, the default, draws none."},
+			{"LineHeight", "Distance between lines as a multiple of TextSize."},
+			{"MaxVisibleGraphemes", "How many characters are shown, counted as codepoints; -1 shows all."},
+			{"RichText", "Reads Text as markup tags rather than literal characters."},
+			{"ContentText", "Text with its markup stripped, as a person sees it. Read-only."},
+			{"TextBounds", "Room the text takes at its drawn size, in pixels. Read-only."},
+			{"TextFits", "Whether the text fits inside the element. Read-only."},
+			{"Font", "Font face by role: Regular, Bold, Italic or Code."},
+			{"TextXAlignment", "Horizontal placement of the text inside the element."},
+			{"TextYAlignment", "Vertical placement of the text inside the element."},
+			{"TextTruncate", "What happens to text that still does not fit; AtEnd cuts it off at the end."},
+			{"TextDirection", "Base reading direction; Auto takes it from the first strong character."},
+			{"OpenTypeFeatures",
+			 "Comma-separated OpenType features to shape with, such as zero, ss03, -kern."},
+			{"OpenTypeFeaturesError", "Why OpenTypeFeatures was refused; empty when accepted. Read-only."},
 		};
 
 		constexpr ecs::PropertyDoc TEXT_BOX_PROPERTY_DOCS[] = {
@@ -2582,6 +2578,26 @@ namespace engine::gui {
 
 			Classes::Document(guiBase2d, GUI_BASE_2D_PROPERTY_DOCS);
 			Classes::Document(guiObject, GUI_OBJECT_PROPERTY_DOCS);
+			const std::array texts{textButton, textLabel, textBox};
+			detail::DeclareModifierProperties(guiObject, texts);
+
+			// Settings the mode beside them can switch off.
+			constexpr auto flexes = [](const ecs::Store &store, ecs::Entity instance) {
+				const FlexItem *item = store.Get<FlexItem>(instance);
+				return item != nullptr && item->Mode == FlexMode::Custom;
+			};
+			for (const std::string_view property : {"GrowRatio", "ShrinkRatio"})
+				Classes::SetApplies(uiFlexItem, property, flexes);
+			Classes::SetApplies(surfaceGui, "CanvasSize", [](const ecs::Store &store, ecs::Entity instance) {
+				const Surface *surface = store.Get<Surface>(instance);
+				return surface != nullptr && surface->Sizing == SurfaceSizingMode::FixedSize;
+			});
+			Classes::SetApplies(
+				surfaceGui, "PixelsPerStud", [](const ecs::Store &store, ecs::Entity instance) {
+					const Surface *surface = store.Get<Surface>(instance);
+					return surface != nullptr && surface->Sizing != SurfaceSizingMode::FixedSize;
+				}
+			);
 			for (const ClassId owner : {textButton, textLabel, textBox})
 				Classes::Document(owner, TEXT_PROPERTY_DOCS);
 			Classes::Document(textBox, TEXT_BOX_PROPERTY_DOCS);

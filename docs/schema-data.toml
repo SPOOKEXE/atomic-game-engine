@@ -9,10 +9,10 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 433
+components = 434
 classes = 230
-properties = 4206
-enums = 121
+properties = 4827
+enums = 128
 functions = 277
 
 services = 24
@@ -516,6 +516,18 @@ described = false
 name = "gui.Element"
 kind = "Data"
 size = 60
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."gui.ElementModifiers"]
+name = "gui.ElementModifiers"
+kind = "Data"
+size = 172
 alignment = 4
 trivial = true
 serialisable = true
@@ -9789,7 +9801,7 @@ name = "CanvasGroup"
 creatable = true
 inherits = "Frame"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Group", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 37
+property_count = 71
 
 ["classes"."CanvasGroup"."properties"."Parent"]
 name = "Parent"
@@ -10214,6 +10226,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."CanvasGroup"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."CanvasGroup"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."CanvasGroup"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."CanvasGroup"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."CanvasGroup"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."CanvasGroup"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."CanvasGroup"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."CanvasGroup"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."CanvasGroup"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."CanvasGroup"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."CanvasGroup"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."CanvasGroup"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."CanvasGroup"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."CanvasGroup"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."CanvasGroup"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."CanvasGroup"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."CanvasGroup"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."CanvasGroup"."properties"."GroupColor3"]
 name = "GroupColor3"
@@ -15217,7 +15653,7 @@ name = "Frame"
 creatable = true
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 35
+property_count = 69
 
 ["classes"."Frame"."properties"."Parent"]
 name = "Parent"
@@ -15642,6 +16078,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."Frame"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."Frame"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."Frame"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."Frame"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."Frame"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."Frame"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."Frame"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."Frame"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."Frame"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."Frame"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."Frame"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."Frame"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."Frame"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."Frame"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."Frame"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."Frame"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."Frame"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."GodRaysEffect"]
 name = "GodRaysEffect"
@@ -16866,7 +17726,7 @@ name = "GuiButton"
 creatable = false
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Button", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 38
+property_count = 72
 
 ["classes"."GuiButton"."properties"."Parent"]
 name = "Parent"
@@ -17292,6 +18152,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."GuiButton"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."GuiButton"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."GuiButton"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."GuiButton"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."GuiButton"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."GuiButton"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."GuiButton"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."GuiButton"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."GuiButton"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."GuiButton"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."GuiButton"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."GuiButton"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."GuiButton"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."GuiButton"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."GuiButton"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."GuiButton"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiButton"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."GuiButton"."properties"."AutoButtonColor"]
 name = "AutoButtonColor"
 type = "Bool"
@@ -17333,7 +18617,7 @@ name = "GuiLabel"
 creatable = false
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 35
+property_count = 69
 
 ["classes"."GuiLabel"."properties"."Parent"]
 name = "Parent"
@@ -17759,12 +19043,436 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."GuiLabel"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."GuiLabel"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."GuiLabel"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."GuiLabel"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."GuiLabel"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."GuiLabel"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."GuiLabel"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."GuiLabel"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."GuiLabel"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."GuiLabel"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."GuiLabel"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."GuiLabel"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."GuiLabel"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."GuiLabel"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."GuiLabel"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."GuiLabel"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiLabel"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."GuiObject"]
 name = "GuiObject"
 creatable = false
 inherits = "GuiBase2d"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 35
+property_count = 69
 
 ["classes"."GuiObject"."properties"."Parent"]
 name = "Parent"
@@ -18189,6 +19897,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."GuiObject"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."GuiObject"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."GuiObject"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."GuiObject"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."GuiObject"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."GuiObject"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."GuiObject"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."GuiObject"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."GuiObject"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."GuiObject"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."GuiObject"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."GuiObject"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."GuiObject"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."GuiObject"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."GuiObject"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."GuiObject"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."GuiObject"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."GuiService"]
 name = "GuiService"
@@ -19744,7 +21876,7 @@ name = "ImageButton"
 creatable = true
 inherits = "GuiButton"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Picture", "gui.Button", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 52
+property_count = 86
 
 ["classes"."ImageButton"."properties"."Parent"]
 name = "Parent"
@@ -20170,6 +22302,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."ImageButton"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."ImageButton"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."ImageButton"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."ImageButton"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."ImageButton"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."ImageButton"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."ImageButton"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."ImageButton"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ImageButton"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ImageButton"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."ImageButton"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."ImageButton"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."ImageButton"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."ImageButton"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."ImageButton"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."ImageButton"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageButton"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."ImageButton"."properties"."AutoButtonColor"]
 name = "AutoButtonColor"
 type = "Bool"
@@ -20508,7 +23064,7 @@ name = "ImageLabel"
 creatable = true
 inherits = "GuiLabel"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Picture", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 47
+property_count = 81
 
 ["classes"."ImageLabel"."properties"."Parent"]
 name = "Parent"
@@ -20933,6 +23489,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."ImageLabel"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."ImageLabel"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."ImageLabel"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."ImageLabel"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."ImageLabel"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."ImageLabel"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."ImageLabel"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."ImageLabel"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ImageLabel"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ImageLabel"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."ImageLabel"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."ImageLabel"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."ImageLabel"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."ImageLabel"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."ImageLabel"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."ImageLabel"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ImageLabel"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."ImageLabel"."properties"."Image"]
 name = "Image"
@@ -25975,7 +28955,7 @@ name = "NodeCanvas"
 creatable = true
 inherits = "Frame"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvas", "gui.StyleClass", "gui.StyleDirect", "gui.NodeCanvasStyle"]
-property_count = 46
+property_count = 80
 
 ["classes"."NodeCanvas"."properties"."Parent"]
 name = "Parent"
@@ -26401,6 +29381,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."NodeCanvas"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."NodeCanvas"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."NodeCanvas"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."NodeCanvas"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."NodeCanvas"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."NodeCanvas"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."NodeCanvas"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."NodeCanvas"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvas"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvas"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."NodeCanvas"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."NodeCanvas"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."NodeCanvas"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."NodeCanvas"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."NodeCanvas"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."NodeCanvas"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvas"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."NodeCanvas"."properties"."CanvasPosition"]
 name = "CanvasPosition"
 type = "Vector2"
@@ -26539,7 +29943,7 @@ name = "NodeCanvasGroup"
 creatable = true
 inherits = "Frame"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvasGroup", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 39
+property_count = 73
 
 ["classes"."NodeCanvasGroup"."properties"."Parent"]
 name = "Parent"
@@ -26965,6 +30369,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."NodeCanvasGroup"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."NodeCanvasGroup"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasGroup"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."NodeCanvasGroup"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."NodeCanvasGroup"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."NodeCanvasGroup"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."NodeCanvasGroup"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."NodeCanvasGroup"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."NodeCanvasGroup"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasGroup"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."NodeCanvasGroup"."properties"."GroupId"]
 name = "GroupId"
 type = "Name"
@@ -27269,7 +31097,7 @@ name = "NodeCanvasNode"
 creatable = true
 inherits = "Frame"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvasNode", "gui.StyleClass", "gui.StyleDirect", "gui.NodeCanvasNodeStatus", "gui.NodeCanvasNodeStyle"]
-property_count = 57
+property_count = 91
 
 ["classes"."NodeCanvasNode"."properties"."Parent"]
 name = "Parent"
@@ -27695,6 +31523,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."NodeCanvasNode"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."NodeCanvasNode"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."NodeCanvasNode"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasNode"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."NodeCanvasNode"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."NodeCanvasNode"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."NodeCanvasNode"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."NodeCanvasNode"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."NodeCanvasNode"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."NodeCanvasNode"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasNode"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."NodeCanvasNode"."properties"."NodeId"]
 name = "NodeId"
 type = "Name"
@@ -27967,7 +32219,7 @@ name = "NodeCanvasPort"
 creatable = true
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.NodeCanvasPort", "gui.StyleClass", "gui.StyleDirect", "gui.NodeCanvasPortStyle"]
-property_count = 43
+property_count = 77
 
 ["classes"."NodeCanvasPort"."properties"."Parent"]
 name = "Parent"
@@ -28393,6 +32645,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."NodeCanvasPort"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."NodeCanvasPort"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."NodeCanvasPort"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasPort"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."NodeCanvasPort"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."NodeCanvasPort"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."NodeCanvasPort"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."NodeCanvasPort"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."NodeCanvasPort"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."NodeCanvasPort"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasPort"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."NodeCanvasPort"."properties"."PortId"]
 name = "PortId"
 type = "Name"
@@ -28588,7 +33264,7 @@ name = "NodeCanvasWidget"
 creatable = true
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Label", "gui.LabelPresentation", "gui.Entry", "gui.Resolved", "gui.Selection", "gui.LabelLocalizationArguments", "gui.StyleClass", "gui.StyleDirect", "gui.NodeCanvasWidget"]
-property_count = 49
+property_count = 83
 
 ["classes"."NodeCanvasWidget"."properties"."Parent"]
 name = "Parent"
@@ -29013,6 +33689,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."NodeCanvasWidget"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."NodeCanvasWidget"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."NodeCanvasWidget"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."NodeCanvasWidget"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."NodeCanvasWidget"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."NodeCanvasWidget"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."NodeCanvasWidget"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."NodeCanvasWidget"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."NodeCanvasWidget"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."NodeCanvasWidget"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."NodeCanvasWidget"."properties"."Kind"]
 name = "Kind"
@@ -34518,7 +39618,7 @@ name = "ScrollingFrame"
 creatable = true
 inherits = "Frame"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Scrolling", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 52
+property_count = 86
 
 ["classes"."ScrollingFrame"."properties"."Parent"]
 name = "Parent"
@@ -34943,6 +40043,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."ScrollingFrame"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."ScrollingFrame"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."ScrollingFrame"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."ScrollingFrame"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."ScrollingFrame"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."ScrollingFrame"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."ScrollingFrame"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."ScrollingFrame"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ScrollingFrame"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ScrollingFrame"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."ScrollingFrame"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."ScrollingFrame"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."ScrollingFrame"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."ScrollingFrame"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."ScrollingFrame"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."ScrollingFrame"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ScrollingFrame"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."ScrollingFrame"."properties"."CanvasSize"]
 name = "CanvasSize"
@@ -45097,7 +50621,7 @@ name = "TextBox"
 creatable = true
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Label", "gui.LabelPresentation", "gui.Entry", "gui.Resolved", "gui.Selection", "gui.LabelLocalizationArguments", "gui.StyleClass", "gui.StyleDirect", "gui.LabelShaping"]
-property_count = 66
+property_count = 103
 
 ["classes"."TextBox"."properties"."Parent"]
 name = "Parent"
@@ -45523,6 +51047,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."TextBox"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."TextBox"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."TextBox"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."TextBox"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."TextBox"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."TextBox"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."TextBox"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."TextBox"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."TextBox"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."TextBox"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."TextBox"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."TextBox"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."TextBox"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."TextBox"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."TextBox"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."TextBox"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."TextBox"."properties"."Text"]
 name = "Text"
 type = "String"
@@ -45900,12 +51848,49 @@ nullable = false
 reads = ["gui.Entry"]
 writes = ["gui.Entry"]
 
+["classes"."TextBox"."properties"."TextFitMode"]
+name = "TextFitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.Label"]
+writes = ["gui.Label"]
+enum = "TextFitMode"
+
+["classes"."TextBox"."properties"."TextFitMin"]
+name = "TextFitMin"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextBox"."properties"."TextFitMax"]
+name = "TextFitMax"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
 ["classes"."TextButton"]
 name = "TextButton"
 creatable = true
 inherits = "GuiButton"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Label", "gui.LabelPresentation", "gui.Button", "gui.Resolved", "gui.Selection", "gui.LabelLocalizationArguments", "gui.StyleClass", "gui.StyleDirect", "gui.LabelShaping"]
-property_count = 61
+property_count = 98
 
 ["classes"."TextButton"."properties"."Parent"]
 name = "Parent"
@@ -46331,6 +52316,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."TextButton"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."TextButton"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."TextButton"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."TextButton"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."TextButton"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."TextButton"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."TextButton"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."TextButton"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."TextButton"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."TextButton"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."TextButton"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."TextButton"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."TextButton"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."TextButton"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."TextButton"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."TextButton"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."TextButton"."properties"."AutoButtonColor"]
 name = "AutoButtonColor"
 type = "Bool"
@@ -46648,12 +53057,49 @@ nullable = false
 reads = ["gui.LabelShaping"]
 writes = []
 
+["classes"."TextButton"."properties"."TextFitMode"]
+name = "TextFitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.Label"]
+writes = ["gui.Label"]
+enum = "TextFitMode"
+
+["classes"."TextButton"."properties"."TextFitMin"]
+name = "TextFitMin"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextButton"."properties"."TextFitMax"]
+name = "TextFitMax"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
 ["classes"."TextLabel"]
 name = "TextLabel"
 creatable = true
 inherits = "GuiLabel"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Label", "gui.LabelPresentation", "gui.Resolved", "gui.Selection", "gui.LabelLocalizationArguments", "gui.StyleClass", "gui.StyleDirect", "gui.LabelShaping"]
-property_count = 58
+property_count = 95
 
 ["classes"."TextLabel"."properties"."Parent"]
 name = "Parent"
@@ -47079,6 +53525,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."TextLabel"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."TextLabel"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."TextLabel"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."TextLabel"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."TextLabel"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."TextLabel"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."TextLabel"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."TextLabel"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."TextLabel"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."TextLabel"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."TextLabel"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."TextLabel"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."TextLabel"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."TextLabel"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."TextLabel"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."TextLabel"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."TextLabel"."properties"."Text"]
 name = "Text"
 type = "String"
@@ -47359,6 +54229,43 @@ scriptable = true
 nullable = false
 reads = ["gui.LabelShaping"]
 writes = []
+
+["classes"."TextLabel"."properties"."TextFitMode"]
+name = "TextFitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.Label"]
+writes = ["gui.Label"]
+enum = "TextFitMode"
+
+["classes"."TextLabel"."properties"."TextFitMin"]
+name = "TextFitMin"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."TextLabel"."properties"."TextFitMax"]
+name = "TextFitMax"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
 
 ["classes"."Texture"]
 name = "Texture"
@@ -52032,7 +58939,7 @@ name = "VideoFrame"
 creatable = true
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect", "gui.VideoSource", "gui.VideoPlaying", "gui.VideoPlayback"]
-property_count = 43
+property_count = 77
 
 ["classes"."VideoFrame"."properties"."Parent"]
 name = "Parent"
@@ -52458,6 +59365,430 @@ reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
 
+["classes"."VideoFrame"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."VideoFrame"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."VideoFrame"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."VideoFrame"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."VideoFrame"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."VideoFrame"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."VideoFrame"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."VideoFrame"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."VideoFrame"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."VideoFrame"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."VideoFrame"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."VideoFrame"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."VideoFrame"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."VideoFrame"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."VideoFrame"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."VideoFrame"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."VideoFrame"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
+
 ["classes"."VideoFrame"."properties"."Video"]
 name = "Video"
 type = "Name"
@@ -52559,7 +59890,7 @@ name = "ViewportFrame"
 creatable = true
 inherits = "GuiObject"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Element", "gui.Background", "gui.Viewport", "gui.Resolved", "gui.Selection", "gui.StyleClass", "gui.StyleDirect"]
-property_count = 46
+property_count = 80
 
 ["classes"."ViewportFrame"."properties"."Parent"]
 name = "Parent"
@@ -52984,6 +60315,430 @@ nullable = false
 reads = ["gui.Background"]
 writes = ["gui.Background"]
 enum = "BorderMode"
+
+["classes"."ViewportFrame"."properties"."PaddingMode"]
+name = "PaddingMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "PaddingMode"
+
+["classes"."ViewportFrame"."properties"."PaddingAll"]
+name = "PaddingAll"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."PaddingTop"]
+name = "PaddingTop"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."PaddingBottom"]
+name = "PaddingBottom"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."PaddingLeft"]
+name = "PaddingLeft"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."PaddingRight"]
+name = "PaddingRight"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ArrangeMode"]
+name = "ArrangeMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ArrangeMode"
+
+["classes"."ViewportFrame"."properties"."ArrangePadding"]
+name = "ArrangePadding"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ArrangeWraps"]
+name = "ArrangeWraps"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ArrangeCellSize"]
+name = "ArrangeCellSize"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ArrangeCellPadding"]
+name = "ArrangeCellPadding"
+type = "UDim2"
+value_size = 16
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ArrangeFillDirection"]
+name = "ArrangeFillDirection"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "FillDirection"
+
+["classes"."ViewportFrame"."properties"."ArrangeMaxCells"]
+name = "ArrangeMaxCells"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ArrangeStartCorner"]
+name = "ArrangeStartCorner"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "StartCorner"
+
+["classes"."ViewportFrame"."properties"."ArrangeHorizontalAlignment"]
+name = "ArrangeHorizontalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "HorizontalAlignment"
+
+["classes"."ViewportFrame"."properties"."ArrangeVerticalAlignment"]
+name = "ArrangeVerticalAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "VerticalAlignment"
+
+["classes"."ViewportFrame"."properties"."ArrangeSortOrder"]
+name = "ArrangeSortOrder"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SortOrder"
+
+["classes"."ViewportFrame"."properties"."ArrangeHorizontalFlex"]
+name = "ArrangeHorizontalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ViewportFrame"."properties"."ArrangeVerticalFlex"]
+name = "ArrangeVerticalFlex"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "UIFlexAlignment"
+
+["classes"."ViewportFrame"."properties"."ArrangeItemLineAlignment"]
+name = "ArrangeItemLineAlignment"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "ItemLineAlignment"
+
+["classes"."ViewportFrame"."properties"."AspectMode"]
+name = "AspectMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "AspectMode"
+
+["classes"."ViewportFrame"."properties"."AspectRatioValue"]
+name = "AspectRatioValue"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."AspectDominantAxis"]
+name = "AspectDominantAxis"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "DominantAxis"
+
+["classes"."ViewportFrame"."properties"."SizeLimitMode"]
+name = "SizeLimitMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "SizeLimitMode"
+
+["classes"."ViewportFrame"."properties"."SizeLimitMin"]
+name = "SizeLimitMin"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."SizeLimitMax"]
+name = "SizeLimitMax"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."ScaleFactor"]
+name = "ScaleFactor"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."CornerMode"]
+name = "CornerMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "CornerMode"
+
+["classes"."ViewportFrame"."properties"."CornerSize"]
+name = "CornerSize"
+type = "UDim"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."OutlineMode"]
+name = "OutlineMode"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "OutlineMode"
+
+["classes"."ViewportFrame"."properties"."OutlineColor3"]
+name = "OutlineColor3"
+type = "Color3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."OutlineThickness"]
+name = "OutlineThickness"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."OutlineTransparency"]
+name = "OutlineTransparency"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+
+["classes"."ViewportFrame"."properties"."OutlineLineJoin"]
+name = "OutlineLineJoin"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ElementModifiers"]
+writes = ["gui.ElementModifiers"]
+enum = "LineJoinMode"
 
 ["classes"."ViewportFrame"."properties"."CurrentCamera"]
 name = "CurrentCamera"
@@ -61224,6 +68979,14 @@ items = ["Core", "Idle", "Movement", "Action", "Override"]
 name = "ApplyStrokeMode"
 items = ["Contextual", "Border"]
 
+["enums"."ArrangeMode"]
+name = "ArrangeMode"
+items = ["None", "Vertical", "Horizontal", "Grid"]
+
+["enums"."AspectMode"]
+name = "AspectMode"
+items = ["None", "Fit", "FillParent"]
+
 ["enums"."AspectType"]
 name = "AspectType"
 items = ["FitWithinMaxSize", "ScaleWithParentSize"]
@@ -61299,6 +69062,10 @@ items = ["Locked", "Limited", "Free"]
 ["enums"."ContextActionResult"]
 name = "ContextActionResult"
 items = ["Sink", "Pass"]
+
+["enums"."CornerMode"]
+name = "CornerMode"
+items = ["None", "Rounded", "Pill"]
 
 ["enums"."DeformColliderShape"]
 name = "DeformColliderShape"
@@ -61448,6 +69215,14 @@ items = ["Slider", "Number", "Toggle", "Dropdown", "Text", "Color", "Step", "Ima
 name = "NormalId"
 items = ["Right", "Top", "Back", "Left", "Bottom", "Front"]
 
+["enums"."OutlineMode"]
+name = "OutlineMode"
+items = ["None", "Border", "Text"]
+
+["enums"."PaddingMode"]
+name = "PaddingMode"
+items = ["None", "All", "Sides"]
+
 ["enums"."PartType"]
 name = "PartType"
 items = ["Ball", "Block", "Cylinder", "Wedge", "CornerWedge"]
@@ -61532,6 +69307,10 @@ items = ["Box", "Sphere", "Cylinder", "Hull", "Mesh", "Capsule", "PreciseConvexD
 name = "SizeConstraint"
 items = ["RelativeXY", "RelativeXX", "RelativeYY"]
 
+["enums"."SizeLimitMode"]
+name = "SizeLimitMode"
+items = ["None", "Minimum", "Maximum", "Range"]
+
 ["enums"."SkyboxComputeShader"]
 name = "SkyboxComputeShader"
 items = ["Gradient", "Sunset", "Night", "Nebula", "Voxel"]
@@ -61599,6 +69378,10 @@ items = ["Rest", "Attribute"]
 ["enums"."TextDirection"]
 name = "TextDirection"
 items = ["Auto", "LeftToRight", "RightToLeft"]
+
+["enums"."TextFitMode"]
+name = "TextFitMode"
+items = ["Overflow", "Wrap", "Scale"]
 
 ["enums"."TextTruncate"]
 name = "TextTruncate"

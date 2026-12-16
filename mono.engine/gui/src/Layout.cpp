@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -258,8 +260,11 @@ namespace engine::gui {
 			// passing.
 			ecs::Entity PageOn;
 			const AspectRatio *Aspect = nullptr;
-			const SizeLimits *Limits = nullptr;
-			const TextSizeLimits *TextLimits = nullptr;
+
+			// Values rather than pointers, because the element's own limits are put
+			// together from a mode and what was authored.
+			std::optional<SizeLimits> Limits;
+			std::optional<TextSizeLimits> TextLimits;
 			const Scale *Factor = nullptr;
 			const PresentationState *Presentation = nullptr;
 
@@ -375,6 +380,34 @@ namespace engine::gui {
 			size_t Mark;
 		};
 
+		// What the element carries itself, which is read before its children.
+		Modifiers OwnModifiers(const Store &store, Entity instance) {
+			Modifiers out;
+			const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+			if (own == nullptr) return out;
+
+			if (own->Padded != PaddingMode::None) out.Inset = &own->Inset;
+			if (own->Arrange == ArrangeMode::Grid) {
+				out.Grid = &own->Grid;
+			} else if (own->Arrange != ArrangeMode::None) {
+				out.List = &own->List;
+			}
+			if (own->Shape != AspectMode::None) out.Aspect = &own->Aspect;
+			if (own->Limits != SizeLimitMode::None) {
+				SizeLimits limits = own->Size;
+				if (own->Limits == SizeLimitMode::Minimum) limits.Max = SizeLimits{}.Max;
+				if (own->Limits == SizeLimitMode::Maximum) limits.Min = SizeLimits{}.Min;
+				out.Limits = limits;
+			}
+			const Label *label = store.Get<Label>(instance);
+			if (label != nullptr && label->Scaled && (own->Text.Min > 1 || own->Text.Max > 0)) {
+				out.TextLimits = own->Text;
+				if (own->Text.Max <= 0) out.TextLimits->Max = std::numeric_limits<int32_t>::max();
+			}
+			if (own->Zoom.Factor != 1.0f) out.Factor = &own->Zoom;
+			return out;
+		}
+
 		// Walks one node's children once, sorting them into the two things any
 		// caller wants: the modifiers, and the `GuiObject`s a layout arranges.
 		//
@@ -389,13 +422,18 @@ namespace engine::gui {
 		Scan ScanChildren(const Store &store, Entity instance, std::vector<Entity> &arena) {
 			Scan found;
 			found.ChildFirst = arena.size();
+			found.Mods = OwnModifiers(store, instance);
+
+			// An element that arranges its own children ignores a layout child.
+			const bool arranged = found.Mods.List != nullptr || found.Mods.Grid != nullptr;
 
 			// One reference fits the callable wrapper without allocating per node.
 			struct ChildScanContext {
 				const Store &Host;
 				std::vector<Entity> &Children;
 				Scan &Result;
-			} context{store, arena, found};
+				bool Arranged;
+			} context{store, arena, found, arranged};
 
 			{
 				ENGINE_HEAP_SCOPE("gui child scan");
@@ -412,10 +450,10 @@ namespace engine::gui {
 					if (scan.Mods.Inset == nullptr) {
 						scan.Mods.Inset = childStore.Get<Padding>(child);
 					}
-					if (scan.Mods.List == nullptr) {
+					if (scan.Mods.List == nullptr && !context.Arranged) {
 						scan.Mods.List = childStore.Get<ListLayout>(child);
 					}
-					if (scan.Mods.Grid == nullptr) {
+					if (scan.Mods.Grid == nullptr && !context.Arranged) {
 						scan.Mods.Grid = childStore.Get<GridLayout>(child);
 						if (scan.Mods.Grid != nullptr) {
 							childStore.EachChild(child, [&](Entity shaping) {
@@ -426,10 +464,10 @@ namespace engine::gui {
 							});
 						}
 					}
-					if (scan.Mods.Table == nullptr) {
+					if (scan.Mods.Table == nullptr && !context.Arranged) {
 						scan.Mods.Table = childStore.Get<TableLayout>(child);
 					}
-					if (scan.Mods.Page == nullptr) {
+					if (scan.Mods.Page == nullptr && !context.Arranged) {
 						scan.Mods.Page = childStore.Get<PageLayout>(child);
 						if (scan.Mods.Page != nullptr) {
 							scan.Mods.PageOn = child;
@@ -438,11 +476,13 @@ namespace engine::gui {
 					if (scan.Mods.Aspect == nullptr) {
 						scan.Mods.Aspect = childStore.Get<AspectRatio>(child);
 					}
-					if (scan.Mods.Limits == nullptr) {
-						scan.Mods.Limits = childStore.Get<SizeLimits>(child);
+					if (!scan.Mods.Limits) {
+						if (const auto *limits = childStore.Get<SizeLimits>(child))
+							scan.Mods.Limits = *limits;
 					}
-					if (scan.Mods.TextLimits == nullptr) {
-						scan.Mods.TextLimits = childStore.Get<TextSizeLimits>(child);
+					if (!scan.Mods.TextLimits) {
+						if (const auto *limits = childStore.Get<TextSizeLimits>(child))
+							scan.Mods.TextLimits = *limits;
 					}
 					if (scan.Mods.Factor == nullptr) {
 						scan.Mods.Factor = childStore.Get<Scale>(child);
@@ -1180,7 +1220,7 @@ namespace engine::gui {
 
 			// Width decides how tall wrapped content is, so a limit on an axis that
 			// does not grow counts before the other one is measured.
-			const SizeLimits *limits = scan.Mods.Limits;
+			const SizeLimits *limits = scan.Mods.Limits ? &*scan.Mods.Limits : nullptr;
 			const bool automatic = element->Automatic != AutomaticSize::None && depth < MAXIMUM_DEPTH;
 			if (automatic && limits != nullptr) {
 				if (!Grows(element->Automatic, true)) size.X = Limited(size.X, limits->Min.X, limits->Max.X);
@@ -1266,7 +1306,7 @@ namespace engine::gui {
 			// an automatic container is a bound on what it grows to - which is
 			// the only reading under which putting both on one element means
 			// anything.
-			size = Constrain(size, scan.Mods.Aspect, scan.Mods.Limits);
+			size = Constrain(size, scan.Mods.Aspect, limits);
 
 			// A canvas zooms its own content, which is laid out at its own size.
 			if (store.Get<NodeCanvas>(instance) != nullptr) scan.Scale = 1.0f;
@@ -1767,7 +1807,9 @@ namespace engine::gui {
 				placed += Place(
 					store,
 					items[index].Node,
-					FromCorner(corner, Constrain(cell * factor, own.Aspect, own.Limits)),
+					FromCorner(
+						corner, Constrain(cell * factor, own.Aspect, own.Limits ? &*own.Limits : nullptr)
+					),
 					clip,
 					depth,
 					rotation,
@@ -2404,7 +2446,7 @@ namespace engine::gui {
 					shaping,
 					visible,
 					box,
-					modifiers.TextLimits,
+					modifiers.TextLimits ? &*modifiers.TextLimits : nullptr,
 					scan.Scale * walk.Text.LayoutScale,
 					walk.Text.Fonts
 				);
@@ -2855,6 +2897,7 @@ namespace engine::gui {
 				SizeLimits,
 				TextSizeLimits,
 				Scale,
+				ElementModifiers,
 				FlexItem>(store);
 		}
 

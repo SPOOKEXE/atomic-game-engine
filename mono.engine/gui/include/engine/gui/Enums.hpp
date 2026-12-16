@@ -529,6 +529,94 @@ namespace engine::gui {
 		Custom = 4,
 	};
 
+	// Which edges an element holds back by itself.
+	//
+	// @since v0.27
+	enum class PaddingMode : uint8_t {
+		// No padding of its own; a `UIPadding` child counts.
+		None = 0,
+		// One amount on all four edges.
+		All = 1,
+		// Each edge has its own amount.
+		Sides = 2,
+	};
+
+	// How an element places its own children without a layout child.
+	//
+	// @since v0.27
+	enum class ArrangeMode : uint8_t {
+		// Children place themselves, or a layout child places them.
+		None = 0,
+		// One below the other.
+		Vertical = 1,
+		// One beside the other.
+		Horizontal = 2,
+		// Cells of one size, wrapped into rows or columns.
+		Grid = 3,
+	};
+
+	// How an element keeps its width to height ratio.
+	//
+	// @since v0.27
+	enum class AspectMode : uint8_t {
+		// No ratio of its own; a `UIAspectRatioConstraint` child counts.
+		None = 0,
+		// The largest box of that ratio inside the authored size.
+		Fit = 1,
+		// The parent's size on the dominant axis decides the other.
+		FillParent = 2,
+	};
+
+	// Which ends of an element's size are limited.
+	//
+	// @since v0.27
+	enum class SizeLimitMode : uint8_t {
+		// No limit of its own; a `UISizeConstraint` child counts.
+		None = 0,
+		// Never smaller than the least size.
+		Minimum = 1,
+		// Never larger than the largest size.
+		Maximum = 2,
+		// Both.
+		Range = 3,
+	};
+
+	// How an element's corners are drawn.
+	//
+	// @since v0.27
+	enum class CornerMode : uint8_t {
+		// Square, or what a `UICorner` child says.
+		None = 0,
+		// An authored radius.
+		Rounded = 1,
+		// Half the shorter side.
+		Pill = 2,
+	};
+
+	// What an element's own outline goes around.
+	//
+	// @since v0.27
+	enum class OutlineMode : uint8_t {
+		// No outline of its own; `UIStroke` children still draw.
+		None = 0,
+		// The element's box.
+		Border = 1,
+		// The glyphs, or the box of an element with no text.
+		Text = 2,
+	};
+
+	// What a label does with text longer than its box.
+	//
+	// @since v0.27
+	enum class TextFitMode : uint8_t {
+		// One line at the authored size.
+		Overflow = 0,
+		// Further lines at the authored size.
+		Wrap = 1,
+		// Further lines, and a smaller size until it fits.
+		Scale = 2,
+	};
+
 	// Whether a layer collector's `ZIndex` values are compared across the whole
 	// collector or only among siblings.
 	//
@@ -668,6 +756,13 @@ namespace engine::gui {
 	const char *Describe(FlexAlignment value);
 	const char *Describe(ItemLineAlignment value);
 	const char *Describe(FlexMode value);
+	const char *Describe(PaddingMode value);
+	const char *Describe(ArrangeMode value);
+	const char *Describe(AspectMode value);
+	const char *Describe(SizeLimitMode value);
+	const char *Describe(CornerMode value);
+	const char *Describe(OutlineMode value);
+	const char *Describe(TextFitMode value);
 	const char *Describe(ZIndexBehavior value);
 	const char *Describe(CollectorScaleMode value);
 	const char *Describe(SurfaceSizingMode value);

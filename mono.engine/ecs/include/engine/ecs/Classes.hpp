@@ -296,6 +296,14 @@ namespace engine::ecs {
 		// declarations and schema consumers use this without changing storage.
 		bool Nullable = false;
 
+		// Whether the property does anything on this instance as it is now, as a
+		// cell size does nothing while children are stacked in a list. Null means
+		// always. An inspector hides a property that does nothing; reading,
+		// writing and saving it work as usual.
+		//
+		// @since v0.27
+		bool (*Applies)(const Store &store, Entity instance) = nullptr;
+
 		// The components the getter reads and the setter touches.
 		//
 		// Not decoration. The manifest reports them, a future editor needs to
@@ -626,6 +634,16 @@ namespace engine::ecs {
 		// @param tag          The presentation group, or invalid to leave it unassigned.
 		// @return Whether that exact class declares the property.
 		static bool SetPropertiesTag(ClassId owner, std::string_view propertyName, core::Name tag);
+
+		// Says when a property declared by one exact class does anything.
+		//
+		// @param owner        The class that declares the property.
+		// @param propertyName The declared property name.
+		// @param applies      See `PropertyDescriptor::Applies`.
+		// @return Whether that exact class declares the property.
+		// @since v0.27
+		static bool
+		SetApplies(ClassId owner, std::string_view propertyName, bool (*applies)(const Store &, Entity));
 
 		// Sets descriptions on properties declared by one exact class.
 		//

@@ -88,6 +88,7 @@ state until v0.19.
 | `gui.CylinderHandleShape` | 16 | 4 | yes | yes | . | . | . | The outer radius, inner radius, height and arc angle of a `CylinderHandleAdornment`. |
 | `gui.DragDetector` | 40 | 8 | yes | yes | . | . | . | `UIDragDetector`: makes the parent element draggable, deciding what a pointer drag does to `Element::Position` and how far it may move. |
 | `gui.Element` | 60 | 4 | yes | yes | . | . | . | The base row every `GuiObject` has: position, size, anchor, rotation, draw order and the visibility, clipping and input flags the layout pass reads. |
+| `gui.ElementModifiers` | 172 | 4 | yes | yes | . | . | . | The padding, arrangement, shape, size limits, corners, outline and scale an element carries itself, each behind a mode, present only where one of them was changed. |
 | `gui.Entry` | 56 | 8 | yes | . | . | . | . | What makes a `TextBox` editable: the placeholder text and colour, the multi-line and editable flags, and the caret and selection offsets. |
 | `gui.FlexItem` | 12 | 4 | yes | yes | . | . | . | `UIFlexItem`, on the flexed child rather than on the layout: how one element grows into or shrinks out of a flexed list's spare room. |
 | `gui.Gradient` | 672 | 4 | yes | . | . | . | . | `UIGradient`: a colour and transparency ramp multiplied into whatever the parent already draws, at an authored angle and size-relative offset. |
@@ -531,4 +532,4 @@ state until v0.19.
 
 ---
 
-442 components registered by the engine, 0 without a description.
+443 components registered by the engine, 0 without a description.

@@ -1140,6 +1140,9 @@ namespace engine::gui {
 		{"gui.Padding",
 		 "`UIPadding`: space held back inside the parent element on each of its four edges before its "
 		 "children are placed."},
+		{"gui.ElementModifiers",
+		 "The padding, arrangement, shape, size limits, corners, outline and scale an element carries "
+		 "itself, each behind a mode, present only where one of them was changed."},
 		{"gui.PageLayout",
 		 "`UIPageLayout`: shows one of the parent's children at a time and slides the rest aside, with a "
 		 "tween time, easing curve and circular wrap."},
@@ -1301,6 +1304,7 @@ namespace engine::gui {
 		ecs::Components::Register<Corner>("gui.Corner");
 		ecs::Components::Register<Stroke>("gui.Stroke");
 		ecs::Components::Register<Scale>("gui.Scale");
+		ecs::Components::Register<ElementModifiers>("gui.ElementModifiers");
 
 		// **Derived, and it still has a stable registered name.** It is written
 		// every frame by the layout pass and nothing replicates it - the

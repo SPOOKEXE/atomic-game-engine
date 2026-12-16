@@ -62,6 +62,11 @@ replicates it.
 - A modifier (`UIPadding`, `UIScale`, a size constraint) has one reader in
   `Layout.cpp`. Elements, collectors and grid cells share `Arrange` and
   `Constrain`; add a rule there, never in a caller.
+- `ElementModifiers` holds the modifiers an element carries itself, each behind a
+  mode, and wins over the matching child. `OwnModifiers` in `Layout.cpp` puts them
+  in the same `Modifiers` the children fill, so a rule is written once. Declare a
+  new one in `ElementModifiers.cpp` with `PropertyDescriptor::Applies`, which is
+  what keeps Studio from showing a setting its mode ignores.
 - A script reads placement through `ReadResolved`, which lays out on demand when
   `LayoutMemory` says the last pass is stale. A host that runs a full pass calls
   `detail::ConfirmLayout`, or the next read does the work again.

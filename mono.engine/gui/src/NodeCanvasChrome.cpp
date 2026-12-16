@@ -1,5 +1,6 @@
 #include "NodeCanvasChrome.hpp"
 
+#include "ElementModifiers.hpp"
 #include "NodeCanvasPaint.hpp"
 
 #include <engine/gui/NodeCanvas.hpp>
@@ -671,6 +672,10 @@ namespace engine::gui::detail {
 	}
 
 	float NodeCanvasNodeRadius(const ecs::Store &store, Entity node, Vector2 size) {
+		if (const ElementModifiers *own = store.Get<ElementModifiers>(node);
+			own != nullptr && own->Corners != CornerMode::None) {
+			return OwnCornerRadius(*own, size, 1.0f);
+		}
 		float radius = -1.0f;
 		store.EachChild(node, [&](Entity child) {
 			if (const Corner *corner = store.Get<Corner>(child)) {

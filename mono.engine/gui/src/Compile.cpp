@@ -1,3 +1,4 @@
+#include "ElementModifiers.hpp"
 #include "LabelShaping.hpp"
 #include "NodeCanvasChrome.hpp"
 #include "NodeCanvasPaint.hpp"
@@ -858,6 +859,24 @@ namespace engine::gui {
 			return Fold(running, value.Factor);
 		}
 
+		uint64_t Fold(uint64_t running, const ElementModifiers &value) {
+			running = Fold(running, value.Inset);
+			running = Fold(running, value.List);
+			running = Fold(running, value.Grid);
+			running = Fold(running, value.Aspect);
+			running = Fold(running, value.Size);
+			running = Fold(running, value.Text);
+			running = Fold(running, value.Round);
+			running = Fold(running, value.Outline);
+			running = Fold(running, value.Zoom);
+			running = Fold(running, value.Padded);
+			running = Fold(running, value.Arrange);
+			running = Fold(running, value.Shape);
+			running = Fold(running, value.Limits);
+			running = Fold(running, value.Corners);
+			return Fold(running, value.Outlined);
+		}
+
 		uint64_t Fold(uint64_t running, const PresentationValue &value) {
 			running = Fold(running, value.Type);
 			switch (value.Type) {
@@ -1468,8 +1487,17 @@ namespace engine::gui {
 			std::vector<StrokeChild> strokes;
 			const Gradient *gradient = nullptr;
 			const PresentationState *presentation = nullptr;
+			const ElementModifiers *own = store.Get<ElementModifiers>(instance);
+			const bool ownCorners = own != nullptr && own->Corners != CornerMode::None;
+			if (ownCorners) {
+				radius = detail::OwnCornerRadius(*own, resolved.AbsoluteSize, resolved.Scale);
+				cornered = true;
+			}
+			if (own != nullptr && own->Outlined != OutlineMode::None && own->Outline.Transparency < 1.0f) {
+				strokes.push_back(StrokeChild{&own->Outline, ecs::NULL_ENTITY});
+			}
 			store.EachChild(instance, [&](Entity child) {
-				if (const Corner *corner = store.Get<Corner>(child)) {
+				if (const Corner *corner = store.Get<Corner>(child); corner != nullptr && !ownCorners) {
 					// Against the *smaller* axis, which is what stops a scale
 					// of 0.5 turning a wide element into an ellipse.
 					radius =
@@ -2018,11 +2046,12 @@ namespace engine::gui {
 				// separate thing an author gave a separate colour, so inheriting
 				// the fill's gradient would tint it with a ramp nobody asked for.
 				const Gradient *own = nullptr;
-				store.EachChild(child.Instance, [&](Entity ramping) {
-					if (own == nullptr) {
-						own = store.Get<Gradient>(ramping);
-					}
-				});
+				if (child.Instance != ecs::NULL_ENTITY)
+					store.EachChild(child.Instance, [&](Entity ramping) {
+						if (own == nullptr) {
+							own = store.Get<Gradient>(ramping);
+						}
+					});
 				outline.Gradient = ResolveGradient(own, outline.Bounds, out);
 				out.Commands.push_back(outline);
 			}
@@ -2906,6 +2935,7 @@ namespace engine::gui {
 			stamps.Rows<Corner>();
 			stamps.Rows<Stroke>();
 			stamps.Rows<Scale>();
+			stamps.Rows<ElementModifiers>();
 			stamps.Rows<FlexItem>();
 			stamps.Rows<Gradient>();
 			stamps.Rows<Selection>();
@@ -2996,6 +3026,7 @@ namespace engine::gui {
 			stamp = FoldRows<SizeLimits>(store, stamp);
 			stamp = FoldRows<TextSizeLimits>(store, stamp);
 			stamp = FoldRows<Scale>(store, stamp);
+			stamp = FoldRows<ElementModifiers>(store, stamp);
 			stamp = FoldRows<FlexItem>(store, stamp);
 			if (LayoutMoving(store)) {
 				stamp = Fold(stamp, request.Seconds);
