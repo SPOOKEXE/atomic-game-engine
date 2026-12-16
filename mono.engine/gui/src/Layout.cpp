@@ -2474,12 +2474,15 @@ namespace engine::gui {
 			// where the canvas rectangle and anything clipping it are not where
 			// they look: its children are laid out unclipped, and the compile
 			// clips what it draws to the canvas on screen after the transform.
+			// A CanvasGroup is one picture the size of its rectangle, so it
+			// cuts whatever its transparency is and whatever it was told.
+			const bool cuts = element->ClipsDescendants || store.Get<Group>(instance) != nullptr;
 			const Vector2 middle = rect.Center();
 			const Rect inner =
 				store.Get<NodeCanvas>(instance) != nullptr
 					? Rect{middle - Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}, middle + Vector2{UNCLIPPED_REACH, UNCLIPPED_REACH}}
-				: element->ClipsDescendants ? clip.Intersection(rect)
-											: clip;
+				: cuts ? clip.Intersection(rect)
+					   : clip;
 
 			// **Marked before the children are measured and released after they
 			// are placed.** Measuring each child appends that child's own

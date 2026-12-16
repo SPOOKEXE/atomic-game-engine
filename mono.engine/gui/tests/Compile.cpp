@@ -1433,6 +1433,23 @@ TEST_CASE("too many local styles fail closed instead of applying a prefix", "[gu
 	CHECK(run->Tint == Label{}.Color);
 }
 
+TEST_CASE("a canvas group cuts its children at its edge whatever its transparency", "[gui][compile]") {
+	World world("gui_compile.group_clip");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity groupEntity = world.Make("CanvasGroup", screen);
+	const Entity child = world.Make("Frame", groupEntity);
+	world.Data.GetMutable<Element>(groupEntity)->Size = UDim2{0.0f, 40.0f, 0.0f, 20.0f};
+	world.Data.GetMutable<Element>(child)->Size = UDim2{0.0f, 90.0f, 0.0f, 10.0f};
+
+	for (const float transparency : {0.0f, 0.5f}) {
+		Group group;
+		group.Transparency = transparency;
+		world.Data.Set(groupEntity, group);
+		REQUIRE(world.Rebuild());
+		CHECK(world.Data.Get<Resolved>(child)->Clip.Size().X == Approx(40.0f));
+	}
+}
+
 TEST_CASE("a canvas group isolates opacity around its subtree", "[gui][compile]") {
 	World world("gui_compile.group");
 	const Entity screen = world.Make("ScreenGui");
