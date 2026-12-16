@@ -318,14 +318,10 @@ namespace engine::script {
 		// One edge's arguments: the `InputObject` and Roblox's
 		// `gameProcessedEvent`. Built and freed per edge, because the object
 		// carries that edge's report.
-		const auto fireReport = [&](core::Name signal, const InputReport &report) {
+		const auto fireReport = [&](core::Name signal, const InputReport &report, bool keyTaken = false) {
 			JSValue arguments[2];
 			arguments[0] = MakeJsInputObject(context, report);
-			arguments[1] = JS_NewBool(
-				context,
-				IsPointerReport(report) ? pointerTaken
-										: report.Source == scene::InputSource::Keyboard && keyboardTaken
-			);
+			arguments[1] = JS_NewBool(context, IsPointerReport(report) ? pointerTaken : keyTaken);
 
 			note(FireInputSignal(context, signal, arguments));
 
@@ -382,13 +378,14 @@ namespace engine::script {
 			}
 
 			const InputReport report = KeyReport(key, began);
-			note(RunBoundActions(context, report, keyboardTaken));
+			const bool taken = keyboardTaken || edges.Typed(*input, key);
+			note(RunBoundActions(context, report, taken));
 
 			// The service's own signals, after the bound actions. **Not gated by
 			// them**: `InputBegan` is a report of what happened and a claim on a
 			// key does not stop it having happened, which is Roblox's split and
 			// the one that lets a debug overlay watch every key regardless.
-			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
+			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report, taken);
 		}
 
 		if (controllers != nullptr) {

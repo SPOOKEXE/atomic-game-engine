@@ -218,6 +218,7 @@ namespace studio {
 					device->Pad = {};
 				}
 				input->Pressed = {};
+				input->Typing = {};
 				input->PressedButtons = 0;
 				if (auto *controllers = store.ResourceMutable<engine::scene::ControllerState>();
 					controllers != nullptr) {
@@ -235,9 +236,11 @@ namespace studio {
 			// a quick tap still reaches the world once.
 			for (const KeyCode key : PlayedInput->Translator.PendingPresentation().KeyPresses)
 				input->Down.Set(key, true);
-			// While a TextBox has the keyboard, keys are typing: nobody moves
-			// and no `InputBegan` fires for them, as in the client.
-			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY) input->Down = {};
+			// While a TextBox has the keyboard, keys are typing: nobody moves,
+			// and `InputBegan` reports them as taken, as in the client.
+			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY)
+				input->TypeKeys(input->Typing, translated.Previous);
+			else input->Typing = {};
 
 			// The keys as typed, before a device without a keyboard hides them:
 			// an emulated pad reads them.

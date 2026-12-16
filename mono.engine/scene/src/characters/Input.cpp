@@ -124,10 +124,8 @@ namespace engine::scene {
 		//
 		// The number is what the members happen to add up to rather than a target
 		// - the point is that changing it is a decision somebody has to make here.
-		// `KeyCode::Slash` was the 65th keyboard key, so each of the three key
-		// sets took a second word; `MouseDeltaSensitivity` and `FrameMouseDelta`
-		// took it from 80 to 96.
-		constexpr size_t SIZE_IS_PINNED = 96;
+		// Four key sets of two words each are 64 of it.
+		constexpr size_t SIZE_IS_PINNED = 112;
 		static_assert(
 			sizeof(InputState) == SIZE_IS_PINNED,
 			"InputState changed size: take a new field out of Reserved, or move the save format on purpose"

@@ -170,14 +170,8 @@ TEST_CASE(
 	CHECK(value == replacement);
 }
 
-TEST_CASE("the button latch keeps InputState the size a save file expects", "[scene][controls][aim]") {
-	// **The layout is pinned.** A field appended grows the object and rewrites
-	// the layout `Column::Write` sends - `SIZE_IS_PINNED` in `Input.cpp` is the
-	// check, and this is the statement of why it matters that a *reader* can
-	// find. 96 since `MouseDeltaSensitivity` and `FrameMouseDelta`.
-	CHECK(sizeof(InputState) == 96);
-
-	// And `ConsumeTaps` is still the whole question, so the one caller that
+TEST_CASE("consuming taps clears both latches", "[scene][controls][aim]") {
+	// `ConsumeTaps` is the whole question, so the one caller that
 	// asks it whole is not a caller that clears half.
 	InputState input;
 	input.Focused = true;

@@ -368,8 +368,8 @@ namespace engine::script {
 		// pump gets wrong - a signal that quietly passed one argument where its
 		// neighbour passed two is `InputChanged` again.
 		const auto pushNothing = [] { return 0; };
-		const auto pushReport = [state, pointerTaken, keyboardTaken](const InputReport &report) {
-			return [state, pointerTaken, keyboardTaken, &report] {
+		const auto pushReport = [state, pointerTaken](const InputReport &report, bool keyTaken = false) {
+			return [state, pointerTaken, keyTaken, &report] {
 				PushInputObject(state, report);
 
 				// **Roblox's second argument, and it is `false` rather than
@@ -378,11 +378,7 @@ namespace engine::script {
 				// written `if not processed then` on a signal that passed nothing
 				// would too, which is exactly why the gap was invisible for six
 				// versions.
-				lua_pushboolean(
-					state,
-					IsPointerReport(report) ? pointerTaken
-											: report.Source == scene::InputSource::Keyboard && keyboardTaken
-				);
+				lua_pushboolean(state, IsPointerReport(report) ? pointerTaken : keyTaken);
 				return 2;
 			};
 		};
@@ -447,14 +443,15 @@ namespace engine::script {
 			}
 
 			const InputReport report = KeyReport(key, began);
-			RunBoundActions(state, report, keyboardTaken, firstError);
+			const bool taken = keyboardTaken || edges.Typed(*input, key);
+			RunBoundActions(state, report, taken, firstError);
 
 			// The service's own signals, after the bound actions. **Not gated by
 			// them**: `InputBegan` is a report of what happened and a claim on a
 			// key does not stop it having happened, which is Roblox's split and
 			// the one that lets a debug overlay watch every key regardless.
 			FireInputSignal(
-				state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report), firstError
+				state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report, taken), firstError
 			);
 		}
 

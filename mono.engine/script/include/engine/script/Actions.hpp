@@ -208,7 +208,8 @@ namespace engine::script {
 	//
 	// **The consequence worth knowing: a key is marked from the frame the box
 	// takes focus and stays marked until a press lands elsewhere**, including on
-	// frames the router produced no events at all.
+	// frames the router produced no events at all. A key pressed into the box
+	// stays the box's until it comes up, which `InputEdges::Typed` answers.
 	//
 	// @param store The world the pump is running against.
 	// @return `true` when a key this beat should read as handled.

@@ -443,6 +443,14 @@ namespace engine::scene {
 		// is the tick-shaped question.
 		KeyBits Pressed;
 
+		// Which keys are down that went down while a `TextBox` had the keyboard.
+		//
+		// **Apart from `Down`, so typing moves nobody.** Everything that polls
+		// reads `Down`; only the script pumps read this, to fire `InputBegan`
+		// and `InputEnded` with `gameProcessedEvent` true. A console closes on
+		// its own key and completes on Tab that way.
+		KeyBits Typing;
+
 		// Where the pointer is, in pixels from the top-left of the window.
 		core::Vector2 MousePosition;
 
@@ -577,9 +585,7 @@ namespace engine::scene {
 		// This is the only component in the module where that was got wrong
 		// once, and the rest are the reason the rule is worth keeping.
 		//
-		// **Six, because `MouseDeltaSensitivity` and `FrameMouseDelta` grew
-		// the object to 96 on purpose and `PointerElsewhere` took one.** Twelve
-		// bytes did not fit in the three that were left. A field taken out of
+		// **Six are left.** A field taken out of
 		// here costs nothing; one added at the end rewrites the layout
 		// `Column::Write` sends. `SIZE_IS_PINNED` in `Input.cpp` is what checks
 		// it.
@@ -607,6 +613,18 @@ namespace engine::scene {
 		// @return `true` on the frame it was released.
 		bool WasKeyReleased(KeyCode key) const {
 			return !Down.Has(key) && Previous.Has(key);
+		}
+
+		// Moves `Down` into `Typing`, for a frame whose keys a `TextBox` took.
+		// A key held since before the box was focused is in neither.
+		//
+		// @param typing   `Typing` as of the previous frame.
+		// @param previous The keys physically down on the previous frame.
+		void TypeKeys(const KeyBits &typing, const KeyBits &previous) {
+			for (size_t word = 0; word < sizeof(Down.Words) / sizeof(Down.Words[0]); word++) {
+				Typing.Words[word] = Down.Words[word] & (typing.Words[word] | ~previous.Words[word]);
+			}
+			Down = {};
 		}
 
 		// Records this frame's press edges, so a tick can still see them, and

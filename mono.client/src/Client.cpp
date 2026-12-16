@@ -2465,6 +2465,7 @@ namespace client {
 		// latched two frames ago and not yet consumed by a tick is in the
 		// resource and nowhere else.
 		const uint8_t buttonTaps = state->PressedButtons;
+		const engine::scene::KeyBits typing = state->Typing;
 
 		// A script's sensitivity, and the motion the frame's scripts have not
 		// read yet, survive for the pointer mode's reason.
@@ -2472,10 +2473,9 @@ namespace client {
 		const engine::core::Vector2 unread = state->FrameMouseDelta;
 
 		*state = Input.State();
-		// While a TextBox has the keyboard, keys are typing: nobody moves and
-		// no `InputBegan` fires for them. Escape and Return still reach the
-		// box through the gui router.
-		if (TextInputActive) state->Down = {};
+		// While a TextBox has the keyboard, keys are typing: nobody moves, and
+		// `InputBegan` reports them as taken.
+		if (TextInputActive) state->TypeKeys(typing, Input.State().Previous);
 		state->Behaviour = wanted;
 		state->MouseIconEnabled = wantedIcon;
 		state->Pressed = taps;
