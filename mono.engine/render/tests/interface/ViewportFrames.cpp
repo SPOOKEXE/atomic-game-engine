@@ -339,4 +339,41 @@ TEST_CASE(
 			CHECK(std::to_integer<int>(image.Bytes[3]) == 0);
 		}
 	}
+
+	{
+		// A full bag fills over a few frames, and scrolling it draws nothing again.
+		ecs::Store store("viewport.bag");
+		gui::DrawList commands;
+		for (int tile = 0; tile < 40; tile++) {
+			const auto viewport = store.CreateInstance(gui::GuiClass("ViewportFrame"), "Tile");
+			const auto camera = store.CreateInstance(Classes::Find(Name("Camera")), "Camera");
+			REQUIRE(store.SetParent(camera, viewport));
+			gui::Viewport settings;
+			settings.CurrentCamera = camera;
+			store.Set(viewport, settings);
+			commands.Commands.push_back(commandsFor(viewport).Commands.front());
+		}
+		render::ViewportFrames frames;
+		const auto render = [&] {
+			CHECK(frames.Render(fixture.Render, store, commands, 1) == 40);
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+		};
+		const auto pictures = [&] {
+			std::vector<void *> textures;
+			for (const gui::DrawCommand &command : commands.Commands) {
+				textures.push_back(frames.Resolve(command.Source).Texture);
+				CHECK(textures.back() != nullptr);
+			}
+			return textures;
+		};
+		for (int frame = 0; frame < 5; frame++)
+			render();
+		std::vector<void *> settled = pictures();
+		for (int scroll = 0; scroll < 2; scroll++) {
+			commands.Commands.erase(commands.Commands.begin());
+			settled.erase(settled.begin());
+			render();
+			CHECK(pictures() == settled);
+		}
+	}
 }

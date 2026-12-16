@@ -1127,6 +1127,10 @@ namespace engine::render {
 		// @return The texture, or `nullptr` before the first frame completes.
 		void *SceneTexture(size_t slot = 0) const;
 
+		// The `RenderGeneration` that drew the image `SceneTexture` returns, 0
+		// before the first one completes.
+		uint64_t SceneTextureGeneration(size_t slot = 0) const;
+
 		// The counters belonging to the completed image `SceneTexture` returns.
 		// They publish at the same fence, so a retained image is never labelled
 		// with the draw counts of a newer frame still running on the device.

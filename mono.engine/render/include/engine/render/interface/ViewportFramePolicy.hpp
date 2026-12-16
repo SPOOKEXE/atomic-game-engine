@@ -56,7 +56,8 @@ namespace engine::render {
 	// same slot while the first is hidden, then leave a valid but wrong image.
 	struct ViewportFrameTargetOwner {
 		uint64_t Instance = 0;		  // Instance whose pixels occupy the target.
-		uint64_t WriteGeneration = 0; // Generation that wrote those pixels.
+		uint64_t WriteGeneration = 0; // Generation that last wrote its pixels.
+		uint64_t FirstGeneration = 0; // Generation that first wrote its pixels.
 
 		// Returns whether the target contains this instance.
 		bool Owns(uint64_t instance) const {
@@ -65,6 +66,7 @@ namespace engine::render {
 
 		// Records the instance and generation that wrote this target.
 		void Commit(uint64_t instance, uint64_t generation) {
+			if (Instance != instance) FirstGeneration = generation;
 			Instance = instance;
 			WriteGeneration = generation;
 		}

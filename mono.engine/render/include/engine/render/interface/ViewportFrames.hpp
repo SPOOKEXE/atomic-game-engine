@@ -38,8 +38,9 @@ namespace engine::render {
 	// needs the texture that came out.
 	class ViewportFrames {
 	  public:
-		// Renders every visible viewport command into consecutive scene slots.
-		// Returns the number whose camera and target were valid.
+		// Renders the visible viewport commands into scene slots from firstSlot,
+		// at most 64 of them, and only what changed. Returns how many slots from
+		// firstSlot on are spoken for.
 		// Ordinary content resolves under owner; named graph instances resolve
 		// under worldOwner, which defaults to owner for scoped client content.
 		size_t Render(
@@ -57,6 +58,7 @@ namespace engine::render {
 	  private:
 		struct Entry {
 			ecs::Entity Instance;
+			size_t Slot = 0;
 			void *Texture = nullptr;
 			core::Vector2 UVMax{1.0f, 1.0f};
 			uint32_t Width = 0;

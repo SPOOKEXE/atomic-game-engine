@@ -12,6 +12,7 @@
 #include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -19,7 +20,12 @@ namespace engine::render {
 
 	namespace {
 		constexpr uint32_t MAX_VIEWPORT_EDGE = 2048;
-		constexpr size_t MAX_VIEWPORT_FRAMES = 16;
+		// A bag or a shop shelf shows one frame per item.
+		constexpr size_t MAX_VIEWPORT_FRAMES = 64;
+
+		// The most frames that get their first picture in one render, so opening
+		// a full bag fills over a few frames instead of holding one up.
+		constexpr size_t MAX_FIRST_PICTURES = 16;
 		constexpr uint64_t MAX_VIEWPORT_TARGET_BYTES = 128ull * 1024ull * 1024ull;
 		constexpr uint64_t VIEWPORT_BYTES_PER_PIXEL = 8;
 		constexpr int MAX_TREE_DEPTH = 256;
@@ -103,16 +109,47 @@ namespace engine::render {
 		const scene::WorldLighting baseLighting = renderer.CurrentLighting();
 		const uint64_t generation = renderer.RenderGeneration() + 1;
 		uint64_t targetBytes = 0;
+		size_t firstPictures = 0;
 
+		std::vector<const gui::DrawCommand *> shown;
+		shown.reserve(std::min(list.Commands.size(), MAX_VIEWPORT_FRAMES));
 		for (const gui::DrawCommand &command : list.Commands) {
 			if (command.Kind != gui::DrawKind::Viewport || command.Transparency >= 1.0f ||
 				command.Bounds.Width() <= 0.0f || command.Bounds.Height() <= 0.0f ||
-				Entries.size() >= MAX_VIEWPORT_FRAMES ||
-				std::any_of(Entries.begin(), Entries.end(), [&](const Entry &entry) {
-					return entry.Instance == command.Source;
+				std::any_of(shown.begin(), shown.end(), [&](const gui::DrawCommand *other) {
+					return other->Source == command.Source;
 				})) {
 				continue;
 			}
+			shown.push_back(&command);
+			if (shown.size() == MAX_VIEWPORT_FRAMES) break;
+		}
+
+		// A frame keeps the slot that already holds its picture, so scrolling a
+		// shelf draws only what came into view. The rest take the lowest free.
+		std::vector<size_t> slots(shown.size(), std::numeric_limits<size_t>::max());
+		std::array<bool, MAX_VIEWPORT_FRAMES> taken{};
+		for (size_t index = 0; index < shown.size(); index++) {
+			for (const CachedTarget &target : Targets) {
+				if (target.Slot < firstSlot || target.Slot - firstSlot >= MAX_VIEWPORT_FRAMES ||
+					!target.Owner.Owns(shown[index]->Source.Id))
+					continue;
+				slots[index] = target.Slot;
+				taken[target.Slot - firstSlot] = true;
+				break;
+			}
+		}
+		for (size_t index = 0, free = 0; index < shown.size(); index++) {
+			if (slots[index] != std::numeric_limits<size_t>::max()) continue;
+			while (taken[free])
+				free++;
+			slots[index] = firstSlot + free;
+			taken[free] = true;
+		}
+
+		for (size_t shownIndex = 0; shownIndex < shown.size(); shownIndex++) {
+			const gui::DrawCommand &command = *shown[shownIndex];
+			const size_t slot = slots[shownIndex];
 
 			const auto *viewport = store.Get<gui::Viewport>(command.Source);
 			const auto *placement =
@@ -145,7 +182,11 @@ namespace engine::render {
 				ScaledEdge(rawImageHeight, viewport->ResolutionScale, std::min(maxHeight, MAX_VIEWPORT_EDGE));
 			if (TargetBytes(imageWidth, imageHeight) > MAX_VIEWPORT_TARGET_BYTES - targetBytes) continue;
 
-			const size_t slot = firstSlot + Entries.size();
+			auto target = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &entry) {
+				return entry.Slot == slot;
+			});
+			const bool ownsTarget = target != Targets.end() && target->Owner.Owns(command.Source.Id);
+			if (!ownsTarget && firstPictures++ >= MAX_FIRST_PICTURES) continue;
 			instances.emplace_back();
 			CollectViewportInstances(store, command.Source, instances.back());
 			targets.push_back({std::clamp(imageWidth, 1u, maxWidth), std::clamp(imageHeight, 1u, maxHeight)});
@@ -202,10 +243,6 @@ namespace engine::render {
 					cached = std::prev(Cached.end());
 				}
 			}
-			auto target = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &entry) {
-				return entry.Slot == slot;
-			});
-			const bool ownsTarget = target != Targets.end() && target->Owner.Owns(command.Source.Id);
 			if (ownsTarget) target->LastSeenGeneration = generation;
 			const bool update = !ownsTarget || cached->Cache.NeedsRender(
 												   viewport->UpdateMode,
@@ -225,12 +262,16 @@ namespace engine::render {
 			view.Damage.Environment = update;
 			view.Damage.Particles = update;
 			view.Damage.Portals = update;
-			views.push_back(view);
+			// A finished picture that nothing changed needs no work at all. Until
+			// the newest one is published the view is submitted, which copies it.
+			if (update || renderer.SceneTextureGeneration(slot) < target->Owner.WriteGeneration)
+				views.push_back(view);
 			targetBytes += TargetBytes(imageWidth, imageHeight);
 
 			Entries.push_back(
 				Entry{
 					command.Source,
+					slot,
 					nullptr,
 					core::Vector2{1.0f, 1.0f},
 					width,
@@ -271,21 +312,23 @@ namespace engine::render {
 				target->LastSeenGeneration = generation;
 			}
 		}
-		for (size_t index = 0; index < Entries.size(); index++) {
-			const size_t slot = firstSlot + index;
-			const auto owner = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &entry) {
-				return entry.Slot == slot;
+		for (Entry &entry : Entries) {
+			const auto owner = std::find_if(Targets.begin(), Targets.end(), [&](const CachedTarget &target) {
+				return target.Slot == entry.Slot;
 			});
-			// A failed submit may leave another frame's image in this slot.
-			// Present only the last successfully committed owner's pixels.
-			if (owner == Targets.end() || !owner->Owner.Owns(Entries[index].Instance.Id)) continue;
-			const SceneExtent extent = render::SceneTextureExtent(renderer, slot);
-			Entries[index].Texture = renderer.SceneTexture(slot);
-			Entries[index].UVMax = core::Vector2{extent.U, extent.V};
+			// A failed submit, or one still running on the device, leaves another
+			// frame's image in this slot. Present only the owner's own pixels.
+			if (owner == Targets.end() || !owner->Owner.Owns(entry.Instance.Id) ||
+				renderer.SceneTextureGeneration(entry.Slot) < owner->Owner.FirstGeneration)
+				continue;
+			const SceneExtent extent = render::SceneTextureExtent(renderer, entry.Slot);
+			entry.Texture = renderer.SceneTexture(entry.Slot);
+			entry.UVMax = core::Vector2{extent.U, extent.V};
 		}
-		return static_cast<size_t>(std::count_if(Entries.begin(), Entries.end(), [](const Entry &entry) {
-			return entry.Texture != nullptr;
-		}));
+		size_t used = 0;
+		for (const size_t slot : slots)
+			used = std::max(used, slot - firstSlot + 1);
+		return used;
 	}
 
 	InterfaceImage ViewportFrames::Resolve(ecs::Entity instance) const {

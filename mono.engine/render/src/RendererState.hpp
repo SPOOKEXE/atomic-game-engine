@@ -2798,6 +2798,7 @@ namespace engine::render {
 				uint32_t DrawnHeight = 0;
 				FrameResult Result;
 				uint64_t Sequence = 0;
+				uint64_t Generation = 0; // `RenderGeneration` that recorded it.
 				bool Pending = false;
 			};
 			std::array<RetainedFrame, RETAINED_FRAMES> Retained;

@@ -246,6 +246,7 @@ namespace engine::render {
 		frame.DrawnHeight = scene.DrawnHeight;
 		frame.Result = result;
 		frame.Sequence = NextSceneSequence++;
+		frame.Generation = RenderGeneration;
 		frame.Pending = true;
 		GraphResources.StagedSceneFrames.push_back({slot, selected, frame.Sequence});
 		scene.NextRetainedFrame = (selected + 1) % SceneSlot::RETAINED_FRAMES;

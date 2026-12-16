@@ -262,6 +262,14 @@ namespace engine::render {
 		return scene.Retained[scene.PublishedFrame].Texture;
 	}
 
+	uint64_t Renderer::SceneTextureGeneration(size_t slot) const {
+		if (slot >= State->SceneSlots.size()) return 0;
+		const Impl::SceneSlot &scene = State->SceneSlots[slot];
+		return scene.PublishedFrame == Impl::SceneSlot::NO_RETAINED_FRAME
+				   ? 0
+				   : scene.Retained[scene.PublishedFrame].Generation;
+	}
+
 	FrameResult Renderer::SceneFrameResult(size_t slot) const {
 		if (slot >= State->SceneSlots.size()) {
 			return {};
