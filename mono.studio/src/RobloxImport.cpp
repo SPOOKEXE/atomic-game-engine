@@ -28,6 +28,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Instances.hpp>
@@ -872,6 +873,8 @@ namespace studio {
 			std::unordered_map<std::string, std::optional<engine::bake::RobloxMesh>> Files;
 			// The shared EditableMesh or EditableImage for each asset, by key.
 			std::unordered_map<std::string, engine::core::Name> Shared;
+			// The shared images with next to no see-through texel, by name id.
+			std::unordered_set<uint32_t> Solid;
 			// The Folders the shared meshes and images live in, made on first use.
 			engine::ecs::Entity Container = engine::ecs::NULL_ENTITY;
 			engine::ecs::Entity Images = engine::ecs::NULL_ENTITY;
@@ -1742,6 +1745,10 @@ namespace studio {
 								   : engine::scene::EditableImageSpace::Linear
 						)) {
 						name = engine::scene::EditableImageContentName(state.Store, editable);
+						size_t seeThrough = 0;
+						for (size_t alpha = 3; alpha < image.Pixels.size(); alpha += 4)
+							seeThrough += std::to_integer<uint8_t>(image.Pixels[alpha]) < 250 ? 1 : 0;
+						if (seeThrough * 400 <= image.Pixels.size()) library.Solid.insert(name.Id());
 						state.Report.Textures++;
 					} else {
 						library.Textures
@@ -1787,6 +1794,21 @@ namespace studio {
 			}
 		}
 
+		// Makes a textured part white. Roblox shows a colour map as it is and the
+		// part's colour only through its holes; the engine multiplies the two. A
+		// part whose map has holes over its colour keeps that colour.
+		void WhitenUnderTexture(BuildState &state, engine::ecs::Entity part, engine::core::Name colourMap) {
+			if (!colourMap.IsValid()) return;
+			const auto *appearance = state.Store.Get<engine::scene::SurfaceAppearance>(part);
+			if (!state.Assets->Solid.contains(colourMap.Id()) &&
+				(appearance == nullptr || appearance->Mode != engine::scene::AlphaMode::Transparency))
+				return;
+			engine::game::PropertyValue white;
+			white.Type = engine::ecs::PropertyType::Color3;
+			white.Color3 = engine::core::Color3{1.0f, 1.0f, 1.0f};
+			SetEngineProperty(state.Store, part, "Color", white);
+		}
+
 		// Attaches the images an imported instance and its maps name: a part's
 		// colour, normal, roughness and metalness maps, a Decal's, Texture's,
 		// ParticleEmitter's, Beam's or Trail's texture, and an ImageLabel's or
@@ -1811,6 +1833,7 @@ namespace studio {
 					 std::pair{&maps.MetalnessMap, false},
 				 })
 				if (AttachTexture(state, *slot, colour)) state.Report.TextureSlots++;
+			WhitenUnderTexture(state, instance, maps.ColourMap);
 		}
 
 		// Rebuilds a Roblox terrain as surface meshes in a `TerrainMesh` model

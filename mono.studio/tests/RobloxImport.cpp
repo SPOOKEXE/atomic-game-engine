@@ -1878,6 +1878,10 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	model.Roots.push_back(std::move(script));
 	engine::bake::RobloxInstance part = PartNode("MeshPart", "Leaves");
 	AddValue(part, "TextureID", std::string("rbxassetid://10"));
+	AddValue(part, "Color", engine::core::Color3{0.2f, 0.2f, 0.2f});
+	engine::bake::RobloxInstance holed = part;
+	holed.Name = "Holed";
+	model.Roots.push_back(std::move(holed));
 	engine::bake::RobloxInstance surface = PartNode("SurfaceAppearance", "SurfaceAppearance");
 	AddValue(surface, "NormalMapContent", std::string("rbxassetid://10"));
 	AddValue(surface, "RoughnessMapContent", std::string("rbxassetid://11"));
@@ -1903,7 +1907,7 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
 	// One sRGB image for the colour map and the decal, one linear for the normal map.
 	CHECK(report.Textures == 4);
-	CHECK(report.TextureSlots == 5);
+	CHECK(report.TextureSlots == 6);
 	CHECK(report.TextureSlotsMissing == 1);
 	CHECK(report.ScriptImages == 1);
 
@@ -1925,6 +1929,15 @@ TEST_CASE("roblox surface textures import as shared editable images", "[studio][
 	CHECK(name == engine::scene::EditableImageContentName(store, colour));
 	REQUIRE(store.GetProperty(material, engine::core::Name("NormalMap"), &name, sizeof(name)));
 	CHECK(name == engine::scene::EditableImageContentName(store, linear));
+	// Roblox never multiplies a texture by the part's colour, and shows that
+	// colour only through an overlay's holes.
+	engine::core::Color3 tint;
+	REQUIRE(store.GetProperty(leaves, engine::core::Name("Color"), &tint, sizeof(tint)));
+	CHECK(tint == engine::core::Color3{1.0f, 1.0f, 1.0f});
+	REQUIRE(
+		store.GetProperty(store.FindFirstRoot("Holed"), engine::core::Name("Color"), &tint, sizeof(tint))
+	);
+	CHECK(tint != engine::core::Color3{1.0f, 1.0f, 1.0f});
 	// Without Roblox's emissive mask, a strength of 1 would light the whole surface.
 	float emission = -1.0f;
 	REQUIRE(store.GetProperty(leaves, engine::core::Name("EmissiveStrength"), &emission, sizeof(emission)));
