@@ -1,5 +1,6 @@
 #include "EditorState.hpp"
 #include "ImageComposer.hpp"
+#include "PartMaterials.hpp"
 
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -12,7 +13,6 @@
 #include <studio/Assets.hpp>
 #include <studio/Commands.hpp>
 #include <studio/Editor.hpp>
-#include <studio/PartMaterials.hpp>
 #include <type_traits>
 
 namespace studio {

@@ -1,4 +1,5 @@
 #include "ImportedValues.hpp"
+#include "PartMaterials.hpp"
 #include "RobloxRigs.hpp"
 
 #include <engine/assets/Animation.hpp>
@@ -57,7 +58,6 @@
 #include <studio/Complete.hpp>
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
-#include <studio/PartMaterials.hpp>
 #include <studio/RobloxImport.hpp>
 #include <studio/RojoSync.hpp>
 #include <tuple>

@@ -1,3 +1,5 @@
+#include "PartMaterials.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -6,7 +8,6 @@
 #include <engine/scene/materials/Materials.hpp>
 
 #include <algorithm>
-#include <studio/PartMaterials.hpp>
 
 namespace studio {
 	using engine::core::Name;
