@@ -1,0 +1,47 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Device cloth, first pass of a substep: each particle goes where its speed,
+// gravity and the wind take it, and a pinned one where its pin does. The w of a
+// position is the particle's weight to the constraints this substep.
+
+layout(local_size_x = 64) in;
+
+#include "cloth-common.glsl"
+
+layout(set = 1, binding = 0, std430) buffer Positions {
+	vec4 rows[];
+} positions;
+// W the inverse mass.
+layout(set = 1, binding = 1, std430) buffer Previous {
+	vec4 rows[];
+} previous;
+
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= cloth.Counts.x) return;
+	uvec4 particle = particles.rows[i];
+	Sheet sheet = SheetOf(particle.x);
+	if (cloth.At.y >= sheet.Substeps) return;
+	vec3 shift = cloth.At.y == 0u ? sheet.Shift : vec3(0.0);
+	vec3 at = positions.rows[i].xyz + shift;
+	vec3 before = previous.rows[i].xyz + shift;
+	float inverseMass = previous.rows[i].w;
+	vec3 next = at;
+	if (inverseMass > 0.0) {
+		vec3 velocity = (at - before) * sheet.Keep;
+		velocity += (sheet.Wind * sheet.H - velocity) * sheet.Drag;
+		next = at + velocity + sheet.Gravity * (sheet.H * sheet.H);
+	}
+	float weight = inverseMass;
+	if (particle.y != NONE) {
+		float strength;
+		vec3 target = AnchorAt(sheet, particle.y, sheet.To, strength);
+		if (strength >= 1.0) {
+			next = target;
+			weight = 0.0;
+		}
+	}
+	previous.rows[i] = vec4(at, inverseMass);
+	positions.rows[i] = vec4(next, weight);
+}

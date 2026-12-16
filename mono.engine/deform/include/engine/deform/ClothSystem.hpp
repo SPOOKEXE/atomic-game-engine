@@ -15,6 +15,12 @@
 // its own queries and replicates nothing per tick. A client simulates the same
 // rows locally; the two are allowed to drift, as cloth is secondary motion.
 //
+// While a renderer offers its device (`engine/scene/deform/DeviceCloth.hpp`), a
+// presenting step leaves the groups only the picture depends on to it, once a
+// world has enough of them to be worth it. The functions below that take or give
+// particles bring a group back to the CPU until it is next rebuilt: the first
+// answer is where the device last said they were, some frames old.
+//
 // @tier L9 · shared
 
 #include <engine/deform/Lattice.hpp>

@@ -14,6 +14,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeviceCloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -937,4 +938,63 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 		++resting;
 	}
 	CHECK(resting == HEAP);
+}
+
+TEST_CASE("a device is given cloth only while it offers, and only cloth nothing else needs", "[deform]") {
+	Scene world;
+	auto *lattice = world.Store.GetMutable<scene::ClothLattice>(world.Lattice);
+	lattice->Columns = lattice->Rows = 32;
+	const auto given = [&] {
+		scene::OfferDeviceCloth(world.Store);
+		world.Run(2, true);
+		return scene::DeviceClothOf(world.Store).size() == 1;
+	};
+	world.Run(2, true);
+	CHECK(scene::DeviceClothOf(world.Store).empty());
+	// A server presents nothing and so hands nothing over.
+	scene::OfferDeviceCloth(world.Store);
+	world.Run(2, false);
+	CHECK(scene::DeviceClothOf(world.Store).empty());
+	REQUIRE(given());
+
+	SECTION("a sheet too small to be worth it stays") {
+		world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->Rows = 8;
+		CHECK_FALSE(given());
+	}
+	SECTION("cloth that tears stays") {
+		world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 2.0f;
+		CHECK_FALSE(given());
+	}
+	SECTION("cloth that pushes parts stays") {
+		world.Store.GetMutable<scene::ClothGroup>(world.Group)->PushParts = true;
+		CHECK_FALSE(given());
+	}
+	SECTION("cloth a script has asked about stays") {
+		REQUIRE(deform::ParticlesOf(world.Store, world.Lattice));
+		CHECK_FALSE(given());
+	}
+	SECTION("a lapsed offer leaves the CPU to carry on from what the device said last") {
+		const auto sheet = scene::DeviceClothOf(world.Store).at(world.Lattice.Id).Sheet;
+		scene::DeviceClothReturn moved{
+			.Group = sheet->Group,
+			.Build = sheet->Build,
+			.Sequence = sheet->Steps.back()->Sequence,
+			.Shift = {},
+			.Positions = sheet->Shape->Positions,
+			.Previous = sheet->Shape->Positions
+		};
+		for (core::Vector3 &p : moved.Positions)
+			p.Z += 0.5f;
+		moved.Previous = moved.Positions;
+		scene::ReturnDeviceCloth(world.Store, std::move(moved));
+		int steps = 0;
+		for (; steps < 120 && !scene::DeviceClothOf(world.Store).empty(); ++steps)
+			world.Run(1, true);
+		CHECK(steps > 10);
+		CHECK(steps < 60);
+		const auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+		REQUIRE(particles);
+		// The free lower edge is still out where the device had it.
+		CHECK(particles->Positions[16].Z > 0.3f);
+	}
 }

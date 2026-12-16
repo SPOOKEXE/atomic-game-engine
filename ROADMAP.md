@@ -58,6 +58,7 @@ PHYSICS:
 - [x] Torn cloth faces are holes and no longer throw particles: a contact on a nearly pinned edge could push a corner about 419k studs, and fast anchored parts are now swept against the sheet.
 - [x] Joint scene replay: a recording is taken before the scene's scripts run, so JointChainStress replays byte-identical. `just replay-check` covers it.
 - [x] ClothBench table edge pass: links are searched several at once and far or level ones are skipped, from about 4 ms to 1.5 ms a tick, bit-identical (`links searched together against a box answer as each does alone, to the bit`).
+- [x] Cloth on the GPU: a client solves cloth only the picture depends on there by itself, from 1,024 particles in a world, and on the CPU otherwise (`just device-cloth-bench`).
 
 WEATHER (docs/system-plans/weather-system.md):
 - [x] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.

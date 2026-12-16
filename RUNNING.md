@@ -407,6 +407,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
 | `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |
 | `cloth-solver-bench [samples]` | Measure cloth steps under XPBD and VBD. Default: `5`. |
+| `device-cloth-bench [samples]` | Measure sheets of cloth solved on the CPU against the same ones on a headless device. Needs a GPU. Default: `1`. |
 | `demo-bench [label]` | Capture the fixed demo set in three separate fifteen-second processes each, on the `profile` preset. Default: `current`. |
 | `demo-impact [baseline] [document]` | Build this version and the baseline, run every demo on both, and write the comparison. Run once per version. See [RELEASING.md](docs/RELEASING.md). Defaults: `origin/v0.26.1`, `docs/VERSION_IMPACT.md`. |
 | `demo-impact-check` | Test the comparison parser and its aggregation, without a demo run. |

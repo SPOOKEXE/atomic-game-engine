@@ -1,0 +1,201 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Device cloth: puts each particle back outside the shapes it meets, swept in
+// each shape's own frame, with Coulomb friction. `ParticleSystem::Collide`
+// for shapes that cannot be pushed. With `At.z` it is
+// the pass after the anchors, for sheets one of whose anchors only pulls.
+
+layout(local_size_x = 64) in;
+
+#include "cloth-common.glsl"
+
+layout(set = 0, binding = 2, std430) readonly buffer Previous {
+	vec4 rows[];
+} previous;
+
+layout(set = 1, binding = 0, std430) buffer Positions {
+	vec4 rows[];
+} positions;
+
+#define SPHERE 0u
+#define CAPSULE 1u
+#define BOX 2u
+#define PLANE 3u
+
+vec3 Turn(vec4 q, vec3 v) {
+	vec3 twice = 2.0 * cross(q.xyz, v);
+	return v + q.w * twice + cross(q.xyz, twice);
+}
+
+vec3 TurnBack(vec4 q, vec3 v) {
+	return Turn(vec4(-q.xyz, q.w), v);
+}
+
+vec4 Blend(vec4 a, vec4 b, float t) {
+	return normalize(mix(a, dot(a, b) < 0.0 ? -b : b, t));
+}
+
+void Closest(uint shape, vec3 size, vec3 p, out vec3 surface, out vec3 normal, out float depth) {
+	if (shape == PLANE) {
+		normal = vec3(0.0, 1.0, 0.0);
+		surface = vec3(p.x, 0.0, p.z);
+		depth = -p.y;
+		return;
+	}
+	if (shape != BOX) {
+		vec3 centre = vec3(0.0);
+		if (shape == CAPSULE) centre.y = clamp(p.y, -size.y, size.y);
+		vec3 offset = p - centre;
+		float far = length(offset);
+		normal = far > 1e-9 ? offset / far : vec3(0.0, 1.0, 0.0);
+		surface = centre + normal * size.x;
+		depth = size.x - far;
+		return;
+	}
+	vec3 inside = clamp(p, -size, size);
+	if (inside == p) {
+		vec3 faces = size - abs(p);
+		int axis = faces.x <= faces.y && faces.x <= faces.z ? 0 : (faces.y <= faces.z ? 1 : 2);
+		normal = vec3(0.0);
+		normal[axis] = p[axis] < 0.0 ? -1.0 : 1.0;
+		surface = p;
+		surface[axis] = normal[axis] * size[axis];
+		depth = faces[axis];
+		return;
+	}
+	vec3 offset = p - inside;
+	float far = length(offset);
+	surface = inside;
+	normal = offset / far;
+	depth = -far;
+}
+
+float EnterSphere(vec3 a, vec3 b, vec3 centre, float radius) {
+	vec3 d = b - a, m = a - centre;
+	float qa = dot(d, d), qb = dot(m, d), qc = dot(m, m) - radius * radius;
+	if (qc <= 0.0 || qa < 1e-18) return -1.0;
+	float disc = qb * qb - qa * qc;
+	if (disc < 0.0) return -1.0;
+	float t = (-qb - sqrt(disc)) / qa;
+	return t >= 0.0 && t <= 1.0 ? t : -1.0;
+}
+
+// The first time the way from `a` to `b` enters the shape grown by `grow`, or
+// below zero when it does not or starts inside.
+float Enter(uint shape, vec3 size, float grow, vec3 a, vec3 b) {
+	if (shape == SPHERE) return EnterSphere(a, b, vec3(0.0), size.x + grow);
+	if (shape == PLANE) return a.y < grow || b.y >= grow ? -1.0 : (a.y - grow) / (a.y - b.y);
+	if (shape == CAPSULE) {
+		float r = size.x + grow, best = 2.0;
+		vec2 d = b.xz - a.xz;
+		float qa = dot(d, d), qb = dot(a.xz, d), qc = dot(a.xz, a.xz) - r * r;
+		if (qc > 0.0 && qa > 1e-18) {
+			float disc = qb * qb - qa * qc;
+			if (disc >= 0.0) {
+				float t = (-qb - sqrt(disc)) / qa;
+				if (t >= 0.0 && t <= 1.0 && abs(mix(a.y, b.y, t)) <= size.y) best = t;
+			}
+		}
+		float top = EnterSphere(a, b, vec3(0.0, size.y, 0.0), r);
+		float bottom = EnterSphere(a, b, vec3(0.0, -size.y, 0.0), r);
+		if (top >= 0.0) best = min(best, top);
+		if (bottom >= 0.0) best = min(best, bottom);
+		return best <= 1.0 ? best : -1.0;
+	}
+	vec3 high = size + grow, d = b - a;
+	if (all(lessThan(abs(a), high))) return -1.0;
+	float enter = 0.0, leave = 1.0;
+	for (int k = 0; k < 3; ++k) {
+		if (abs(d[k]) < 1e-12) {
+			if (abs(a[k]) > high[k]) return -1.0;
+			continue;
+		}
+		float t0 = (-high[k] - a[k]) / d[k], t1 = (high[k] - a[k]) / d[k];
+		enter = max(enter, min(t0, t1));
+		leave = min(leave, max(t0, t1));
+		if (enter > leave) return -1.0;
+	}
+	return enter;
+}
+
+// Whether the way from `a` to `b` stays clear of the shape grown by `grow`.
+bool Clear(uint shape, vec3 size, float grow, vec3 a, vec3 b) {
+	float g = max(grow, 0.0);
+	if (shape == PLANE) return min(a.y, b.y) > g + 1e-4;
+	if (shape == BOX) {
+		vec3 face = size + g + 1e-4;
+		return any(greaterThan(min(a, b), face)) || any(lessThan(max(a, b), -face));
+	}
+	vec3 d = b - a;
+	float t = clamp(-dot(a, d) / max(dot(d, d), 1e-18), 0.0, 1.0);
+	return length(a + d * t) > (size.x + g + (shape == CAPSULE ? size.y : 0.0)) * 1.0001;
+}
+
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= cloth.Counts.x) return;
+	uvec4 particle = particles.rows[i];
+	Sheet sheet = SheetOf(particle.x);
+	if (cloth.At.y >= sheet.Substeps) return;
+	if (cloth.At.z != 0u && !sheet.Pulls) return;
+	vec4 row = positions.rows[i];
+	if (row.w == 0.0 || particle.z == 0u) return;
+	float grow = sheet.Thickness;
+	vec3 began = previous.rows[i].xyz;
+	vec3 now = row.xyz;
+	bool moved = false;
+	for (uint c = 0u; c < sheet.ColliderCount; ++c) {
+		uint at = sheet.Colliders + c * COLLIDER_ROWS;
+		vec4 from = steps.rows[at], fromTurn = steps.rows[at + 1u];
+		vec4 to = steps.rows[at + 2u], toTurn = steps.rows[at + 3u];
+		vec3 size = steps.rows[at + 4u].xyz;
+		uint shape = uint(from.w);
+		float friction = to.w;
+		vec3 startAt = mix(from.xyz, to.xyz, sheet.From), endAt = mix(from.xyz, to.xyz, sheet.To);
+		vec4 startTurn = Blend(fromTurn, toTurn, sheet.From), endTurn = Blend(fromTurn, toTurn, sheet.To);
+		vec3 a = TurnBack(startTurn, began - startAt);
+		vec3 b = TurnBack(endTurn, now - endAt);
+		if (Clear(shape, size, grow, a, b)) continue;
+
+		vec3 surface, normal;
+		float depth;
+		Closest(shape, size, a, surface, normal, depth);
+		vec3 placed = b;
+		// A way through the thickness alone slides over a slower shape's skin.
+		bool skims = length(now - began) > 2.0 * length(endAt - startAt) &&
+					 Enter(shape, size, 0.0, a, b) < 0.0;
+		// Out the nearest way, or back over the plane it touched or crossed.
+		bool nearest = depth > 0.0 || skims;
+		vec3 point = surface + normal * grow;
+		if (!nearest && depth + grow < 0.0) {
+			float t = Enter(shape, size, grow, a, b);
+			if (t < 0.0) {
+				nearest = true;
+			} else {
+				point = mix(a, b, t);
+				Closest(shape, size, point, surface, normal, depth);
+			}
+		}
+		if (nearest) {
+			Closest(shape, size, b, surface, normal, depth);
+			if (depth + grow > 0.0) placed = b + normal * (depth + grow);
+		} else {
+			float under = dot(b - point, normal);
+			if (under < 0.0) placed = b - normal * under;
+		}
+		vec3 correction = placed - b;
+		float push = length(correction);
+		if (push == 0.0) continue;
+		vec3 away = push > 1e-12 ? correction / push : normal;
+		if (friction > 0.0) {
+			vec3 motion = b + correction - a;
+			vec3 slide = motion - away * dot(motion, away);
+			float along = length(slide);
+			if (along >= 1e-12) correction -= slide * min(friction * push / along, 1.0);
+		}
+		now = endAt + Turn(endTurn, b + correction);
+		moved = true;
+	}
+	if (moved) positions.rows[i].xyz = now;
+}

@@ -1,6 +1,7 @@
 // See `engine/deform/ClothSystem.hpp`.
 
 #include "DeformColliders.hpp"
+#include "DeviceGroup.hpp"
 #include "Inertia.hpp"
 #include "OriginShift.hpp"
 #include "PartColliders.hpp"
@@ -20,6 +21,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/DeviceCloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
@@ -94,10 +96,25 @@ namespace engine::deform {
 			std::map<uint64_t, CFrame> LastColliderFrames;
 			// The inertia block's reference frame at the last step.
 			std::optional<CFrame> Reference;
+			// While the device solves the group, `System` holds where its
+			// particles were some frames ago.
+			detail::DeviceGroup Device;
+			// Something on this side reads or moves its particles, so the
+			// device does not get it again until it is rebuilt.
+			bool Asked = false;
 		};
+
+		// The device's solve costs the host about half a millisecond however
+		// little cloth there is, which is what this many particles cost here
+		// (`just device-cloth-bench`). Cloth already there stays until the
+		// world has half as much.
+		constexpr size_t DEVICE_PARTICLES = 1024;
 
 		struct WorldState {
 			std::map<uint64_t, GroupState> Groups;
+			// Particles the device could have solved at the last step.
+			size_t Solvable = 0;
+			bool UsesDevice = false;
 		};
 
 		// Worlds by `Store::Identity`. A step only touches its own world's
@@ -122,6 +139,7 @@ namespace engine::deform {
 		}
 
 		void ForgetClothWorld(uint64_t identity) {
+			scene::ForgetDeviceCloth(identity);
 			std::lock_guard guard(WorldsLock());
 			Worlds().erase(identity);
 		}
@@ -187,6 +205,8 @@ namespace engine::deform {
 			state.Anchors.clear();
 			state.Torn = 0;
 			state.Pinned.clear();
+			state.Device = {};
+			state.Asked = false;
 			for (const ecs::Entity e : lattices) {
 				const scene::ClothLattice &authored = *store.Get<scene::ClothLattice>(e);
 				LatticeShape shape;
@@ -568,6 +588,31 @@ namespace engine::deform {
 				state.LastFrames.emplace(id, frame);
 		}
 
+		// The drawable sits at the particles' centre with the particles' own
+		// extent and `margin` more, so the renderer's fit-to-bounds is the
+		// identity.
+		void
+		PlaceDrawable(ecs::Store &store, const LatticeSlot &slot, const Vector3 *positions, float margin) {
+			const uint32_t count = slot.Grid.Columns * slot.Grid.Rows;
+			Vector3 low = positions[0], high = low;
+			for (uint32_t i = 0; i < count; ++i) {
+				const Vector3 &p = positions[i];
+				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+			}
+			low = low - Vector3(margin, margin, margin);
+			high = high + Vector3(margin, margin, margin);
+			const Vector3 half = (high - low) * 0.5f;
+			if (auto *transform = store.GetMutable<scene::Transform>(slot.Entity)) {
+				if (auto *previous = store.GetMutable<scene::PreviousTransform>(slot.Entity))
+					previous->Frame = transform->Frame;
+				transform->Frame = CFrame((low + high) * 0.5f);
+			}
+			if (auto *bounds = store.GetMutable<scene::Bounds>(slot.Entity))
+				bounds->HalfExtent =
+					Vector3(std::max(half.X, 1e-3f), std::max(half.Y, 1e-3f), std::max(half.Z, 1e-3f));
+		}
+
 		// Draws each lattice; with `particles`, each particle as a sphere of
 		// `thickness` too.
 		void Publish(ecs::Store &store, GroupState &state, bool particles, float thickness) {
@@ -680,27 +725,7 @@ namespace engine::deform {
 				}
 				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity);
 
-				// The drawable sits at the particles' centre with the particles'
-				// own extent, so the renderer's fit-to-bounds is the identity.
-				Vector3 low = positions[0], high = low;
-				for (uint32_t i = 0; i < count; ++i) {
-					const Vector3 &p = positions[i];
-					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-				}
-				if (particles) {
-					low = low - Vector3(thickness, thickness, thickness);
-					high = high + Vector3(thickness, thickness, thickness);
-				}
-				const Vector3 half = (high - low) * 0.5f;
-				if (auto *transform = store.GetMutable<scene::Transform>(slot.Entity)) {
-					if (auto *previous = store.GetMutable<scene::PreviousTransform>(slot.Entity))
-						previous->Frame = transform->Frame;
-					transform->Frame = CFrame((low + high) * 0.5f);
-				}
-				if (auto *bounds = store.GetMutable<scene::Bounds>(slot.Entity))
-					bounds->HalfExtent =
-						Vector3(std::max(half.X, 1e-3f), std::max(half.Y, 1e-3f), std::max(half.Z, 1e-3f));
+				PlaceDrawable(store, slot, positions, particles ? thickness : 0.0f);
 				if (auto *visual = store.GetMutable<scene::Visual>(slot.Entity)) {
 					const core::Name name = scene::EditableMeshContentName(store, slot.Entity);
 					if (visual->Mesh != name) visual->Mesh = name;
@@ -791,6 +816,58 @@ namespace engine::deform {
 			return follows;
 		}
 
+		// Whether nothing but the picture depends on where the group's cloth
+		// is, and the device's solver does all its settings ask.
+		bool DeviceMaySolve(
+			const ecs::Store &store,
+			ecs::Entity group,
+			const GroupState &state,
+			const scene::ClothGroup &row,
+			const Settings &settings
+		) {
+			if (state.Asked || state.Torn > 0 || !state.Pinned.empty() || settings.TearStretch > 0.0f ||
+				settings.Solver != SolverKind::XPBD || settings.SelfCollision || settings.EdgeCollision ||
+				row.PushParts || row.ShowParticles)
+				return false;
+			// An inertia block as it is made changes nothing.
+			if (const auto *inertia = store.Get<scene::DeformInertia>(group);
+				inertia != nullptr &&
+				(inertia->WorldInertia < 1.0f || inertia->WorldSpeedLimit > 0.0f ||
+				 inertia->WorldRotationLimit > 0.0f || inertia->ParticleSpeedLimit > 0.0f ||
+				 inertia->TeleportDistance > 0.0f || inertia->TeleportRotation > 0.0f))
+				return false;
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (slot.Mode != scene::ClothStretchMode::Fixed) return false;
+				const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
+				if (tuning != nullptr && tuning->UVMode != scene::ClothUVMode::Rest) return false;
+			}
+			return true;
+		}
+
+		// Draws a group the device solves: its meshes are made once, and then
+		// only their boxes follow, with room for what the particles did since
+		// the device last said.
+		void PresentDevice(
+			ecs::Store &store,
+			GroupState &state,
+			const Settings &settings,
+			std::map<uint64_t, scene::DeviceClothPart> &parts
+		) {
+			if (std::any_of(state.Lattices.begin(), state.Lattices.end(), [](const LatticeSlot &slot) {
+					return !slot.MeshBuilt || slot.DrewParticles || slot.DrawnUVs != LatticeUVLayout::Rest;
+				}))
+				Publish(store, state, false, settings.Thickness);
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (!store.Alive(slot.Entity)) continue;
+				PlaceDrawable(
+					store, slot, state.System.Positions.data() + slot.Grid.First, detail::DEVICE_MARGIN
+				);
+				parts[slot.Entity.Id] = {
+					state.Device.Sheet, slot.Grid.First, slot.Grid.Columns * slot.Grid.Rows
+				};
+			}
+		}
+
 		const LatticeSlot *FindSlot(const WorldState &world, ecs::Entity lattice, const GroupState *&group) {
 			for (const auto &[id, state] : world.Groups) {
 				for (const LatticeSlot &slot : state.Lattices) {
@@ -838,6 +915,7 @@ namespace engine::deform {
 				if (SignatureOf(store, group, lattices, seams, anchors) == state.Signature)
 					state.Signature = SignatureOf(store, group, lattices, seams, anchors, delta);
 				state.System.Translate(delta);
+				state.Device.Shift = state.Device.Shift + delta;
 				for (AnchorSlot &anchor : state.Anchors) {
 					if (anchor.Target == ecs::NULL_ENTITY) detail::MovePoints(anchor.Offsets, delta);
 					detail::MovePoints(anchor.LastTargets, delta);
@@ -868,6 +946,14 @@ namespace engine::deform {
 		// turn. A group that can push parts is solved and finished before the
 		// next is readied, since the parts it moves are what later groups meet.
 		const bool together = !FollowsDrawnCloth(store);
+		const bool offered = present && scene::TakeDeviceClothOffer(store);
+		std::map<uint64_t, scene::DeviceClothPart> deviceParts;
+		size_t sent = 0, solvable = 0;
+		world.UsesDevice =
+			offered && world.Solvable >= (world.UsesDevice ? DEVICE_PARTICLES / 2 : DEVICE_PARTICLES);
+		for (scene::DeviceClothReturn &moved : scene::TakeDeviceClothReturns(store))
+			if (const auto found = world.Groups.find(moved.Group); found != world.Groups.end())
+				found->second.Device.Accept(found->second.System, std::move(moved));
 		std::vector<PendingStep> pending;
 		pending.reserve(groups.size());
 		size_t finished = 0;
@@ -895,7 +981,16 @@ namespace engine::deform {
 				Build(store, state, lattices, seams, anchors);
 				state.Signature = signature;
 			}
-			if (!settingsRow.Enabled || state.System.Positions.empty()) continue;
+			if (!settingsRow.Enabled || state.System.Positions.empty()) {
+				// Held still where it is, which only the device knows to the frame.
+				if (state.Device.Sheet != nullptr && offered)
+					PresentDevice(store, state, Settings{}, deviceParts);
+				else if (state.Device.Sheet != nullptr) {
+					Publish(store, state, false, settingsRow.Thickness);
+					state.Device = {};
+				}
+				continue;
+			}
 
 			// Anchors follow their targets, from where they were last step.
 			state.System.Anchors.clear();
@@ -996,6 +1091,16 @@ namespace engine::deform {
 				}
 			}
 			state.Substep = dt / float(settings.Substeps);
+			const bool may =
+				offered && together && DeviceMaySolve(store, group, state, settingsRow, settings);
+			if (may) solvable += state.System.Count();
+			if (may && world.UsesDevice &&
+				state.Device.Send(group.Id, state.System, settings, colliders, dt)) {
+				PresentDevice(store, state, settings, deviceParts);
+				++sent;
+				continue;
+			}
+			state.Device = {};
 			const bool pushes = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
 				return c.Mass > 0.0f;
 			});
@@ -1010,7 +1115,9 @@ namespace engine::deform {
 			if (pushes || !together) flush();
 		}
 		flush();
-		return pending.size();
+		world.Solvable = solvable;
+		scene::SetDeviceCloth(store, std::move(deviceParts));
+		return pending.size() + sent;
 	}
 
 	void RegisterClothSystem(ecs::Scheduler &scheduler, bool present) {
@@ -1035,6 +1142,7 @@ namespace engine::deform {
 		const GroupState *group = nullptr;
 		const LatticeSlot *slot = FindSlot(*world, lattice, group);
 		if (slot == nullptr) return std::nullopt;
+		const_cast<GroupState *>(group)->Asked = true;
 		const auto &positions = group->System.Positions;
 		return LatticeParticles{
 			std::span(positions.data() + slot->Grid.First, size_t(slot->Grid.Columns) * slot->Grid.Rows),
@@ -1067,6 +1175,7 @@ namespace engine::deform {
 			const LatticeSlot *slot = FindSlot(*world, lattice, group);
 			if (slot == nullptr || column >= slot->Grid.Columns || row >= slot->Grid.Rows) return nullptr;
 			index = slot->Grid.Particle(column, row);
+			const_cast<GroupState *>(group)->Asked = true;
 			return const_cast<GroupState *>(group);
 		}
 	}
@@ -1097,6 +1206,7 @@ namespace engine::deform {
 			const GroupState *found = nullptr;
 			const LatticeSlot *slot = FindSlot(*world, lattice, found);
 			group = const_cast<GroupState *>(found);
+			if (group != nullptr) group->Asked = true;
 			return const_cast<LatticeSlot *>(slot);
 		}
 

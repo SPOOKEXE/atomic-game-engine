@@ -46,6 +46,7 @@
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/scene/deform/DeviceCloth.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -226,6 +227,9 @@ namespace engine::scene {
 		uint64_t Part = 0;
 		std::vector<DeformStep> Steps;
 		std::optional<WrinkleMesh> Wrinkle;
+		// For a ClothLattice the device solves, where its vertices come from in
+		// place of skinning; `Steps` then act on that.
+		std::optional<DeviceClothPart> Cloth;
 		// A script asked for `GetDeformedPositionsAsync` recently.
 		bool WantPositions = false;
 	};
@@ -248,7 +252,8 @@ namespace engine::scene {
 
 	// Copies every enabled deformer row of the world, with each SkinContact's
 	// contactors gathered and every contact field baked (once per mesh and
-	// Size). Parts with no enabled deformer are left out.
+	// Size). Parts with no enabled deformer are left out,
+	// but for a ClothLattice the device solves.
 	void CollectMeshDeformers(ecs::Store &store, MeshDeformRows &out);
 
 	// Every contactor of `contact` (a SkinContact entity) this frame, sorted by

@@ -1,0 +1,32 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Device cloth, last pass of a substep: a pulling anchor acts on the solved
+// position, and a pinned particle ends exactly on its target with the target's
+// own speed.
+
+layout(local_size_x = 64) in;
+
+#include "cloth-common.glsl"
+
+layout(set = 1, binding = 0, std430) buffer Positions {
+	vec4 rows[];
+} positions;
+layout(set = 1, binding = 1, std430) buffer Previous {
+	vec4 rows[];
+} previous;
+
+void main() {
+	uint i = gl_GlobalInvocationID.x;
+	if (i >= cloth.Counts.x) return;
+	uvec4 particle = particles.rows[i];
+	if (particle.y == NONE) return;
+	Sheet sheet = SheetOf(particle.x);
+	if (cloth.At.y >= sheet.Substeps) return;
+	float strength;
+	vec3 target = AnchorAt(sheet, particle.y, sheet.To, strength);
+	if (strength <= 0.0) return;
+	vec3 at = positions.rows[i].xyz;
+	positions.rows[i].xyz = strength >= 1.0 ? target : mix(at, target, strength);
+	if (strength >= 1.0) previous.rows[i].xyz = AnchorAt(sheet, particle.y, sheet.From, strength);
+}

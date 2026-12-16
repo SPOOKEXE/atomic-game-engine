@@ -636,6 +636,17 @@ namespace engine::scene {
 			if (!wrinkle.Enabled) return;
 			if (MeshDeformRow *row = rowOf(entity); row && !row->Wrinkle) row->Wrinkle = wrinkle;
 		});
+		for (auto &[id, cloth] : DeviceClothOf(store)) {
+			if (!store.Alive(ecs::Entity(id)) || store.Get<Visual>(ecs::Entity(id)) == nullptr) continue;
+			auto found =
+				std::find_if(rows.begin(), rows.end(), [&](const auto &row) { return row.first == id; });
+			if (found == rows.end()) {
+				rows.emplace_back(id, MeshDeformRow{});
+				found = rows.end() - 1;
+				found->second.Part = id;
+			}
+			found->second.Cloth = cloth;
+		}
 		std::sort(rows.begin(), rows.end(), [](const auto &l, const auto &r) { return l.first < r.first; });
 		for (auto &[id, row] : rows) {
 			std::sort(row.Steps.begin(), row.Steps.end(), [](const DeformStep &l, const DeformStep &r) {

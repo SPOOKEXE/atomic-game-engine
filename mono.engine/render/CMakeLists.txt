@@ -129,6 +129,8 @@ if(TARGET test_render)
 	target_link_libraries(test_render PRIVATE SDL3::SDL3)
 	# Portal camera images run actual character movement and obstruction queries.
 	target_link_libraries(test_render PRIVATE Engine::physics)
+	# Device cloth is checked against the CPU solver it stands in for.
+	target_link_libraries(test_render PRIVATE Engine::deform)
 	# The SkyGrid benchmark test loads its authored Luau scene and compiles every
 	# selected ShaderScript through ShaderLibrary. This is test-only: the renderer
 	# does not need example content to ship.
@@ -142,7 +144,7 @@ endif()
 # one opt-in GPU suite rather than widening the render library's public API.
 set(MONO_NSIGHT_SDK_ROOT "" CACHE PATH "Optional Nsight Graphics SDK for opt-in benchmark capture")
 if(TARGET bench_render)
-	target_link_libraries(bench_render PRIVATE SDL3::SDL3 Engine::scripthost)
+	target_link_libraries(bench_render PRIVATE SDL3::SDL3 Engine::scripthost Engine::deform)
 	# C01 executes the shipped BufferCompute scripts from the staged asset tree.
 	add_dependencies(bench_render example_scenes)
 	if(MONO_NSIGHT_SDK_ROOT)

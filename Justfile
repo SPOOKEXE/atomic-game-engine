@@ -2255,6 +2255,16 @@ gpu-body-field-bench samples="1":
         exit 1
     fi
 
+# Sheets of cloth on the CPU solver against the same ones on a headless device.
+[group('bench-render')]
+[doc("Measure cloth solved on the GPU.")]
+device-cloth-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.device-cloth --samples {{samples}}
+
 # Trees over real geometry on the CPU, then 65,536-ray batches and the reference
 # path tracer on a headless device.
 [group('bench-render')]

@@ -25,5 +25,9 @@ from the same inputs.
   when released.
 - More compliance to hide an explosion. Look for too few substeps or a
   degenerate rest length.
+- A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
+  (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
+- Anything in the simulation that reads what a device returned. It is frames old
+  and serves only the drawn box and the hand back to the CPU.
 
-Measure with `just cloth-solver-bench`.
+Measure with `just cloth-solver-bench`, and the GPU with `just device-cloth-bench`.

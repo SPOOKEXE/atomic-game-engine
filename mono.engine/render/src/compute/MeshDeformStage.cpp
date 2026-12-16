@@ -5,6 +5,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "compute/ClothStage.hpp"
 #include "compute/ComputeGraph.hpp"
 #include "compute/ScriptComputeBridge.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
@@ -201,6 +202,8 @@ namespace engine::render {
 			glm::vec3 Scale{0.0f};
 			int32_t VertexOffset = -1;
 			bool Built = false;
+			// Built as a lattice the device solves.
+			bool Cloth = false;
 			md::Topology Topology;
 			std::vector<glm::vec3> Rest, RestNormals;
 			std::vector<glm::vec2> UVs;
@@ -274,6 +277,7 @@ namespace engine::render {
 
 	struct MeshDeformStage::State {
 		RendererAccess::Impl &Host;
+		ClothStage Cloth;
 		std::map<DeformKey, Entry> Entries;
 		uint64_t Frame = 0;
 		Buffer Draw, Bricks, Empty;
@@ -301,7 +305,7 @@ namespace engine::render {
 		double TimingLogged = 0.0;
 		std::vector<double> TimingSamples;
 
-		explicit State(RendererAccess::Impl &host) : Host(host) {}
+		explicit State(RendererAccess::Impl &host) : Host(host), Cloth(host) {}
 
 		SDL_GPUDevice *Device() const {
 			return Host.Device;
@@ -496,8 +500,14 @@ namespace engine::render {
 			Count(RenderCounter::MeshDeformDispatches, 1);
 		}
 
-		bool
-		BuildStatic(Entry &entry, const MeshEntry &mesh, core::Name name, core::Name owner, glm::vec3 scale);
+		bool BuildStatic(
+			Entry &entry,
+			const MeshEntry &mesh,
+			core::Name name,
+			core::Name owner,
+			glm::vec3 scale,
+			const scene::DeviceClothPart *cloth
+		);
 		void BuildWrinkle(Entry &entry, const scene::WrinkleMesh &wrinkle, core::Name name, core::Name owner);
 		void RunTension(
 			SDL_GPUCommandBuffer *command,
@@ -542,7 +552,12 @@ namespace engine::render {
 	};
 
 	bool MeshDeformStage::State::BuildStatic(
-		Entry &entry, const MeshEntry &mesh, core::Name name, core::Name owner, glm::vec3 scale
+		Entry &entry,
+		const MeshEntry &mesh,
+		core::Name name,
+		core::Name owner,
+		glm::vec3 scale,
+		const scene::DeviceClothPart *cloth
 	) {
 		assets::MeshData data;
 		if (Host.Meshes.Copy(name, data, 4u * 1024u * 1024u, 16u * 1024u * 1024u, owner) !=
@@ -562,7 +577,31 @@ namespace engine::render {
 			entry.RestNormals[v] = glm::vec3(vertex.Normal[0], vertex.Normal[1], vertex.Normal[2]);
 			entry.UVs[v] = glm::vec2(vertex.TexCoord[0], vertex.TexCoord[1]);
 		}
-		entry.Topology = md::BuildTopology(entry.Rest, entry.RestNormals, data.Indices);
+		entry.Cloth = cloth != nullptr;
+		if (entry.Cloth && data.Indices.size() >= 3) {
+			// A lattice's mesh is as the cloth lay when the device took it,
+			// stretched to a box that follows the cloth since, with its two faces
+			// in one place: no guide to which faces smooth together. It rests as
+			// a flat grid, which its UVs lay out, and the two faces are kept a
+			// sheet's size apart.
+			const uint32_t *const c = data.Indices.data();
+			const glm::vec2 across = entry.UVs[c[1]] - entry.UVs[c[0]],
+							up = entry.UVs[c[2]] - entry.UVs[c[1]];
+			const glm::vec2 size(
+				glm::length(entry.Rest[c[1]] - entry.Rest[c[0]]) / std::max(std::abs(across.x), 1e-6f),
+				glm::length(entry.Rest[c[2]] - entry.Rest[c[1]]) / std::max(std::abs(up.y), 1e-6f)
+			);
+			std::vector<glm::vec3> flat(count), normals(count);
+			for (size_t v = 0; v < count; ++v) {
+				const bool front = v < cloth->Count;
+				flat[v] = glm::vec3(
+					entry.UVs[v].x * size.x, -entry.UVs[v].y * size.y, front ? 0.0f : -(size.x + size.y)
+				);
+				normals[v] = glm::vec3(0.0f, 0.0f, front ? 1.0f : -1.0f);
+			}
+			entry.Topology = md::BuildTopology(flat, normals, data.Indices);
+		} else
+			entry.Topology = md::BuildTopology(entry.Rest, entry.RestNormals, data.Indices);
 		const std::span<const float> attributes = Host.Meshes.AttributeValuesOf(mesh);
 		entry.RestAttributes.assign(attributes.begin(), attributes.end());
 		entry.VertexCount = static_cast<uint32_t>(count);
@@ -1309,6 +1348,7 @@ namespace engine::render {
 		{
 			ENGINE_PROFILE_CAT("mesh deform poll", core::ProfileCategory::Render);
 			state.Poll();
+			state.Cloth.Poll();
 			state.PollTimings();
 		}
 		for (auto &[key, entry] : state.Entries)
@@ -1323,7 +1363,23 @@ namespace engine::render {
 		const bool any = std::any_of(views.begin(), views.end(), [](const View &view) {
 			return !view.MeshDeformers.empty();
 		});
-		if (!any || state.Device() == nullptr) return;
+		if (state.Device() == nullptr) return;
+		// Before the parts, which draw what it solves. A sheet is stepped whether
+		// or not a view sees any of it.
+		{
+			std::vector<ClothSheetView> sheets;
+			for (const View &view : views)
+				for (const scene::MeshDeformRow &row : view.MeshDeformers)
+					if (row.Cloth)
+						sheets.push_back(
+							{view.MeshDeformWorld.IsValid() ? view.MeshDeformWorld : view.WorldName,
+							 row.Cloth->Sheet.get()}
+						);
+			state.Cloth.Run(sheets);
+			state.Statistics.Dispatches += state.Cloth.Dispatches();
+			state.Statistics.ClothParticles = state.Cloth.Particles();
+		}
+		if (!any) return;
 		if (!state.Ensure(state.Empty, 256)) return;
 
 		// Bricks of every view, concatenated, uploaded when the set changes.
@@ -1399,15 +1455,27 @@ namespace engine::render {
 				entry.Part = row.Part;
 				entry.Frame = state.Frame;
 				const GpuInstance skin = ToGpu(instance, source);
-				const bool rescaled = glm::any(
-					glm::greaterThan(
-						glm::abs(skin.Scale - entry.Scale),
-						glm::vec3(1e-6f) * glm::max(glm::abs(skin.Scale), glm::vec3(1.0f))
-					)
-				);
+				// Solved cloth is stored through whatever box the part has, and
+				// that changes every step.
+				const bool rescaled =
+					!row.Cloth && glm::any(
+									  glm::greaterThan(
+										  glm::abs(skin.Scale - entry.Scale),
+										  glm::vec3(1e-6f) * glm::max(glm::abs(skin.Scale), glm::vec3(1.0f))
+									  )
+								  );
 				if (!entry.Built || entry.VertexCount != source.VertexCount ||
-					entry.IndexCount != source.Whole.IndexCount || rescaled) {
-					if (!state.BuildStatic(entry, source, sourceName, sourceOwner, skin.Scale)) continue;
+					entry.IndexCount != source.Whole.IndexCount || entry.Cloth != row.Cloth.has_value() ||
+					rescaled) {
+					if (!state.BuildStatic(
+							entry,
+							source,
+							sourceName,
+							sourceOwner,
+							skin.Scale,
+							row.Cloth ? &*row.Cloth : nullptr
+						))
+						continue;
 				}
 				// A range that moved this frame is uploaded by this frame's graph,
 				// after the stage; the part draws undeformed until next frame.
@@ -1532,6 +1600,22 @@ namespace engine::render {
 				base,
 				Groups(entry.VertexCount, 64)
 			);
+			if (item.Row->Cloth) {
+				const scene::DeviceClothPart &cloth = *item.Row->Cloth;
+				const uint32_t first = state.Cloth.FirstOf(entry.World, *cloth.Sheet);
+				if (first != NONE) {
+					DeformUniforms uniforms = base;
+					uniforms.Slots = glm::uvec4(first + cloth.First, cloth.Count, 0u, 0u);
+					state.Dispatch(
+						command,
+						state.Pipeline("deform-cloth.comp", 3, 1, 64),
+						{entry.TopologyWords.Handle, entry.RestRows.Handle, state.Cloth.Positions()},
+						{deformed.Handle},
+						uniforms,
+						Groups(entry.VertexCount, 64)
+					);
+				}
+			}
 			size_t contactIndex = 0;
 			for (const scene::DeformStep &step : item.Row->Steps) {
 				switch (step.Kind) {
@@ -1754,6 +1838,7 @@ namespace engine::render {
 
 	void MeshDeformStage::Publish(ecs::Store &store, core::Name world) {
 		State &state = *Held;
+		state.Cloth.Publish(store, world);
 		const uint32_t id = world.Id();
 		for (auto &[key, published] : state.Positions) {
 			if (key.first != id) continue;
@@ -1798,6 +1883,7 @@ namespace engine::render {
 		if (!Held) return;
 		State &state = *Held;
 		if (state.Device() == nullptr) return;
+		state.Cloth.Shutdown();
 		for (Pending &pending : state.InFlight) {
 			SDL_WaitForGPUFences(state.Device(), true, &pending.Fence, 1);
 			SDL_ReleaseGPUFence(state.Device(), pending.Fence);
@@ -1834,6 +1920,12 @@ namespace engine::render {
 		const auto &state = RendererAccess::State(renderer);
 		if (!state || !state->MeshDeform) return {};
 		const MeshDeformStatistics &statistics = state->MeshDeform->Statistics();
-		return {statistics.Parts, statistics.Vertices, statistics.Dispatches, statistics.DeviceMilliseconds};
+		return {
+			statistics.Parts,
+			statistics.Vertices,
+			statistics.Dispatches,
+			statistics.DeviceMilliseconds,
+			statistics.ClothParticles
+		};
 	}
 }
