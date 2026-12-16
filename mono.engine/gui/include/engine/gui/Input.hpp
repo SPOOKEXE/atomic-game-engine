@@ -355,11 +355,13 @@ namespace engine::gui {
 
 	// Whether a screen point lands on a `ScreenGui` element that takes input.
 	//
-	// What a touch reports as `gameProcessedEvent`. The mouse learns the same
-	// thing from the router's events, but only one pointer drives the router
-	// and every finger needs its own answer. Takes input the way `Pick`
-	// decides it: a `GuiButton`, a `TextBox`, or an `Active` element, including
-	// one switched off with `Interactable`. Spatial collectors are left out,
+	// What a touch and a wheel report as `gameProcessedEvent`. A pressed mouse
+	// learns the same thing from the router's events, but only one pointer
+	// drives the router, every finger needs its own answer, and a wheel over a
+	// still pointer makes no event. Takes input the way `Pick` decides it: a
+	// `GuiButton`, a `TextBox`, or an `Active` element, including one switched
+	// off with `Interactable`. So does a `ScrollingFrame` with scrolling on,
+	// also at the end of its canvas. Spatial collectors are left out,
 	// because a screen point is not on a surface in the world.
 	//
 	// @param store The world, after this frame's layout.

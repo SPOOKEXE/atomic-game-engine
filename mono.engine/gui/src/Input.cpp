@@ -483,7 +483,9 @@ namespace engine::gui {
 			}
 			ElementsAt(store, collector, local, found);
 			for (const Entity element : found) {
-				if (Reaches(store, element) != Reach::Through) {
+				const Scrolling *scrolling = store.Get<Scrolling>(element);
+				if (Reaches(store, element) != Reach::Through ||
+					(scrolling != nullptr && scrolling->Enabled)) {
 					taken = true;
 					return;
 				}

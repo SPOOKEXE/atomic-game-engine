@@ -8,6 +8,7 @@
 #include <engine/physics/Query.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
@@ -316,6 +317,13 @@ namespace engine::render {
 			if (frame == nullptr) {
 				frame = &origin;
 				bounds = nullptr;
+			}
+
+			// An attachment is a point with no box, placed through its parent.
+			scene::Transform point;
+			if (part != ecs::NULL_ENTITY && store.Get<scene::Attachment>(part) != nullptr) {
+				point.Frame = scene::ResolveAttachment(store, part);
+				frame = &point;
 			}
 
 			if (!hasCamera) {

@@ -32,6 +32,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
@@ -536,6 +537,43 @@ TEST_CASE("a script reads what is under a point, front to back", "[scripting][gu
 		// Neither answer was ever the frame nowhere near the point, and the
 		// handles name the two that were.
 		CHECK(under != over);
+	}
+}
+
+TEST_CASE("a wheel over an element that takes input is game-processed", "[scripting][guisurface]") {
+	// The pointer rests, so the router reports no edge: the layout alone says whose the wheel is.
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.wheel");
+		world.Data.SetResource(engine::scene::InputState{});
+		const Entity panel = world.Box("Frame", "Panel", 0.0f, 0.0f, 100.0f, 200.0f);
+		world.Data.GetMutable<engine::gui::Element>(panel)->Active = true;
+		// Nothing in it to scroll, and the wheel is still its own.
+		world.Box("ScrollingFrame", "List", 100.0f, 0.0f, 100.0f, 200.0f);
+		world.Box("Frame", "Backdrop", 0.0f, 0.0f, 800.0f, 600.0f);
+		world.Compile();
+
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const std::string source =
+			Note(language) +
+			(language == Language::Luau
+				 ? "game:GetService('UserInputService').InputChanged:Connect(function(input, processed)\n"
+				   "	note(input.UserInputType.Name .. '=' .. tostring(processed) .. ';')\n"
+				   "end)\n"
+				 : "game.GetService('UserInputService').InputChanged.Connect((input, processed) => {\n"
+				   "	note(input.UserInputType.Name + '=' + String(processed) + ';')\n"
+				   "})\n");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		for (const float x : {50.0f, 150.0f, 400.0f}) {
+			auto *input = world.Data.ResourceMutable<engine::scene::InputState>();
+			input->MousePosition = {x, 50.0f};
+			input->WheelDelta = 1.0f;
+			REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+		}
+		CHECK(world.Log() == "MouseWheel=true;MouseWheel=true;MouseWheel=false;");
 	}
 }
 

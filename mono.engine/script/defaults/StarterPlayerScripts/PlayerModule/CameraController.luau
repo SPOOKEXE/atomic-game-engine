@@ -21,7 +21,8 @@
 -- read where it is drawn (`GetRenderCFrame`), which on a predicting client is the
 -- prediction. A portal crossing (`GetPortalTransit`) turns the orbit with the
 -- body. Walls between the head and the eye pull the eye in and fade the first
--- one; the pull eases back out when they clear. An arm that enters a wormhole
+-- one; the pull eases back out when they clear. An eye pulled in against the
+-- subject's character fades its body, held tools apart. An arm that enters a wormhole
 -- mouth is cast in two pieces (`workspace:GetWormholeArm`): up to the mouth,
 -- then on from the far mouth, which is where the engine carries the eye. A
 -- wall behind the near mouth is not in the way and one past the far mouth is,
@@ -65,6 +66,10 @@ local OCCLUSION_MARGIN = 0.15
 local OCCLUSION_RECOVERY = 8
 -- How see-through the blocker between head and eye becomes.
 local OCCLUSION_FADE = 0.6
+-- The eye's distance from the head, before portal scale, at which the body
+-- starts to fade and at which it is gone.
+local BODY_FADE_START = 2
+local BODY_FADE_END = 0.5
 -- Casts per frame before the arm stops looking past ignorable parts.
 local OCCLUSION_CASTS = 16
 -- The tag a part wears to be looked straight through.
@@ -99,6 +104,9 @@ local seenSerial = 0
 local seenFrame = CFrame.identity
 local scale = 1
 local fadedPart: BasePart? = nil
+-- The parts of the subject's own body faded for an eye close to it, and by how much.
+local fadedBody: { BasePart } = {}
+local bodyFade = 0
 local lockedPointer = false
 local sentFacing = false
 local wheelNotches = 0
@@ -163,6 +171,41 @@ local function clearFade()
 			part:SetLocalTransparency(0)
 		end)
 		fadedPart = nil
+	end
+end
+
+-- Fades `character`'s parts by `amount`, and whatever was faded before back in.
+local function fadeBody(character: Instance?, amount: number)
+	if amount == 0 and bodyFade == 0 then
+		return
+	end
+	for _, part in fadedBody do
+		if amount == 0 or character == nil or not part:IsDescendantOf(character) then
+			-- The part may have been destroyed since it was faded.
+			pcall(function()
+				part:SetLocalTransparency(0)
+			end)
+		end
+	end
+	table.clear(fadedBody)
+	bodyFade = if character == nil then 0 else amount
+	if character == nil or amount == 0 then
+		return
+	end
+	for _, child in character:GetChildren() do
+		if child:IsA("Tool") then
+			continue
+		end
+		if child:IsA("BasePart") then
+			(child :: BasePart):SetLocalTransparency(amount)
+			table.insert(fadedBody, child :: BasePart)
+		end
+		for _, part in child:GetDescendants() do
+			if part:IsA("BasePart") then
+				(part :: BasePart):SetLocalTransparency(amount)
+				table.insert(fadedBody, part :: BasePart)
+			end
+		end
 	end
 end
 
@@ -379,6 +422,7 @@ local function step(delta: number)
 		setPointerLocked(false)
 		setFacing(Vector3.zero)
 		clearFade()
+		fadeBody(nil, 0)
 		return
 	end
 
@@ -388,6 +432,7 @@ local function step(delta: number)
 	if root == nil then
 		setFacing(Vector3.zero)
 		clearFade()
+		fadeBody(nil, 0)
 		return
 	end
 	local drawn = root:GetRenderCFrame()
@@ -440,6 +485,7 @@ local function step(delta: number)
 	if firstPerson then
 		arm = 0
 		clearFade()
+		fadeBody(nil, 0)
 	else
 		local wanted = distance * scale
 		local character = if subject ~= nil and subject:IsA("Humanoid") then subject.Parent else root
@@ -459,6 +505,10 @@ local function step(delta: number)
 		eye = focus - look * arm * scale
 		if shiftLock then
 			eye += orientation.RightVector * SHOULDER_OFFSET * scale
+		end
+		if character ~= root then
+			local near = (eye - focus).Magnitude / scale
+			fadeBody(character, math.clamp((BODY_FADE_START - near) / (BODY_FADE_START - BODY_FADE_END), 0, 1))
 		end
 	end
 
@@ -568,6 +618,7 @@ function CameraController:Disable()
 	setPointerLocked(false)
 	setFacing(Vector3.zero)
 	clearFade()
+	fadeBody(nil, 0)
 end
 
 -- `Enable` or `Disable` by flag.

@@ -166,14 +166,17 @@ namespace engine::script {
 		return gui::ScreenTakesInputAt(store, event.StartPosition);
 	}
 
-	bool InterfaceHasPointer(std::span<const gui::GuiEvent> events, const scene::InputState *input) {
+	bool InterfaceHasPointer(
+		const ecs::Store &store, std::span<const gui::GuiEvent> events, const scene::InputState *input
+	) {
 		if (input != nullptr && input->PointerElsewhere) return true;
 		for (const gui::GuiEvent &event : events) {
 			if (event.Kind != gui::EventKind::MouseLeave && !event.Passive) {
 				return true;
 			}
 		}
-		return false;
+		return input != nullptr && input->WheelDelta != 0.0f &&
+			   gui::ScreenTakesInputAt(store, input->MousePosition);
 	}
 
 	bool InterfaceHasKeyboard(const ecs::Store &store) {
