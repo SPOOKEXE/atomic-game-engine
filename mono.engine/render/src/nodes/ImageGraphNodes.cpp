@@ -38,10 +38,13 @@ namespace engine::render {
 		SDL_GPUSampler *sampler,
 		SDL_GPUTexture *source,
 		SDL_GPUTexture *target,
-		bool decode
+		bool decode,
+		PublicationSource region,
+		bool cycle
 	) {
 		SDL_GPUColorTargetInfo attachment{};
 		attachment.texture = target;
+		attachment.cycle = cycle;
 		attachment.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &attachment, 1, nullptr);
@@ -49,7 +52,9 @@ namespace engine::render {
 		SDL_BindGPUGraphicsPipeline(pass, pipeline);
 		const SDL_GPUTextureSamplerBinding binding{source, sampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		const std::array<uint32_t, 4> controls{decode ? 1u : 0u, 0, 0, 0};
+		const std::array<uint32_t, 4> controls{
+			decode ? 1u : 0u, region.Width, region.Height, region.Opaque ? 1u : 0u
+		};
 		SDL_PushGPUFragmentUniformData(command, 0, controls.data(), sizeof(controls));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);

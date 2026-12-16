@@ -164,6 +164,13 @@ namespace engine::render {
 		uint32_t firstRow = 0,
 		uint32_t rows = 0
 	);
+	// The part of a source a publication copies and how. A zero extent copies
+	// the whole source.
+	struct PublicationSource {
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+		bool Opaque = false;
+	};
 	// Draws an intermediate into a publication target; decode applies only to sRGB RGBA8.
 	bool RecordImageGraphPublication(
 		SDL_GPUCommandBuffer *,
@@ -171,6 +178,8 @@ namespace engine::render {
 		SDL_GPUSampler *,
 		SDL_GPUTexture *,
 		SDL_GPUTexture *,
-		bool decode
+		bool decode,
+		PublicationSource region = {},
+		bool cycle = false
 	);
 }

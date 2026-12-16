@@ -240,6 +240,17 @@ namespace engine::render {
 	// The name a part's mesh split `subdivision` times is drawn under.
 	core::Name WrinkleMeshName(core::Name source, int32_t subdivision);
 
+	// The part of `CollectWorldCamera` a scene needs: lights, volumes, surface
+	// views, facing ribbons and weather for this camera. Leaves the interface
+	// alone, so no layout in the store moves.
+	void CollectWorldCameraScene(
+		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame
+	);
+
+	// Points a view's camera-local layers at `frame`, which must outlive the
+	// render. `seconds` is the world's clock, read while rain falls.
+	void BindWorldCameraScene(const WorldCameraFrame &frame, double seconds, View &view);
+
 	// Uses the supplied camera and target size without replacing ActiveCamera.
 	// Only spatial collectors enter the packet; the player's screen UI has its
 	// own owner. The world must already have completed its presentation phase.

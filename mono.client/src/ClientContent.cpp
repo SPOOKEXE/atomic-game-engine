@@ -18,6 +18,7 @@
 #include <engine/render/resources/AutomaticMeshLod.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
@@ -916,6 +917,7 @@ namespace client {
 	) {
 		if (!texture.IsValid()) return;
 		if (engine::imagegraph::IsEditableImageReference(texture.Text())) return;
+		if (engine::scene::IsRenderCameraContent(texture.Text())) return;
 		if (engine::imagegraph::IsReference(texture.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(texture.Text(), reference)) return;

@@ -3824,6 +3824,15 @@ declare interface RenderPass extends Instance {
 	Stage: Enum.PassStage;
 }
 
+declare interface RenderCamera extends Camera {
+	AutoRender: boolean;
+	readonly ContentId: string;
+	FPS: number;
+	TransparentBackground: boolean;
+	WorldPasses: boolean;
+	Render(): void;
+}
+
 declare interface LensShader extends Instance {
 	readonly Revision: number;
 	Source: string;
@@ -6567,6 +6576,7 @@ declare const Instance: {
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
 		(className: "MaterialGraph", parent?: Instance): MaterialGraph;
 		(className: "RenderPass", parent?: Instance): RenderPass;
+		(className: "RenderCamera", parent?: Instance): RenderCamera;
 		(className: "LensShader", parent?: Instance): LensShader;
 		(className: "EditableMesh", parent?: Instance): EditableMesh;
 		(className: "EditableImage", parent?: Instance): EditableImage;

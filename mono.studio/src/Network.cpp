@@ -52,6 +52,7 @@
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
@@ -885,6 +886,7 @@ namespace studio {
 		// extra ids and no change in what is fetched: the check below still
 		// refuses it before anything is requested.
 		if (asset.IsValid() && engine::imagegraph::IsEditableImageReference(asset.Text())) return false;
+		if (asset.IsValid() && engine::scene::IsRenderCameraContent(asset.Text())) return false;
 		if (asset.IsValid() && engine::imagegraph::IsReference(asset.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(asset.Text(), reference) ||

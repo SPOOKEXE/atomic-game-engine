@@ -196,6 +196,8 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// the client whole", which is the case that exists to catch this.
 	CHECK_FALSE(LocalToTheClient("scene.Camera"));
 	CHECK_FALSE(LocalToTheClient("scene.SurfaceCamera"));
+	// What a `RenderCamera` draws is made on each client from what the server authored.
+	CHECK_FALSE(LocalToTheClient("scene.RenderCamera"));
 
 	// **And the same line drawn one step further on.** A `SurfaceCamera` is
 	// authored scene content and crosses; the frustum *fitted to its pane* is

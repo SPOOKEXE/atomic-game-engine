@@ -26,6 +26,7 @@
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/cameras/ViewEye.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
@@ -1482,6 +1483,8 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				writer.WriteName(passes[index].Shader);
 				writer.WriteName(passes[index].Demand);
+				writer.WriteName(passes[index].Output);
+				writer.WriteUInt8(static_cast<uint8_t>(passes[index].Stage));
 				writer.WriteFloat(passes[index].Scale);
 				writer.WriteInt32(passes[index].Order);
 				for (const float value : passes[index].Parameters)
@@ -1497,6 +1500,8 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				passes[index].Shader = reader.ReadName();
 				passes[index].Demand = reader.ReadName();
+				passes[index].Output = reader.ReadName();
+				passes[index].Stage = reader.ReadUInt8() == 0 ? PassStage::Lighting : PassStage::Transparent;
 				passes[index].Scale = reader.ReadFloat();
 				passes[index].Order = reader.ReadInt32();
 				for (float &value : passes[index].Parameters)
@@ -2417,6 +2422,10 @@ namespace engine::scene {
 		 "and drawn as small spheres. A record outlives its destroyed field until its last particle is "
 		 "gone. Never saved or replicated.",
 		 true},
+		{"scene.RenderCamera",
+		 "On a `RenderCamera` instance: when the camera draws its picture (on its own at a rate, or once "
+		 "per `Render` call), whether the world's passes run over it, and whether empty pixels stay "
+		 "clear. The client and Studio publish the picture as a texture."},
 		{"scene.RenderPass",
 		 "On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the "
 		 "surface that asks for it, and the image it writes."},
@@ -3383,6 +3392,7 @@ namespace engine::scene {
 			"scene.LocalTransparency", WriteLocalTransparencies, ReadLocalTransparencies
 		);
 		ecs::Components::Register<SurfaceCamera>("scene.SurfaceCamera");
+		ecs::Components::Register<RenderCamera>("scene.RenderCamera");
 
 		// **A written pair rather than the generated one**, because the type
 		// holds a `std::string` and is therefore not trivially copyable -
@@ -4233,6 +4243,7 @@ namespace engine::scene {
 		(void)MaterialLayerClass();
 		(void)MaterialGraphClass();
 		(void)RenderPassClass();
+		(void)RenderCameraClass();
 		(void)LensShaderClass();
 		(void)EditableMeshClass();
 		(void)EditableImageClass();

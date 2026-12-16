@@ -36,6 +36,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -2917,6 +2918,7 @@ namespace studio {
 		const bool ownedByWorld = (engine::imagegraph::ParseReference(image.Text(), reference) &&
 								   reference.Kind == engine::imagegraph::ReferenceKind::Instance) ||
 								  engine::imagegraph::IsEditableImageReference(image.Text()) ||
+								  engine::scene::IsRenderCameraContent(image.Text()) ||
 								  image.Text().starts_with(engine::gui::VIDEO_TEXTURE_PREFIX);
 		if (!ownedByWorld) return {};
 		const bool fallsBack =

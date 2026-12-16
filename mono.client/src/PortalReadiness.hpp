@@ -8,6 +8,7 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/world/World.hpp>
 
 #include <cstddef>
@@ -102,6 +103,7 @@ namespace client {
 		engine::assets::BuiltinTexture texture;
 		if (engine::assets::BuiltinFromName(name, texture)) return PortalOriginFreeContent::Texture;
 		if (engine::imagegraph::IsEditableImageReference(name)) return PortalOriginFreeContent::Texture;
+		if (engine::scene::IsRenderCameraContent(name)) return PortalOriginFreeContent::Texture;
 		engine::imagegraph::Reference reference;
 		if (engine::imagegraph::ParseReference(name, reference)) return PortalOriginFreeContent::Texture;
 		return PortalOriginFreeContent::External;

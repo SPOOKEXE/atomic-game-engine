@@ -126,7 +126,8 @@ namespace engine::replication {
 	// Version 21 sends a position outside the grid of `scene/Wire.hpp` as floats.
 	// Version 22 sends only what a part authors in `scene.SurfaceAppearance`, and
 	// lets a portal body carry the Materials its parts are bound to.
-	inline constexpr uint16_t PROTOCOL_VERSION = 22;
+	// Version 23 sends a `scene.RenderPass`'s `Output` and `Stage`.
+	inline constexpr uint16_t PROTOCOL_VERSION = 23;
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.

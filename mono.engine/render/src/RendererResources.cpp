@@ -50,6 +50,7 @@
 // first a recursion rather than a repeat.
 #include <engine/render/portal/PortalImageQueue.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -99,7 +100,7 @@ namespace engine::render {
 		const auto text = name.Text();
 		if (world.IsValid() &&
 			(text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
-			 text.starts_with(gui::VIDEO_TEXTURE_PREFIX)))
+			 scene::IsRenderCameraContent(text) || text.starts_with(gui::VIDEO_TEXTURE_PREFIX)))
 			return world;
 		return name == checker ? core::Name{} : owner;
 	}

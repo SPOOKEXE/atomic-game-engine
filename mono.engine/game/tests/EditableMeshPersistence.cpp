@@ -8,6 +8,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -99,6 +100,12 @@ TEST_CASE(
 		const ecs::Entity material = store.CreateInstance(scene::MaterialClass(), "GroundMaterial");
 		REQUIRE(store.SetParent(material, part));
 		REQUIRE(SetByName(store, material, "ColorMap", texture));
+
+		// A picture a camera draws is named by entity id too.
+		const ecs::Entity camera = store.CreateInstance(scene::RenderCameraClass(), "Monitor");
+		REQUIRE(store.SetParent(camera, part));
+		texture.Name = scene::RenderCameraContentName(store, camera);
+		REQUIRE(SetByName(store, material, "EmissiveMap", texture));
 	});
 
 	std::string error;
@@ -153,5 +160,9 @@ TEST_CASE(
 		REQUIRE(material != ecs::NULL_ENTITY);
 		REQUIRE(store.GetProperty(material, engine::core::Name("ColorMap"), &texture, sizeof(texture)));
 		CHECK(texture == scene::EditableImageContentName(store, image));
+		const ecs::Entity camera = store.FindFirstChild(part, "Monitor");
+		REQUIRE(camera != ecs::NULL_ENTITY);
+		REQUIRE(store.GetProperty(material, engine::core::Name("EmissiveMap"), &texture, sizeof(texture)));
+		CHECK(texture == scene::RenderCameraContentName(store, camera));
 	});
 }

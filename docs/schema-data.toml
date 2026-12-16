@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 438
-classes = 231
-properties = 4840
+components = 439
+classes = 232
+properties = 4869
 enums = 128
-functions = 277
+functions = 278
 
 services = 24
 service_methods = 226
@@ -3508,6 +3508,18 @@ alignment = 8
 trivial = false
 serialisable = true
 raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.RenderCamera"]
+name = "scene.RenderCamera"
+kind = "Data"
+size = 12
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
 padded = false
 wire_size = 0
 described = false
@@ -38675,6 +38687,363 @@ nullable = false
 reads = ["ecs.WithholdDescendants"]
 writes = ["ecs.WithholdDescendants"]
 
+["classes"."RenderCamera"]
+name = "RenderCamera"
+creatable = true
+inherits = "Camera"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.RenderCamera", "scene.Camera", "scene.CameraSubject", "scene.Pivot"]
+property_count = 29
+
+["classes"."RenderCamera"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."RenderCamera"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."RenderCamera"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."RenderCamera"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."RenderCamera"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."RenderCamera"."properties"."CFrame"]
+name = "CFrame"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."RenderCamera"."properties"."Position"]
+name = "Position"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."RenderCamera"."properties"."Orientation"]
+name = "Orientation"
+type = "Vector3"
+value_size = 12
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Transform"]
+writes = ["scene.Transform"]
+
+["classes"."RenderCamera"."properties"."PivotOffset"]
+name = "PivotOffset"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Pivot"]
+writes = ["scene.Pivot"]
+
+["classes"."RenderCamera"."properties"."StreamingMode"]
+name = "StreamingMode"
+type = "Enum"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.StreamingOverride"]
+writes = ["scene.StreamingOverride"]
+enum = "StreamingMode"
+
+["classes"."RenderCamera"."properties"."FieldOfView"]
+name = "FieldOfView"
+type = "Float"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."CameraSubject"]
+name = "CameraSubject"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = true
+reads = ["scene.CameraSubject"]
+writes = ["scene.CameraSubject"]
+
+["classes"."RenderCamera"."properties"."CameraType"]
+name = "CameraType"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+enum = "CameraType"
+
+["classes"."RenderCamera"."properties"."CameraSubjectAutomatic"]
+name = "CameraSubjectAutomatic"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = true
+scriptable = true
+nullable = false
+reads = ["scene.CameraSubject"]
+writes = ["scene.CameraSubject"]
+
+["classes"."RenderCamera"."properties"."ViewportSize"]
+name = "ViewportSize"
+type = "Vector2"
+value_size = 8
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = []
+
+["classes"."RenderCamera"."properties"."NearPlaneZ"]
+name = "NearPlaneZ"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."FarPlaneZ"]
+name = "FarPlaneZ"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."MaxImageWidth"]
+name = "MaxImageWidth"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."MaxImageHeight"]
+name = "MaxImageHeight"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."ImageWidth"]
+name = "ImageWidth"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."ImageHeight"]
+name = "ImageHeight"
+type = "Int32"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."RenderFeatureEnableMask"]
+name = "RenderFeatureEnableMask"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."RenderFeatureDisableMask"]
+name = "RenderFeatureDisableMask"
+type = "Int32"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Camera"]
+writes = ["scene.Camera"]
+
+["classes"."RenderCamera"."properties"."SurfaceSize"]
+name = "SurfaceSize"
+type = "Vector3"
+value_size = 12
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceCamera"]
+writes = ["scene.SurfaceCamera"]
+
+["classes"."RenderCamera"."properties"."AutoRender"]
+name = "AutoRender"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderCamera"]
+writes = ["scene.RenderCamera"]
+
+["classes"."RenderCamera"."properties"."FPS"]
+name = "FPS"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderCamera"]
+writes = ["scene.RenderCamera"]
+
+["classes"."RenderCamera"."properties"."WorldPasses"]
+name = "WorldPasses"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderCamera"]
+writes = ["scene.RenderCamera"]
+
+["classes"."RenderCamera"."properties"."TransparentBackground"]
+name = "TransparentBackground"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderCamera"]
+writes = ["scene.RenderCamera"]
+
+["classes"."RenderCamera"."properties"."ContentId"]
+name = "ContentId"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RenderCamera"]
+writes = []
+
 ["classes"."RenderPass"]
 name = "RenderPass"
 creatable = true
@@ -66877,6 +67246,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."RemoveTriangle"]
 name = "RemoveTriangle"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."Render"]
+name = "Render"
 owner = "Instance"
 kind = "Method"
 source = "neutral"

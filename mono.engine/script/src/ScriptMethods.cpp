@@ -86,6 +86,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -413,6 +414,13 @@ namespace engine::script {
 		void CutTo(ScriptCall &call) {
 			RequireOwnedMutation(call, call.Subject());
 			call.ReturnBoolean(scene::CutCamera(call.World(), call.Subject(), call.AsCFrame(0)));
+		}
+
+		// `renderCamera:Render()`: asks for one picture, drawn before the next frame.
+		void RenderCameraOnce(ScriptCall &call) {
+			RequireOwnedMutation(call, call.Subject());
+			if (!scene::RequestCameraRender(call.World(), call.Subject()))
+				call.Raise("Render needs a RenderCamera");
 		}
 
 		// `camera:ViewportPointToRay(x, y, depth?)`: the unit ray from the eye
@@ -2906,7 +2914,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 194> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 195> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -3085,6 +3093,7 @@ namespace engine::script {
 			{"GetStateEnabled", HumanoidGetStateEnabled},
 			{"AddAccessory", AddAccessory},
 			{"CutTo", CutTo},
+			{"Render", RenderCameraOnce},
 			{"ViewportPointToRay", ViewportPointToRay},
 
 			{"IsA", IsA},

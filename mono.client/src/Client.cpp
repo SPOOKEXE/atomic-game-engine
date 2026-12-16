@@ -5367,6 +5367,24 @@ namespace client {
 
 		const uint32_t targetWidth = static_cast<uint32_t>(std::max(pixelWidth, 0));
 		const uint32_t targetHeight = static_cast<uint32_t>(std::max(pixelHeight, 0));
+		// After the interface is submitted, so a SurfaceGui is in a camera's picture,
+		// and before the displayed frame, which shows the pictures. A capture keeps
+		// its frame to itself.
+		if (presentationWorld.IsValid() && !namedCaptureBound && !capturePending && !renderOnlyPending &&
+			!PresentationLink) {
+			Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
+				(void)RenderCameras.Render(
+					Renderer,
+					store,
+					{.Displayed = view,
+					 .Lighting = visualLighting,
+					 .Extent = {static_cast<float>(targetWidth), static_cast<float>(targetHeight)},
+					 .Seconds = AnimationSeconds,
+					 .Owners = std::span(&view.WorldName, 1),
+					 .Spatial = hook}
+				);
+			});
+		}
 		PortalDrawing = nullptr;
 		// Delegated producers answer requested cameras and own no viewer endpoints.
 		if (!namedCaptureBound && !PresentationLink &&

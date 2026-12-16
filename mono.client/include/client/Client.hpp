@@ -43,6 +43,7 @@
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
+#include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/EditableImages.hpp>
@@ -635,6 +636,7 @@ namespace client {
 		engine::render::InterfacePass Interface;
 		bool BundledFontsAttempted = false;
 		engine::render::ViewportFrames ViewportImages;
+		engine::render::RenderCameras RenderCameras;
 
 		// Whether the interface pass has been given its image resolver. Set
 		// once; see the call site for why it is not done at start-up.

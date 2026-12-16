@@ -26,6 +26,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -4128,6 +4129,7 @@ declare task: {
 				out << "\tfunction RefreshGroups(self): number\n";
 				out << "\tInsertRequested: NodeInsertSignal\n";
 			}
+			if (name == "RenderCamera") out << "\tfunction Render(self): ()\n";
 			if (name == "VideoFrame") {
 				out << "\tfunction Pause(self): ()\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
@@ -7506,6 +7508,7 @@ declare const task: {
 				out << "\tRefreshGroups(): number;\n";
 				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 			}
+			if (name == "RenderCamera") out << "\tRender(): void;\n";
 			if (name == "VideoFrame") {
 				out << "\tPause(): void;\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
@@ -8152,6 +8155,7 @@ int main(int argc, char **argv) {
 	(void)engine::scene::MaterialLayerClass();
 	(void)engine::scene::MaterialGraphClass();
 	(void)engine::scene::RenderPassClass();
+	(void)engine::scene::RenderCameraClass();
 	(void)engine::scene::LensShaderClass();
 	(void)engine::scene::EditableMeshClass();
 	(void)engine::scene::EditableImageClass();

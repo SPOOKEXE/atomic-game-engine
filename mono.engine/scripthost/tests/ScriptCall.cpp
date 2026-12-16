@@ -34,6 +34,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Accessories.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -44,6 +45,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -2644,6 +2646,45 @@ TEST_CASE(
 			store.Get<engine::scene::PreviousTransform>(camera)->Frame.Position ==
 			engine::core::Vector3(7, 8, 9)
 		);
+	}
+}
+
+TEST_CASE("both VMs create a RenderCamera and ask it for a picture", "[scripting][scriptcall][camera]") {
+	for (const auto language : LANGUAGES) {
+		Store store = Fresh("scriptcall-render-camera");
+		(void)engine::scene::RenderCameraClass();
+		(void)engine::scene::MaterialClass();
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole::OfClient();
+		const auto runtime = MakeRuntime(store, language, limits);
+		REQUIRE(runtime != nullptr);
+		const bool luau = language == Language::Luau;
+		const auto source =
+			Let(language, "camera", "Instance.new('RenderCamera')") +
+			"camera.Name = 'Monitor'\ncamera.AutoRender = false\ncamera.FPS = 12\n"
+			"camera.Parent = workspace\n" +
+			Let(language, "label", "Instance.new('Material')") +
+			"label.Name = 'Screen'\nlabel.ColorMap = camera.ContentId\nlabel.Parent = camera\n" +
+			(luau ? "camera:Render()\ncamera:Render()\n" : "camera.Render();\ncamera.Render();\n");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		const auto camera = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Monitor");
+		const auto *held = store.Get<engine::scene::RenderCamera>(camera);
+		REQUIRE(held != nullptr);
+		CHECK(held->Requests == 2);
+		CHECK_FALSE(held->AutoRender);
+		CHECK(held->FPS == 12.0f);
+		const auto label = store.FindFirstChild(camera, "Screen");
+		REQUIRE(label != engine::ecs::NULL_ENTITY);
+		engine::core::Name image;
+		REQUIRE(store.GetProperty(label, engine::core::Name("ColorMap"), &image, sizeof(image)));
+		CHECK(image == engine::scene::RenderCameraContentName(store, camera));
+
+		const auto wrong = Let(language, "plain", "Instance.new('Camera')") +
+						   (luau ? "plain:Render()\n" : "plain.Render();\n");
+		CHECK_FALSE(runtime->Run(wrong.c_str()));
+		CHECK(std::string(runtime->LastError()).find("RenderCamera") != std::string::npos);
 	}
 }
 

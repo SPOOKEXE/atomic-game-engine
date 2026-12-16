@@ -4125,6 +4125,15 @@ declare extern type RenderPass extends Instance with
 	Stage: Enum_PassStage
 end
 
+declare extern type RenderCamera extends Camera with
+	AutoRender: boolean
+	read ContentId: string
+	FPS: number
+	TransparentBackground: boolean
+	WorldPasses: boolean
+	function Render(self): ()
+end
+
 declare extern type LensShader extends Instance with
 	read Revision: number
 	Source: string
@@ -7226,6 +7235,7 @@ type CreatableInstances = {
 	MaterialLayer: MaterialLayer,
 	MaterialGraph: MaterialGraph,
 	RenderPass: RenderPass,
+	RenderCamera: RenderCamera,
 	LensShader: LensShader,
 	EditableMesh: EditableMesh,
 	EditableImage: EditableImage,

@@ -362,6 +362,7 @@ state until v0.19.
 | `scene.RegionGrants` | 64 | 4 | yes | yes | . | . | . | On a `Player`: the `Manual` regions a script loaded for them alone, by number. |
 | `scene.RegionPasses` | 128 | 4 | yes | yes | . | . | . | On a `Player` who plays from another machine: the group regions that machine has all of, by number. Written by the host from what the machine has acknowledged. |
 | `scene.RegionVisits` | 24 | 8 | yes | . | . | . | yes | Resource: which player's character is in which region. Saved and never sent. |
+| `scene.RenderCamera` | 12 | 4 | yes | yes | . | . | . | On a `RenderCamera` instance: when the camera draws its picture (on its own at a rate, or once per `Render` call), whether the world's passes run over it, and whether empty pixels stay clear. The client and Studio publish the picture as a texture. |
 | `scene.RenderEffects` | 88 | 4 | yes | . | . | . | . | A bounded list of compute and post-processing graph nodes attached to one visual, with selection masks, ordering, revisions, stages, and enabled state; Studio offers compatible enabled visual nodes from the active profile plus `None` to clear a slot. |
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 80 | 8 | yes | yes | . | . | yes | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
@@ -536,4 +537,4 @@ state until v0.19.
 
 ---
 
-447 components registered by the engine, 0 without a description.
+448 components registered by the engine, 0 without a description.

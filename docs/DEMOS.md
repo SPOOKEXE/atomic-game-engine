@@ -23,6 +23,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Rubble` | Debris simulated on the device that draws it: loads of bricks, pebbles, pipes and rocks land on a ramp, a hollow made of triangles and a sliding lift, are blasted about and swept clean. |
 | `DrivingRange` | A car to walk up to and drive, a car that a script drives round a circle, and people who fall limp where a car reaches them and stand up again. |
 | `Materials`, `Environment`, `Particles`, `Planet`, `Terrain`, `Magic` | Authored materials, sky and fog, emitters, procedural planets, endless terrain, spells that dig into it. |
+| `SecurityCameras` | Screens that show what cameras made by a script see, each with its own shader: one at 15 pictures a second, one at two, one a photo taken by `Render()`. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
 | `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
 | `BlackHoleSimulator` | A gravitational lens and its light emission as two separate instances. |

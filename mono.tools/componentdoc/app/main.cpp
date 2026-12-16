@@ -49,6 +49,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -176,6 +177,7 @@ namespace {
 		(void)engine::scene::MaterialLayerClass();
 		(void)engine::scene::MaterialGraphClass();
 		(void)engine::scene::RenderPassClass();
+		(void)engine::scene::RenderCameraClass();
 		(void)engine::scene::LensShaderClass();
 		(void)engine::scene::EditableMeshClass();
 		(void)engine::scene::EditableImageClass();

@@ -22,6 +22,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -251,20 +252,20 @@ namespace engine::game {
 			}
 		};
 
-		// **An EditableMesh or EditableImage named by its content name, written
-		// by item id.** `scene::EditableMeshContentName` is
-		// `editable-mesh://<entity id>` (and an image's `editable-image://`),
-		// and entity ids are minted again on load, so the text alone would name
-		// whatever took that id. A Name property pointing at one inside this
-		// document is written as `<prefix>#<item id>` instead and resolved
-		// after every instance exists, like a `ref`. One outside the document is
-		// written unchanged.
+		// **An EditableMesh, EditableImage or RenderCamera named by its content
+		// name, written by item id.** The name is `editable-mesh://<entity id>`
+		// (or `editable-image://`, or `render-camera://`), and entity ids are
+		// minted again on load, so the text alone would name whatever took that
+		// id. A Name property pointing at one inside this document is written as
+		// `<prefix>#<item id>` instead and resolved after every instance exists,
+		// like a `ref`. One outside the document is written unchanged.
 		constexpr std::string_view EDITABLE_MESH_PREFIX = "editable-mesh://";
 		constexpr std::string_view EDITABLE_IMAGE_PREFIX = "editable-image://";
 
 		// The content prefix a Name value starts with, if it names editable content.
 		std::optional<std::string_view> EditablePrefix(std::string_view text) {
-			for (const std::string_view prefix : {EDITABLE_MESH_PREFIX, EDITABLE_IMAGE_PREFIX})
+			for (const std::string_view prefix :
+				 {EDITABLE_MESH_PREFIX, EDITABLE_IMAGE_PREFIX, scene::RENDER_CAMERA_PREFIX})
 				if (text.starts_with(prefix)) return prefix;
 			return std::nullopt;
 		}
@@ -554,6 +555,7 @@ namespace engine::game {
 			if (reference.MeshContent) {
 				core::Name content = scene::EditableMeshContentName(store, target);
 				if (!content.IsValid()) content = scene::EditableImageContentName(store, target);
+				if (!content.IsValid()) content = scene::RenderCameraContentName(store, target);
 				const auto &info = Classes::Describe(store.ClassOf(reference.Instance));
 				const auto descriptor =
 					std::find_if(info.Properties.begin(), info.Properties.end(), [&](const auto &candidate) {
@@ -566,7 +568,7 @@ namespace engine::game {
 					WriteProperty(store, reference.Instance, *descriptor, value))
 					return true;
 				error = "'" + std::string(info.Name.Text()) + "." + std::string(reference.Property.Text()) +
-						"' refused the EditableMesh of instance " + std::to_string(reference.Target);
+						"' refused the content of instance " + std::to_string(reference.Target);
 				return false;
 			}
 			if (store.AdoptOnly() && ecs::IsClientLocalInstance(store, reference.Instance)

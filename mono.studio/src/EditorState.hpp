@@ -33,6 +33,7 @@
 #include <engine/render/interface/AdornmentGeometry.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
@@ -188,6 +189,8 @@ namespace studio {
 		std::unordered_map<uint64_t, ViewportVideos> VideoStages;
 		engine::render::InterfacePass GameInterface;
 		engine::render::ViewportFrames ViewportImages;
+		// By `Store::Identity`, so two panels on one world share its pictures.
+		std::unordered_map<uint64_t, engine::render::RenderCameras> RenderCameras;
 		engine::game::UniverseFileOptions UniverseFileSettings;
 		engine::game::PreparedWorldImport PreparedWorld;
 		struct WorldImportTask {

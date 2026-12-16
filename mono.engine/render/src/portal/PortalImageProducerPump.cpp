@@ -2,6 +2,7 @@
 #include "portal/PortalImageProducerState.hpp"
 
 #include <engine/gui/Video.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 
 namespace engine::render {
 	PortalProducerProgress
@@ -254,11 +255,11 @@ namespace engine::render {
 			frame.InterfaceReady = state.Render.InitialiseInterface(frame.Interface);
 			frame.Interface.SetImageSource([&state, source = &frame](const core::Name &name) {
 				const auto text = name.Text();
-				const core::Name owner = text.starts_with("imagegraph-instance://") ||
-												 text.starts_with("editable-image://") ||
-												 text.starts_with(gui::VIDEO_TEXTURE_PREFIX)
-											 ? state.OwnerName
-											 : state.ContentOwner;
+				const core::Name owner =
+					text.starts_with("imagegraph-instance://") || text.starts_with("editable-image://") ||
+							scene::IsRenderCameraContent(text) || text.starts_with(gui::VIDEO_TEXTURE_PREFIX)
+						? state.OwnerName
+						: state.ContentOwner;
 				InterfaceImage image;
 				image.Texture = state.Render.TextureHandle(name, owner);
 				image.SampledSRGB = state.Render.RendererRef().TextureSamplesSRGB(name, owner);

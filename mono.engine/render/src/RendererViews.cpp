@@ -520,6 +520,81 @@ namespace engine::render {
 		return true;
 	}
 
+	bool PublishSceneTexture(
+		Renderer &renderer, size_t slot, const core::Name &name, core::Name owner, bool opaque
+	) {
+		auto &State = RendererAccess::State(renderer);
+		RendererAccess::RequireOwningThread(renderer, "PublishSceneTexture");
+		if (State == nullptr || State->Device == nullptr || !name.IsValid() ||
+			slot >= State->SceneSlots.size() || !State->EnsureImageGraphPublication(0))
+			return false;
+		const RendererAccess::Impl::SceneSlot &source = State->SceneSlots[slot];
+		const uint32_t width = source.DrawnWidth;
+		const uint32_t height = source.DrawnHeight;
+		if (source.Texture == nullptr || width == 0 || height == 0) return false;
+
+		uint32_t heldWidth = 0;
+		uint32_t heldHeight = 0;
+		SDL_GPUTexture *target = nullptr;
+		if (State->Textures.SizeOf(name, heldWidth, heldHeight, owner) && heldWidth == width &&
+			heldHeight == height)
+			target = State->Textures.Find(name, owner);
+		const bool created = target == nullptr;
+		if (created) {
+			SDL_GPUTextureCreateInfo info{};
+			info.type = SDL_GPU_TEXTURETYPE_2D;
+			info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+			info.width = width;
+			info.height = height;
+			info.layer_count_or_depth = 1;
+			info.num_levels = 1;
+			target = gpu::CreateTexture(State->Device, &info);
+			if (target == nullptr) {
+				ENGINE_ERROR("SDL_CreateGPUTexture (scene publication): {}", SDL_GetError());
+				return false;
+			}
+		}
+
+		// The slot holds display-encoded values. An sRGB target decodes on
+		// sampling, so a source that does not is decoded before it is written.
+		const SDL_GPUTextureFormat format = State->ColourFormat();
+		const bool sampledSRGB = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB ||
+								 format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(State->Device);
+		const bool recorded = command != nullptr && RecordImageGraphPublication(
+														command,
+														State->ImageGraphs.Publish[0],
+														State->Textures.PixelSampler(),
+														source.Texture,
+														target,
+														!sampledSRGB,
+														{width, height, opaque},
+														!created
+													);
+		if (!recorded) {
+			ENGINE_ERROR("scene publication: {}", SDL_GetError());
+			if (command != nullptr) SDL_CancelGPUCommandBuffer(command);
+			if (created) gpu::ReleaseTexture(State->Device, target);
+			return false;
+		}
+		if (created) {
+			SDL_GPUTexture *retired = nullptr;
+			const size_t bytes = static_cast<size_t>(width) * height * 4;
+			if (!State->Textures.ReplaceAdopt(
+					name, target, width, height, bytes, owner, retired, assets::TextureFormat::RGBA8
+				)) {
+				SDL_CancelGPUCommandBuffer(command);
+				gpu::ReleaseTexture(State->Device, target);
+				return false;
+			}
+			if (retired != nullptr) State->GraphResources.RetiredTextures.push_back(retired);
+		}
+		SDL_SubmitGPUCommandBuffer(command);
+		++State->ResourceEpoch;
+		return true;
+	}
+
 	SceneExtent SceneTextureExtent(const Renderer &renderer, size_t slot) {
 		const auto &State = RendererAccess::State(renderer);
 		if (slot >= State->SceneSlots.size()) {

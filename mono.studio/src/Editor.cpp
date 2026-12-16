@@ -3769,6 +3769,32 @@ namespace studio {
 			Renderer.SetUntextured(ShowColliders && ColliderHideTextures);
 		}
 
+		// Before the panel's own frame, which shows the pictures. An authority
+		// world's rows look a picture up under their own world, so it is published
+		// there as well as under the replica's.
+		if (const WorldId pictured = IsReplicaWorld(shown) && visual == VisualWorldOf(shown) ? shown : visual;
+			drawingWorld && !remoteEye && pictured.IsValid() && !Universe->IsRemote(pictured) &&
+			target.IsValid()) {
+			const std::array owners{Universe->NameOf(pictured), Universe->NameOf(visual)};
+			Universe->Enter(pictured, [&](Store &store) {
+				const size_t next = engine::render::RENDER_CAMERA_SLOT +
+									State->RenderCameras.size() * engine::render::MAX_RENDER_CAMERAS;
+				auto &cameras = State->RenderCameras.try_emplace(store.Identity(), next).first->second;
+				const bool hasGui = viewportGuiPresent && viewport < GuiLists.size() &&
+									!GuiLists[viewport].Commands().Commands.empty();
+				(void)cameras.Render(
+					Renderer,
+					store,
+					{.Displayed = view,
+					 .Lighting = visualLighting,
+					 .Extent = {static_cast<float>(target.Width), static_cast<float>(target.Height)},
+					 .Seconds = AnimationSeconds,
+					 .Owners = std::span(owners).first(pictured == visual ? 1 : 2),
+					 .Spatial = hasGui ? &GameInterface : nullptr}
+				);
+			});
+		}
+
 		if (PortalImages && drawingWorld && remoteEye && shown.IsValid() && target.IsValid()) {
 			ENGINE_PROFILE_CAT("viewport portal images", engine::core::ProfileCategory::Render);
 			engine::render::View remote;
@@ -7495,6 +7521,10 @@ namespace studio {
 		if (identity == 0) return;
 		EditableMeshes.ForgetWorld(identity);
 		EditableImages.ForgetWorld(identity);
+		if (const auto cameras = State->RenderCameras.find(identity); cameras != State->RenderCameras.end()) {
+			cameras->second.Clear(Renderer);
+			State->RenderCameras.erase(cameras);
+		}
 	}
 
 	void Editor::ForgetWorldEditingState(WorldId world) {

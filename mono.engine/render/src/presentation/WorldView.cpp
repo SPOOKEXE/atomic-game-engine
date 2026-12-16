@@ -353,18 +353,6 @@ namespace engine::render {
 		view.WeatherCheckpointTick = frame.WeatherCheckpointTick;
 		view.WeatherCheckpointEpoch = frame.WeatherCheckpointEpoch;
 		view.WeatherCheckpointRevision = frame.WeatherCheckpointRevision;
-		view.Lighting.Volumes = camera.Volumes;
-		view.Lighting.VolumeCount = camera.VolumeCount;
-		if (camera.WeatherEffects.HasLighting) view.Lighting = camera.WeatherEffects.Lighting;
-		view.WeatherParticles =
-			camera.WeatherEffects.Precipitation
-				? std::span<const GpuParticleFieldView>(&*camera.WeatherEffects.Precipitation, 1)
-				: std::span<const GpuParticleFieldView>{};
-		view.OverrideLighting = true;
-		view.Lights = camera.Lights;
-		view.Surfaces = camera.Surfaces;
-		view.RibbonVertices = camera.Ribbons.Vertices;
-		view.RibbonRuns = camera.Ribbons.Runs;
 		view.Particles = frame.Particles.Batches;
 		view.ParticleWorld = binding.World;
 		view.ParticleWorldName = frame.Name;
@@ -385,14 +373,8 @@ namespace engine::render {
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
-		view.RainMillimetresPerHour = 0.0f;
-		view.RainDirection = {0.0f, -1.0f, 0.0f};
-		if (const auto &sample = camera.WeatherEffects.Sample; sample && camera.WeatherEffects.HasLighting) {
-			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
-			view.RainDirection = weather::RainDirection(*sample);
-		}
-		view.RainSeconds =
-			view.RainMillimetresPerHour > 0.0f || frame.HasSurfaceWetness ? frame.Seconds : 0.0;
+		view.RainSeconds = frame.HasSurfaceWetness ? frame.Seconds : 0.0;
+		BindWorldCameraScene(camera, frame.Seconds, view);
 		view.MeshDeformers = frame.MeshDeformers.Rows;
 		view.ContactBricks = frame.MeshDeformers.Bricks;
 		view.DeformSeconds = frame.Seconds;
@@ -581,10 +563,10 @@ namespace engine::render {
 		frame.Particles.Detach();
 	}
 
-	void CollectWorldCamera(
-		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame, bool frozen
+	void CollectWorldCameraScene(
+		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame
 	) {
-		ENGINE_PROFILE_CAT("world camera collect", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("world camera scene", core::ProfileCategory::Render);
 		const core::CFrame &visibilityFrame = view.VisibilityCameraFrame();
 		static thread_local std::vector<uint32_t> visible;
 		static thread_local std::vector<core::AABB> receivers;
@@ -612,6 +594,36 @@ namespace engine::render {
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;
 		CollectWeatherEffects(store, weatherView, frame.WeatherEffects, frame.Ribbons, frame.Lights);
+	}
+
+	void BindWorldCameraScene(const WorldCameraFrame &frame, double seconds, View &view) {
+		view.Lighting.Volumes = frame.Volumes;
+		view.Lighting.VolumeCount = frame.VolumeCount;
+		if (frame.WeatherEffects.HasLighting) view.Lighting = frame.WeatherEffects.Lighting;
+		view.WeatherParticles =
+			frame.WeatherEffects.Precipitation
+				? std::span<const GpuParticleFieldView>(&*frame.WeatherEffects.Precipitation, 1)
+				: std::span<const GpuParticleFieldView>{};
+		view.OverrideLighting = true;
+		view.Lights = frame.Lights;
+		view.Surfaces = frame.Surfaces;
+		view.RibbonVertices = frame.Ribbons.Vertices;
+		view.RibbonRuns = frame.Ribbons.Runs;
+		view.RainMillimetresPerHour = 0.0f;
+		view.RainDirection = {0.0f, -1.0f, 0.0f};
+		if (const auto &sample = frame.WeatherEffects.Sample; sample && frame.WeatherEffects.HasLighting) {
+			view.RainMillimetresPerHour = sample->Precipitation.LiquidMillimetresPerHour;
+			view.RainDirection = weather::RainDirection(*sample);
+		}
+		if (view.RainMillimetresPerHour > 0.0f) view.RainSeconds = seconds;
+	}
+
+	void CollectWorldCamera(
+		ecs::Store &store, const View &view, const core::Vector2 &extent, WorldCameraFrame &frame, bool frozen
+	) {
+		ENGINE_PROFILE_CAT("world camera collect", core::ProfileCategory::Render);
+		CollectWorldCameraScene(store, view, extent, frame);
+		const core::CFrame &visibilityFrame = view.VisibilityCameraFrame();
 		// A world with no surface, billboard or resolved spatial collector has no
 		// spatial command to draw, so it skips the whole-store compile and its
 		// layout. A fresh `Compiled` carries signature zero, which moves the
