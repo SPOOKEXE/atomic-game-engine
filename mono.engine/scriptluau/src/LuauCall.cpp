@@ -1183,9 +1183,9 @@ namespace engine::script {
 			void PushBoundAction(const BoundActionReport &report) {
 				lua_createtable(State, 0, 4);
 
-				lua_createtable(State, static_cast<int>(report.Keys.size()), 0);
-				for (size_t index = 0; index < report.Keys.size(); index++) {
-					PushEnumItem(State, Name("KeyCode"), report.Keys[index]);
+				lua_createtable(State, static_cast<int>(report.Claims.size()), 0);
+				for (size_t index = 0; index < report.Claims.size(); index++) {
+					PushEnumItem(State, report.Claims[index].Enum, report.Claims[index].Member);
 					lua_rawseti(State, -2, static_cast<int>(index) + 1);
 				}
 				lua_setfield(State, -2, "inputTypes");

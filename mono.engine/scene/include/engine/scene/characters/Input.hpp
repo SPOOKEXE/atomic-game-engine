@@ -806,4 +806,10 @@ namespace engine::scene {
 	// @param source The source.
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(InputSource source);
+
+	// The input source a name refers to.
+	//
+	// @param name The name, as `Describe` spells it.
+	// @return The source, or `InputSource::Count` for a name that is not one.
+	InputSource SourceFromName(std::string_view name);
 }

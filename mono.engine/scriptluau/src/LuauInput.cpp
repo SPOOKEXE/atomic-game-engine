@@ -230,7 +230,7 @@ namespace engine::script {
 			}
 		}
 
-		// Hands one key edge down the claims until one of them sinks it.
+		// Hands one input down the claims until one of them sinks it.
 		//
 		// **The highest claim decides, and until v0.16 it was the only one that
 		// heard.** `Enum.ContextActionResult` is how Roblox lets a handler decline
@@ -244,21 +244,18 @@ namespace engine::script {
 		// the key down on the strength of a crash would make a broken script change
 		// which *other* script runs.
 		//
-		// **Keys only.** `BoundAction::Keys` holds `scene::KeyCode` ordinals, and
-		// Roblox's `BindAction` also takes `Enum.UserInputType` members - binding a
-		// mouse button would need the vector to say which of the two spaces each
-		// entry is in, which is a change to `Actions.hpp`'s `BoundAction` rather
-		// than to this loop.
-		//
 		// **`ActionStack::ClaimingFrom` decides the order, not this function**,
 		// which is what makes `PumpJsInput` the same pump rather than a second one
 		// that agrees today.
+		//
+		// @param taken Whether the interface already took this input.
 		void
-		RunBoundActions(lua_State *state, KeyCode key, const InputReport &report, std::string &firstError) {
+		RunBoundActions(lua_State *state, const InputReport &report, bool taken, std::string &firstError) {
+			if (!ContextOf(state).Actions.Admit(report, taken)) return;
+
 			size_t position = 0;
 			while (true) {
-				const BoundAction *action =
-					ContextOf(state).Actions.ClaimingFrom(static_cast<uint16_t>(key), position);
+				const BoundAction *action = ContextOf(state).Actions.ClaimingFrom(report, position);
 				if (action == nullptr) {
 					return;
 				}
@@ -456,7 +453,7 @@ namespace engine::script {
 			}
 
 			const InputReport report = KeyReport(key, began);
-			RunBoundActions(state, key, report, firstError);
+			RunBoundActions(state, report, keyboardTaken, firstError);
 
 			// The service's own signals, after the bound actions. **Not gated by
 			// them**: `InputBegan` is a report of what happened and a claim on a
@@ -495,7 +492,7 @@ namespace engine::script {
 					const bool began = slot.WasPressed(button);
 					if (!began && !slot.WasReleased(button)) continue;
 					const InputReport report = ControllerButtonReport(slotIndex, button, began);
-					RunBoundActions(state, report.Key, report, firstError);
+					RunBoundActions(state, report, false, firstError);
 					FireInputSignal(
 						state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report), firstError
 					);
@@ -511,6 +508,7 @@ namespace engine::script {
 					if (slot.Axes[x] == slot.PreviousAxes[x] && slot.Axes[y] == slot.PreviousAxes[y])
 						continue;
 					const InputReport report = ControllerStickReport(slotIndex, slot, right);
+					RunBoundActions(state, report, false, firstError);
 					FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 				}
 
@@ -519,6 +517,7 @@ namespace engine::script {
 					const size_t index = static_cast<size_t>(axis);
 					if (slot.Axes[index] == slot.PreviousAxes[index]) continue;
 					const InputReport report = ControllerTriggerReport(slotIndex, slot, axis);
+					RunBoundActions(state, report, false, firstError);
 					FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 				}
 			}
@@ -528,7 +527,7 @@ namespace engine::script {
 		// has carried `WasButtonPressed` since v0.10 and nothing in the script
 		// layer ever asked it, so a click was invisible to a script that was not
 		// polling - the one input this engine had that a Roblox place could not
-		// hear. No bound actions here, for the reason `RunBoundActions` gives.
+		// hear.
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(MouseButton::Count); index++) {
 			const auto button = static_cast<MouseButton>(index);
 			const bool began = edges.Began(*input, button);
@@ -537,6 +536,7 @@ namespace engine::script {
 			}
 
 			const InputReport report = ButtonReport(*input, button, began);
+			RunBoundActions(state, report, pointerTaken, firstError);
 			FireInputSignal(
 				state, core::Name(began ? "InputBegan" : "InputEnded"), pushReport(report), firstError
 			);
@@ -555,11 +555,13 @@ namespace engine::script {
 		// that a slow drag is made of.
 		if (input != nullptr && (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f)) {
 			const InputReport report = MotionReport(*input);
+			RunBoundActions(state, report, pointerTaken, firstError);
 			FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 		}
 
 		if (input != nullptr && input->WheelDelta != 0.0f) {
 			const InputReport report = WheelReport(*input);
+			RunBoundActions(state, report, pointerTaken, firstError);
 			FireInputSignal(state, core::Name("InputChanged"), pushReport(report), firstError);
 		}
 
@@ -578,6 +580,7 @@ namespace engine::script {
 				case scene::TouchEventKind::Moved:
 				case scene::TouchEventKind::Ended: {
 					const InputReport report = TouchReport(event);
+					RunBoundActions(state, report, processed, firstError);
 					const auto pushTouch = [state, &event, &report, processed] {
 						PushTouchObject(state, event.Contact, report);
 						lua_pushboolean(state, processed);

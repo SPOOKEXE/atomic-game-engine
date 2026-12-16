@@ -1053,9 +1053,8 @@ declare UserInputService: UserInputServiceType
 -- touch surface, so the pair is not bound and reporting them as empty strings
 -- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
-	-- The keys this action claims. **Keys only**: `BindAction` takes
-	-- `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	read inputTypes: { Enum_KeyCode }
+	-- The keys and input types this action claims, in the order they were bound.
+	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
 
 	read priorityLevel: number
 
@@ -1082,12 +1081,16 @@ declare extern type ContextActionServiceType with
 	-- `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	-- `Sink`, `nil`, or a handler that raised, stop it here. Returning nothing is
 	-- the ordinary case and sinks, which is Roblox's default.
+	--
+	-- An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	-- for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	-- key typed into a `TextBox`, does not start an action.
 	function BindAction(
 		self,
 		name: string,
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function BindActionAtPriority(
@@ -1096,7 +1099,7 @@ declare extern type ContextActionServiceType with
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
 		priority: number,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function UnbindAction(self, name: string): ()
@@ -6567,9 +6570,8 @@ declare interface HttpService {
 // touch surface, so the pair is not bound and reporting them as empty strings
 // would claim they had been set to nothing.
 declare interface BoundActionInfo {
-	// The keys this action claims. **Keys only**: `BindAction` takes
-	// `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	readonly inputTypes: Enum.KeyCode[];
+	// The keys and input types this action claims, in the order they were bound.
+	readonly inputTypes: (Enum.KeyCode | Enum.UserInputType)[];
 
 	readonly priorityLevel: number;
 
@@ -6582,7 +6584,7 @@ declare interface BoundActionInfo {
 	readonly createTouchButton: boolean;
 }
 
-// A priority stack over the keyboard, which is what this adds over polling: the
+// A priority stack over keys and buttons, which is what this adds over polling: the
 // highest claim on a key decides, and what its handler returns decides whether
 // anything below it hears the press.
 declare interface ContextActionService {
@@ -6593,6 +6595,10 @@ declare interface ContextActionService {
 	// **What the handler returns decides who else hears the key.**
 	// `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	// `Sink`, `undefined`, or a handler that threw, stop it here.
+	//
+	// An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	// for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	// key typed into a `TextBox`, does not start an action.
 	BindAction(
 		name: string,
 		handler: (
@@ -6601,7 +6607,7 @@ declare interface ContextActionService {
 			input: InputObject
 		) => Enum.ContextActionResult | void,
 		createTouchButton: boolean,
-		...keys: Enum.KeyCode[]
+		...inputs: (Enum.KeyCode | Enum.UserInputType)[]
 	): void;
 
 	BindActionAtPriority(
@@ -6613,7 +6619,7 @@ declare interface ContextActionService {
 		) => Enum.ContextActionResult | void,
 		createTouchButton: boolean,
 		priority: number,
-		...keys: Enum.KeyCode[]
+		...inputs: (Enum.KeyCode | Enum.UserInputType)[]
 	): void;
 
 	UnbindAction(name: string): void;

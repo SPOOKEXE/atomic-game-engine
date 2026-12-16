@@ -233,10 +233,25 @@ namespace engine::script {
 		Bound.clear();
 	}
 
-	const BoundAction *ActionStack::ClaimingFrom(uint16_t key, size_t &position) const {
+	bool ActionStack::Admit(const InputReport &report, bool taken) {
+		const auto held = std::find_if(Held.begin(), Held.end(), [&report](const InputClaim &claim) {
+			return claim.Key == report.Key && claim.Source == report.Source;
+		});
+		const bool heard = held != Held.end();
+		if (report.State == core::Name("Begin")) {
+			if (!taken && !heard) Held.push_back({.Key = report.Key, .Source = report.Source});
+			return !taken;
+		}
+		if (heard && report.State == core::Name("End")) Held.erase(held);
+		return heard || !taken;
+	}
+
+	const BoundAction *ActionStack::ClaimingFrom(const InputReport &report, size_t &position) const {
 		for (size_t index = position; index < Bound.size(); index++) {
 			const BoundAction &action = Bound[index];
-			if (std::find(action.Keys.begin(), action.Keys.end(), key) != action.Keys.end()) {
+			if (std::ranges::any_of(action.Claims, [&report](const InputClaim &claim) {
+					return claim.Covers(report);
+				})) {
 				position = index + 1;
 				return &action;
 			}

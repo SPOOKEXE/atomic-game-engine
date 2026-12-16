@@ -3669,7 +3669,7 @@
 			"name": "BoundActionInfo",
 			"members": [
 				{"kind":"property","name":"createTouchButton","type":"boolean","writable":false},
-				{"kind":"property","name":"inputTypes","type":"{Enum.KeyCode}","writable":false},
+				{"kind":"property","name":"inputTypes","type":"{Enum.KeyCode | Enum.UserInputType}","writable":false},
 				{"kind":"property","name":"priorityLevel","type":"number","writable":false},
 				{"kind":"property","name":"stackOrder","type":"number","writable":false}
 			]
@@ -3887,8 +3887,8 @@
 		{
 			"name": "ContextActionServiceType",
 			"members": [
-				{"kind":"method","name":"BindAction","parameters":[{"name":"name","type":"string"},{"name":"handler","type":"(string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?"},{"name":"createTouchButton","type":"boolean"},{"name":"...","type":"Enum.KeyCode"}],"returns":"()"},
-				{"kind":"method","name":"BindActionAtPriority","parameters":[{"name":"name","type":"string"},{"name":"handler","type":"(string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?"},{"name":"createTouchButton","type":"boolean"},{"name":"priority","type":"number"},{"name":"...","type":"Enum.KeyCode"}],"returns":"()"},
+				{"kind":"method","name":"BindAction","parameters":[{"name":"name","type":"string"},{"name":"handler","type":"(string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?"},{"name":"createTouchButton","type":"boolean"},{"name":"...","type":"Enum.KeyCode | Enum.UserInputType"}],"returns":"()"},
+				{"kind":"method","name":"BindActionAtPriority","parameters":[{"name":"name","type":"string"},{"name":"handler","type":"(string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?"},{"name":"createTouchButton","type":"boolean"},{"name":"priority","type":"number"},{"name":"...","type":"Enum.KeyCode | Enum.UserInputType"}],"returns":"()"},
 				{"kind":"method","name":"GetAllBoundActionInfo","parameters":[],"returns":"{ [string]: BoundActionInfo }"},
 				{"kind":"method","name":"GetBoundActionInfo","parameters":[{"name":"name","type":"string"}],"returns":"BoundActionInfo?"},
 				{"kind":"method","name":"UnbindAction","parameters":[{"name":"name","type":"string"}],"returns":"()"},

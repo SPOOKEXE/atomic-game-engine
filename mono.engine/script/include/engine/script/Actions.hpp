@@ -4,7 +4,7 @@
 //
 // **The stack is shared and the callables are not**, which is `Signals.hpp`'s
 // arrangement one door along and for the same reason. What a bound action *is* -
-// a name, the keys it claims, a priority, and the rule that the highest claim
+// a name, the inputs it claims, a priority, and the rule that the highest claim
 // hears the press first and decides whether anything below it does - names no
 // VM, and the order two actions at one priority fire in is a thing a recording
 // depends on. Two hand-written copies of that would agree until the first time
@@ -221,6 +221,21 @@ namespace engine::script {
 	// @return `true` for a button, a motion or a wheel notch.
 	bool IsPointerReport(const InputReport &report);
 
+	// One thing a bound action listens for: a key, or every input of one
+	// `Enum.UserInputType`, which is how a mouse button or the wheel is bound.
+	struct InputClaim {
+		// The key, or `Unknown` when the claim is on a source.
+		scene::KeyCode Key = scene::KeyCode::Unknown;
+
+		// The source, or `Count` when the claim is on a key.
+		scene::InputSource Source = scene::InputSource::Count;
+
+		// Whether an input is one this claim is for.
+		bool Covers(const InputReport &report) const {
+			return Key != scene::KeyCode::Unknown ? Key == report.Key : Source == report.Source;
+		}
+	};
+
 	// One action bound through `ContextActionService`.
 	//
 	// @since v0.10
@@ -228,12 +243,8 @@ namespace engine::script {
 		// What the script called it. Unbinding is by this name.
 		std::string Name;
 
-		// The keys it claims, as `scene::KeyCode` ordinals.
-		//
-		// **Ordinals rather than the enum**, which costs one cast at each end
-		// and keeps the stack's rules readable without the input vocabulary
-		// beside them.
-		std::vector<uint16_t> Keys;
+		// What it listens for, in the order the script listed it.
+		std::vector<InputClaim> Claims;
 
 		// The VM's name for the handler.
 		CallbackRef Callback = 0;
@@ -253,7 +264,7 @@ namespace engine::script {
 	// or object and its own `EnumItem`s from this, exactly as each builds its own
 	// `InputObject`.
 	//
-	// **The keys arrive as member names rather than as ordinals**, so
+	// **The claims arrive as enum member names rather than as ordinals**, so
 	// `scene::Describe` is called once here rather than once per adapter - the
 	// same rule `KeyReport` and its three neighbours keep.
 	//
@@ -262,8 +273,13 @@ namespace engine::script {
 		// What the script bound it as, and the key it is reported under.
 		std::string_view Name;
 
-		// The keys it claims, as `Enum.KeyCode` member names.
-		std::span<const core::Name> Keys;
+		// What it listens for, each as the `Enum.KeyCode` or
+		// `Enum.UserInputType` member the script bound.
+		struct Claim {
+			core::Name Enum;
+			core::Name Member;
+		};
+		std::span<const Claim> Claims;
 
 		// Higher wins. Roblox calls this `priorityLevel`.
 		int Priority = 0;
@@ -318,7 +334,20 @@ namespace engine::script {
 		// @param released Appended with every callable the stack held.
 		void UnbindAll(std::vector<CallbackRef> &released);
 
-		// The next action claiming a key, at or after a position in the stack.
+		// Whether bound actions hear an input the interface may have taken.
+		//
+		// A press the interface took never starts an action: a click on a button
+		// is not a swing, and a letter typed into a `TextBox` is not a shortcut.
+		// Once an action has heard a press it hears the release wherever the
+		// pointer is by then, so nothing stays held.
+		//
+		// Call once for each input, in order.
+		//
+		// @param report The input.
+		// @param taken  Whether the interface took it.
+		bool Admit(const InputReport &report, bool taken);
+
+		// The next action claiming an input, at or after a position in the stack.
 		//
 		// **A walk rather than a single answer, because
 		// `Enum.ContextActionResult.Pass` exists.** The highest claim gets the key
@@ -333,10 +362,10 @@ namespace engine::script {
 		// cost of letting a handler do it at all - Roblox does not define that case
 		// either. What it must not be is a use-after-free.
 		//
-		// @param key      A `scene::KeyCode` ordinal.
+		// @param report   The input.
 		// @param position Where to start. Advanced past whatever is returned.
 		// @return The action, or null when nothing else claims it.
-		const BoundAction *ClaimingFrom(uint16_t key, size_t &position) const;
+		const BoundAction *ClaimingFrom(const InputReport &report, size_t &position) const;
 
 		// One action by name, or null.
 		const BoundAction *Find(std::string_view name) const;
@@ -346,5 +375,8 @@ namespace engine::script {
 
 	  private:
 		std::vector<BoundAction> Bound;
+
+		// The presses `Admit` let through whose release has not come yet.
+		std::vector<InputClaim> Held;
 	};
 }

@@ -433,9 +433,8 @@ declare UserInputService: UserInputServiceType
 -- touch surface, so the pair is not bound and reporting them as empty strings
 -- would claim they had been set to nothing.
 declare extern type BoundActionInfo with
-	-- The keys this action claims. **Keys only**: `BindAction` takes
-	-- `Enum.KeyCode` here where Roblox also takes `Enum.UserInputType`.
-	read inputTypes: { Enum_KeyCode }
+	-- The keys and input types this action claims, in the order they were bound.
+	read inputTypes: { Enum_KeyCode | Enum_UserInputType }
 
 	read priorityLevel: number
 
@@ -462,12 +461,16 @@ declare extern type ContextActionServiceType with
 	-- `Enum.ContextActionResult.Pass` hands the press to the next claim down;
 	-- `Sink`, `nil`, or a handler that raised, stop it here. Returning nothing is
 	-- the ordinary case and sinks, which is Roblox's default.
+	--
+	-- An `Enum.UserInputType` claims every input of that type: `MouseButton1`
+	-- for clicks, `MouseWheel` for the wheel. A press the interface took, or a
+	-- key typed into a `TextBox`, does not start an action.
 	function BindAction(
 		self,
 		name: string,
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function BindActionAtPriority(
@@ -476,7 +479,7 @@ declare extern type ContextActionServiceType with
 		handler: (string, Enum_UserInputState, InputObject) -> Enum_ContextActionResult?,
 		createTouchButton: boolean,
 		priority: number,
-		...: Enum_KeyCode
+		...: Enum_KeyCode | Enum_UserInputType
 	): ()
 
 	function UnbindAction(self, name: string): ()

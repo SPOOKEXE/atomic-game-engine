@@ -194,7 +194,7 @@ namespace engine::script {
 			return firstError;
 		}
 
-		// Hands one key edge down the claims until one of them sinks it.
+		// Hands one input down the claims until one of them sinks it.
 		//
 		// **`ActionStack::ClaimingFrom` decides the order and
 		// `Enum.ContextActionResult` decides how far the walk gets**, so this pump
@@ -202,13 +202,15 @@ namespace engine::script {
 		// `LuauInput.cpp`'s twin carries the argument for why anything that is
 		// not `Pass` sinks, and for why a handler that threw sinks too.
 		//
+		// @param taken Whether the interface already took this input.
 		// @return The first handler's failure, or empty.
-		std::string RunBoundActions(JSContext *context, KeyCode key, const InputReport &report) {
+		std::string RunBoundActions(JSContext *context, const InputReport &report, bool taken) {
 			JsContext &bound = JsOf(context);
+			if (!bound.Actions.Admit(report, taken)) return {};
 
 			size_t position = 0;
 			while (true) {
-				const BoundAction *action = bound.Actions.ClaimingFrom(static_cast<uint16_t>(key), position);
+				const BoundAction *action = bound.Actions.ClaimingFrom(report, position);
 				if (action == nullptr) {
 					return {};
 				}
@@ -380,7 +382,7 @@ namespace engine::script {
 			}
 
 			const InputReport report = KeyReport(key, began);
-			note(RunBoundActions(context, key, report));
+			note(RunBoundActions(context, report, keyboardTaken));
 
 			// The service's own signals, after the bound actions. **Not gated by
 			// them**: `InputBegan` is a report of what happened and a claim on a
@@ -418,7 +420,7 @@ namespace engine::script {
 					const bool began = slot.WasPressed(button);
 					if (!began && !slot.WasReleased(button)) continue;
 					const InputReport report = ControllerButtonReport(slotIndex, button, began);
-					note(RunBoundActions(context, report.Key, report));
+					note(RunBoundActions(context, report, false));
 					fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
 				}
 
@@ -431,22 +433,23 @@ namespace engine::script {
 					);
 					if (slot.Axes[x] == slot.PreviousAxes[x] && slot.Axes[y] == slot.PreviousAxes[y])
 						continue;
-					fireReport(core::Name("InputChanged"), ControllerStickReport(slotIndex, slot, right));
+					const InputReport report = ControllerStickReport(slotIndex, slot, right);
+					note(RunBoundActions(context, report, false));
+					fireReport(core::Name("InputChanged"), report);
 				}
 
 				for (const scene::ControllerAxis axis :
 					 {scene::ControllerAxis::LeftTrigger, scene::ControllerAxis::RightTrigger}) {
 					const size_t index = static_cast<size_t>(axis);
 					if (slot.Axes[index] == slot.PreviousAxes[index]) continue;
-					fireReport(core::Name("InputChanged"), ControllerTriggerReport(slotIndex, slot, axis));
+					const InputReport report = ControllerTriggerReport(slotIndex, slot, axis);
+					note(RunBoundActions(context, report, false));
+					fireReport(core::Name("InputChanged"), report);
 				}
 			}
 		}
 
-		// **The buttons.** No bound actions here, for the reason
-		// `BoundAction::Keys` gives: the stack holds `scene::KeyCode` ordinals
-		// and binding a button would need the vector to say which of the two
-		// spaces each entry is in.
+		// The mouse buttons.
 		for (size_t index = 0; input != nullptr && index < static_cast<size_t>(scene::MouseButton::Count);
 			 index++) {
 			const auto button = static_cast<scene::MouseButton>(index);
@@ -456,6 +459,7 @@ namespace engine::script {
 			}
 
 			const InputReport report = ButtonReport(*input, button, began);
+			note(RunBoundActions(context, report, pointerTaken));
 			fireReport(core::Name(began ? "InputBegan" : "InputEnded"), report);
 		}
 
@@ -466,11 +470,15 @@ namespace engine::script {
 		// - and an epsilon would swallow the one-pixel move a slow drag is made
 		// of.
 		if (input != nullptr && (input->MouseDelta.X != 0.0f || input->MouseDelta.Y != 0.0f)) {
-			fireReport(core::Name("InputChanged"), MotionReport(*input));
+			const InputReport report = MotionReport(*input);
+			note(RunBoundActions(context, report, pointerTaken));
+			fireReport(core::Name("InputChanged"), report);
 		}
 
 		if (input != nullptr && input->WheelDelta != 0.0f) {
-			fireReport(core::Name("InputChanged"), WheelReport(*input));
+			const InputReport report = WheelReport(*input);
+			note(RunBoundActions(context, report, pointerTaken));
+			fireReport(core::Name("InputChanged"), report);
 		}
 
 		// **Touches, read from the ring in the order the fingers moved**, as the
@@ -486,6 +494,7 @@ namespace engine::script {
 				case scene::TouchEventKind::Moved:
 				case scene::TouchEventKind::Ended: {
 					const InputReport report = TouchReport(event);
+					note(RunBoundActions(context, report, processed));
 					const bool began = event.Kind == scene::TouchEventKind::Started;
 					const bool ended = event.Kind == scene::TouchEventKind::Ended;
 					JSValue arguments[2];

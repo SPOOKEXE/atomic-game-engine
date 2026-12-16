@@ -1670,6 +1670,61 @@ TEST_CASE("an input signal and a bound action's handler are both handed an Input
 	)");
 }
 
+TEST_CASE("an action bound to a mouse button starts in the scene and always ends", "[scripting][input]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		RegisterClasses();
+		Store store(language == Language::Luau ? "button_action_luau" : "button_action_js");
+		store.SetResource(engine::scene::InputState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity log = MakeLog(store);
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
+				local log = workspace:FindFirstChild('Log')
+				local actions = game:GetService('ContextActionService')
+				actions:BindAction('use', function(name, state, input)
+					log.Name = log.Name .. state.Name .. ':' .. input.UserInputType.Name .. ';'
+				end, false, Enum.KeyCode.E, Enum.UserInputType.MouseButton1, Enum.UserInputType.MouseWheel)
+				for _, claim in actions:GetBoundActionInfo('use').inputTypes do
+					log.Name = log.Name .. claim.Name .. ';'
+				end
+			)"
+									   : R"(
+				const log = workspace.FindFirstChild('Log');
+				ContextActionService.BindAction('use', (name, state, input) => {
+					log.Name = log.Name + state.Name + ':' + input.UserInputType.Name + ';';
+				}, false, Enum.KeyCode.E, Enum.UserInputType.MouseButton1, Enum.UserInputType.MouseWheel);
+				for (const claim of ContextActionService.GetBoundActionInfo('use').inputTypes) {
+					log.Name = log.Name + claim.Name + ';';
+				}
+			)"
+		);
+
+		const auto beat = [&](bool down, bool taken, float wheel) {
+			auto *input = store.ResourceMutable<engine::scene::InputState>();
+			input->PreviousButtons = input->Buttons;
+			input->Buttons = down ? 1u << static_cast<uint8_t>(engine::scene::MouseButton::Left) : 0u;
+			input->PointerElsewhere = taken;
+			input->WheelDelta = wheel;
+			REQUIRE(runtime->Heartbeat(0.016f));
+		};
+
+		// A whole click on the interface, then a press in the scene let go
+		// over the interface, then one notch of the wheel.
+		beat(true, true, 0.0f);
+		beat(false, true, 0.0f);
+		beat(true, false, 0.0f);
+		beat(false, true, 0.0f);
+		beat(false, false, 1.0f);
+
+		CHECK(
+			Trace(store, log) ==
+			"E;MouseButton1;MouseWheel;Begin:MouseButton1;End:MouseButton1;Change:MouseWheel;"
+		);
+	}
+}
+
 TEST_CASE("a key that went down on a frame with no tick still begins", "[scripting][input]") {
 	// Hosts roll `Previous` every frame and scripts pump once per tick, so the
 	// frame a key went down on may never be pumped.

@@ -60,19 +60,16 @@ namespace engine::script {
 			action.Callback = call.RetainCallback(1);
 			action.Priority = priority;
 
-			// **The whole tail rather than up to the first nil**, which is what
-			// `ScriptCall::Arguments` exists for: Roblox's `BindAction` also
-			// takes `Enum.UserInputType` members and this engine binds keys only,
-			// so a value this cannot read is walked past rather than refused.
+			// The whole tail rather than up to the first nil, so a value that is
+			// neither a key nor an input type is walked past.
 			for (size_t index = firstKey; index < call.Arguments(); index++) {
 				core::Name member;
-				if (!call.ReadEnum(index, core::Name("KeyCode"), member)) {
-					continue;
-				}
-
-				const KeyCode key = scene::KeyFromName(member.Text());
-				if (key != KeyCode::Unknown) {
-					action.Keys.push_back(static_cast<uint16_t>(key));
+				if (call.ReadEnum(index, core::Name("KeyCode"), member)) {
+					const KeyCode key = scene::KeyFromName(member.Text());
+					if (key != KeyCode::Unknown) action.Claims.push_back({.Key = key});
+				} else if (call.ReadEnum(index, core::Name("UserInputType"), member)) {
+					const scene::InputSource source = scene::SourceFromName(member.Text());
+					if (source != scene::InputSource::Count) action.Claims.push_back({.Source = source});
 				}
 			}
 
@@ -118,7 +115,7 @@ namespace engine::script {
 		//
 		// **Luau's alone until v0.16, and what closed them was a report rather
 		// than a rewrite.** Each answers a record holding a list of
-		// `Enum.KeyCode` members, and `ScriptCall` can return a `ScriptValue`,
+		// enum members, and `ScriptCall` can return a `ScriptValue`,
 		// which has no tag for an `EnumItem` - and must not gain one, because a
 		// `ScriptValue` crosses a world and `Codec.hpp` is a wire format. The
 		// answer is the one `UserInputService`'s `InputObject` already proved:
@@ -130,19 +127,28 @@ namespace engine::script {
 		//
 		// @param actions  The whole stack, so a position becomes an order.
 		// @param position The action's zero-based place in it.
-		BoundActionReport
-		ReportOf(std::span<const BoundAction> actions, size_t position, std::vector<core::Name> &keys) {
+		BoundActionReport ReportOf(
+			std::span<const BoundAction> actions,
+			size_t position,
+			std::vector<BoundActionReport::Claim> &claims
+		) {
 			const BoundAction &action = actions[position];
 
-			keys.clear();
-			keys.reserve(action.Keys.size());
-			for (const uint16_t ordinal : action.Keys) {
-				keys.emplace_back(scene::Describe(static_cast<KeyCode>(ordinal)));
+			claims.clear();
+			claims.reserve(action.Claims.size());
+			for (const InputClaim &claim : action.Claims) {
+				if (claim.Key != KeyCode::Unknown) {
+					claims.push_back({core::Name("KeyCode"), core::Name(scene::Describe(claim.Key))});
+				} else {
+					claims.push_back(
+						{core::Name("UserInputType"), core::Name(scene::Describe(claim.Source))}
+					);
+				}
 			}
 
 			BoundActionReport report;
 			report.Name = action.Name;
-			report.Keys = keys;
+			report.Claims = claims;
 			report.Priority = action.Priority;
 			report.StackOrder = static_cast<int>(actions.size() - position);
 			return report;
@@ -166,25 +172,25 @@ namespace engine::script {
 			// **`stackOrder` needs the position and `Find` answers the row**, so
 			// the span is what turns one into the other - a pointer into the
 			// stack's own vector, subtracted from its start.
-			std::vector<core::Name> keys;
-			call.ReturnBoundAction(ReportOf(actions, static_cast<size_t>(found - actions.data()), keys));
+			std::vector<BoundActionReport::Claim> claims;
+			call.ReturnBoundAction(ReportOf(actions, static_cast<size_t>(found - actions.data()), claims));
 		}
 
 		// `ContextActionService:GetAllBoundActionInfo()` -> { [name]: record }
 		void GetAllBoundActionInfo(ScriptCall &call) {
 			const std::span<const BoundAction> actions = call.Actions().Entries();
 
-			// **The key names outlive the reports, which is why they are one
+			// **The claim names outlive the reports, which is why they are one
 			// vector per action rather than one reused buffer.** A
 			// `BoundActionReport` holds a `span` into this storage and the whole
 			// list is handed over at once, so a buffer the next action overwrote
-			// would leave every report but the last pointing at the wrong keys.
-			std::vector<std::vector<core::Name>> keys(actions.size());
+			// would leave every report but the last pointing at the wrong claims.
+			std::vector<std::vector<BoundActionReport::Claim>> claims(actions.size());
 			std::vector<BoundActionReport> reports;
 			reports.reserve(actions.size());
 
 			for (size_t index = 0; index < actions.size(); index++) {
-				reports.push_back(ReportOf(actions, index, keys[index]));
+				reports.push_back(ReportOf(actions, index, claims[index]));
 			}
 
 			call.ReturnBoundActions(reports);

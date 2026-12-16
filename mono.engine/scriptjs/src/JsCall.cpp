@@ -1253,12 +1253,12 @@ namespace engine::script {
 				JSValue record = JS_NewObject(Context);
 
 				JSValue keys = JS_NewArray(Context);
-				for (size_t index = 0; index < report.Keys.size(); index++) {
+				for (size_t index = 0; index < report.Claims.size(); index++) {
 					JS_SetPropertyUint32(
 						Context,
 						keys,
 						static_cast<uint32_t>(index),
-						MakeJsEnumItem(Context, Name("KeyCode"), report.Keys[index])
+						MakeJsEnumItem(Context, report.Claims[index].Enum, report.Claims[index].Member)
 					);
 				}
 

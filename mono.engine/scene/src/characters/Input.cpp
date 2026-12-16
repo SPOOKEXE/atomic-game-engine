@@ -201,4 +201,11 @@ namespace engine::scene {
 		const auto index = static_cast<size_t>(source);
 		return index < SOURCE_NAMES.size() ? SOURCE_NAMES[index].data() : SOURCE_NAMES[0].data();
 	}
+
+	InputSource SourceFromName(std::string_view name) {
+		for (size_t index = 0; index < SOURCE_NAMES.size(); index++) {
+			if (SOURCE_NAMES[index] == name) return static_cast<InputSource>(index);
+		}
+		return InputSource::Count;
+	}
 }
