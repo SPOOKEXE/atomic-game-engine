@@ -493,6 +493,20 @@ TEST_CASE(
 	CHECK(mintedVisual->Transparency == 0.25f);
 }
 
+TEST_CASE("a replica is a client to its scripts, and Studio's when Studio hosts it", "[client][scripting]") {
+	for (const bool studio : {false, true}) {
+		Store world("client.replica.role");
+		Scheduler systems;
+		engine::script::RuntimeLimits limits;
+		limits.Role.Studio = studio;
+		const auto runtime = client::BuildReplicatedWorld(world, systems, {}, limits);
+		REQUIRE(runtime != nullptr);
+		CHECK_FALSE(runtime->Role().Server);
+		CHECK(runtime->Role().Client);
+		CHECK(runtime->Role().Studio == studio);
+	}
+}
+
 TEST_CASE("tearing a replica down leaves no runtime alive", "[client][replication][scripting]") {
 	std::weak_ptr<Runtime> watched;
 

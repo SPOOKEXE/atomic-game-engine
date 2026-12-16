@@ -7342,11 +7342,9 @@ namespace studio {
 		limits.Role.Server = true;
 		limits.Role.Client = false;
 
-		// **The one place in the repository that sets this.**
-		// `script::HostRole::Studio` has defaulted to false since v0.6 with a
-		// comment naming this version, on the grounds that editor-only
-		// behaviour must never appear in a shipped game because a default was
-		// optimistic.
+		// Only the Studio sets this, here and for Play's clients in
+		// `PlayLink.cpp`: editor-only behaviour must never appear in a shipped
+		// game because a default was optimistic.
 		limits.Role.Studio = true;
 
 		WorldRun run;

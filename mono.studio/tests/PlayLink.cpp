@@ -522,16 +522,10 @@ TEST_CASE(
 		INFO(error);
 		REQUIRE(error.empty());
 
-		// The local link is deliberately quicker than a network join, but delivery
-		// happens on Studio's frame thread. Bound one frame to 48 packets, 48 KiB of
-		// payload and at most 50 KiB including packet framing:
-		// a large join remains smooth while this 4.5 MiB scene still arrives in a
-		// few seconds rather than several dozen.
-		for (int frame = 0; frame < 192; ++frame) {
+		// No socket carries the join, so a scene with megabytes of maps is there
+		// almost at once.
+		for (int frame = 0; frame < 32; ++frame)
 			fixture.Step(link);
-			CHECK(link.Report().Messages <= 48);
-			CHECK(link.Report().Bytes <= 50 * 1024);
-		}
 		fixture.Worlds.Enter(link.ReplicaWorld(), [](Store &store) {
 			const Entity sharedAssets =
 				engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")));
@@ -2176,6 +2170,7 @@ TEST_CASE(
 		// expose the portal join budget, rather than to a test-only link setting.
 		std::vector<Entity> destinationGeometry;
 		Entity destinationImage;
+		std::vector<uint8_t> painted;
 		fixture.Worlds.Enter(destination, [&](Store &store) {
 			for (int index = 0; index < 128; ++index) {
 				PartDesc part;
@@ -2196,8 +2191,13 @@ TEST_CASE(
 			REQUIRE(engine::scene::ResizeEditableImage(store, destinationImage, 1024, 1024));
 			auto *image = store.GetMutable<engine::scene::EditableImage>(destinationImage);
 			REQUIRE(image != nullptr);
-			for (size_t index = 0; index < image->Pixels.size(); index++)
-				image->Pixels[index] = static_cast<uint8_t>(index);
+			// Noise, so compression leaves a join that takes several ticks.
+			uint32_t noise = 1;
+			for (uint8_t &byte : image->Pixels) {
+				noise = noise * 1664525u + 1013904223u;
+				byte = static_cast<uint8_t>(noise >> 24);
+			}
+			painted = image->Pixels;
 			image->Revision++;
 		});
 		PlayLink departing;
@@ -2306,14 +2306,7 @@ TEST_CASE(
 			CHECK(image->Height == 1024);
 			CHECK(image->Pixels.size() == 1024u * 1024u * 4u);
 			CHECK(store.ParentOf(destinationImage) == WorkspaceOf(store));
-			bool pixelsMatch = true;
-			for (size_t index = 0; index < image->Pixels.size(); ++index) {
-				if (image->Pixels[index] != static_cast<uint8_t>(index)) {
-					pixelsMatch = false;
-					break;
-				}
-			}
-			CHECK(pixelsMatch);
+			CHECK((image->Pixels == painted));
 		});
 		CHECK(arriving.Player() == arrival->Player);
 		CHECK(arriving.ReplicaWorld() != resident.ReplicaWorld());

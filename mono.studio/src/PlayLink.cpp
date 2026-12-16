@@ -129,6 +129,7 @@ namespace studio {
 		RemoteRequests_.clear();
 		RemotePushes_.clear();
 		engine::script::RuntimeLimits limits;
+		limits.Role.Studio = true;
 		// The replica starts empty; its client runtime must speak the language the
 		// authority's scripts will arrive in.
 		universe.Enter(authority, [&](Store &store) {

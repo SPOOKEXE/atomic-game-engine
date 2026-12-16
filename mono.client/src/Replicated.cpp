@@ -821,6 +821,16 @@ namespace client {
 		);
 	}
 
+	namespace {
+		// A replica's scripts are a client's whatever the caller asked, and keep
+		// its word on whether Studio hosts them.
+		engine::script::HostRole ClientRole(const engine::script::RuntimeLimits &limits) {
+			engine::script::HostRole role = engine::script::HostRole::OfClient();
+			role.Studio = limits.Role.Studio;
+			return role;
+		}
+	}
+
 	std::shared_ptr<engine::script::Runtime> BuildReplicatedWorld(
 		Store &store,
 		Scheduler &scheduler,
@@ -1008,7 +1018,7 @@ namespace client {
 		// decides which scripts it may run at all - a `Script` is the server's -
 		// and `ClientScriptsIn` adds the container half below.
 		engine::script::RuntimeLimits limits = runtimeLimits;
-		limits.Role = engine::script::HostRole::OfClient();
+		limits.Role = ClientRole(runtimeLimits);
 		// Every replica owns a camera before scripts or a viewport need it. The
 		// Workspace may arrive later, when ParentReplicaCamera attaches it.
 		if (AimReplicaViewer(store, {}, {}) == engine::ecs::NULL_ENTITY) {
@@ -1090,7 +1100,7 @@ namespace client {
 		RemoveDefaultChat(store, language);
 
 		engine::script::RuntimeLimits limits = runtimeLimits;
-		limits.Role = engine::script::HostRole::OfClient();
+		limits.Role = ClientRole(runtimeLimits);
 		limits.EmptyLanguage = language;
 		// The fresh runtime's heartbeat is taken from `WorldScriptHeartbeat`;
 		// this scheduler only receives the duplicate registration.
