@@ -3163,7 +3163,9 @@ namespace studio {
 					events.insert(events.end(), semantic.begin(), semantic.end());
 				}
 			}
-			(void)ViewportImages.Render(Renderer, store, GuiLists[index].Commands(), PreviewSlot() + 1);
+			(void)ViewportImages.Render(
+				Renderer, store, GuiLists[index].Commands(), PreviewSlot() + 1, {}, Universe->NameOf(shown)
+			);
 			const float aspect = panel.RenderSize.y > 0.0f ? panel.RenderSize.x / panel.RenderSize.y : 0.0f;
 			client::GuiFrameInput frameInput;
 			frameInput.Pointer = pointer;

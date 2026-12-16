@@ -3439,13 +3439,16 @@ namespace studio {
 				}
 			});
 		}
-		// A play viewport presents authority geometry but consumes images created
-		// in its displayed client world. Upload that store under its own residency
-		// name so local ImageGraph source bindings see the pixels the client wrote.
-		if (shown.IsValid() && shown != visual && IsReplicaWorld(shown) &&
-			ClientSettings.EnableEditableImages) {
+		// A play viewport presents authority geometry, but its viewport frames and
+		// local parts draw meshes and images from the displayed client world. Upload
+		// that store under its own residency name, which is where they are looked up.
+		if (shown.IsValid() && shown != visual && IsReplicaWorld(shown)) {
 			Universe->Enter(shown, [&](Store &store) {
-				const auto uploaded = EditableImages.Refresh(store, Renderer, Universe->NameOf(shown));
+				const engine::core::Name owner = Universe->NameOf(shown);
+				if (ClientSettings.EnableEditableMeshes)
+					VisualResourceRevision += EditableMeshes.Refresh(store, Renderer, owner) > 0 ? 1u : 0u;
+				if (!ClientSettings.EnableEditableImages) return;
+				const auto uploaded = EditableImages.Refresh(store, Renderer, owner);
 				editableImagesChanged = uploaded > 0 || editableImagesChanged;
 				VisualResourceRevision += uploaded > 0 ? 1u : 0u;
 			});
