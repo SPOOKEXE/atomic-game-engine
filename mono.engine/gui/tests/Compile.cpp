@@ -1133,6 +1133,28 @@ TEST_CASE("a fully transparent button retains its interaction geometry", "[gui][
 	CHECK(world.List.Commands().Elements == 1);
 }
 
+TEST_CASE("a hairline scaled under a pixel still covers one", "[gui][compile]") {
+	World world("gui_compile.hairline");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity line = world.Make("Frame", screen);
+	const auto drawn = [&](float top, float height) {
+		Element element;
+		element.Position = UDim2{0.0f, 10.0f, 0.0f, top};
+		element.Size = UDim2{0.0f, 100.0f, 0.0f, height};
+		world.Data.Set(line, element);
+		(void)world.Rebuild();
+		for (const DrawCommand &command : world.List.Commands().Commands)
+			if (command.Source == line) return command.Bounds;
+		return engine::core::Rect{};
+	};
+	// Between pixel centres 20.5 and 21.5, it lands on the pixel its middle is in.
+	CHECK(drawn(20.6f, 0.74f).Min.Y == 20.0f);
+	CHECK(drawn(20.6f, 0.74f).Max.Y == 21.0f);
+	// An empty bar stays empty, and a real one keeps its exact edges.
+	CHECK(drawn(20.0f, 0.2f).Max.Y == 20.2f);
+	CHECK(drawn(20.6f, 1.5f).Min.Y == 20.6f);
+}
+
 TEST_CASE("an element clipped to nothing emits nothing", "[gui][compile]") {
 	World world("gui_compile.clipped");
 	const Entity screen = world.Make("ScreenGui");

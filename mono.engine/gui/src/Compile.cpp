@@ -130,6 +130,22 @@ namespace engine::gui {
 			return value;
 		}
 
+		// A fill whose side rounds up to one pixel is drawn one pixel wide, as on
+		// Roblox: a hairline under a `UIScale` below one would otherwise fall
+		// between pixel centres and vanish.
+		core::Rect AtLeastAPixel(core::Rect bounds, bool turned) {
+			const auto widen = [turned](float &low, float &high) {
+				const float side = high - low;
+				if (side < 0.5f || side >= 1.0f) return;
+				const float middle = (low + high) * 0.5f;
+				low = turned ? middle - 0.5f : std::floor(middle);
+				high = low + 1.0f;
+			};
+			widen(bounds.Min.X, bounds.Max.X);
+			widen(bounds.Min.Y, bounds.Max.Y);
+			return bounds;
+		}
+
 		// Folds one term in, order included.
 		//
 		// **Order-dependent deliberately.** Two archetypes that swap their rows
@@ -1654,6 +1670,7 @@ namespace engine::gui {
 				// all, which keeps visibility and transparency distinct.
 				DrawCommand rectangle = base;
 				rectangle.Kind = DrawKind::Rectangle;
+				rectangle.Bounds = AtLeastAPixel(base.Bounds, base.Rotation != 0.0f);
 				rectangle.Tint = tintByGroup(fill);
 				rectangle.Transparency = fadeByGroup(transparency);
 				out.Commands.push_back(rectangle);
