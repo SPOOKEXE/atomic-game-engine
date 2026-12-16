@@ -176,6 +176,41 @@ namespace engine::script {
 			return JS_NewBool(context, left != nullptr && right != nullptr && *left == *right);
 		}
 
+		JSValue Vector2Div(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			JsContext &bound = JsOf(context);
+			const Vector2 *left = Unwrap<Vector2>(context, self, bound.Vector2Class);
+			if (left == nullptr || argc < 1) {
+				return JS_ThrowTypeError(context, "div needs a number");
+			}
+			return Wrap(context, bound.Vector2Class, *left / Real(context, argc, argv, 0, 1.0));
+		}
+
+		JSValue Vector2Dot(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			JsContext &bound = JsOf(context);
+			const Vector2 *left = Unwrap<Vector2>(context, self, bound.Vector2Class);
+			const Vector2 *right = argc > 0 ? Unwrap<Vector2>(context, argv[0], bound.Vector2Class) : nullptr;
+			if (left == nullptr || right == nullptr) {
+				return JS_ThrowTypeError(context, "Dot needs a Vector2");
+			}
+			return JS_NewFloat64(context, left->Dot(*right));
+		}
+
+		JSValue Vector2Lerp(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			JsContext &bound = JsOf(context);
+			const Vector2 *left = Unwrap<Vector2>(context, self, bound.Vector2Class);
+			const Vector2 *right = argc > 0 ? Unwrap<Vector2>(context, argv[0], bound.Vector2Class) : nullptr;
+			if (left == nullptr || right == nullptr) {
+				return JS_ThrowTypeError(context, "Lerp needs a Vector2");
+			}
+			return Wrap(context, bound.Vector2Class, left->Lerp(*right, Real(context, argc, argv, 1)));
+		}
+
+		// `Vector2.zero`, `one`, `xAxis` and `yAxis`, by `magic`.
+		JSValue Vector2Constant(JSContext *context, JSValueConst, int magic) {
+			const Vector2 values[] = {Vector2::Zero, Vector2::One, Vector2::XAxis, Vector2::YAxis};
+			return Wrap(context, JsOf(context).Vector2Class, values[magic]);
+		}
+
 		JSValue Vector2New(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			return Wrap(
 				context,
@@ -223,7 +258,24 @@ namespace engine::script {
 			);
 		}
 
+		JSValue UDim2Lerp(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			JsContext &bound = JsOf(context);
+			const UDim2 *left = Unwrap<UDim2>(context, self, bound.UDim2Class);
+			const UDim2 *right = argc > 0 ? Unwrap<UDim2>(context, argv[0], bound.UDim2Class) : nullptr;
+			if (left == nullptr || right == nullptr) {
+				return JS_ThrowTypeError(context, "Lerp needs a UDim2");
+			}
+			return Wrap(context, bound.UDim2Class, left->Lerp(*right, Real(context, argc, argv, 1)));
+		}
+
 		JSValue UDim2New(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			// Two `UDim`s or four numbers, as the Luau side takes.
+			JsContext &bound = JsOf(context);
+			if (argc > 1) {
+				const UDim *x = Unwrap<UDim>(context, argv[0], bound.UDimClass);
+				const UDim *y = Unwrap<UDim>(context, argv[1], bound.UDimClass);
+				if (x != nullptr && y != nullptr) return Wrap(context, bound.UDim2Class, UDim2{*x, *y});
+			}
 			return Wrap(
 				context,
 				JsOf(context).UDim2Class,
@@ -783,10 +835,28 @@ namespace engine::script {
 				JS_CFUNC_DEF("add", 1, Vector2Add),
 				JS_CFUNC_DEF("sub", 1, Vector2Sub),
 				JS_CFUNC_DEF("mul", 1, Vector2Mul),
+				JS_CFUNC_DEF("div", 1, Vector2Div),
+				JS_CFUNC_DEF("Dot", 1, Vector2Dot),
+				JS_CFUNC_DEF("Lerp", 2, Vector2Lerp),
 				JS_CFUNC_DEF("Equals", 1, Vector2Equals),
 			};
-			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, Vector2New)};
-			Install<Vector2>(context, global, bound.Vector2Class, "Vector2", members, 8, constructors, 1);
+			static const JSCFunctionListEntry constructors[] = {
+				JS_CFUNC_DEF("new", 2, Vector2New),
+				JS_CGETSET_MAGIC_DEF("zero", Vector2Constant, nullptr, 0),
+				JS_CGETSET_MAGIC_DEF("one", Vector2Constant, nullptr, 1),
+				JS_CGETSET_MAGIC_DEF("xAxis", Vector2Constant, nullptr, 2),
+				JS_CGETSET_MAGIC_DEF("yAxis", Vector2Constant, nullptr, 3),
+			};
+			Install<Vector2>(
+				context,
+				global,
+				bound.Vector2Class,
+				"Vector2",
+				members,
+				static_cast<int>(std::size(members)),
+				constructors,
+				static_cast<int>(std::size(constructors))
+			);
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
@@ -800,13 +870,14 @@ namespace engine::script {
 			static const JSCFunctionListEntry members[] = {
 				JS_CGETSET_MAGIC_DEF("X", UDim2Get, nullptr, static_cast<int>(UDim2Field::X)),
 				JS_CGETSET_MAGIC_DEF("Y", UDim2Get, nullptr, static_cast<int>(UDim2Field::Y)),
+				JS_CFUNC_DEF("Lerp", 2, UDim2Lerp),
 			};
 			static const JSCFunctionListEntry constructors[] = {
 				JS_CFUNC_DEF("new", 4, UDim2New),
 				JS_CFUNC_DEF("fromScale", 2, UDim2FromScale),
 				JS_CFUNC_DEF("fromOffset", 2, UDim2FromOffset),
 			};
-			Install<UDim2>(context, global, bound.UDim2Class, "UDim2", members, 2, constructors, 3);
+			Install<UDim2>(context, global, bound.UDim2Class, "UDim2", members, 3, constructors, 3);
 		}
 		{
 			static const JSCFunctionListEntry members[] = {

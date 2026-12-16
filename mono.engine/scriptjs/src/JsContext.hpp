@@ -90,6 +90,10 @@ namespace engine::script {
 		// Failures `ReportJsFailure` logged this beat, so the host does not log
 		// the one it is handed a second time.
 		std::unordered_set<std::string> LoggedFailures;
+		// The first failure inside a `task.spawn` since the host last took it. The
+		// spawned work ends and its spawner goes on, so this is how a host that
+		// asks for one answer still hears of it.
+		std::string SpawnFailure;
 		// The world layout the last dead-source reap saw; see `ReapJsScripts`.
 		uint64_t ReapedIdentity = 0;
 		uint64_t ReapedLayout = 0;

@@ -466,7 +466,13 @@ namespace engine::script {
 			// host's job queue will drive.
 			JSValue result = JS_Call(context, argv[0], JS_UNDEFINED, argc - 1, argv + 1);
 			if (JS_IsException(result)) {
-				return result;
+				// A failure ends the spawned work and not the code that spawned it.
+				JsContext &bound = JsOf(context);
+				JSValue thrown = JS_GetException(context);
+				std::string failure = ReportJsFailure(context, thrown);
+				JS_FreeValue(context, thrown);
+				if (bound.SpawnFailure.empty()) bound.SpawnFailure = std::move(failure);
+				return JS_UNDEFINED;
 			}
 			return result;
 		}

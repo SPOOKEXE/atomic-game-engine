@@ -4707,6 +4707,7 @@
 			"name": "UDim2",
 			"members": [
 				{"kind":"property","name":"Height","type":"UDim","writable":true},
+				{"kind":"method","name":"Lerp","parameters":[{"name":"goal","type":"UDim2"},{"name":"alpha","type":"number"}],"returns":"UDim2"},
 				{"kind":"property","name":"Width","type":"UDim","writable":true},
 				{"kind":"property","name":"X","type":"UDim","writable":true},
 				{"kind":"property","name":"Y","type":"UDim","writable":true}
@@ -4718,7 +4719,8 @@
 			"constructors": [
 				{"name":"fromOffset","parameters":[{"name":"x","type":"number?"},{"name":"y","type":"number?"}],"returns":"UDim2"},
 				{"name":"fromScale","parameters":[{"name":"x","type":"number?"},{"name":"y","type":"number?"}],"returns":"UDim2"},
-				{"name":"new","parameters":[{"name":"xScale","type":"number?"},{"name":"xOffset","type":"number?"},{"name":"yScale","type":"number?"},{"name":"yOffset","type":"number?"}],"returns":"UDim2"}
+				{"name":"new","parameters":[{"name":"xScale","type":"number?"},{"name":"xOffset","type":"number?"},{"name":"yScale","type":"number?"},{"name":"yOffset","type":"number?"}],"returns":"UDim2"},
+				{"name":"new","parameters":[{"name":"x","type":"UDim"},{"name":"y","type":"UDim"}],"returns":"UDim2"}
 			],
 			"constants": []
 		},
@@ -4800,6 +4802,8 @@
 		{
 			"name": "Vector2",
 			"members": [
+				{"kind":"method","name":"Dot","parameters":[{"name":"other","type":"Vector2"}],"returns":"number"},
+				{"kind":"method","name":"Lerp","parameters":[{"name":"goal","type":"Vector2"},{"name":"alpha","type":"number"}],"returns":"Vector2"},
 				{"kind":"property","name":"Magnitude","type":"number","writable":true},
 				{"kind":"property","name":"Unit","type":"Vector2","writable":true},
 				{"kind":"property","name":"X","type":"number","writable":true},
@@ -4807,13 +4811,20 @@
 			],
 			"operators": [
 				{"name":"__add","parameters":[{"name":"other","type":"Vector2"}],"returns":"Vector2"},
+				{"name":"__div","parameters":[{"name":"other","type":"number"}],"returns":"Vector2"},
 				{"name":"__mul","parameters":[{"name":"other","type":"Vector2 | number"}],"returns":"Vector2"},
-				{"name":"__sub","parameters":[{"name":"other","type":"Vector2"}],"returns":"Vector2"}
+				{"name":"__sub","parameters":[{"name":"other","type":"Vector2"}],"returns":"Vector2"},
+				{"name":"__unm","parameters":[],"returns":"Vector2"}
 			],
 			"constructors": [
 				{"name":"new","parameters":[{"name":"x","type":"number?"},{"name":"y","type":"number?"}],"returns":"Vector2"}
 			],
-			"constants": []
+			"constants": [
+				{"name":"one","type":"Vector2"},
+				{"name":"xAxis","type":"Vector2"},
+				{"name":"yAxis","type":"Vector2"},
+				{"name":"zero","type":"Vector2"}
+			]
 		},
 		{
 			"name": "Vector3",

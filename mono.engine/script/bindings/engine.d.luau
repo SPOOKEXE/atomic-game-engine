@@ -1979,10 +1979,18 @@ declare extern type Vector2 with
 	function __add(self, other: Vector2): Vector2
 	function __sub(self, other: Vector2): Vector2
 	function __mul(self, other: Vector2 | number): Vector2
+	function __div(self, other: number): Vector2
+	function __unm(self): Vector2
+	function Dot(self, other: Vector2): number
+	function Lerp(self, goal: Vector2, alpha: number): Vector2
 end
 
 declare Vector2: {
 	new: (x: number?, y: number?) -> Vector2,
+	zero: Vector2,
+	one: Vector2,
+	xAxis: Vector2,
+	yAxis: Vector2,
 }
 
 declare extern type UDim with
@@ -2003,10 +2011,12 @@ declare extern type UDim2 with
 	Height: UDim
 	function __add(self, other: UDim2): UDim2
 	function __sub(self, other: UDim2): UDim2
+	function Lerp(self, goal: UDim2, alpha: number): UDim2
 end
 
 declare UDim2: {
-	new: (xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2,
+	new: ((xScale: number?, xOffset: number?, yScale: number?, yOffset: number?) -> UDim2)
+		& ((x: UDim, y: UDim) -> UDim2),
 	-- Four numbers where two are zero is noise an author stops reading.
 	fromScale: (x: number?, y: number?) -> UDim2,
 	fromOffset: (x: number?, y: number?) -> UDim2,

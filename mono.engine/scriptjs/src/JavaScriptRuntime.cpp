@@ -736,6 +736,7 @@ namespace engine::script {
 			scoped += "\n})";
 			source = scoped;
 		}
+		JsOf(Context).SpawnFailure.clear();
 		// **Strict mode, and it is load-bearing rather than tidy.** An instance
 		// is made non-extensible so a script cannot bolt a field onto it, and
 		// in sloppy mode assigning to a non-extensible object *silently does
@@ -782,6 +783,12 @@ namespace engine::script {
 		// the collector runs at a point the host chose, so its timing cannot
 		// differ between two runs of one recording.
 		JS_RunGC(Vm);
+		// As `LuauRuntime::Run` answers: host text hears of a spawned failure, and
+		// a script in the world keeps running.
+		if (instance == ecs::NULL_ENTITY && !JsOf(Context).SpawnFailure.empty()) {
+			Error = std::exchange(JsOf(Context).SpawnFailure, {});
+			return false;
+		}
 		return true;
 	}
 
@@ -1208,6 +1215,8 @@ namespace engine::script {
 		if (!DrainJobs()) {
 			return false;
 		}
+		if (std::string spawned = std::exchange(JsOf(Context).SpawnFailure, {}); Error.empty())
+			Error = std::move(spawned);
 		ErrorLogged = !Error.empty() && JsOf(Context).LoggedFailures.contains(Error);
 		return Error.empty();
 	}

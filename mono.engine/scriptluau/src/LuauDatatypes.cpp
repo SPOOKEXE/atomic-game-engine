@@ -68,6 +68,17 @@ namespace engine::script {
 			return 1;
 		}
 
+		int Vector2Dot(lua_State *state) {
+			lua_pushnumber(state, CheckVector2(state, 1).Dot(CheckVector2(state, 2)));
+			return 1;
+		}
+
+		int Vector2Lerp(lua_State *state) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") =
+				CheckVector2(state, 1).Lerp(CheckVector2(state, 2), Number(state, 3));
+			return 1;
+		}
+
 		int Vector2Index(lua_State *state) {
 			const Vector2 &value = CheckVector2(state, 1);
 			const std::string_view field = luaL_checkstring(state, 2);
@@ -86,6 +97,14 @@ namespace engine::script {
 			}
 			if (field == "Unit") {
 				*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = value.Unit();
+				return 1;
+			}
+			if (field == "Dot") {
+				lua_pushcfunction(state, Vector2Dot, "Dot");
+				return 1;
+			}
+			if (field == "Lerp") {
+				lua_pushcfunction(state, Vector2Lerp, "Lerp");
 				return 1;
 			}
 
@@ -118,6 +137,17 @@ namespace engine::script {
 			}
 
 			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = CheckVector2(state, 1) * CheckVector2(state, 2);
+			return 1;
+		}
+
+		int Vector2Div(lua_State *state) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") =
+				CheckVector2(state, 1) / static_cast<float>(luaL_checknumber(state, 2));
+			return 1;
+		}
+
+		int Vector2Negate(lua_State *state) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = -CheckVector2(state, 1);
 			return 1;
 		}
 
@@ -156,6 +186,13 @@ namespace engine::script {
 		}
 
 		int UDim2New(lua_State *state) {
+			// Two `UDim`s or four numbers, both of which Roblox accepts.
+			if (lua_touserdatatagged(state, 1, TAG_UDIM) != nullptr) {
+				const UDim x = Check<UDim, TAG_UDIM>(state, 1, "UDim");
+				const UDim y = Check<UDim, TAG_UDIM>(state, 2, "UDim");
+				*Push<UDim2, TAG_UDIM2>(state, "UDim2") = UDim2{x, y};
+				return 1;
+			}
 			*Push<UDim2, TAG_UDIM2>(state, "UDim2") =
 				UDim2{Number(state, 1), Number(state, 2), Number(state, 3), Number(state, 4)};
 			return 1;
@@ -174,6 +211,13 @@ namespace engine::script {
 			return 1;
 		}
 
+		int UDim2Lerp(lua_State *state) {
+			*Push<UDim2, TAG_UDIM2>(state, "UDim2") =
+				Check<UDim2, TAG_UDIM2>(state, 1, "UDim2")
+					.Lerp(Check<UDim2, TAG_UDIM2>(state, 2, "UDim2"), Number(state, 3));
+			return 1;
+		}
+
 		int UDim2Index(lua_State *state) {
 			const UDim2 &value = Check<UDim2, TAG_UDIM2>(state, 1, "UDim2");
 			const std::string_view field = luaL_checkstring(state, 2);
@@ -184,6 +228,10 @@ namespace engine::script {
 			}
 			if (field == "Y" || field == "Height") {
 				*Push<UDim, TAG_UDIM>(state, "UDim") = value.Y;
+				return 1;
+			}
+			if (field == "Lerp") {
+				lua_pushcfunction(state, UDim2Lerp, "Lerp");
 				return 1;
 			}
 
@@ -984,5 +1032,24 @@ namespace engine::script {
 		for (const Datatype &type : TYPES) {
 			Install(state, type);
 		}
+
+		luaL_getmetatable(state, "Vector2");
+		lua_pushcfunction(state, Vector2Div, "__div");
+		lua_setfield(state, -2, "__div");
+		lua_pushcfunction(state, Vector2Negate, "__unm");
+		lua_setfield(state, -2, "__unm");
+		lua_pop(state, 1);
+
+		// The constants keep Roblox's lower-case names, as `Vector3`'s do.
+		lua_getglobal(state, "Vector2");
+		for (const auto &[name, value] :
+			 {std::pair{"zero", Vector2::Zero},
+			  {"one", Vector2::One},
+			  {"xAxis", Vector2::XAxis},
+			  {"yAxis", Vector2::YAxis}}) {
+			*Push<Vector2, TAG_VECTOR2>(state, "Vector2") = value;
+			lua_setfield(state, -2, name);
+		}
+		lua_pop(state, 1);
 	}
 }

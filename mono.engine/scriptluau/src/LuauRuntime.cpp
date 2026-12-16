@@ -1149,7 +1149,17 @@ namespace engine::script {
 		// unused is one that gets switched off and then rots.
 		//
 		// On the thread rather than the state, because that is what runs.
+		executionContext.SpawnFailure.clear();
 		const int status = lua_resume(thread, nullptr, 0);
+
+		// Text run by a host has one caller waiting for one answer, so a spawned
+		// failure is its failure too. A script in the world keeps running.
+		if (executionContext.PendingScript == ecs::NULL_ENTITY && !executionContext.SpawnFailure.empty() &&
+			(status == LUA_OK || status == LUA_YIELD)) {
+			Error = std::exchange(executionContext.SpawnFailure, {});
+			lua_pop(State, 1);
+			return false;
+		}
 
 		// **A yield is legal now, and only from `task`.**
 		//
@@ -2014,6 +2024,7 @@ namespace engine::script {
 			lua_gc(State, LUA_GCSTEP, 1);
 		}
 
+		note(std::exchange(ContextOf(State).SpawnFailure, {}));
 		Error = firstError;
 		ErrorLogged = !Error.empty() && ContextOf(State).LoggedFailures.contains(Error);
 		ContextOf(State).LoggedFailures.clear();

@@ -435,6 +435,37 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE("the 2D datatypes have their constants, division, Dot and Lerp", "[scripting][guisurface]") {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.datatypes");
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(
+			language == Language::Luau ? R"(
+			assert(Vector2.zero.X == 0 and Vector2.one.Y == 1 and Vector2.xAxis.X == 1 and Vector2.yAxis.X == 0)
+			local half = -Vector2.new(4, 8) / 2
+			assert(half.X == -2 and half.Y == -4)
+			assert(Vector2.new(1, 2):Dot(Vector2.new(3, 4)) == 11)
+			assert(Vector2.zero:Lerp(Vector2.new(4, 8), 0.5) == Vector2.new(2, 4))
+			local size = UDim2.new(UDim.new(0, 0), UDim.new(1, 10)):Lerp(UDim2.new(1, 20, 1, 30), 0.5)
+			assert(size == UDim2.new(0.5, 10, 1, 20))
+		)"
+									   : R"(
+			const check = (ok, what) => { if (!ok) throw new Error(what) }
+			check(Vector2.zero.X === 0 && Vector2.one.Y === 1 && Vector2.xAxis.X === 1 && Vector2.yAxis.X === 0, 'constants')
+			check(Vector2.new(4, 8).div(2).Equals(Vector2.new(2, 4)), 'div')
+			check(Vector2.new(1, 2).Dot(Vector2.new(3, 4)) === 11, 'dot')
+			check(Vector2.zero.Lerp(Vector2.new(4, 8), 0.5).Equals(Vector2.new(2, 4)), 'lerp')
+			const size = UDim2.new(UDim.new(0, 0), UDim.new(1, 10)).Lerp(UDim2.new(1, 20, 1, 30), 0.5)
+			check(size.X.Scale === 0.5 && size.X.Offset === 10 && size.Y.Offset === 20, 'udim2')
+		)"
+		);
+		INFO(runtime->LastError());
+		CHECK(ran);
+	}
+}
+
 TEST_CASE("a script reads what is under a point, front to back", "[scripting][guisurface]") {
 	// **Two overlapping objects, so the order is asserted and not merely the
 	// count.** The `ZIndex` decides, and the second half of each case moves it -

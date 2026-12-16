@@ -238,9 +238,11 @@ namespace engine::script {
 				if (found != context.Threads.end() && found->second != reference)
 					ReleaseThread(context, thread, reference);
 			} else {
-				const char *message = lua_tostring(thread, -1);
+				// A failure ends the spawned thread and not the one that spawned
+				// it, the same as it does for a deferred or delayed one.
+				std::string failure = ReportFailedThread(thread, "a spawned task failed");
+				if (context.SpawnFailure.empty()) context.SpawnFailure = std::move(failure);
 				ReleaseThread(context, thread, reference);
-				luaL_errorL(state, "task.spawn: %s", message != nullptr ? message : "the thread failed");
 			}
 
 			// The thread object, so a script can `task.cancel` it.

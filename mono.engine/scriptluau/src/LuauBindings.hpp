@@ -286,6 +286,10 @@ namespace engine::script {
 		// Failures `ReportFailedThread` logged this beat, so the host does not
 		// log the one it is handed a second time.
 		std::unordered_set<std::string> LoggedFailures;
+		// The first failure inside a `task.spawn` since the host last took it. The
+		// spawned work ends and its spawner goes on, so this is how a host that
+		// asks for one answer still hears of it.
+		std::string SpawnFailure;
 		std::unordered_map<lua_State *, ecs::Entity> InvocationSources;
 		// The world layout the last dead-source reap saw. Destroying an
 		// instance moves the layout, so a reap at the same layout finds nothing
