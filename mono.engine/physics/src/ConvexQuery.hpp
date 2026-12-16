@@ -155,6 +155,10 @@ namespace engine::physics {
 	// The closest face of that polytope to the origin gives the direction and
 	// the depth directly.
 	//
+	// **A sphere or a capsule is measured from its core**, the point or segment
+	// its radius is around, as that radius less the gap to the other shape. Only
+	// a core that is itself inside the other shape needs the polytope.
+	//
 	// **Shapes that only touch are reported as overlapping at zero depth**,
 	// which is the honest answer and is what keeps a body resting exactly on a
 	// surface from flickering between two answers.

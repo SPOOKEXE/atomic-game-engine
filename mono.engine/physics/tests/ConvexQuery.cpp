@@ -182,6 +182,50 @@ TEST_CASE("the general answer agrees with the exact one over many placements", "
 	CHECK(compared > 5);
 }
 
+TEST_CASE("a ball that bites into a box is found at any corner, edge or face", "[convexquery]") {
+	// The box and ball pair is closed form, so it is the oracle.
+	uint32_t state = 77;
+	const auto next = [&state](float low, float high) {
+		state = state * 1664525u + 1013904223u;
+		return low + (high - low) * static_cast<float>(state >> 8) / 16777216.0f;
+	};
+	size_t touching = 0, missed = 0, invented = 0, wrongDepth = 0, wrongWay = 0;
+	for (int at = 0; at < 20000; at++) {
+		const ShapeInstance box =
+			Box(Vector3{next(-9.0f, 9.0f), next(-9.0f, 9.0f), next(-9.0f, 9.0f)},
+				Vector3{next(0.1f, 1.0f), next(0.1f, 1.0f), next(0.1f, 1.0f)},
+				CFrame::Angles(next(-3.0f, 3.0f), next(-3.0f, 3.0f), next(-3.0f, 3.0f)));
+		const float radius = next(0.02f, 1.5f);
+		// Where the surfaces are a given depth into each other, from a point of the
+		// box's surface outwards.
+		const Vector3 side{next(-1.0f, 1.0f), next(-1.0f, 1.0f), next(-1.0f, 1.0f)};
+		const Vector3 rim{
+			std::clamp(side.X * 2.0f, -1.0f, 1.0f) * box.Extent.X,
+			std::clamp(side.Y * 2.0f, -1.0f, 1.0f) * box.Extent.Y,
+			std::clamp(side.Z * 2.0f, -1.0f, 1.0f) * box.Extent.Z,
+		};
+		const float bite = next(-0.02f, 0.05f);
+		const ShapeInstance ball =
+			Sphere(box.Frame.PointToWorldSpace(rim + side.Unit() * (radius - bite)), radius);
+
+		const ContactSolution exact = ContactBetween(box, ball);
+		const ConvexPenetration hit = PenetrationBetween(box, ball);
+		const float depth = exact.Touching ? exact.Penetrations[0] : 0.0f;
+		touching += exact.Touching;
+		missed += exact.Touching && depth > 1e-4f && !hit.Overlapping;
+		invented += !exact.Touching && hit.Overlapping && hit.Depth > 1e-4f;
+		if (!exact.Touching || !hit.Overlapping) continue;
+		wrongDepth += std::abs(hit.Depth - depth) > 1e-3f;
+		// A centre at the surface or inside may leave by one side as well as another.
+		wrongWay += depth > 1e-3f && depth < radius - 1e-3f && hit.Normal.Dot(exact.Normal) < 0.99f;
+	}
+	CHECK(touching > 5000);
+	CHECK(missed == 0);
+	CHECK(invented == 0);
+	CHECK(wrongDepth == 0);
+	CHECK(wrongWay == 0);
+}
+
 TEST_CASE("a turned box is handled as well as an axis-aligned one", "[convexquery]") {
 	// A rotation is where a general search earns its keep, and it is also where
 	// a support function that forgot to rotate the direction stops being wrong

@@ -612,9 +612,49 @@ namespace engine::physics {
 		return answer;
 	}
 
+	namespace {
+		// Cores nearer than this, in metres, no longer give their direction well.
+		constexpr float CORE_CLOSE = 0.0001f;
+
+		// A sphere as its centre, or a capsule as the segment inside it. Other
+		// shapes are left as they are.
+		//
+		// @return The radius taken off.
+		float PeelRound(ShapeInstance &shape) {
+			if (shape.Shape != scene::ShapeKind::Sphere && shape.Shape != scene::ShapeKind::Capsule)
+				return 0.0f;
+			const float radius = shape.Extent.X;
+			shape.Extent.X = 0.0f;
+			return radius;
+		}
+	}
+
 	ConvexPenetration PenetrationBetween(const ShapeInstance &first, const ShapeInstance &second) {
 		if (NamesCompound(first, second)) return CompoundPenetration(first, second);
 		ConvexPenetration answer;
+
+		// A round side is measured from its core, as the gap between the cores less
+		// the radii. The searches below close on a round surface a little at a
+		// time and can run out of steps on a shallow overlap, which then reads as
+		// none. A core inside the other shape is searched for its own way out, and
+		// only cores too thin to have one leave it to the round shapes.
+		ShapeInstance firstCore = first, secondCore = second;
+		const float radii = PeelRound(firstCore) + PeelRound(secondCore);
+		if (radii > 0.0f) {
+			const ConvexSeparation apart = ClosestPoints(firstCore, secondCore, radii, 1e-12f);
+			if (!apart.Overlapping && apart.Distance > radii) return answer;
+			if (!apart.Overlapping && apart.Distance > CORE_CLOSE) {
+				answer.Normal = (apart.OnSecond - apart.OnFirst) * (1.0f / apart.Distance);
+				answer.Depth = radii - apart.Distance;
+				answer.Overlapping = true;
+				return answer;
+			}
+			answer = PenetrationBetween(firstCore, secondCore);
+			if (answer.Overlapping) {
+				answer.Depth += radii;
+				return answer;
+			}
+		}
 
 		// **The tetrahedron comes from the intersection walk, not from four
 		// chosen directions.** See `OriginSimplex`, which carries the

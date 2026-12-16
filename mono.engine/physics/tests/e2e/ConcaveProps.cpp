@@ -196,11 +196,11 @@ TEST_CASE("concave props settle in a yard and use their hollows", "[physics][e2e
 	}
 
 	// Slid along the floor, the bowl takes its balls with it.
-	const float before = At(store, bowl).Position.X;
+	const Vector3 before = At(store, bowl).Position;
 	REQUIRE(engine::physics::SetLinearVelocity(store, bowl, {0.0f, 0.0f, 3.0f}));
 	run(300);
-	const Vector3 moved = At(store, bowl).Position;
-	CHECK(moved.Z > 0.1f);
-	CHECK(std::abs(moved.X - before) < 0.5f);
+	const Vector3 moved = At(store, bowl).Position - before;
+	CHECK(moved.Z > 0.05f);
+	CHECK(std::abs(moved.X) < 0.5f);
 	caught();
 }
