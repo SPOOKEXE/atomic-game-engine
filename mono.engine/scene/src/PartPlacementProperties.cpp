@@ -560,11 +560,8 @@ namespace engine::scene::part_detail {
 		property.Writes = &ecs::ComponentSet::Intern({});
 
 		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const LocalTransparency *local = store.Get<LocalTransparency>(instance);
-			if (local == nullptr) {
-				return false;
-			}
-			*static_cast<float *>(out) = local->Value;
+			// A part that arrived over the wire has no row until this viewer fades it.
+			*static_cast<float *>(out) = LocalTransparencyOf(store, instance);
 			return true;
 		};
 

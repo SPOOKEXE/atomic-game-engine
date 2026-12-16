@@ -373,9 +373,11 @@ TEST_CASE("Transparency keeps what a script wrote and LocalTransparency has its 
 	CHECK(LocalTransparencyOf(store, part) == 1.0f);
 	CHECK_FALSE(Write(store, part, "LocalTransparency", 0.2f));
 
-	// A replicated part arrives without the row, since it is never sent; the
-	// door adds it. Something that is not a part has no fade.
+	// A replicated part arrives without the row, since it is never sent; it
+	// reads as unfaded and the door adds the row. Something that is not a part
+	// has no fade.
 	store.Remove<engine::scene::LocalTransparency>(part);
+	CHECK(Read<float>(store, part, "LocalTransparency") == 0.0f);
 	REQUIRE(SetLocalTransparency(store, part, 0.6f));
 	CHECK(LocalTransparencyOf(store, part) == 0.6f);
 	store.SetAdoptOnly(false);
