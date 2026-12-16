@@ -39,6 +39,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -68,6 +69,12 @@ namespace engine::scene {
 
 		// The `Humanoid` instance steering it.
 		ecs::Entity Humanoid;
+
+		// A cloned character is its own rig. See `ecs::TypeDescriptor::Relink`.
+		void Relink(const std::function<ecs::Entity(ecs::Entity)> &replace) {
+			Root = replace(Root);
+			Humanoid = replace(Humanoid);
+		}
 	};
 
 	// How many characters one player's roster holds.
@@ -152,6 +159,12 @@ namespace engine::scene {
 		// gives - and see `Root` for why the order of these three is the part
 		// that makes it true.
 		uint32_t Reserved = 0;
+
+		// A cloned limb follows the cloned root. See `ecs::TypeDescriptor::Relink`.
+		void Relink(const std::function<ecs::Entity(ecs::Entity)> &replace) {
+			Root = replace(Root);
+			Bone = replace(Bone);
+		}
 	};
 
 	// Everything that decides what one character looks like.

@@ -115,6 +115,8 @@ TEST_CASE("a ViewportFrame collects only its own WorldModel's drawable parts", "
 		ViewportWorld world;
 		const Entity folder = world.Data.CreateInstance(Classes::Find(Name("Instance")), "Group");
 		REQUIRE(world.Data.SetParent(folder, world.World));
+		const Entity hidden = world.Part("Hidden", world.World);
+		world.Data.GetMutable<scene::Visual>(hidden)->Visible = false;
 		std::vector<DrawInstance> instances;
 		CollectViewportInstances(world.Data, world.Viewport, instances);
 		CHECK(instances.empty());

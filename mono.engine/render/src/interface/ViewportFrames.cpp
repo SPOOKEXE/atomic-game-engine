@@ -37,7 +37,10 @@ namespace engine::render {
 				// ownership domains and make its cost unbounded.
 				if (store.Get<gui::Viewport>(child) != nullptr) return;
 				const auto *transform = store.Get<scene::Transform>(child);
-				if (transform != nullptr && PresentationSource::IsViewportDrawable(store, child)) {
+				// A character's root part is hidden this way, and its copy stays so.
+				const auto *visual = store.Get<scene::Visual>(child);
+				const bool hidden = visual != nullptr && !visual->Visible;
+				if (transform != nullptr && !hidden && PresentationSource::IsViewportDrawable(store, child)) {
 					out.push_back(
 						PresentationSource::MakeDrawInstance(
 							store, child, transform->Frame, PresentationSource::LocalTransparencyMode::Ignore

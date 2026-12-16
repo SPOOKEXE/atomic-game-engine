@@ -242,6 +242,28 @@ TEST_CASE("limbs follow the root and their bones, and the root stays the only bo
 	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(fell));
 }
 
+TEST_CASE("a cloned character is its own rig", "[scene][characters]") {
+	World world;
+	Store &store = world.Store_;
+
+	const Entity model = MakeCharacter(store, CharacterDesc{});
+	const Entity copy = store.CloneInstance(model);
+	REQUIRE(copy != NULL_ENTITY);
+	const Character rig = *store.Get<Character>(model);
+	const Character copied = *store.Get<Character>(copy);
+	CHECK(store.ParentOf(copied.Root) == copy);
+	CHECK(store.ParentOf(copied.Humanoid) == copy);
+
+	// The original walks away and the copy's limbs stay with the copy's root.
+	const Entity head = Limb(store, copy, "Head");
+	const CFrame rest = engine::scene::CharacterLimbFrame(store, *store.Get<CharacterLimb>(head));
+	store.Set(rig.Root, Transform{CFrame(Vector3{100.0f, 20.0f, -3.0f})});
+	store.Set(copied.Root, Transform{CFrame(Vector3{-5.0f, 0.0f, 0.0f})});
+	PoseCharacters(store);
+	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(-5.0f + rest.Position.X));
+	CHECK(store.Get<Transform>(head)->Frame.Position.Y == Approx(rest.Position.Y));
+}
+
 TEST_CASE("the local player's input drives one character and never somebody else's", "[scene][characters]") {
 	World world;
 	Store &store = world.Store_;

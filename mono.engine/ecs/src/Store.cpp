@@ -1295,7 +1295,18 @@ namespace engine::ecs {
 		// that makes both cases work. Here rather than in `Instances.cpp`
 		// because a property is reached through generated conversions that take
 		// a `Store`, and that layer holds a `StoreState`.
+		const std::function<Entity(Entity)> copyOf = [&made](Entity held) {
+			for (const engine::ecs::ClonedPair &pair : made) {
+				if (pair.Source == held) return pair.Copy;
+			}
+			return held;
+		};
 		for (const engine::ecs::ClonedPair &pair : made) {
+			for (const ComponentId id : ComponentsOf(pair.Copy)) {
+				// The copy is new, so its rows already count as written.
+				if (const auto relink = Components::Describe(id).Relink; relink != nullptr)
+					relink(const_cast<void *>(GetRaw(pair.Copy, id)), copyOf);
+			}
 			for (const core::Name name : AttributeNames(*this, pair.Source)) {
 				AttributeValue value;
 				if (GetAttribute(*this, pair.Source, name, value)) {
