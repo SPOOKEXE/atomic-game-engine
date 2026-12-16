@@ -237,6 +237,8 @@ namespace engine::script {
 		scene::KeyCode Key = scene::KeyCode::Unknown;
 
 		// The source, or `Count` when the claim is on a key.
+		// arch-waiver ecs-copy: which source a binding listens for, which the script
+		// chose. No input's state is held here.
 		scene::InputSource Source = scene::InputSource::Count;
 
 		// Whether an input is one this claim is for.
