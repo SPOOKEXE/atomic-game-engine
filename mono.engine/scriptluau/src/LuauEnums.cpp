@@ -111,9 +111,8 @@ namespace engine::script {
 			// The set object. Built per access rather than cached, because
 			// caching it would need somewhere to put the cache and the only
 			// honest place is the registry - where it would then have to be
-			// invalidated by a late registration. `__eq` on `EnumItem` is what
-			// makes comparison work, so two set objects for one enum cost
-			// nothing an author can observe.
+			// invalidated by a late registration. The members it answers are
+			// the same objects every time, see `PushEnumItem`.
 			lua_newtable(state);
 			lua_pushstring(state, name);
 			lua_setfield(state, -2, "__enum");
@@ -132,7 +131,25 @@ namespace engine::script {
 		}
 	}
 
+	// Each member is one object per VM, so an `EnumItem` works as a table key
+	// whichever property or event it was read from.
 	void PushEnumItem(lua_State *state, core::Name enumName, core::Name member) {
+		static constexpr const char *ITEMS = "engine.enum.items";
+		void *key = reinterpret_cast<void *>((static_cast<uintptr_t>(enumName.Id()) << 32) | member.Id());
+		lua_checkstack(state, 4);
+		lua_getfield(state, LUA_REGISTRYINDEX, ITEMS);
+		if (lua_isnil(state, -1)) {
+			lua_pop(state, 1);
+			lua_newtable(state);
+			lua_pushvalue(state, -1);
+			lua_setfield(state, LUA_REGISTRYINDEX, ITEMS);
+		}
+		if (lua_rawgetptagged(state, -1, key, 0) != LUA_TNIL) {
+			lua_remove(state, -2);
+			return;
+		}
+		lua_pop(state, 1);
+
 		void *memory = lua_newuserdatatagged(state, sizeof(EnumItem), TAG_ENUM_ITEM);
 		auto *item = new (memory) EnumItem();
 		item->Enum = enumName;
@@ -140,6 +157,10 @@ namespace engine::script {
 
 		luaL_getmetatable(state, "EnumItem");
 		lua_setmetatable(state, -2);
+
+		lua_pushvalue(state, -1);
+		lua_rawsetptagged(state, -3, key, 0);
+		lua_remove(state, -2);
 	}
 
 	bool ReadAnyEnumValue(lua_State *state, int index, core::Name &enumName, core::Name &member) {

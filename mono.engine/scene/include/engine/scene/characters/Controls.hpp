@@ -71,10 +71,11 @@ namespace engine::scene {
 		// airborne. Read-only to scripts.
 		core::Vector3 GroundNormal{0.0f, 1.0f, 0.0f};
 
-		// Knockback and impulses on the character, in metres per second.
-		// `BasePart:ApplyImpulse` on the root adds to it, each step decays it
-		// (`EXTERNAL_VELOCITY_DECAY`) and the motor adds what is left. Read-only
-		// to scripts.
+		// Knockback and impulses on the standing character, in metres per
+		// second. `BasePart:ApplyImpulse` on the root adds to it, each step
+		// decays it (`EXTERNAL_VELOCITY_DECAY`) and the motor adds what is left.
+		// Zero in the air, where the root's velocity carries it. Read-only to
+		// scripts.
 		core::Vector3 ExternalVelocity;
 
 		// How fast it walks, in metres per second.

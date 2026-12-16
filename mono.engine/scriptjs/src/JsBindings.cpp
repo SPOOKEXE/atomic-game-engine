@@ -744,10 +744,8 @@ namespace engine::script {
 			return JS_NewString(context, text.c_str());
 		}
 
-		// `a.Equals(b)`, because JavaScript's `===` compares object identity and
-		// cannot be overloaded. The Luau side spells this `a == b` through
-		// `__eq`; this is the same comparison under the name the language leaves
-		// available, and it is the `a.mul(b)` situation exactly.
+		// `a.Equals(b)`, the spelling every other datatype has. Each member is
+		// one object per runtime, so `===` answers the same.
 		JSValue EnumItemEquals(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
 			JsContext &bound = JsOf(context);
 			const auto *left =
@@ -767,6 +765,9 @@ namespace engine::script {
 
 		JSValue MakeEnumItem(JSContext *context, const Name &enumName, const Name &member) {
 			JsContext &bound = JsOf(context);
+			const uint64_t key = (static_cast<uint64_t>(enumName.Id()) << 32) | member.Id();
+			if (const auto held = bound.EnumItems.find(key); held != bound.EnumItems.end())
+				return JS_DupValue(context, held->second);
 
 			JSValue object = JS_NewObjectClass(context, static_cast<int>(bound.EnumItemClass));
 			if (JS_IsException(object)) {
@@ -775,6 +776,7 @@ namespace engine::script {
 
 			JS_SetOpaque(object, new EnumItemPayload{enumName, member});
 			JS_PreventExtensions(context, object);
+			bound.EnumItems.emplace(key, JS_DupValue(context, object));
 			return object;
 		}
 
@@ -2641,6 +2643,8 @@ namespace engine::script {
 		for (auto &entry : bound->Prototypes) {
 			JS_FreeValue(context, entry.second);
 		}
+		for (const auto &[key, item] : bound->EnumItems)
+			JS_FreeValue(context, item);
 		for (const auto &[source, origin] : bound->SourceOrigins)
 			JS_FreeAtom(context, source);
 		JS_FreeValue(context, bound->Workspace);

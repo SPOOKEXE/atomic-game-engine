@@ -251,6 +251,10 @@ namespace engine::script {
 
 		JSClassID InstanceClass = 0;
 		JSClassID EnumItemClass = 0;
+
+		// Every `EnumItem` handed out, by enum and member name id, so a member
+		// is one object and works as a `Map` key and with `===`.
+		std::unordered_map<uint64_t, JSValue> EnumItems;
 		JSClassID Vector3Class = 0;
 		JSClassID Color3Class = 0;
 		JSClassID CFrameClass = 0;

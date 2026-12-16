@@ -43,7 +43,9 @@ namespace engine::physics {
 	bool SetSleeping(ecs::Store &store, ecs::Entity body, bool sleeping);
 
 	// Sets a simulated body's linear velocity and wakes it. Static bodies and
-	// non-finite values are refused.
+	// non-finite values are refused. On the root of a standing character the part
+	// its walk does not supply becomes its humanoid's `ExternalVelocity`, which
+	// fades.
 	bool SetLinearVelocity(ecs::Store &store, ecs::Entity body, const core::Vector3 &velocity);
 
 	// Sets a simulated body's angular velocity and wakes it. Static bodies and
@@ -52,8 +54,9 @@ namespace engine::physics {
 
 	// Changes a dynamic body's linear velocity by impulse divided by its physical
 	// mass, and wakes it. On a character's root (`scene::CharacterRoot`) the
-	// change goes to its humanoid's `ExternalVelocity` instead, which its
-	// controller adds to the walk. Other kinematic and static bodies are refused.
+	// change goes to its humanoid's `ExternalVelocity` while it stands, which its
+	// controller adds to the walk, and to its velocity in the air. Other kinematic and static bodies are
+	// refused.
 	bool ApplyImpulse(ecs::Store &store, ecs::Entity body, const core::Vector3 &impulse);
 
 	// The same at a world-space point, which also turns the body, and wakes it.

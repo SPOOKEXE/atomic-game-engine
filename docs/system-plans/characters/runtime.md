@@ -265,8 +265,11 @@ reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 
 `GroundEntity` (the support the next step rides) is a committed field with no
 script property. `BasePart:ApplyImpulse` on a character's root adds
-`impulse / mass` to `ExternalVelocity`; each step decays it to a tenth per
-second (`script::EXTERNAL_VELOCITY_DECAY`) and the motor adds what is left.
+`impulse / mass` to `ExternalVelocity` while it stands; each step decays it to a
+tenth per second (`script::EXTERNAL_VELOCITY_DECAY`) and the motor adds what is
+left. In the air the impulse goes to the root's velocity and `ExternalVelocity`
+is zero. `SetLinearVelocity` on a standing root puts what the walk does not
+supply there too.
 
 Tools stay on `Tool`, `Backpack` and the grip path. Animations load through
 `Animator:LoadAnimation`.

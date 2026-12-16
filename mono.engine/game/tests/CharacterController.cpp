@@ -13,9 +13,11 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -25,6 +27,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
@@ -331,6 +334,42 @@ TEST_CASE("two characters walking at each other stop at each other", "[game][cha
 	const float gap = east.Pose(world).Position.X - west.Pose(world).Position.X;
 	CHECK(gap >= 2.0f * scene::R6_CAPSULE_RADIUS - 0.01f);
 	CHECK(gap < 2.5f);
+}
+
+TEST_CASE("a knock moves a standing character, and counts once in the air", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	World world;
+	const Walker shoved(world, Vector3{0.0f, 0.0f, 0.0f}, "Shoved");
+	const Walker driven(world, Vector3{0.0f, 0.0f, 20.0f}, "Driven");
+	const Walker falling(world, Vector3{0.0f, 30.0f, 40.0f}, "Falling");
+	world.Tick(3);
+	REQUIRE(shoved.Row(world).Grounded);
+	REQUIRE_FALSE(falling.Row(world).Grounded);
+
+	const float mass = scene::MassOf(
+		*world.Store.Get<scene::Collider>(shoved.Root),
+		*world.Store.Get<scene::RigidBody>(shoved.Root),
+		world.Store.Get<scene::PhysicsProperties>(shoved.Root)
+	);
+	REQUIRE(physics::ApplyImpulse(world.Store, shoved.Root, Vector3{10.0f * mass, 0.0f, 0.0f}));
+	REQUIRE(physics::SetLinearVelocity(world.Store, driven.Root, Vector3{10.0f, 0.0f, 0.0f}));
+	const float before = world.Store.Get<scene::Motion>(falling.Root)->Linear.Y;
+	REQUIRE(physics::ApplyImpulse(world.Store, falling.Root, Vector3{0.0f, 5.0f * mass, 0.0f}));
+	world.Tick(6);
+
+	// A tenth of a second at ten metres per second, a little lost to the decay.
+	CHECK(shoved.Pose(world).Position.X == Approx(1.0f).margin(0.15f));
+	CHECK(driven.Pose(world).Position.X == Approx(1.0f).margin(0.15f));
+	// The knock in the air counts once; only gravity works on it after.
+	const float gravity = scene::Gravity{}.Acceleration.Y;
+	const float after = world.Store.Get<scene::Motion>(falling.Root)->Linear.Y;
+	CHECK(after == Approx(before + 5.0f + gravity * 6.0f * TICK).margin(0.05f));
+
+	// A velocity of nothing stops it where it is.
+	REQUIRE(physics::SetLinearVelocity(world.Store, driven.Root, Vector3{}));
+	const float held = driven.Pose(world).Position.X;
+	world.Tick(6);
+	CHECK(driven.Pose(world).Position.X == Approx(held).margin(0.01f));
 }
 
 TEST_CASE("pushing into a Climbable wall climbs it and names the affordance", "[game][charactercontroller]") {

@@ -519,14 +519,23 @@ TEST_CASE("an enum property takes a member and refuses a stranger, in both langu
 	CHECK_FALSE(luau->Run("return Enum.Nonsense"));
 	CHECK_FALSE(luau->Run("return Enum.AlphaMode.Nonsense"));
 
-	// `Equals` rather than `==`, because JavaScript compares object identity
-	// and cannot overload it.
+	// A member is one object, so a property's value finds what a script stored
+	// under the constant.
+	MustRun(*luau, R"(
+		local part = Instance.new('Part')
+		part.AlphaMode = Enum.AlphaMode.Transparency
+		local held = { [part.AlphaMode] = true }
+		assert(held[Enum.AlphaMode.Transparency] and held[part.AlphaMode], 'an item is not a key')
+		assert(held[Enum.AlphaMode.TintMask] == nil, 'two members are one key')
+	)");
+
 	const auto javascript = MakeRuntime(store, Language::JavaScript);
 	MustRun(*javascript, R"(
 		const part = Instance.new('Part');
 		part.AlphaMode = Enum.AlphaMode.Transparency;
 
 		if (!part.AlphaMode.Equals(Enum.AlphaMode.Transparency)) throw new Error('did not round-trip');
+		if (part.AlphaMode !== Enum.AlphaMode.Transparency) throw new Error('not one object');
 		if (part.AlphaMode.Name !== 'Transparency') throw new Error('wrong name');
 		if (part.AlphaMode.EnumType !== 'AlphaMode') throw new Error('wrong enum');
 

@@ -33,15 +33,21 @@ namespace engine::physics {
 			return std::isfinite(value.X) && std::isfinite(value.Y) && std::isfinite(value.Z);
 		}
 
-		// A character's root is moved by its controller, so an impulse on it
-		// becomes `Humanoid::ExternalVelocity`, which the motor adds and the
-		// step decays. The humanoid is the one the root's model names, or the
-		// root itself for a single-part character.
+		// The humanoid the root's model names, or the root itself for a
+		// single-part character.
+		ecs::Entity HumanoidOfRoot(const ecs::Store &store, ecs::Entity root) {
+			if (store.Has<scene::Humanoid>(root)) return root;
+			const scene::Character *rig = store.Get<scene::Character>(store.ParentOf(root));
+			return rig != nullptr && rig->Root == root ? rig->Humanoid : ecs::NULL_ENTITY;
+		}
+
+		// A character's root is moved by its controller. Its step keeps no
+		// level velocity on the ground but the walk's, so a standing
+		// character's knock becomes `Humanoid::ExternalVelocity`, which the
+		// motor adds and the step decays. In the air the velocity itself is
+		// kept, and takes the knock.
 		bool ApplyCharacterImpulse(ecs::Store &store, ecs::Entity root, const core::Vector3 &impulse) {
-			ecs::Entity humanoid = store.Has<scene::Humanoid>(root) ? root : ecs::NULL_ENTITY;
-			if (const scene::Character *rig = store.Get<scene::Character>(store.ParentOf(root));
-				humanoid == ecs::NULL_ENTITY && rig != nullptr && rig->Root == root)
-				humanoid = rig->Humanoid;
+			const ecs::Entity humanoid = HumanoidOfRoot(store, root);
 			const scene::Humanoid *row = store.Get<scene::Humanoid>(humanoid);
 			const scene::RigidBody *rigidBody = store.Get<scene::RigidBody>(root);
 			const scene::Collider *collider = store.Get<scene::Collider>(root);
@@ -49,6 +55,13 @@ namespace engine::physics {
 			const float mass =
 				scene::MassOf(*collider, *rigidBody, store.Get<scene::PhysicsProperties>(root));
 			if (!(mass > 0.0f) || !std::isfinite(mass)) return false;
+			if (!row->Grounded) {
+				const scene::Motion *motion = store.Get<scene::Motion>(root);
+				scene::Motion next = motion == nullptr ? scene::Motion{} : *motion;
+				next.Linear = next.Linear + impulse / mass;
+				store.Set(root, next);
+				return true;
+			}
 			scene::Humanoid next = *row;
 			next.ExternalVelocity = next.ExternalVelocity + impulse / mass;
 			store.Set(humanoid, next);
@@ -228,6 +241,17 @@ namespace engine::physics {
 		store.Set<scene::Motion>(
 			body, scene::Motion{velocity, previous == nullptr ? core::Vector3::Zero : previous->Angular}
 		);
+		// Standing, a character's next step drops everything but the walk, so
+		// what the walk does not supply goes where the motor reads it.
+		if (store.Has<scene::CharacterRoot>(body)) {
+			const ecs::Entity humanoid = HumanoidOfRoot(store, body);
+			const scene::Humanoid *row = store.Get<scene::Humanoid>(humanoid);
+			if (row != nullptr && row->Grounded) {
+				scene::Humanoid next = *row;
+				next.ExternalVelocity = velocity - row->MoveDirection * row->WalkSpeed;
+				store.Set(humanoid, next);
+			}
+		}
 		SpreadVelocity(store, *WorldOfBodyMutable(store, body), body);
 		return true;
 	}

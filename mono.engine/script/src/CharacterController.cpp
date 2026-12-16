@@ -91,8 +91,11 @@ namespace engine::script {
 			return true;
 		}
 
-		// `ExternalVelocity` after `seconds` of decay.
-		Vector3 Decayed(const Vector3 &velocity, float seconds) {
+		// `ExternalVelocity` after `seconds` of decay. A body in the air has
+		// it in its velocity already, from the move that left the ground.
+		Vector3 Decayed(const scene::Humanoid &humanoid, float seconds) {
+			if (!humanoid.Grounded) return {};
+			const Vector3 &velocity = humanoid.ExternalVelocity;
 			if (!(seconds > 0.0f)) return velocity;
 			const Vector3 kept = velocity * std::pow(EXTERNAL_VELOCITY_DECAY, seconds);
 			return kept.Magnitude() < DIRECTION_EPSILON ? Vector3{} : kept;
@@ -404,7 +407,7 @@ namespace engine::script {
 			const float delta = fixed * static_cast<float>(character.Ticks);
 			frame.DeltaTime = delta;
 			frame.Tier = character.Tier;
-			frame.ExternalVelocity = Decayed(frame.Tuning.ExternalVelocity, delta);
+			frame.ExternalVelocity = Decayed(frame.Tuning, delta);
 			const CFrame before = frame.Frame;
 			// A dormant character only falls and lands.
 			if (bound && character.Tier != scene::SimulationTier::Dormant) {
@@ -617,7 +620,7 @@ namespace engine::script {
 		frame.State = character.State;
 		frame.DeltaTime = seconds;
 		frame.Predicting = true;
-		frame.ExternalVelocity = Decayed(character.Humanoid.ExternalVelocity, seconds);
+		frame.ExternalVelocity = Decayed(character.Humanoid, seconds);
 		if (const scene::Gravity *gravity = store.Resource<scene::Gravity>())
 			frame.Gravity = gravity->Acceleration;
 		const CFrame before = frame.Frame;
