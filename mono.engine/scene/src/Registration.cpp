@@ -42,6 +42,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
@@ -2541,6 +2542,12 @@ namespace engine::scene {
 		{"scene.JointInstance",
 		 "The two parts, local C0 and C1 frames, and enabled state shared by legacy rigid joints such as "
 		 "Weld."},
+		{"scene.MotorJoint",
+		 "On a `Motor6D`: the `Bone` its animated rig moves the joined part with, or null while the motor "
+		 "is a plain weld."},
+		{"scene.MotorRigState",
+		 "Resource: the joint table versions the last motor rig scan saw. Never saved or replicated.",
+		 true},
 		{"scene.WeldConstraint",
 		 "A direct rigid link between two parts whose initial relative frame is captured by the physics "
 		 "world."},
@@ -4197,6 +4204,8 @@ namespace engine::scene {
 		RegisterShapedColliders();
 		// Appended for the same reason. One handle, so the object representation is the format.
 		ecs::Components::Register<MaterialBinding>("scene.MaterialBinding");
+		ecs::Components::Register<MotorJoint>("scene.MotorJoint");
+		RegisterUnsaved<MotorRigState>("scene.MotorRigState");
 	}
 
 	void RegisterSceneClasses() {

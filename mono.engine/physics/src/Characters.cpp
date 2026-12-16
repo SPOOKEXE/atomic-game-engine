@@ -8,6 +8,7 @@
 #include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 
 namespace engine::physics {
@@ -46,6 +47,9 @@ namespace engine::physics {
 			// `RemoveCharacter` by hand were the only reason it ever happened.
 			LinkCharacters(store);
 		});
+
+		// Before the link, which looks for the root part a rig is steered by.
+		scene::RegisterMotorRigSystems(scheduler, ecs::Phase::PreSimulation);
 
 		// Who is limp and who is in which seat is settled before anybody walks or any
 		// wheel is driven: up first, so that a character back on its feet steps this

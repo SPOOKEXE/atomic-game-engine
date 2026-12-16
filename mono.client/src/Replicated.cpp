@@ -40,6 +40,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -944,6 +945,7 @@ namespace client {
 
 		// A sword a client script welds to a hand rides the hand drawn this frame.
 		engine::scene::RegisterLocalWeldSystems(scheduler);
+		engine::scene::RegisterMotorRigSystems(scheduler, engine::ecs::Phase::Animation);
 
 		// **The camera is this machine's own, so it crosses throats here.** A
 		// scripted or following eye that flies into a mouth is carried along the

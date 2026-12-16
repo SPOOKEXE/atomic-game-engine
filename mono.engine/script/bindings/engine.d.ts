@@ -3196,6 +3196,10 @@ declare interface JointInstance extends Instance {
 declare interface Weld extends JointInstance {
 }
 
+declare interface Motor6D extends JointInstance {
+	Transform: CFrame;
+}
+
 declare interface WeldConstraint extends Instance {
 	readonly Active: boolean;
 	Enabled: boolean;
@@ -6523,6 +6527,7 @@ declare const Instance: {
 		(className: "RopeConstraint", parent?: Instance): RopeConstraint;
 		(className: "SpringConstraint", parent?: Instance): SpringConstraint;
 		(className: "Weld", parent?: Instance): Weld;
+		(className: "Motor6D", parent?: Instance): Motor6D;
 		(className: "WeldConstraint", parent?: Instance): WeldConstraint;
 		(className: "BloomEffect", parent?: Instance): BloomEffect;
 		(className: "DepthOfFieldEffect", parent?: Instance): DepthOfFieldEffect;

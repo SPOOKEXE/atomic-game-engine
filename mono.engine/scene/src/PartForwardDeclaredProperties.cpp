@@ -179,6 +179,7 @@ namespace engine::scene::part_detail {
 	constexpr ecs::PropertyDoc ANIMATION_BUFFER_PROPERTY_DOCS[] = {
 		{"DataSize", "Read-only: size of the clip bytes held, in bytes."},
 		{"KeyframeBytes", "Read-only: size of one procedural keyframe record, in bytes."},
+		{"Clip", "The clip bytes as saved text, for documents; scripts use SetAnimationData."},
 	};
 
 	constexpr ecs::PropertyDoc ANIMATION_PROPERTY_DOCS[] = {
@@ -381,6 +382,10 @@ namespace engine::scene::part_detail {
 		{"Active", "Read-only: enabled, both parts under Workspace, and within the joint cap."},
 	};
 
+	constexpr ecs::PropertyDoc MOTOR_PROPERTY_DOCS[] = {
+		{"Transform", "What an animation or a script adds between C0 and C1 to move Part1."},
+	};
+
 	constexpr ecs::PropertyDoc WELD_CONSTRAINT_PROPERTY_DOCS[] = {
 		{"Part0", "The first welded part."},
 		{"Part1", "The second welded part; the pose between them is kept from when the weld first holds."},
@@ -463,6 +468,7 @@ namespace engine::scene::part_detail {
 		const ecs::ClassId springClass = classes.springClass;
 		const ecs::ClassId jointInstanceClass = classes.jointInstanceClass;
 		const ecs::ClassId weldClass = classes.weldClass;
+		const ecs::ClassId motorClass = classes.motorClass;
 		const ecs::ClassId weldConstraintClass = classes.weldConstraintClass;
 
 		// --- the forward-declared classes' properties ---------------------
@@ -488,6 +494,7 @@ namespace engine::scene::part_detail {
 
 		ecs::Classes::Computed(animationBufferClass, AnimationBufferSizeProperty());
 		ecs::Classes::Computed(animationBufferClass, AnimationBufferKeyframeBytesProperty());
+		ecs::Classes::Computed(animationBufferClass, AnimationBufferClipProperty());
 
 		// The clip source and rig. **`RigId` beside `AnimationId`**, because a
 		// clip authored against one skeleton means nothing on another and
@@ -722,6 +729,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&JointInstance::Enabled>(jointInstanceClass, "Enabled");
 		ecs::Classes::Computed(jointInstanceClass, RigidLinkActiveProperty<JointInstance>());
 
+		ecs::Classes::Computed(motorClass, MotorTransformProperty());
+
 		ecs::Classes::Property<&WeldConstraint::Part0>(weldConstraintClass, "Part0");
 		ecs::Classes::Property<&WeldConstraint::Part1>(weldConstraintClass, "Part1");
 		ecs::Classes::Property<&WeldConstraint::Enabled>(weldConstraintClass, "Enabled");
@@ -775,6 +784,7 @@ namespace engine::scene::part_detail {
 			  springClass,
 			  jointInstanceClass,
 			  weldClass,
+			  motorClass,
 			  weldConstraintClass})
 			TagDeclaredProperties(owner, core::Name("Physics"));
 		TagDeclaredProperties(vectorField2D, core::Name("Physics"));
@@ -940,6 +950,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Document(atmosphereProceduralClass, ATMOSPHERE_PROCEDURAL_PROPERTY_DOCS);
 		ecs::Classes::Document(constraintClass, CONSTRAINT_PROPERTY_DOCS);
 		ecs::Classes::Document(jointInstanceClass, JOINT_INSTANCE_PROPERTY_DOCS);
+		ecs::Classes::Document(motorClass, MOTOR_PROPERTY_DOCS);
 		ecs::Classes::Document(weldConstraintClass, WELD_CONSTRAINT_PROPERTY_DOCS);
 		ecs::Classes::Document(materialClass, MATERIAL_CONTENT_PROPERTY_DOCS);
 		ecs::Classes::Document(gpuParticleFieldClass, GPU_PARTICLE_FIELD_CONTENT_PROPERTY_DOCS);

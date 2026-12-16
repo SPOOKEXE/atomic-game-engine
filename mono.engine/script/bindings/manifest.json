@@ -1234,6 +1234,7 @@
 			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.AnimationBuffer"],
 			"properties": [
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Clip", "type": "String", "kind": "field", "bytes": 32, "writable": true, "nullable": false, "reads": ["scene.AnimationBuffer"], "writes": ["scene.AnimationBuffer"]},
 				{"name": "DataSize", "type": "int32", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.AnimationBuffer"], "writes": []},
 				{"name": "KeyframeBytes", "type": "int32", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["scene.AnimationBuffer"], "writes": []},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
@@ -1860,6 +1861,26 @@
 				{"name": "Part1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.JointInstance"], "writes": ["scene.JointInstance"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+			]
+		},
+		{
+			"name": "Motor6D",
+			"parent": "JointInstance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.JointInstance", "scene.MotorJoint"],
+			"properties": [
+				{"name": "Active", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["ecs.Hierarchy", "scene.JointInstance"], "writes": []},
+				{"name": "C0", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.JointInstance"], "writes": ["scene.JointInstance"]},
+				{"name": "C1", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.JointInstance"], "writes": ["scene.JointInstance"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.JointInstance"], "writes": ["scene.JointInstance"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Part0", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.JointInstance"], "writes": ["scene.JointInstance"]},
+				{"name": "Part1", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.JointInstance"], "writes": ["scene.JointInstance"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Transform", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Bone", "scene.MotorJoint"], "writes": ["scene.Bone"]}
 			]
 		},
 		{

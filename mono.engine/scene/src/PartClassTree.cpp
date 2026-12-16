@@ -3,6 +3,7 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -762,6 +763,10 @@ namespace engine::scene {
 			ecs::Classes::SetCreatable(jointInstanceClass, false);
 			const ecs::ClassId weldClass = ecs::Classes::Register("Weld", jointInstanceClass, {});
 
+			// Adds the bone it moves. The motor itself joins the same two parts.
+			const std::array motor{ecs::Components::Of<MotorJoint>()};
+			const ecs::ClassId motorClass = ecs::Classes::Register("Motor6D", jointInstanceClass, motor);
+
 			const std::array directWeld{ecs::Components::Of<WeldConstraint>()};
 			const ecs::ClassId weldConstraintClass =
 				ecs::Classes::Register("WeldConstraint", instance, directWeld);
@@ -819,6 +824,7 @@ namespace engine::scene {
 				ecs::Classes::Default(springClass, spring);
 			}
 			(void)weldClass;
+			(void)motorClass;
 
 			const PartClasses classes{
 				instance,
@@ -882,6 +888,7 @@ namespace engine::scene {
 				springClass,
 				jointInstanceClass,
 				weldClass,
+				motorClass,
 				weldConstraintClass
 			};
 			RegisterClassProperties(classes);

@@ -6,6 +6,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -20,9 +21,9 @@ namespace engine::physics {
 
 	template <class Joint> void LiveWelds::Look(const ecs::Store &store, Kind &kind, ecs::Entity row) {
 		const Joint *joint = store.Alive(row) ? store.Get<Joint>(row) : nullptr;
-		if (joint != nullptr &&
-			(joint->Part0 == ecs::NULL_ENTITY || joint->Part1 == ecs::NULL_ENTITY ||
-			 store.Has<scene::OutsideWorld>(row) || store.Has<scene::PhysicsRootMember>(row)))
+		if (joint != nullptr && (joint->Part0 == ecs::NULL_ENTITY || joint->Part1 == ecs::NULL_ENTITY ||
+								 scene::MovesBone(store, row) || store.Has<scene::OutsideWorld>(row) ||
+								 store.Has<scene::PhysicsRootMember>(row)))
 			joint = nullptr;
 		uint32_t slot = kind.Slots.Find(row.Id);
 		if (slot != core::IdMap::NOTHING &&

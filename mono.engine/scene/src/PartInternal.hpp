@@ -272,6 +272,8 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor RigKeypointJointProperty();
 	PropertyDescriptor AnimationBufferSizeProperty();
 	PropertyDescriptor AnimationBufferKeyframeBytesProperty();
+	PropertyDescriptor AnimationBufferClipProperty();
+	PropertyDescriptor MotorTransformProperty();
 	PropertyDescriptor TrackPriorityProperty();
 	PropertyDescriptor TrackBlendModeProperty();
 	PropertyDescriptor TrackSyncGroupProperty();
@@ -345,6 +347,7 @@ namespace engine::scene::part_detail {
 		ecs::ClassId springClass;
 		ecs::ClassId jointInstanceClass;
 		ecs::ClassId weldClass;
+		ecs::ClassId motorClass;
 		ecs::ClassId weldConstraintClass;
 	};
 

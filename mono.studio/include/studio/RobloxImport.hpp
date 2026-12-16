@@ -190,6 +190,12 @@ namespace studio {
 		// Roblox mesh that was missing or unreadable; the notes say why.
 		size_t PartMeshes = 0;
 		size_t PartMeshesMissing = 0;
+		// Of the drawn ones, those a rig's bones deform.
+		size_t SkinnedParts = 0;
+		// `Motor6D` joints that became bones, and `KeyframeSequence`s that became
+		// clips.
+		size_t RigJoints = 0;
+		size_t Clips = 0;
 		// Loose mesh parts and unions whose mesh has too many vertices for a
 		// hull collider, which collide as their box instead.
 		size_t BoxCollisions = 0;

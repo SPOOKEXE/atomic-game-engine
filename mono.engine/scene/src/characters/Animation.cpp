@@ -5,6 +5,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
@@ -463,6 +464,11 @@ namespace engine::scene {
 			 walk = store.ParentOf(walk)) {
 			if (store.Get<Skeleton>(walk) != nullptr) {
 				return walk;
+			}
+			// An animator under a humanoid poses the body it steers.
+			if (const auto *humanoid = store.Get<Humanoid>(walk);
+				humanoid != nullptr && store.Get<Skeleton>(humanoid->RootPart) != nullptr) {
+				return humanoid->RootPart;
 			}
 		}
 		return ecs::NULL_ENTITY;

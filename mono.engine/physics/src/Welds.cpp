@@ -23,6 +23,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -370,7 +371,7 @@ namespace engine::physics {
 				return;
 			}
 			Scoped(store.Query<const Joint>(), scope).Each([&](Entity owner, const Joint &joint) {
-				if (InScopeRow(store, owner, scope)) visit(owner, joint);
+				if (InScopeRow(store, owner, scope) && !scene::MovesBone(store, owner)) visit(owner, joint);
 			});
 		}
 

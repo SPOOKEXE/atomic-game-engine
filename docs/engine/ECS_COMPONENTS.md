@@ -324,6 +324,8 @@ state until v0.19.
 | `scene.MeshSoftBody` | 72 | 4 | yes | yes | . | . | . | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look. |
 | `scene.MeshTracker` | 16 | 8 | yes | yes | . | . | . | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours. |
 | `scene.Motion` | 24 | 4 | yes | yes | . | 12 | . | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it. |
+| `scene.MotorJoint` | 8 | 8 | yes | yes | . | . | . | On a `Motor6D`: the `Bone` its animated rig moves the joined part with, or null while the motor is a plain weld. |
+| `scene.MotorRigState` | 24 | 8 | yes | . | . | . | yes | Resource: the joint table versions the last motor rig scan saw. Never saved or replicated. |
 | `scene.NetworkOwner` | 8 | 8 | yes | yes | . | . | . | Which `Player` simulates this body; a null handle means the server does. `ReclaimAbandonedOwnership` scans it every tick and clears owners that have gone. |
 | `scene.NumberValue` | 8 | 8 | yes | yes | . | . | . | The double-precision number stored by a `NumberValue` instance. |
 | `scene.ObjectValue` | 8 | 8 | yes | yes | . | . | . | The entity reference stored by an `ObjectValue` instance. |
@@ -534,4 +536,4 @@ state until v0.19.
 
 ---
 
-445 components registered by the engine, 0 without a description.
+447 components registered by the engine, 0 without a description.

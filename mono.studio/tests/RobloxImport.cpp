@@ -1,5 +1,6 @@
 // Roblox place analysis without an ImGui window.
 
+#include <engine/assets/Animation.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -12,8 +13,10 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
@@ -1536,8 +1539,9 @@ namespace {
 namespace {
 	// A version 2.00 Roblox mesh: one triangle over the first three of
 	// `vertices` vertices, 40-byte vertices.
-	std::string PartMeshFile(uint32_t vertices = 3) {
-		std::string out = "version 2.00\n";
+	// With a `bone`, the version 4 form skinned wholly to it.
+	std::string PartMeshFile(uint32_t vertices = 3, const std::string &bone = {}) {
+		std::string out = bone.empty() ? "version 2.00\n" : "version 4.00\n";
 		const auto u8 = [&](uint8_t v) { out.push_back(static_cast<char>(v)); };
 		const auto u16 = [&](uint16_t v) {
 			u8(v & 0xFF);
@@ -1552,11 +1556,22 @@ namespace {
 			std::memcpy(&bits, &v, 4);
 			u32(bits);
 		};
-		u16(12);
-		u8(40);
-		u8(12);
+		if (bone.empty()) {
+			u16(12);
+			u8(40);
+			u8(12);
+		} else {
+			u16(24);
+			u16(0);
+		}
 		u32(vertices);
 		u32(1);
+		if (!bone.empty()) {
+			u16(0);
+			u16(1);
+			u32(static_cast<uint32_t>(bone.size() + 1));
+			u32(0);
+		}
 		const float corners[3][3] = {{0, 0, 0}, {2, 0, 0}, {0, 4, 0}};
 		for (uint32_t v = 0; v < vertices; ++v) {
 			const auto &c = corners[std::min<uint32_t>(v, 2)];
@@ -1574,9 +1589,20 @@ namespace {
 			u8(255);
 			u8(255);
 		}
+		for (uint32_t v = 0; !bone.empty() && v < vertices; ++v) {
+			u32(0);
+			u32(255);
+		}
 		u32(0);
 		u32(1);
 		u32(2);
+		if (!bone.empty()) {
+			u32(0);
+			u32(0xFFFFFFFF);
+			for (int i = 0; i < 13; ++i)
+				u32(0);
+			out.append(bone.c_str(), bone.size() + 1);
+		}
 		return out;
 	}
 
@@ -1588,6 +1614,94 @@ namespace {
 		return folder == engine::ecs::NULL_ENTITY ? engine::ecs::NULL_ENTITY
 												  : store.FindFirstChild(folder, std::string(name));
 	}
+}
+
+TEST_CASE("a roblox rig keeps its joints, skin and keyframes", "[studio][robloximport][rig]") {
+	ScratchConfig config;
+	const std::filesystem::path folder = config.Root / "assets";
+	std::filesystem::create_directories(folder);
+	std::ofstream(folder / "77.mesh", std::ios::binary) << PartMeshFile(3, "Tail");
+	using engine::core::CFrame;
+	using engine::core::Vector3;
+
+	// Boar { HumanoidRootPart { Hip, Motor6D }, Body, Humanoid, Walk }: the bone
+	// the mesh names is in the root part, as a skinned Roblox character has it.
+	engine::bake::RobloxInstance boar = PartNode("Model", "Boar");
+	engine::bake::RobloxInstance root = PartNode("Part", "HumanoidRootPart");
+	engine::bake::RobloxInstance tail = PartNode("Bone", "Tail");
+	AddValue(tail, "CFrame", CFrame(Vector3{0, 2, 0}));
+	root.Children.push_back(std::move(tail));
+	engine::bake::RobloxInstance motor = PartNode("Motor6D", "Body");
+	AddValue(motor, "C0", CFrame(Vector3{0, 1, 0}));
+	AddValue(motor, "Part0", engine::bake::RobloxReference{1});
+	AddValue(motor, "Part1", engine::bake::RobloxReference{4});
+	root.Children.push_back(std::move(motor));
+	boar.Children.push_back(std::move(root));
+	engine::bake::RobloxInstance body = PartNode("MeshPart", "Body");
+	AddValue(body, "MeshId", std::string("rbxassetid://77"));
+	AddValue(body, "Size", Vector3{4, 8, 2});
+	boar.Children.push_back(std::move(body));
+	boar.Children.push_back(PartNode("Humanoid", "Humanoid"));
+	engine::bake::RobloxInstance walk = PartNode("KeyframeSequence", "Walk");
+	for (const double time : {1.0, 0.0}) {
+		engine::bake::RobloxInstance key = PartNode("Keyframe", "Keyframe");
+		AddValue(key, "Time", time);
+		engine::bake::RobloxInstance still = PartNode("Pose", "HumanoidRootPart");
+		AddValue(still, "Weight", 0.0);
+		engine::bake::RobloxInstance pose = PartNode("Pose", "Tail");
+		AddValue(pose, "CFrame", CFrame(Vector3{static_cast<float>(time), 0, 0}));
+		AddValue(pose, "EasingStyle", int64_t{1});
+		still.Children.push_back(std::move(pose));
+		key.Children.push_back(std::move(still));
+		walk.Children.push_back(std::move(key));
+	}
+	boar.Children.push_back(std::move(walk));
+	engine::bake::RobloxModel model;
+	model.Roots.push_back(std::move(boar));
+
+	engine::ecs::Store store("roblox-rig");
+	studio::RobloxImportResult report;
+	std::string error;
+	studio::RobloxImportOptions options;
+	options.RobloxAssets = folder;
+	REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error, options));
+	CHECK(report.RigJoints == 1);
+	CHECK(report.SkinnedParts == 1);
+	CHECK(report.Clips == 1);
+
+	const engine::ecs::Entity made = store.FindFirstRoot("Boar");
+	const engine::ecs::Entity rig = store.FindFirstChild(made, "HumanoidRootPart");
+	const auto *skeleton = store.Get<engine::scene::Skeleton>(rig);
+	REQUIRE(skeleton != nullptr);
+	CHECK(skeleton->JointCount == 2);
+	const auto *bone = store.Get<engine::scene::Bone>(store.FindFirstChild(rig, "Tail"));
+	CHECK(bone->Rest.Position.Y == 2.0f);
+
+	const auto *skin = store.Get<engine::scene::Skeleton>(store.FindFirstChild(made, "Body"));
+	REQUIRE(skin != nullptr);
+	CHECK(skin->JointCount == 0);
+	CHECK(skin->PoseScale == 2.0f);
+	const auto *mesh = store.Get<engine::scene::EditableMesh>(
+		ImportedMesh(store, "Mesh 77 " + std::string(skeleton->Rig.Text()) + " 0")
+	);
+	REQUIRE(mesh != nullptr);
+	REQUIRE(mesh->Joints.size() == 3);
+	CHECK(mesh->Joints[0][0] == bone->Joint);
+	CHECK(mesh->Weights[0][0] == 1.0f);
+
+	const auto *clip = store.Get<engine::scene::AnimationClip>(store.FindFirstChild(made, "Walk"));
+	REQUIRE(clip != nullptr);
+	CHECK(clip->Rig == skeleton->Rig);
+	engine::core::ByteReader bytes(store.Get<engine::scene::AnimationBuffer>(clip->Buffer)->Data);
+	engine::assets::AnimationData data;
+	REQUIRE(engine::assets::Animation::Read(bytes, data));
+	CHECK(data.Duration == 1.0f);
+	REQUIRE(data.Channels.size() == 1);
+	CHECK(data.Channels[0].Joint == bone->Joint);
+	// A `Constant` pose holds until the key after it.
+	REQUIRE(data.Channels[0].Keys.size() == 3);
+	CHECK(data.Channels[0].Keys[1].Transform.Position.X == 0.0f);
+	CHECK(data.Channels[0].Keys[2].Transform.Position.X == 1.0f);
 }
 
 TEST_CASE("roblox mesh parts draw their meshes from a roblox assets folder", "[studio][robloximport][mesh]") {

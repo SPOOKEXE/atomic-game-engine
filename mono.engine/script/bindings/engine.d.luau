@@ -3476,6 +3476,10 @@ end
 declare extern type Weld extends JointInstance with
 end
 
+declare extern type Motor6D extends JointInstance with
+	Transform: CFrame
+end
+
 declare extern type WeldConstraint extends Instance with
 	read Active: boolean
 	Enabled: boolean
@@ -7182,6 +7186,7 @@ type CreatableInstances = {
 	RopeConstraint: RopeConstraint,
 	SpringConstraint: SpringConstraint,
 	Weld: Weld,
+	Motor6D: Motor6D,
 	WeldConstraint: WeldConstraint,
 	BloomEffect: BloomEffect,
 	DepthOfFieldEffect: DepthOfFieldEffect,

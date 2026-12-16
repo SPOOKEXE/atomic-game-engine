@@ -106,8 +106,7 @@ namespace {
 		return w;
 	}
 
-	// Skinned: one bone, so skin weights follow the vertices. The bone,
-	// subset and name tables after the levels of detail are not read.
+	// Skinned by two bones, through one subset that lists them in reverse.
 	Writer Version4() {
 		Writer w;
 		w.Bytes = "version 4.00\n";
@@ -116,17 +115,31 @@ namespace {
 		w.Word(4);
 		w.Word(2);
 		w.Half(0);
+		w.Half(2);
+		w.Word(9);
 		w.Half(1);
-		w.Word(0);
-		w.Half(0);
 		w.Byte(0);
 		w.Byte(0);
 		Vertices(w, 40);
-		for (int i = 0; i < 4 * 8; ++i)
-			w.Byte(0);
+		for (int vertex = 0; vertex < 4; ++vertex) {
+			for (const uint8_t bone : {0, 1, 0, 0})
+				w.Byte(bone);
+			for (const uint8_t weight : {200, 55, 0, 0})
+				w.Byte(weight);
+		}
 		Faces(w, 2);
-		for (int i = 0; i < 60; ++i)
-			w.Byte(0); // a bone record
+		for (const auto &[name, parent] : {std::pair{0u, 0xFFFF}, std::pair{5u, 0}}) {
+			w.Word(name);
+			w.Half(static_cast<uint16_t>(parent));
+			for (int i = 0; i < 54; ++i)
+				w.Byte(0);
+		}
+		w.Bytes += std::string("Root\0Tail", 9);
+		for (const uint32_t range : {0u, 2u, 0u, 4u, 2u})
+			w.Word(range);
+		w.Half(1);
+		for (int i = 0; i < 25; ++i)
+			w.Half(0);
 		return w;
 	}
 }
@@ -171,19 +184,24 @@ TEST_CASE("a mesh with levels of detail keeps only the first", "[bake][roblox][m
 	CHECK(mesh.Indices.size() == 6);
 }
 
-TEST_CASE("a skinned version 4 mesh is read in its rest pose", "[bake][roblox][mesh]") {
+TEST_CASE("a skinned version 4 mesh names its bones through its subset", "[bake][roblox][mesh]") {
 	RobloxMesh mesh;
 	std::string failure;
 	REQUIRE(ReadRobloxMesh(Version4().Span(), mesh, failure));
 	CHECK(mesh.Version == 400);
+	REQUIRE(mesh.Bones.size() == 2);
+	CHECK(mesh.Bones[1].Name == "Tail");
+	CHECK(mesh.Bones[1].Parent == 0);
+	REQUIRE(mesh.Joints.size() == 4);
+	CHECK(mesh.Joints[3][0] == 1);
+	CHECK(mesh.Joints[3][1] == 0);
+	CHECK(mesh.Weights[3][0] == 200);
 	CHECK(mesh.Indices == std::vector<uint32_t>{0, 1, 2, 0, 2, 3});
 }
 
 TEST_CASE("a malformed or truncated mesh is refused", "[bake][roblox][mesh]") {
 	for (const Writer &whole : {Version2(40), Version3(), Version4()}) {
-		// Version 4's bone record is after everything read, so cut before it.
-		const size_t readable = whole.Bytes.size() - (whole.Bytes[8] == '4' ? 60 : 0);
-		for (size_t length = 0; length < readable; ++length) {
+		for (size_t length = 0; length < whole.Bytes.size(); ++length) {
 			RobloxMesh mesh;
 			std::string failure;
 			CAPTURE(length);

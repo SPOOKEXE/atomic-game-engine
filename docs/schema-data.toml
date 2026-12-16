@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 436
-classes = 230
-properties = 4827
+components = 438
+classes = 231
+properties = 4840
 enums = 128
 functions = 277
 
@@ -3056,6 +3056,30 @@ padded = false
 wire_size = 12
 described = false
 
+["components"."scene.MotorJoint"]
+name = "scene.MotorJoint"
+kind = "Data"
+size = 8
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.MotorRigState"]
+name = "scene.MotorRigState"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.NetworkOwner"]
 name = "scene.NetworkOwner"
 kind = "Data"
@@ -5621,7 +5645,7 @@ name = "AnimationBuffer"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.AnimationBuffer"]
-property_count = 7
+property_count = 8
 
 ["classes"."AnimationBuffer"."properties"."Parent"]
 name = "Parent"
@@ -5706,6 +5730,18 @@ scriptable = true
 nullable = false
 reads = ["scene.AnimationBuffer"]
 writes = []
+
+["classes"."AnimationBuffer"."properties"."Clip"]
+name = "Clip"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.AnimationBuffer"]
+writes = ["scene.AnimationBuffer"]
 
 ["classes"."AnimationTrack"]
 name = "AnimationTrack"
@@ -28973,6 +29009,157 @@ scriptable = true
 nullable = false
 reads = ["script.Disabled"]
 writes = ["script.Disabled"]
+
+["classes"."Motor6D"]
+name = "Motor6D"
+creatable = true
+inherits = "JointInstance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.JointInstance", "scene.MotorJoint"]
+property_count = 12
+
+["classes"."Motor6D"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."Motor6D"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."Motor6D"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."Motor6D"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."Motor6D"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."Motor6D"."properties"."Part0"]
+name = "Part0"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.JointInstance"]
+writes = ["scene.JointInstance"]
+
+["classes"."Motor6D"."properties"."Part1"]
+name = "Part1"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.JointInstance"]
+writes = ["scene.JointInstance"]
+
+["classes"."Motor6D"."properties"."C0"]
+name = "C0"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.JointInstance"]
+writes = ["scene.JointInstance"]
+
+["classes"."Motor6D"."properties"."C1"]
+name = "C1"
+type = "CFrame"
+value_size = 28
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.JointInstance"]
+writes = ["scene.JointInstance"]
+
+["classes"."Motor6D"."properties"."Enabled"]
+name = "Enabled"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.JointInstance"]
+writes = ["scene.JointInstance"]
+
+["classes"."Motor6D"."properties"."Active"]
+name = "Active"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy", "scene.JointInstance"]
+writes = []
+
+["classes"."Motor6D"."properties"."Transform"]
+name = "Transform"
+type = "CFrame"
+value_size = 28
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Bone", "scene.MotorJoint"]
+writes = ["scene.Bone"]
 
 ["classes"."NodeCanvas"]
 name = "NodeCanvas"

@@ -1,5 +1,7 @@
 #include "ImportedValues.hpp"
+#include "RobloxRigs.hpp"
 
+#include <engine/assets/Animation.hpp>
 #include <engine/bake/Image.hpp>
 #include <engine/bake/RobloxMesh.hpp>
 #include <engine/bake/RobloxUnion.hpp>
@@ -19,10 +21,14 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -263,6 +269,9 @@ namespace studio {
 			},
 			BuiltinClassSubstitution{"TrussPart", "Part", "truss geometry is approximated as a box"},
 			BuiltinClassSubstitution{"UnionOperation", "Part", "union geometry is approximated as a box"},
+			BuiltinClassSubstitution{
+				"KeyframeSequence", "Animation", "keyframes are baked into an AnimationBuffer"
+			},
 			BuiltinClassSubstitution{
 				"Sky", "SkyboxTextures", "sky settings are approximated as six textures"
 			},
@@ -625,6 +634,8 @@ namespace studio {
 			// texture is its Material's `ColorMap`; a Decal's, Texture's or
 			// particle's is its own `Texture`.
 			if (propertyName == "MeshContent") return "MeshId";
+			// A Roblox bone's `CFrame` is where it rests.
+			if (sourceClass == "Bone" && propertyName == "CFrame") return "RestCFrame";
 			if (sourceClass == "MeshPart" &&
 				(propertyName == "TextureID" || propertyName == "TextureContent"))
 				return "ColorMap";
@@ -972,6 +983,8 @@ namespace studio {
 			std::map<std::array<uint32_t, 8>, engine::ecs::Entity> Materials{};
 			std::unordered_map<std::string, size_t> MaterialNames{};
 			engine::ecs::Entity MaterialFolder = engine::ecs::NULL_ENTITY;
+			// Parts whose mesh names bones, with its path, until the rigs are bound.
+			std::vector<std::pair<engine::ecs::Entity, std::string>> SkinnedParts{};
 		};
 
 		// `ResolveNode` and `UsesFolderFallback`, remembered per class name for
@@ -1401,7 +1414,11 @@ namespace studio {
 		// Play client receives it with the parts. `white` replaces the vertex
 		// colours with white, for a union drawn in its part colour.
 		engine::core::Name SharedMesh(
-			BuildState &state, const std::string &key, const engine::bake::RobloxMesh &mesh, bool white
+			BuildState &state,
+			const std::string &key,
+			const engine::bake::RobloxMesh &mesh,
+			bool white,
+			const std::function<void(engine::scene::EditableMeshGeometry &)> &skin = {}
 		) {
 			AssetLibrary &library = *state.Assets;
 			const std::string fullKey = key + (white ? " white" : "");
@@ -1424,6 +1441,7 @@ namespace studio {
 					geometry.Alphas.push_back(1.0f - opacity);
 			}
 			geometry.Indices = mesh.Indices;
+			if (skin) skin(geometry);
 			const engine::ecs::Entity editable =
 				state.Store.CreateInstance(engine::scene::EditableMeshClass(), fullKey);
 			engine::core::Name name;
@@ -1535,7 +1553,12 @@ namespace studio {
 		// part fits the mesh to its Size, as Roblox does. A collidable part
 		// collides per `SetMeshCollision`. A part whose mesh is not in the folder
 		// keeps its MeshId and draws the engine's fallback.
-		void AttachPartMesh(BuildState &state, const std::string &path, engine::ecs::Entity part) {
+		//
+		// A mesh that names bones waits until `rigsBound`, and is then skinned to
+		// the rig whose limb the part is, if it is one.
+		void AttachPartMesh(
+			BuildState &state, const std::string &path, engine::ecs::Entity part, bool rigsBound = false
+		) {
 			if (state.Assets == nullptr) return;
 			engine::core::Name meshId;
 			if (!state.Store.GetProperty(part, engine::core::Name("MeshId"), &meshId, sizeof(meshId)) ||
@@ -1547,9 +1570,25 @@ namespace studio {
 			const engine::bake::RobloxMesh *mesh =
 				LoadAssetMesh(library, std::to_string(*id) + ".mesh", library.Parts);
 			if (mesh == nullptr) return;
+			if (!mesh->Bones.empty() && !rigsBound) {
+				state.SkinnedParts.emplace_back(part, path);
+				return;
+			}
+			std::string key = "Mesh " + std::to_string(*id);
+			std::function<void(engine::scene::EditableMeshGeometry &)> skin;
+			const auto *limb = state.Store.Get<engine::scene::CharacterLimb>(part);
+			if (limb != nullptr && !mesh->Bones.empty()) {
+				// A bone the rig lacks leaves its vertices to the limb's own.
+				const uint16_t own = state.Store.Get<engine::scene::Bone>(limb->Bone)->Joint;
+				const auto &rig = state.Store.Get<engine::scene::Skeleton>(limb->Root)->Rig;
+				key += " " + std::string(rig.Text()) + " " + std::to_string(own);
+				skin = [&store = state.Store, root = limb->Root, mesh, own](auto &geometry) {
+					SkinToRig(*mesh, RigSlotsOf(store, root), own, geometry);
+				};
+			}
 			engine::game::PropertyValue content;
 			content.Type = engine::ecs::PropertyType::Name;
-			content.Name = SharedMesh(state, "Mesh " + std::to_string(*id), *mesh, false);
+			content.Name = SharedMesh(state, key, *mesh, false, skin);
 			if (!content.Name.IsValid()) return;
 			bool collides = false;
 			bool anchored = false;
@@ -1563,6 +1602,60 @@ namespace studio {
 				return;
 			}
 			state.Report.PartMeshes++;
+			if (skin) {
+				engine::scene::SkinMotorLimb(state.Store, part);
+				state.Report.SkinnedParts++;
+			}
+		}
+
+		// Binds the place's `Motor6D` rigs, then what names their bones: skinned
+		// meshes and `KeyframeSequence` clips.
+		void
+		BindRobloxRigs(BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder) {
+			engine::ecs::Store &store = state.Store;
+			// Roblox makes a controller's Animator when its first track loads.
+			for (const engine::bake::RobloxInstance *node : preorder) {
+				const auto built = state.Built.find(node);
+				if (built == state.Built.end()) continue;
+				const engine::ecs::Entity instance = built->second;
+				const engine::ecs::ClassId animator =
+					engine::ecs::Classes::Find(engine::core::Name("Animator"));
+				if (node->ClassName == "AnimationController" &&
+					store.FindFirstChildOfClass(instance, animator) == engine::ecs::NULL_ENTITY)
+					store.SetParent(store.CreateInstance(animator, "Animator"), instance);
+			}
+			state.Report.RigJoints = engine::scene::BindMotorRigs(store);
+
+			for (const auto &[part, path] : state.SkinnedParts)
+				AttachPartMesh(state, path, part, true);
+
+			for (const engine::bake::RobloxInstance *node : preorder) {
+				const auto built = state.Built.find(node);
+				if (built == state.Built.end() || node->ClassName != "KeyframeSequence") continue;
+				const engine::ecs::Entity instance = built->second;
+				if (!store.Has<engine::scene::AnimationClip>(instance)) continue;
+				const engine::ecs::Entity rig = RigForSequence(store, instance, *node);
+				engine::core::ByteWriter bytes;
+				if (rig == engine::ecs::NULL_ENTITY ||
+					!engine::assets::Animation::Write(
+						bytes, ReadKeyframeSequence(*node, RigSlotsOf(store, rig))
+					)) {
+					state.Report.Notes.push_back(node->Name + ": no rig in the place has its bones");
+					continue;
+				}
+				const engine::ecs::Entity buffer = store.CreateInstance(
+					engine::ecs::Classes::Find(engine::core::Name("AnimationBuffer")), "Keyframes"
+				);
+				if (!engine::scene::SetAnimationBuffer(store, buffer, bytes.Bytes())) {
+					state.Report.Notes.push_back(node->Name + ": the engine refused its keyframes");
+					continue;
+				}
+				store.SetParent(buffer, instance);
+				auto *clip = store.GetMutable<engine::scene::AnimationClip>(instance);
+				clip->Rig = store.Get<engine::scene::Skeleton>(rig)->Rig;
+				clip->Buffer = buffer;
+				state.Report.Clips++;
+			}
 		}
 
 		// The content name of the shared EditableImage for image asset `id`,
@@ -1959,6 +2052,11 @@ namespace studio {
 				state.Store.Set(instance, engine::script::Disabled{});
 				state.Report.DisabledScripts++;
 			}
+
+			// Baked whole by `BindRobloxRigs`.
+			if (node.ClassName == "KeyframeSequence" &&
+				state.Store.Has<engine::scene::AnimationClip>(instance))
+				return instance;
 
 			const bool specialConsumed = shaped && shape->FromSpecialMesh;
 			for (const engine::bake::RobloxInstance &child : node.Children) {
@@ -2462,6 +2560,7 @@ namespace studio {
 				}
 			}
 
+			if (resolution.Substitution != nullptr && instance.ClassName == "KeyframeSequence") return;
 			const engine::bake::RobloxInstance *consumed =
 				shape != nullptr && shape->FromSpecialMesh ? SpecialMeshOf(instance) : nullptr;
 			for (const engine::bake::RobloxInstance &child : instance.Children) {
@@ -2746,6 +2845,7 @@ namespace studio {
 		const auto preorder = PreorderOf(model);
 		ResolveRobloxReferences(state, preorder);
 		PlaceModelPivots(state, preorder);
+		BindRobloxRigs(state, preorder);
 		for (const auto &[reason, count] : assets.Unions) {
 			candidate.UnionBoxes += count;
 			candidate.Notes.push_back(std::to_string(count) + " union(s) stayed boxes: " + reason);
@@ -3106,6 +3206,13 @@ namespace studio {
 				"textures: " + std::to_string(import.Textures) + " images on " +
 				std::to_string(import.TextureSlots) + " slots, " +
 				std::to_string(import.TextureSlotsMissing) + " slots kept their Roblox asset"
+			);
+		}
+		if (import.RigJoints + import.Clips > 0) {
+			line(
+				"rigs: " + std::to_string(import.RigJoints) + " motors pose " +
+				std::to_string(import.SkinnedParts) + " skinned parts, " + std::to_string(import.Clips) +
+				" keyframe sequences baked"
 			);
 		}
 		if (import.Materials > 0) {

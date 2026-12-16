@@ -73,6 +73,65 @@ namespace engine::bake {
 			return true;
 		}
 
+		constexpr size_t BONE_BYTES = 60;
+		constexpr size_t SUBSET_BYTES = 72;
+		constexpr uint32_t SUBSET_BONES = 26;
+
+		// The bones, their names and the subsets that follow the levels of
+		// detail. Turns each vertex's subset-local bone numbers into mesh ones.
+		bool ReadSkin(
+			detail::Cursor &cursor,
+			uint16_t bones,
+			uint32_t nameBytes,
+			uint16_t subsets,
+			RobloxMesh &mesh,
+			std::string &failure
+		) {
+			if (!cursor.Has(bones, BONE_BYTES)) return Fail(failure, "bones exceed the data");
+			std::vector<uint32_t> names;
+			for (uint16_t i = 0; i < bones; ++i) {
+				names.push_back(cursor.Word());
+				RobloxMeshBone bone;
+				bone.Parent = cursor.Half();
+				if (bone.Parent >= bones) bone.Parent = RobloxMeshBone::NO_PARENT;
+				// The level of detail parent, culling distance and rest frame.
+				cursor.Skip(BONE_BYTES - 6);
+				mesh.Bones.push_back(std::move(bone));
+			}
+			if (!cursor.Has(nameBytes, 1)) return Fail(failure, "bone names exceed the data");
+			std::string text(nameBytes, '\0');
+			for (char &letter : text)
+				letter = static_cast<char>(cursor.Byte());
+			for (uint16_t i = 0; i < bones; ++i)
+				if (names[i] < text.size()) mesh.Bones[i].Name = text.c_str() + names[i];
+
+			if (!cursor.Has(subsets, SUBSET_BYTES)) return Fail(failure, "subsets exceed the data");
+			const auto local = mesh.Joints;
+			for (uint16_t i = 0; i < subsets; ++i) {
+				cursor.Skip(8); // the faces it draws
+				const uint64_t first = cursor.Word();
+				const uint64_t last = first + cursor.Word();
+				const uint32_t used = cursor.Word();
+				std::array<uint16_t, SUBSET_BONES> palette{};
+				for (auto &bone : palette)
+					bone = cursor.Half();
+				if (last > mesh.Joints.size() || used > SUBSET_BONES)
+					return Fail(failure, "a subset is out of range");
+				for (uint64_t vertex = first; vertex < last; ++vertex)
+					for (size_t slot = 0; slot < 4; ++slot)
+						mesh.Joints[vertex][slot] =
+							local[vertex][slot] < used ? palette[local[vertex][slot]] : uint16_t{0};
+			}
+			for (size_t vertex = 0; vertex < mesh.Joints.size(); ++vertex)
+				for (size_t slot = 0; slot < 4; ++slot)
+					if (mesh.Joints[vertex][slot] >= bones) {
+						if (mesh.Weights[vertex][slot] != 0)
+							return Fail(failure, "a vertex names a bone past the last");
+						mesh.Joints[vertex][slot] = 0;
+					}
+			return true;
+		}
+
 		// Versions 2 to 5. The header states its own size, so the fields a
 		// version adds at its end are skipped by that size rather than read.
 		bool ReadBinary(detail::Cursor &cursor, uint32_t version, RobloxMesh &mesh, std::string &failure) {
@@ -80,7 +139,8 @@ namespace engine::bake {
 			const uint16_t headerSize = cursor.Half();
 			uint32_t vertexSize = 40;
 			uint32_t vertices = 0, faces = 0;
-			uint16_t lods = 0, bones = 0;
+			uint16_t lods = 0, bones = 0, subsets = 0;
+			uint32_t nameBytes = 0;
 			if (version < 400) {
 				vertexSize = cursor.Byte();
 				const uint8_t faceSize = cursor.Byte();
@@ -97,6 +157,8 @@ namespace engine::bake {
 				faces = cursor.Word();
 				lods = cursor.Half();
 				bones = cursor.Half();
+				nameBytes = cursor.Word();
+				subsets = cursor.Half();
 			}
 			if (cursor.Broken) return Fail(failure, "truncated header");
 			if (vertexSize != 36 && vertexSize != 40) return Fail(failure, "vertex size is not 36 or 40");
@@ -123,7 +185,14 @@ namespace engine::bake {
 			}
 			if (bones > 0) {
 				if (!cursor.Has(vertices, 8)) return Fail(failure, "skin weights exceed the data");
-				cursor.Skip(static_cast<size_t>(vertices) * 8);
+				mesh.Joints.resize(vertices);
+				mesh.Weights.resize(vertices);
+				for (uint32_t i = 0; i < vertices; ++i) {
+					for (auto &joint : mesh.Joints[i])
+						joint = cursor.Byte();
+					for (auto &weight : mesh.Weights[i])
+						weight = cursor.Byte();
+				}
 			}
 			if (!cursor.Has(faces, 12)) return Fail(failure, "face count exceeds the data");
 			std::vector<uint32_t> indices;
@@ -135,6 +204,7 @@ namespace engine::bake {
 			for (auto &boundary : boundaries)
 				boundary = cursor.Word();
 			if (cursor.Broken) return Fail(failure, "truncated");
+			if (bones > 0 && !ReadSkin(cursor, bones, nameBytes, subsets, mesh, failure)) return false;
 
 			// Boundaries are face indices; the first range is the full mesh.
 			size_t first = 0, last = faces;
