@@ -99,13 +99,67 @@ namespace engine::scene {
 		}
 	}
 
+	void KeepLocalTags(ecs::Store &store) {
+		const LocalTagNames *held = store.AdoptOnly() ? store.Resource<LocalTagNames>() : nullptr;
+		if (held == nullptr) return;
+		// Read before anything is written: the usual beat has nothing to do.
+		const TagTable *adopted = store.Resource<TagTable>();
+		if (adopted != nullptr && adopted->Names.size() == TagTable::MAXIMUM &&
+			std::ranges::equal(adopted->Names, held->Names, [](const core::Name &now, const core::Name &own) {
+				return !own.IsValid() || now == own;
+			})) {
+			return;
+		}
+
+		LocalTagNames local = *held;
+		TagTable &table = TagsOf(store);
+		table.Names.resize(TagTable::MAXIMUM);
+		for (size_t bit = 0; bit < local.Names.size(); bit++) {
+			const core::Name name = local.Names[bit];
+			if (!name.IsValid()) continue;
+			const uint32_t own = 1u << bit;
+			const uint32_t adoptedBit = table.Find(name);
+			if (adoptedBit == own) continue;
+			if (adoptedBit == 0 && !table.Names[bit].IsValid()) {
+				table.Names[bit] = name;
+				continue;
+			}
+			// Named by the authority as well, or its names have grown into this
+			// bit. Either way the bit is no longer this replica's.
+			local.Names[bit] = core::Name();
+			store.Each<Tags>([&](ecs::Entity instance, Tags &tags) {
+				if ((tags.Mask & own) == 0 || !ecs::Store::IsPredicted(instance)) return;
+				tags.Mask = (tags.Mask & ~own) | adoptedBit;
+			});
+		}
+		store.SetResource(local);
+	}
+
 	uint32_t RegisterTag(ecs::Store &store, const core::Name &name, uint32_t holding) {
 		if (!name.IsValid()) {
 			return 0;
 		}
+		KeepLocalTags(store);
 		TagTable &table = TagsOf(store);
 		if (const uint32_t existing = table.Find(name)) {
 			return existing;
+		}
+
+		if (store.AdoptOnly()) {
+			table.Names.resize(TagTable::MAXIMUM);
+			const auto free =
+				std::find_if(table.Names.rbegin(), table.Names.rend(), [](const core::Name &slot) {
+					return !slot.IsValid();
+				});
+			if (free == table.Names.rend()) return 0;
+			*free = name;
+			const auto bit = static_cast<size_t>(table.Names.rend() - free) - 1;
+			LocalTagNames local;
+			if (const LocalTagNames *held = store.Resource<LocalTagNames>()) local = *held;
+			local.Names.resize(TagTable::MAXIMUM);
+			local.Names[bit] = name;
+			store.SetResource(local);
+			return 1u << bit;
 		}
 
 		if (table.Names.size() >= TagTable::MAXIMUM &&
@@ -188,28 +242,95 @@ namespace engine::scene {
 		return bit != 0 && (tags->Mask & bit) != 0;
 	}
 
-	uint64_t FirstTagChange(const ecs::Store &store) {
-		const TagTable *table = store.Resource<TagTable>();
-		return table == nullptr ? 1 : table->NextChange;
+	namespace {
+		// Moves a replica's reader to the tags as they are, handing `report` each
+		// edge on the way.
+		template <typename Report> void CompareTags(ecs::Store &store, TagCursor &cursor, Report &&report) {
+			const TagTable *table = store.Resource<TagTable>();
+			if (table == nullptr) return;
+			store.Observe<Tags>();
+			const uint64_t version = store.ComponentChangeVersion<Tags>();
+			const bool renamed = cursor.Names != table->Names;
+			if (cursor.Compares && !renamed && cursor.Version == version) return;
+
+			const auto nameOf = [](const std::vector<core::Name> &names, uint32_t mask, size_t bit) {
+				return bit < names.size() && (mask & (1u << bit)) != 0 ? names[bit] : core::Name();
+			};
+			if (renamed) {
+				for (size_t bit = 0; bit < std::max(cursor.Names.size(), table->Names.size()); bit++) {
+					const core::Name before = nameOf(cursor.Names, ~0u, bit);
+					const core::Name after = nameOf(table->Names, ~0u, bit);
+					if (before == after) continue;
+					if (before.IsValid()) report(TagChangeKind::TagReleased, ecs::NULL_ENTITY, before);
+					if (after.IsValid()) report(TagChangeKind::TagRegistered, ecs::NULL_ENTITY, after);
+				}
+			}
+			const auto compare = [&](ecs::Entity instance, uint32_t before, uint32_t after) {
+				for (size_t bit = 0; bit < TagTable::MAXIMUM; bit++) {
+					const core::Name was = nameOf(cursor.Names, before, bit);
+					const core::Name now = nameOf(table->Names, after, bit);
+					if (was == now) continue;
+					if (was.IsValid()) report(TagChangeKind::InstanceRemoved, instance, was);
+					if (now.IsValid()) report(TagChangeKind::InstanceAdded, instance, now);
+				}
+			};
+
+			std::map<uint64_t, uint32_t> held;
+			store.Each<const Tags>([&](ecs::Entity instance, const Tags &tags) {
+				if (tags.Mask == 0) return;
+				held.emplace(instance.Id, tags.Mask);
+				const auto before = cursor.Held.find(instance.Id);
+				compare(instance, before == cursor.Held.end() ? 0 : before->second, tags.Mask);
+			});
+			for (const auto &[id, mask] : cursor.Held) {
+				const ecs::Entity instance{id};
+				if (!held.contains(id) && store.Alive(instance)) compare(instance, mask, 0);
+			}
+			cursor.Held = std::move(held);
+			cursor.Names = table->Names;
+			cursor.Version = version;
+			cursor.Compares = true;
+		}
 	}
 
-	std::vector<TagChange> TakeTagChanges(const ecs::Store &store, uint64_t &cursor) {
+	TagCursor FirstTagChange(ecs::Store &store) {
+		TagCursor cursor;
+		if (const TagTable *table = store.Resource<TagTable>()) cursor.Sequence = table->NextChange;
+		if (store.AdoptOnly()) {
+			cursor.Compares = true;
+			cursor.Version = ~uint64_t{0};
+			CompareTags(store, cursor, [](TagChangeKind, ecs::Entity, const core::Name &) {});
+		}
+		return cursor;
+	}
+
+	std::vector<TagChange> TakeTagChanges(ecs::Store &store, TagCursor &cursor) {
 		std::vector<TagChange> out;
+		if (store.AdoptOnly()) {
+			// A world turned into a replica after this reader began starts from
+			// what it holds now.
+			const bool begun = cursor.Compares;
+			KeepLocalTags(store);
+			CompareTags(store, cursor, [&](TagChangeKind kind, ecs::Entity instance, const core::Name &tag) {
+				if (begun) out.push_back({cursor.Sequence++, kind, instance, tag});
+			});
+			return out;
+		}
 		const TagTable *table = store.Resource<TagTable>();
 		if (table == nullptr) {
 			return out;
 		}
-		if (cursor > table->NextChange) {
+		if (cursor.Sequence > table->NextChange) {
 			// A restored table counts from its own start; a cursor past it
 			// would skip everything until the count caught up.
-			cursor = table->Changes.empty() ? table->NextChange : table->Changes.front().Sequence;
+			cursor.Sequence = table->Changes.empty() ? table->NextChange : table->Changes.front().Sequence;
 		}
 		for (const TagChange &change : table->Changes) {
-			if (change.Sequence >= cursor) {
+			if (change.Sequence >= cursor.Sequence) {
 				out.push_back(change);
 			}
 		}
-		cursor = table->NextChange;
+		cursor.Sequence = table->NextChange;
 		return out;
 	}
 }

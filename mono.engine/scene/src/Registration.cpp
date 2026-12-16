@@ -2166,8 +2166,12 @@ namespace engine::scene {
 		// they mean, so a world restored with the masks and without the table
 		// would have every tagged object in a group with no name - and a surface
 		// camera filtering by name would match nothing, silently.
-		void WriteTagTables(core::ByteWriter &writer, const void *source, size_t count) {
-			const auto *tables = static_cast<const TagTable *>(source);
+		//
+		// One pair for `TagTable` and `LocalTagNames`, which both hold a name per
+		// bit in `Names`.
+		template <typename Table>
+		void WriteTagNames(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *tables = static_cast<const Table *>(source);
 			for (size_t index = 0; index < count; index++) {
 				writer.WriteUInt32(static_cast<uint32_t>(tables[index].Names.size()));
 
@@ -2180,8 +2184,9 @@ namespace engine::scene {
 			}
 		}
 
-		void ReadTagTables(core::ByteReader &reader, void *destination, size_t count) {
-			auto *tables = static_cast<TagTable *>(destination);
+		template <typename Table>
+		void ReadTagNames(core::ByteReader &reader, void *destination, size_t count) {
+			auto *tables = static_cast<Table *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				tables[index].Names.clear();
 
@@ -3097,6 +3102,10 @@ namespace engine::scene {
 		 "meet. "
 		 "The index is the bit `Collider::Layer` holds.",
 		 true},
+		{"scene.LocalTagNames",
+		 "Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each "
+		 "time the authority's arrives.",
+		 true},
 		{"scene.TagTable",
 		 "Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` "
 		 "sets. A mask means nothing without the table beside it.",
@@ -3513,7 +3522,12 @@ namespace engine::scene {
 		// `Store::SetResource` - under the compiler's spelling of the type, and
 		// aborting outright once the table is sealed.
 		ecs::Components::Register<SurfaceTable>("scene.SurfaceTable", WriteSurfaceTables, ReadSurfaceTables);
-		ecs::Components::Register<TagTable>("scene.TagTable", WriteTagTables, ReadTagTables);
+		ecs::Components::Register<TagTable>(
+			"scene.TagTable", WriteTagNames<TagTable>, ReadTagNames<TagTable>
+		);
+		ecs::Components::Register<LocalTagNames>(
+			"scene.LocalTagNames", WriteTagNames<LocalTagNames>, ReadTagNames<LocalTagNames>
+		);
 
 		// **The baked collision shapes, and they do not cross.** A hull is
 		// derived from content the receiving side already has, so putting it on

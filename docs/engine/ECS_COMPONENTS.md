@@ -234,7 +234,7 @@ state until v0.19.
 | `scene.CellMember` | 12 | 4 | yes | yes | . | . | . | On the root of an authored subtree: the streaming cell its pivot was authored in. Written by `AssignCells` from authored placements and not moved as the subtree moves. |
 | `scene.CellResidency` | 64 | 8 | yes | . | yes | . | yes | On a `StreamingCell`: what the cell is doing in this process, with its revision, demand, bytes and last failure. Never saved or sent. |
 | `scene.Character` | 16 | 8 | yes | yes | . | . | . | On a character `Model`: handles to its root part and its `Humanoid`. Controls, tools and camera code all start here; which player keeps it is the `Player`'s roster. |
-| `scene.CharacterChanges` | 24 | 8 | yes | . | . | . | yes | Resource: the ordered queue of possession and roster changes since the last drain, emptied into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals. |
+| `scene.CharacterChanges` | 56 | 8 | yes | . | . | . | yes | Resource: the latest possession and roster changes in order, which each script runtime reads into the `CharacterAdded`, `CharacterRemoving` and `CharacterRosterChanged` script signals. |
 | `scene.CharacterFidelity` | 40 | 8 | yes | yes | . | . | yes | On a `Humanoid`: the simulation tier `character.tier` gave it, why, its tick interval, its last step tick and what promotes it (importance, a promotion deadline, last health and state revision). Snapshot only; never replicated or carried through a portal. |
 | `scene.CharacterFidelitySettings` | 24 | 4 | yes | yes | . | . | yes | World resource: the viewer distances, hysteresis and promotion time `character.tier` tiers characters by, and whether tiers are on. Written by `CharacterService:SetFidelitySettings`. |
 | `scene.CharacterHold` | 32 | 8 | yes | yes | . | . | . | On the root of a character a seat or a ragdoll carries: who holds it and the collision mask its capsule gets back. Its controller does not step while the row is there. |
@@ -310,6 +310,7 @@ state until v0.19.
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
 | `scene.LocalMoveIntent` | 60 | 4 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
+| `scene.LocalTagNames` | 24 | 8 | yes | . | . | . | yes | Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each time the authority's arrives. |
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | yes | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
 | `scene.LocalWeldOffsets` | 56 | 8 | yes | . | . | . | yes | Resource: on a replica, the offset each `WeldConstraint` the client made holds its parts at. Never saved or replicated. |
 | `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
@@ -537,4 +538,4 @@ state until v0.19.
 
 ---
 
-448 components registered by the engine, 0 without a description.
+449 components registered by the engine, 0 without a description.

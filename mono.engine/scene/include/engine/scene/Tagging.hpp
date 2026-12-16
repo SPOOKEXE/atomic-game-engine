@@ -27,7 +27,8 @@
 //
 // **Every edge is logged.** `AddTag`, `RemoveTag` and `RegisterTag` append to
 // `TagTable::Changes`, a bounded log each script runtime reads past its own
-// cursor to fire `CollectionService`'s signals.
+// cursor to fire `CollectionService`'s signals. A replica adopts its tags, so a
+// runtime there compares them with what it last saw instead: see `TagCursor`.
 //
 // @tier L7 · shared
 
@@ -36,6 +37,7 @@
 #include <engine/scene/Components.hpp>
 
 #include <cstdint>
+#include <map>
 #include <vector>
 
 namespace engine::ecs {
@@ -134,6 +136,24 @@ namespace engine::scene {
 		std::vector<core::Name> Registered() const;
 	};
 
+	// The names a replica's own scripts registered, by bit.
+	//
+	// The authority's `TagTable` arrives whole and replaces the replica's, which
+	// would give a client's own tags to whatever the authority names next. So a
+	// replica registers from the last bit down, keeps those names here, and
+	// `KeepLocalTags` puts them back.
+	struct LocalTagNames {
+		std::vector<core::Name> Names;
+	};
+
+	// Puts a replica's own tag names back into the table it adopted.
+	//
+	// A name the authority has since registered too moves to the authority's bit
+	// on every row that carries it. Does nothing in an authority.
+	//
+	// @param store The world.
+	void KeepLocalTags(ecs::Store &store);
+
 	// The world's tag table, creating it on first use.
 	//
 	// @param store The world.
@@ -145,6 +165,9 @@ namespace engine::scene {
 	//
 	// A slot is reclaimed only when no `Tags` row, no `SurfaceCamera` filter
 	// and no bit in `holding` has it set, so no stored mask changes meaning.
+	//
+	// A replica takes the last free bit instead and never reclaims, since the
+	// names it holds are mostly the authority's.
 	//
 	// @param store   The world.
 	// @param name    The tag.
@@ -185,19 +208,44 @@ namespace engine::scene {
 	// @return `true` when the entity has the tag.
 	bool HasTag(const ecs::Store &store, ecs::Entity entity, const core::Name &name);
 
-	// The sequence a new reader should start at, so it hears only what
-	// happens after it starts.
+	// One reader's place in the tag edges.
+	//
+	// An authority logs its edges and the reader keeps a sequence. A replica
+	// adopts `Tags` rows and the table whole, so no edge is logged there and the
+	// reader keeps what it last saw to compare with.
+	struct TagCursor {
+		// The next `TagTable::Changes` sequence to read.
+		uint64_t Sequence = 1;
+
+		// Whether the three below hold a replica's state.
+		bool Compares = false;
+
+		// The epoch of `Tags` writes last compared.
+		uint64_t Version = 0;
+
+		// The table's names when last compared.
+		std::vector<core::Name> Names;
+
+		// The mask of every tagged instance when last compared, by entity id.
+		std::map<uint64_t, uint32_t> Held;
+	};
+
+	// Where a new reader should start, so it hears only what happens after it
+	// starts.
 	//
 	// @param store The world.
-	// @return The next change's sequence.
-	uint64_t FirstTagChange(const ecs::Store &store);
+	// @return The place of the next change.
+	TagCursor FirstTagChange(ecs::Store &store);
 
-	// The changes at or after `cursor`, which then moves past the newest.
+	// The changes since `cursor`, which then moves past the newest.
+	//
+	// In a replica an instance that lost a tag by being destroyed is not
+	// reported, as in an authority.
 	//
 	// @param store  The world.
 	// @param cursor The reader's position, advanced in place.
 	// @return The changes, oldest first.
-	std::vector<TagChange> TakeTagChanges(const ecs::Store &store, uint64_t &cursor);
+	std::vector<TagChange> TakeTagChanges(ecs::Store &store, TagCursor &cursor);
 
 	// Whether a mask satisfies a filter.
 	//

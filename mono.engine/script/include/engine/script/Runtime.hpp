@@ -38,6 +38,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
+#include <engine/scene/Tagging.hpp>
 #include <engine/scene/streaming/StreamingEventCursor.hpp>
 #include <engine/script/BreakSignals.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
@@ -1292,9 +1293,9 @@ namespace engine::script {
 		scene::StreamingEventCursor StreamingCursor;
 		// Where the world's zero was when scripts last heard of it.
 		world::WorldPoint HeardOrigin = world::WorldPointOf(Store, {});
-		// The next `scene::TagTable::Changes` sequence this runtime has not
-		// delivered. Starts at the log's end when the runtime is made.
-		uint64_t TagChangeCursor = 1;
+		// What this runtime has heard of the world's tags. Starts at now when
+		// the runtime is made.
+		scene::TagCursor TagChangeCursor;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 
