@@ -39,6 +39,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
 #include <engine/scene/Tagging.hpp>
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/streaming/StreamingEventCursor.hpp>
 #include <engine/script/BreakSignals.hpp>
 #include <engine/script/ComputeBridgeFwd.hpp>
@@ -1284,9 +1285,9 @@ namespace engine::script {
 		// The next `gui::VideoEvents` sequence this runtime has not delivered.
 		// Starts at the log's end when the runtime is made.
 		uint64_t VideoEventCursor = 1;
-		// The next `scene::CharacterStateEvents` sequence this runtime has not
-		// delivered. The log holds one tick, as the animation log does.
-		uint64_t CharacterStateCursor = 0;
+		// What this runtime has heard of the character state changes. The log
+		// holds one tick, as the animation log does.
+		scene::CharacterStateCursor StateCursor;
 		// What this runtime has heard of the breaks.
 		BreakNewsCursor BreakCursor;
 		// What this runtime has heard of `scene::StreamingEvents`.

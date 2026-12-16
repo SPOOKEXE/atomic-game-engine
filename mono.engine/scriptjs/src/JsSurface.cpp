@@ -1544,7 +1544,7 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor) {
+	std::string PumpJsCharacterStates(JSContext *context, scene::CharacterStateCursor &cursor) {
 		JsContext &bound = JsOf(context);
 		const std::vector<scene::CharacterStateEvent> events =
 			scene::TakeCharacterStateEvents(*bound.World, cursor);

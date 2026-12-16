@@ -1235,7 +1235,7 @@ namespace engine::script {
 
 	// Fires `Humanoid.StateChanged` and the per-state signals beside it for
 	// the character step's committed changes since `cursor`.
-	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor);
+	std::string PumpCharacterStates(lua_State *state, scene::CharacterStateCursor &cursor);
 
 	// Fires `WorldStreamingService`'s signals for what the last barriers did, in
 	// the order they did it.

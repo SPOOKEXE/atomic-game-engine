@@ -109,13 +109,25 @@ namespace engine::scene {
 		if (CharacterStateEvents *events = store.ResourceMutable<CharacterStateEvents>()) events->Log.clear();
 	}
 
-	std::vector<CharacterStateEvent> TakeCharacterStateEvents(const ecs::Store &store, uint64_t &cursor) {
+	std::vector<CharacterStateEvent>
+	TakeCharacterStateEvents(ecs::Store &store, CharacterStateCursor &cursor) {
 		std::vector<CharacterStateEvent> out;
+		if (store.AdoptOnly()) {
+			store.Each<const Humanoid>([&](ecs::Entity entity, const Humanoid &humanoid) {
+				const core::Name state = CharacterStateOf(store, entity);
+				const auto [seen, first] = cursor.Seen.try_emplace(entity, state);
+				if (first || seen->second == state) return;
+				out.push_back({0, entity, seen->second, state, humanoid.WalkSpeed});
+				seen->second = state;
+			});
+			std::erase_if(cursor.Seen, [&](const auto &entry) { return !store.Alive(entry.first); });
+			return out;
+		}
 		const CharacterStateEvents *events = store.Resource<CharacterStateEvents>();
 		if (events == nullptr) return out;
 		for (const CharacterStateEvent &event : events->Log)
-			if (event.Sequence >= cursor) out.push_back(event);
-		cursor = events->NextSequence;
+			if (event.Sequence >= cursor.Sequence) out.push_back(event);
+		cursor.Sequence = events->NextSequence;
 		return out;
 	}
 }

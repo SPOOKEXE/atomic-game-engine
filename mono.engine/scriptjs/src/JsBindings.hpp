@@ -315,7 +315,7 @@ namespace engine::script {
 	std::string PumpJsVideoEvents(JSContext *context, uint64_t &cursor);
 
 	// The Luau `PumpCharacterStates`' twin.
-	std::string PumpJsCharacterStates(JSContext *context, uint64_t &cursor);
+	std::string PumpJsCharacterStates(JSContext *context, scene::CharacterStateCursor &cursor);
 
 	// The Luau `PumpStreamingEvents`' twin.
 	std::string PumpJsStreamingEvents(JSContext *context, scene::StreamingEventCursor &cursor);

@@ -1129,7 +1129,7 @@ namespace engine::script {
 		note(PumpJsVideoEvents(Context, VideoEventCursor));
 
 		// The character step's state changes, where the Luau side delivers them.
-		note(PumpJsCharacterStates(Context, CharacterStateCursor));
+		note(PumpJsCharacterStates(Context, StateCursor));
 
 		// Streaming cells that came and went, where the Luau side delivers them.
 		note(PumpJsStreamingEvents(Context, StreamingCursor));

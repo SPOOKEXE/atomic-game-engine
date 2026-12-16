@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -137,7 +138,22 @@ namespace engine::scene {
 	// Empties the event log; the step calls it once per tick before it commits.
 	void BeginCharacterStateTick(ecs::Store &store);
 
-	// The events with a sequence at or after `cursor`, which then moves past
-	// the newest.
-	std::vector<CharacterStateEvent> TakeCharacterStateEvents(const ecs::Store &store, uint64_t &cursor);
+	// What one reader has heard of the state changes.
+	struct CharacterStateCursor {
+		// The next `CharacterStateEvents` sequence not read.
+		uint64_t Sequence = 0;
+
+		// On a replica, the state each humanoid was in at the last read.
+		std::unordered_map<ecs::Entity, core::Name> Seen;
+	};
+
+	// The events with a sequence at or after the cursor's, which then moves
+	// past the newest.
+	//
+	// A replica commits no states of its own to log. There the events are the
+	// humanoids whose adopted state differs from the last read, with
+	// `WalkSpeed` as the speed and `Sequence` 0. The first read of a humanoid
+	// gives no event.
+	std::vector<CharacterStateEvent>
+	TakeCharacterStateEvents(ecs::Store &store, CharacterStateCursor &cursor);
 }

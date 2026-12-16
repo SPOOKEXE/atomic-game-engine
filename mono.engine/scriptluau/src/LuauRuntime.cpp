@@ -1901,7 +1901,7 @@ namespace engine::script {
 			// The character step's state changes, beside the animation reports
 			// they usually explain.
 			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);
-			note(PumpCharacterStates(State, CharacterStateCursor));
+			note(PumpCharacterStates(State, StateCursor));
 		}
 		{
 			// Streaming cells that came and went, after the tree so a handler

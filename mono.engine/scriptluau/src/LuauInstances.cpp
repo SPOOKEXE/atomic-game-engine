@@ -1165,7 +1165,7 @@ namespace engine::script {
 		return firstError;
 	}
 
-	std::string PumpCharacterStates(lua_State *state, uint64_t &cursor) {
+	std::string PumpCharacterStates(lua_State *state, scene::CharacterStateCursor &cursor) {
 		LuauContext &context = ContextOf(state);
 		const std::vector<scene::CharacterStateEvent> events =
 			scene::TakeCharacterStateEvents(*context.World, cursor);
