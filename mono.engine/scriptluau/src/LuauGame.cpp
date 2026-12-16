@@ -21,7 +21,6 @@
 
 #include "LuauBindings.hpp"
 
-#include <engine/core/Log.hpp>
 #include <engine/script/Teleport.hpp>
 
 #include <lualib.h>
@@ -224,14 +223,9 @@ namespace engine::script {
 		for (const RenderStepBinding &binding : bound) {
 			if (!PushLuauValue(state, binding.Callback)) continue;
 			lua_pushnumber(state, delta);
-			if (CallLuauValue(state, 1, 0, 0) != LUA_OK) {
-				const char *message = lua_tostring(state, -1);
-				const std::string failure =
-					"render step '" + binding.Name + "': " + (message != nullptr ? message : "failed");
-				ENGINE_ERROR("{}", failure);
-				if (firstError.empty()) firstError = failure;
-				lua_pop(state, 1);
-			}
+			const std::string failure = ResumeLuauValue(state, 1, 0, "failed");
+			if (!failure.empty() && firstError.empty())
+				firstError = "render step '" + binding.Name + "': " + failure;
 		}
 		lua_pushnumber(state, delta);
 		std::string signal = FireSignal(state, SignalKind::RenderStepped, ecs::NULL_ENTITY, 1);

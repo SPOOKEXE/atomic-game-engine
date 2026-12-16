@@ -508,13 +508,8 @@ namespace engine::script {
 				// Every subscriber runs even when one raises, for the reason
 				// the heartbeat gives: half a world reacting points nowhere
 				// near the cause.
-				if (CallLuauValue(state, 2, 0, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "a subscriber failed";
-					}
-					lua_pop(state, 1);
-				}
+				std::string failure = ResumeLuauValue(state, 2, 0, "a subscriber failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			}
 		}
 		return firstError;

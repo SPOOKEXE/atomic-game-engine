@@ -507,6 +507,18 @@ namespace engine::script {
 	bool PushLuauValue(lua_State *state, CallbackRef reference);
 	void ReleaseLuauValue(lua_State *state, CallbackRef reference);
 	int CallLuauValue(lua_State *state, int arguments, int results, int errorFunction);
+
+	// Runs the callback `PushLuauValue` left under its `arguments` on a
+	// coroutine of its own, so it may wait as a connection does. Takes both off
+	// the stack and leaves `results` values, all nil unless it finished here.
+	//
+	// @return Empty unless it failed, then the message and traceback, logged.
+	std::string ResumeLuauValue(lua_State *state, int arguments, int results, std::string_view fallback);
+
+	// Raises unless `state` is a coroutine the scheduler can suspend. Called
+	// before a wait is booked: a thread booked and then refused its yield would
+	// be resumed while it is still running.
+	void RequireSuspendable(lua_State *state);
 	// Releases every retained value whose source script is destroyed, or is
 	// `stopped`: connections, tasks, waiting threads and host callbacks.
 	void ReapLuauSources(lua_State *state, ecs::Entity stopped = ecs::NULL_ENTITY);

@@ -1683,6 +1683,60 @@ TEST_CASE("an input signal and a bound action's handler are both handed an Input
 	)");
 }
 
+TEST_CASE("every engine callback may wait as a connection does", "[scripting][input]") {
+	RegisterClasses();
+	Store store("script_test");
+	store.SetResource(engine::scene::InputState{});
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local board = Instance.new('Part')
+		board.Name = 'Board'
+		board.Parent = workspace
+		local function waits(name)
+			return function()
+				if board:GetAttribute(name) then return end
+				board:SetAttribute(name, 1)
+				task.wait()
+				board:SetAttribute(name, 2)
+			end
+		end
+		game:GetService('UserInputService').InputBegan:Connect(waits('Input'))
+		game:GetService('ContextActionService'):BindAction('open', waits('Action'), false, Enum.KeyCode.Q)
+		game:GetService('RunService'):BindToRenderStep('step', 1, waits('Step'))
+		board:GetPropertyChangedSignal('Transparency'):Connect(waits('Property'))
+		board.Transparency = 0.5
+	)");
+	store.FlushSignals();
+	auto *input = store.ResourceMutable<engine::scene::InputState>();
+	input->Previous = input->Down;
+	input->Down.Set(engine::scene::KeyCode::Q, true);
+	for (int beat = 0; beat < 4; beat++) {
+		REQUIRE(runtime->RenderStepped(0.016f));
+		Beat(store, *runtime);
+	}
+	MustRun(*runtime, R"(
+		local board = workspace:FindFirstChild('Board')
+		for _, name in { 'Input', 'Action', 'Step', 'Property' } do
+			assert(board:GetAttribute(name) == 2, name .. ' is ' .. tostring(board:GetAttribute(name)))
+		end
+	)");
+}
+
+TEST_CASE("a wait where the engine needs an answer is refused and books nothing", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	MustRun(*runtime, R"(
+		local scope = Scope.new()
+		scope:Add(function() task.wait() end)
+		scope:Clean()
+	)");
+	// A booked wait would resume a thread that never suspended.
+	for (int beat = 0; beat < 3; beat++)
+		Beat(store, *runtime);
+	MustRun(*runtime, "assert(1 + 1 == 2)");
+}
+
 TEST_CASE("an action bound to a mouse button starts in the scene and always ends", "[scripting][input]") {
 	for (const Language language : {Language::Luau, Language::JavaScript}) {
 		RegisterClasses();

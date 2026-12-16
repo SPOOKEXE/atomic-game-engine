@@ -901,13 +901,8 @@ namespace engine::script {
 				}
 
 				PushLuauValue(state, connection.Callback);
-				if (CallLuauValue(state, 0, 0, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "a property listener failed";
-					}
-					lua_pop(state, 1);
-				}
+				std::string failure = ResumeLuauValue(state, 0, 0, "a property listener failed");
+				if (firstError.empty()) firstError = std::move(failure);
 			});
 		});
 		return firstError;

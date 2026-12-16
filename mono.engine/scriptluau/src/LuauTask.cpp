@@ -3,6 +3,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <lualib.h>
@@ -100,6 +101,43 @@ namespace engine::script {
 		return status;
 	}
 
+	std::string ResumeLuauValue(lua_State *state, int arguments, int results, std::string_view fallback) {
+		LuauContext &context = ContextOf(state);
+		const auto pending = context.InvocationSources.find(state);
+		const ecs::Entity source =
+			pending != context.InvocationSources.end() ? pending->second : ExecutionSource(state);
+		context.InvocationSources.erase(state);
+
+		std::string failure;
+		int returned = 0;
+		if ((source != ecs::NULL_ENTITY && !context.World->Alive(source)) ||
+			lua_isnil(state, -arguments - 1)) {
+			lua_pop(state, arguments + 1);
+		} else {
+			const LuauContext::HandlerThread handler = AcquireHandlerThread(state, source);
+			lua_xmove(state, handler.Thread, arguments + 1);
+			const int status = lua_resume(handler.Thread, state, arguments);
+			if (status == LUA_OK) {
+				returned = std::min(results, lua_gettop(handler.Thread));
+				for (int index = 1; index <= returned; index++)
+					lua_xpush(handler.Thread, state, index);
+			} else if (status != LUA_YIELD) {
+				failure = ReportFailedThread(handler.Thread, fallback);
+			} else if (!ThreadIsScheduled(context, handler.Thread)) {
+				failure = "a callback yielded without a deterministic resume source";
+			}
+			ReleaseHandlerThread(state, handler, status);
+		}
+		for (; returned < results; returned++)
+			lua_pushnil(state);
+		return failure;
+	}
+
+	void RequireSuspendable(lua_State *state) {
+		if (lua_isyieldable(state) == 0)
+			luaL_errorL(state, "this callback has to answer at once and cannot wait; use task.spawn");
+	}
+
 	void ReapLuauSources(lua_State *state, ecs::Entity stopped) {
 		LuauContext &context = ContextOf(state);
 		const uint64_t identity = context.World->Identity();
@@ -190,6 +228,7 @@ namespace engine::script {
 		int TaskWait(lua_State *state) {
 			LuauContext &context = UpvalueContext(state);
 			const double seconds = luaL_optnumber(state, 1, 0.0);
+			RequireSuspendable(state);
 
 			const uint64_t ticks = context.Clock.CountFor(*context.World, seconds);
 			const CallbackRef reference = RetainThread(context, state);

@@ -201,13 +201,8 @@ namespace engine::script {
 				PushLuauValue(state, connection.Callback);
 				const int arguments = push();
 
-				if (CallLuauValue(state, arguments, 0, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "an input listener failed";
-					}
-					lua_pop(state, 1);
-				}
+				std::string failure = ResumeLuauValue(state, arguments, 0, "an input listener failed");
+				if (firstError.empty()) firstError = std::move(failure);
 
 				if (connection.Once) {
 					spent.push_back(connection.Id);
@@ -271,11 +266,10 @@ namespace engine::script {
 				// got nil. A behaviour change, and a stated one.
 				PushInputObject(state, report);
 
-				if (CallLuauValue(state, 3, 1, 0) != LUA_OK) {
-					if (firstError.empty()) {
-						const char *message = lua_tostring(state, -1);
-						firstError = message != nullptr ? message : "a bound action failed";
-					}
+				// One that waits has not answered, which sinks as nil does.
+				std::string failure = ResumeLuauValue(state, 3, 1, "a bound action failed");
+				if (!failure.empty()) {
+					if (firstError.empty()) firstError = std::move(failure);
 					lua_pop(state, 1);
 					return;
 				}

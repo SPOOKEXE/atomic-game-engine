@@ -1098,6 +1098,7 @@ namespace engine::script {
 					);
 					return;
 				}
+				RequireSuspendable(State);
 				const uint64_t ticket =
 					Context.EditableMeshes.Submit(*Context.World, Self, std::move(geometry));
 				Suspend(Context.AwaitedEditableMeshes, ticket);
@@ -1163,6 +1164,7 @@ namespace engine::script {
 			// @param waiting Which table the resume will look in.
 			// @param key     What that table keys this thread on.
 			void Suspend(std::unordered_map<uint64_t, lua_State *> &waiting, uint64_t key) {
+				RequireSuspendable(State);
 				lua_pushthread(State);
 				const CallbackRef reference = RetainLuauValue(State, -1);
 				lua_pop(State, 1);
