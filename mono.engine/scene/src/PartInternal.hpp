@@ -267,6 +267,7 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor AutoLodStrategyProperty();
 	PropertyDescriptor SurfaceSizeProperty();
 	PropertyDescriptor BoneWorldProperty();
+	PropertyDescriptor BoneTransformProperty();
 	PropertyDescriptor SkeletonJointCountProperty();
 	PropertyDescriptor RigKeypointJointProperty();
 	PropertyDescriptor AnimationBufferSizeProperty();

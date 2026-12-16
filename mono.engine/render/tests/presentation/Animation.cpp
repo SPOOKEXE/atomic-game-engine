@@ -92,6 +92,43 @@ TEST_CASE("animation evaluation keeps track lists separate between animators", "
 	CHECK(store.Get<scene::Bone>(second.Bone)->Transform.Position.X == 12);
 }
 
+// Roblox's order is animation, then scripts, then the picture.
+TEST_CASE("a script's bone pose covers the animation until the next tick", "[render][animation]") {
+	using namespace engine;
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	ecs::Store store("animation.scripted-pose");
+	const auto rig = MakeCadencedRig(store);
+	store.GetMutable<scene::AnimationTrack>(rig.Track)->TimePosition = 1;
+	render::EvaluateAnimations(store);
+
+	const auto read = [&] {
+		core::CFrame pose;
+		REQUIRE(store.GetProperty(rig.Bone, Name("Transform"), &pose, sizeof(pose)));
+		return pose.Position.X;
+	};
+	const auto drawn = [&] { return store.Get<scene::Bone>(rig.Bone)->Transform.Position.X; };
+
+	// A client poses a rig the authority owns.
+	store.SetAdoptOnly(true);
+	const core::CFrame pose(core::Vector3{50, 0, 0});
+	REQUIRE(store.SetProperty(rig.Bone, Name("Transform"), &pose, sizeof(pose)));
+	CHECK(read() == 50);
+
+	// Every frame before the next tick draws it, and a read gives the
+	// animation under it.
+	for (int frame = 0; frame < 2; frame++) {
+		render::EvaluateAnimations(store);
+		CHECK(drawn() == 50);
+		CHECK(read() == 4);
+	}
+
+	store.AdvanceTick(1.0f / 60.0f);
+	render::EvaluateAnimations(store);
+	CHECK(drawn() == 4);
+	CHECK(read() == 4);
+}
+
 // Roblox animates rigs in Workspace and in a ViewportFrame. A template rig
 // kept in storage is neither, so its tracks are not sampled.
 TEST_CASE("a rig in storage is not animated and one in a ViewportFrame is", "[render][animation]") {

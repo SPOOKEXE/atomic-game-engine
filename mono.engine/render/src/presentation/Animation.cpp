@@ -290,6 +290,9 @@ namespace engine::render {
 			preview->Poses.clear();
 			preview->WorldFrames.clear();
 		}
+		if (store.Resource<scene::ScriptedPoses>() == nullptr) store.SetResource(scene::ScriptedPoses{});
+		auto *scripted = store.ResourceMutable<scene::ScriptedPoses>();
+		std::erase_if(scripted->Bones, [&](const auto &entry) { return !store.Alive(entry.first); });
 		// Each animator replaces the contents, but can reuse the previous capacity.
 		std::vector<PlayingTrack> tracks;
 		// Clips this client's own tracks hold under the animator being posed.
@@ -410,6 +413,19 @@ namespace engine::render {
 				}
 				core::CFrame pose = PoseOf(bone->Joint, tracks, rootMotion);
 				pose.Position = pose.Position * skeleton->PoseScale;
+				// A pose a script wrote covers the animation until the next tick.
+				const auto covered = scripted->Bones.find(entity);
+				if (covered != scripted->Bones.end() && !previewed) {
+					scene::ScriptedPoses::Pose &over = covered->second;
+					const uint64_t tick = store.Time().Tick;
+					if (!over.Evaluated) over.Tick = tick;
+					if (over.Tick == tick) {
+						over.Animated = pose;
+						over.Evaluated = true;
+						return;
+					}
+					scripted->Bones.erase(covered);
+				}
 				if (previewed) {
 					preview->Poses.insert_or_assign(entity, pose);
 					written++;

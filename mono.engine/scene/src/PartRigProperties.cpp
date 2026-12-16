@@ -59,6 +59,44 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `Bone.Transform`: the field, with a script's pose kept over the animation.
+	// See `ScriptedPoses`.
+	//
+	// A replica may write it: every client samples animation into this field for
+	// itself, so it is the client's own picture of the rig, as on Roblox.
+	PropertyDescriptor BoneTransformProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("Transform");
+		property.Type = PropertyType::CFrame;
+		property.Size = sizeof(core::CFrame);
+		property.Kind = PropertyKind::Field;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Bone>()});
+		property.Writes = property.Reads;
+
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const Bone *bone = store.Get<Bone>(instance);
+			if (bone == nullptr) return false;
+			const core::CFrame *pose = &bone->Transform;
+			if (const auto *scripted = store.Resource<ScriptedPoses>()) {
+				const auto found = scripted->Bones.find(instance);
+				if (found != scripted->Bones.end() && found->second.Evaluated) pose = &found->second.Animated;
+			}
+			*static_cast<core::CFrame *>(out) = *pose;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			Bone *bone = store.GetMutable<Bone>(instance);
+			if (bone == nullptr) return false;
+			bone->Transform = *static_cast<const core::CFrame *>(value);
+			if (auto *scripted = store.ResourceMutable<ScriptedPoses>()) {
+				scripted->Bones[instance].Evaluated = false;
+			}
+			return true;
+		};
+		return property;
+	}
+
 	// The palette count is stored compactly and authored as an ordinary script
 	// integer. The conversion also keeps a malformed rig from sizing a palette
 	// beyond the limit the renderer and mesh format share.

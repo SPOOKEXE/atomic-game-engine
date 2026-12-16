@@ -2429,6 +2429,10 @@ namespace engine::scene {
 		 "Resource: an editor's previewed animation tracks and the bone poses they produce in a world "
 		 "that does not tick. Never saved, replicated or observed.",
 		 true},
+		{"scene.ScriptedPoses",
+		 "Resource: the bones a script posed over the animation this tick, each with the animated pose "
+		 "it covers. Never saved or replicated.",
+		 true},
 		{"scene.AnimationTrack",
 		 "One clip playing on one animator: its play head, speed, current and target weight, fade time "
 		 "and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is "
@@ -3858,6 +3862,7 @@ namespace engine::scene {
 		// Studio's preview pose. Registered here so its first install after the
 		// table is sealed does not register it late; it is never written.
 		ecs::Components::Register<AnimationPreview>("scene.AnimationPreview");
+		ecs::Components::Register<ScriptedPoses>("scene.ScriptedPoses");
 
 		// Both sources cross as authored content. The resolved level stays per-view
 		// GPU state and is never serialized.

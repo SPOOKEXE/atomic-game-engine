@@ -505,6 +505,32 @@ namespace engine::scene {
 		std::unordered_map<ecs::Entity, core::CFrame> WorldFrames;
 	};
 
+	// The bones scripts posed over the animation this tick, as a store resource.
+	//
+	// Roblox's rule for `Transform`: an `Animator` writes it first, a script may
+	// then write over it, and the script's pose is the one drawn. Animation is
+	// sampled here after scripts run, so a script's write is kept in the row and
+	// the animated pose it covers is kept beside it. A script that blends from the
+	// pose it reads therefore starts from the animation and not from its own last
+	// answer.
+	//
+	// `render::EvaluateAnimations` installs it, so a world that draws nothing
+	// tracks nothing. A write lasts until the tick after it, unless repeated.
+	struct ScriptedPoses {
+		struct Pose {
+			// What the animation says, once `Evaluated`.
+			core::CFrame Animated;
+
+			// The tick the first evaluation after the write saw.
+			uint64_t Tick = 0;
+
+			// Whether the animation has been evaluated since the write.
+			bool Evaluated = false;
+		};
+
+		std::unordered_map<ecs::Entity, Pose> Bones;
+	};
+
 	// Installs fixed-tick semantic playback once, after scripts when present.
 	// Adopt-only stores retain the authority's received track time and fade
 	// weights and advance only their own local tracks.

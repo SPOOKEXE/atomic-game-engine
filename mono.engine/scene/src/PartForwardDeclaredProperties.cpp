@@ -473,7 +473,7 @@ namespace engine::scene::part_detail {
 		// puts the rig back where it started. `RestCFrame` is the pose it goes
 		// back to, writable because a rig assembled by a script has to be able
 		// to say where its joints sit.
-		ecs::Classes::Property<&Bone::Transform>(boneClass, "Transform");
+		ecs::Classes::Computed(boneClass, BoneTransformProperty());
 		ecs::Classes::Property<&Bone::Rest>(boneClass, "RestCFrame");
 		ecs::Classes::Property<&Bone::InverseBind>(boneClass, "InverseBindCFrame");
 		ecs::Classes::Computed(boneClass, BoneWorldProperty());

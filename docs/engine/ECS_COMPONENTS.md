@@ -370,6 +370,7 @@ state until v0.19.
 | `scene.RootMotionDrives` | 56 | 8 | yes | . | . | . | yes | This tick's root-motion velocity and turn rate by body, rebuilt each tick by `ApplyRootMotion` and read by `StepCharacters`. |
 | `scene.RosterMember` | 0 | 1 | . | . | . | . | yes | Tag on a character `Model` some player's roster holds, so `ReclaimOrphanedCharacters` can tell a character whose player left from an NPC. |
 | `scene.ScreenSpaceReflectionSettings` | 1 | 1 | yes | yes | . | . | . | `Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at full resolution; a service without one traces none. |
+| `scene.ScriptedPoses` | 56 | 8 | . | . | . | . | yes | Resource: the bones a script posed over the animation this tick, each with the animated pose it covers. Never saved or replicated. |
 | `scene.Seat` | 24 | 8 | yes | yes | . | . | . | On a `Seat`: the humanoid in it, the vehicle it drives and the occupant's lease on that vehicle. |
 | `scene.Service` | 4 | 1 | yes | yes | . | . | . | On each service instance: who may see its children, and whether an author is allowed to delete or reparent it. Checked at install and at lookup. |
 | `scene.ShaderDiagnostics` | 56 | 8 | yes | . | . | . | yes | Per-world singleton of why each shader script's latest text did not compile, by entity id. Process-local, so its saved form is empty. |
@@ -532,4 +533,4 @@ state until v0.19.
 
 ---
 
-443 components registered by the engine, 0 without a description.
+444 components registered by the engine, 0 without a description.
