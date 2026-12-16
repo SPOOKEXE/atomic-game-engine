@@ -1905,7 +1905,7 @@ namespace engine::scene {
 				// Reads before `Create`, which may move the columns they live in.
 				const Transform transform = *store.Get<Transform>(cut.Owner);
 				const Collider collider = *store.Get<Collider>(cut.Owner);
-				const ecs::Entity cell = store.Create();
+				const ecs::Entity cell = store.CreatePredicted();
 				store.Set(cell, std::move(piece.Mesh));
 				store.Set(cell, SplitCollisionCell{cut.Owner, cut.Source, revision, piece.Centre});
 				store.Set(cell, CellTransform(transform, piece.Centre));

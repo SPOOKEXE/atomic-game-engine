@@ -1722,26 +1722,33 @@ namespace engine::scene {
 		// write. The vertex count is written once and read back to size
 		// every array the same way, rather than once per array, because the
 		// four are parallel by construction - `EditableMesh`'s own header
-		// carries that invariant.
+		// carries that invariant. A `SplitCollisionCell`'s mesh holds positions
+		// alone; its missing arrays are written as a new vertex's values.
 		void WriteEditableMeshes(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *meshes = static_cast<const EditableMesh *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const EditableMesh &mesh = meshes[index];
 				const auto vertices = static_cast<uint32_t>(mesh.Positions.size());
 				writer.WriteUInt32(vertices);
+				const auto at = [](const auto &values, uint32_t vertex, auto absent) {
+					return vertex < values.size() ? values[vertex] : absent;
+				};
 				for (uint32_t vertex = 0; vertex < vertices; vertex++) {
+					const core::Vector3 normal = at(mesh.Normals, vertex, core::Vector3{0.0f, 1.0f, 0.0f});
+					const core::Vector2 uv = at(mesh.UVs, vertex, core::Vector2{});
+					const core::Color3 colour = at(mesh.Colours, vertex, core::Color3{1.0f, 1.0f, 1.0f});
 					writer.WriteFloat(mesh.Positions[vertex].X);
 					writer.WriteFloat(mesh.Positions[vertex].Y);
 					writer.WriteFloat(mesh.Positions[vertex].Z);
-					writer.WriteFloat(mesh.Normals[vertex].X);
-					writer.WriteFloat(mesh.Normals[vertex].Y);
-					writer.WriteFloat(mesh.Normals[vertex].Z);
-					writer.WriteFloat(mesh.UVs[vertex].X);
-					writer.WriteFloat(mesh.UVs[vertex].Y);
-					writer.WriteFloat(mesh.Colours[vertex].R);
-					writer.WriteFloat(mesh.Colours[vertex].G);
-					writer.WriteFloat(mesh.Colours[vertex].B);
-					writer.WriteFloat(mesh.Alphas[vertex]);
+					writer.WriteFloat(normal.X);
+					writer.WriteFloat(normal.Y);
+					writer.WriteFloat(normal.Z);
+					writer.WriteFloat(uv.X);
+					writer.WriteFloat(uv.Y);
+					writer.WriteFloat(colour.R);
+					writer.WriteFloat(colour.G);
+					writer.WriteFloat(colour.B);
+					writer.WriteFloat(at(mesh.Alphas, vertex, 0.0f));
 				}
 
 				const auto indices = static_cast<uint32_t>(mesh.Indices.size());

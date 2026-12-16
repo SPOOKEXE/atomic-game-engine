@@ -1311,6 +1311,8 @@ namespace engine::replication {
 				signature.RevisedNext.clear();
 				for (const ColumnRun &run : signature.Runs) {
 					for (size_t row = 0; row < run.Rows; ++row) {
+						// A predicted row is never sent, so it is not encoded either.
+						if (ecs::Store::IsPredicted(run.Entities[row])) continue;
 						const void *value = run.Values + row * signature.Stride;
 						const uint64_t entity = run.Entities[row].Id;
 						if (revisionOf != nullptr) {

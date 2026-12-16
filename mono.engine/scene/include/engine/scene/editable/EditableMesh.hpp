@@ -696,8 +696,10 @@ namespace engine::scene {
 	inline constexpr float SPLIT_COLLISION_CELL = 512.0f;
 
 	// One cell of a split mesh collider: a bare row (no instance class, never
-	// saved or replicated) carrying a `Transform`, a copy of the owner's
-	// `Collider` naming the cell's own `EditableMesh`, and this.
+	// saved) carrying a `Transform`, a copy of the owner's `Collider` naming the
+	// cell's own `EditableMesh`, and this. It lives in the predicted range, so it
+	// is never replicated and a replica cuts its own. Its mesh holds positions
+	// and indices only, which is all a collider reads.
 	//
 	// **Why cells.** A terrain mesh of millions of triangles is too much to
 	// bake in one tick, and every body near it would pay for the whole tree.

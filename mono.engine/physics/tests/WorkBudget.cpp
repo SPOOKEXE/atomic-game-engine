@@ -335,8 +335,13 @@ TEST_CASE("a large static mesh collider collides through cells cut at run time",
 	store.Each<const scene::SplitCollisionCell>([&](ecs::Entity cell, const scene::SplitCollisionCell &) {
 		const auto *shape = shapes->FindMesh(store.Get<scene::Collider>(cell)->Geometry);
 		baked += shape != nullptr && shape->TriangleCount() == 10'000 ? 1 : 0;
+		// Local to this host: never sent, and cut by a replica for itself.
+		CHECK(ecs::Store::IsPredicted(cell));
 	});
 	CHECK(baked == 2);
+	// A cell holds corners and triangles alone, and a recording still writes it.
+	core::ByteWriter recorded;
+	CHECK(store.Save(recorded));
 
 	store.Set(owner, scene::Transform{core::CFrame{core::Vector3{0, 5, 0}}});
 	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
