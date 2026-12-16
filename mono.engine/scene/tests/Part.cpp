@@ -642,6 +642,24 @@ TEST_CASE("a pivot is a handle that PivotTo places and a part's offset moves", "
 	CHECK(engine::scene::PivotOf(store, door).Position.Y == Catch::Approx(1.0f));
 	CHECK(Read<Vector3>(store, door, "Position").X == Catch::Approx(12.0f));
 
+	// A model carries what is inside it, however deep, turning about its handle.
+	const Entity model = MakeInstance(store, "Model", "Model");
+	REQUIRE(Write(store, model, "Position", Vector3{1.0f, 0.0f, 0.0f}));
+	const Entity group = MakeInstance(store, "Folder", "Group");
+	REQUIRE(store.SetParent(group, model));
+	const Entity inside = MakeInstance(store, "Part", "Inside");
+	REQUIRE(store.SetParent(inside, group));
+	REQUIRE(Write(store, inside, "Position", Vector3{3.0f, 0.0f, 0.0f}));
+	REQUIRE(
+		engine::scene::PivotTo(
+			store,
+			model,
+			CFrame(Vector3(0.0f, 5.0f, 0.0f)) * CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, 3.14159265f)
+		)
+	);
+	CHECK(Read<Vector3>(store, inside, "Position").X == Catch::Approx(-2.0f));
+	CHECK(Read<Vector3>(store, inside, "Position").Y == Catch::Approx(5.0f));
+
 	// A Folder is not a PVInstance: it answers the identity rather than
 	// raising, so a script can ask any instance, and has nothing to move.
 	const Entity folder = MakeInstance(store, "Instance", "Folder");

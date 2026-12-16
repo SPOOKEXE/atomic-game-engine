@@ -4,6 +4,7 @@
 #include <engine/bake/RobloxMesh.hpp>
 #include <engine/bake/RobloxUnion.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -15,6 +16,7 @@
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/scene/CollisionGroups.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
@@ -37,6 +39,7 @@
 #include <fstream>
 #include <functional>
 #include <imgui.h>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -512,6 +515,9 @@ namespace studio {
 			const engine::bake::RobloxInstance &node, const PartShape *shape, std::string_view name
 		) {
 			if (BookkeepingProperty(name)) {
+				return true;
+			}
+			if (node.ClassName == "Model" && (name == "WorldPivotData" || name == "PrimaryPart")) {
 				return true;
 			}
 			// A block is a plain part, so a `Part`'s shape is always accounted for.
@@ -2010,11 +2016,8 @@ namespace studio {
 			return instance;
 		}
 
-		// Writes every reference property collected while building, once each
-		// source node has its entity. A target that was dropped, folded into
-		// its parent or never built is a skip, not a guess.
-		void ResolveRobloxReferences(BuildState &state, const engine::bake::RobloxModel &model) {
-			if (state.PendingReferences.empty()) return;
+		// Every source node in the order the file's references count them.
+		std::vector<const engine::bake::RobloxInstance *> PreorderOf(const engine::bake::RobloxModel &model) {
 			std::vector<const engine::bake::RobloxInstance *> preorder;
 			std::vector<const engine::bake::RobloxInstance *> stack;
 			for (auto root = model.Roots.rbegin(); root != model.Roots.rend(); ++root)
@@ -2026,6 +2029,57 @@ namespace studio {
 				for (auto child = node->Children.rbegin(); child != node->Children.rend(); ++child)
 					stack.push_back(&*child);
 			}
+			return preorder;
+		}
+
+		// Gives each model the pivot Roblox reads for it: its primary part's, or
+		// the one the file stores, or the middle of its parts.
+		void PlaceModelPivots(
+			BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder
+		) {
+			engine::ecs::Store &store = state.Store;
+			for (const auto &[node, instance] : state.Built) {
+				if (node->ClassName != "Model" || !store.Has<engine::scene::Transform>(instance)) continue;
+				engine::core::CFrame frame;
+				const auto *primary = PropertyValueOf(*node, "PrimaryPart", RobloxValueKind::Reference);
+				const auto *stored = PropertyValueOf(*node, "WorldPivotData", RobloxValueKind::CFrame);
+				const uint32_t index = primary == nullptr
+										   ? std::numeric_limits<uint32_t>::max()
+										   : primary->As<engine::bake::RobloxReference>().Preorder;
+				const auto part =
+					index < preorder.size() ? state.Built.find(preorder[index]) : state.Built.end();
+				if (part != state.Built.end()) {
+					frame = engine::scene::PivotOf(store, part->second);
+				} else if (stored != nullptr) {
+					frame = stored->As<engine::core::CFrame>();
+				} else {
+					std::optional<engine::core::AABB> box;
+					store.EachDescendant(instance, [&](engine::ecs::Entity child) {
+						const auto *bounds = store.Get<engine::scene::Bounds>(child);
+						const auto *placed = store.Get<engine::scene::Transform>(child);
+						if (bounds == nullptr || placed == nullptr) return;
+						for (int corner = 0; corner < 8; corner++) {
+							const engine::core::Vector3 at = placed->Frame.PointToWorldSpace({
+								(corner & 1) != 0 ? bounds->HalfExtent.X : -bounds->HalfExtent.X,
+								(corner & 2) != 0 ? bounds->HalfExtent.Y : -bounds->HalfExtent.Y,
+								(corner & 4) != 0 ? bounds->HalfExtent.Z : -bounds->HalfExtent.Z,
+							});
+							box = box ? box->Union({at, at}) : engine::core::AABB{at, at};
+						}
+					});
+					if (!box) continue;
+					frame.Position = box->Centre();
+				}
+				store.Set(instance, engine::scene::Transform{frame});
+			}
+		}
+
+		// Writes every reference property collected while building, once each
+		// source node has its entity. A target that was dropped, folded into
+		// its parent or never built is a skip, not a guess.
+		void ResolveRobloxReferences(
+			BuildState &state, const std::vector<const engine::bake::RobloxInstance *> &preorder
+		) {
 			for (const BuildState::PendingReference &pending : state.PendingReferences) {
 				const uint32_t index = pending.Preorder;
 				const auto built =
@@ -2682,7 +2736,9 @@ namespace studio {
 				return false;
 			}
 		}
-		ResolveRobloxReferences(state, model);
+		const auto preorder = PreorderOf(model);
+		ResolveRobloxReferences(state, preorder);
+		PlaceModelPivots(state, preorder);
 		for (const auto &[reason, count] : assets.Unions) {
 			candidate.UnionBoxes += count;
 			candidate.Notes.push_back(std::to_string(count) + " union(s) stayed boxes: " + reason);

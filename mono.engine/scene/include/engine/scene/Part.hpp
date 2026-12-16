@@ -115,7 +115,12 @@ namespace engine::scene {
 	// @since v0.10
 	core::CFrame PivotOf(const ecs::Store &store, ecs::Entity instance);
 
-	// Moves an instance so its handle lands on `target`.
+	// Moves an instance so its handle lands on `target`, and everything inside
+	// it along with it.
+	//
+	// The placements of a model's parts stay as they were relative to the model,
+	// so pivoting a model moves the whole of it. Writing `CFrame` moves the one
+	// instance.
 	//
 	// **The inverse of `PivotOf`, and that is the whole of it**: the placement
 	// that puts the pivot at the target is `target * Offset⁻¹`. Doing it the

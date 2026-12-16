@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -32,9 +33,24 @@ namespace engine::scene {
 		const Pivot *pivot = store.Get<Pivot>(instance);
 		const core::CFrame placement = pivot == nullptr ? target : target * pivot->Offset.Inverse();
 
+		const Transform *transform = store.Get<Transform>(instance);
+		if (transform == nullptr) return false;
+		const core::CFrame carry = placement * transform->Frame.Inverse();
+
 		// Through the same helper a property write uses, so a script pivoting a
 		// part and an author dragging one leave the world in the same state.
-		return part_detail::PlaceInstance(store, instance, placement);
+		part_detail::PlaceInstance(store, instance, placement);
+
+		// Transforms are world space, so whatever is inside moves by the same
+		// amount. Gathered first: a write during the walk can move rows.
+		std::vector<std::pair<ecs::Entity, core::CFrame>> inside;
+		store.EachDescendant(instance, [&](ecs::Entity child) {
+			if (const Transform *held = store.Get<Transform>(child))
+				inside.emplace_back(child, carry * held->Frame);
+		});
+		for (const auto &[child, frame] : inside)
+			part_detail::PlaceInstance(store, child, frame);
+		return true;
 	}
 
 	size_t BulkMoveTo(

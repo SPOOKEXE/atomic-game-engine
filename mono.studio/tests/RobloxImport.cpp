@@ -1133,6 +1133,45 @@ TEST_CASE("roblox properties map to supported values or report why not", "[studi
 		CHECK(value.Double == 2.5);
 	}
 
+	SECTION("a roblox model stands at its primary part, its stored pivot or its middle") {
+		// Preorder: Primary 0, its part 1, Stored 2, Plain 3, its parts 4 and 5.
+		engine::bake::RobloxModel model;
+		const auto part = [](engine::core::Vector3 position) {
+			engine::bake::RobloxInstance made = PartNode("Part", "Part");
+			AddValue(made, "Size", engine::core::Vector3{2.0f, 2.0f, 2.0f});
+			AddValue(made, "CFrame", engine::core::CFrame(position));
+			return made;
+		};
+		engine::bake::RobloxInstance primary = PartNode("Model", "Primary");
+		AddValue(primary, "PrimaryPart", engine::bake::RobloxReference{1});
+		AddValue(primary, "WorldPivotData", engine::core::CFrame(engine::core::Vector3{9.0f, 9.0f, 9.0f}));
+		primary.Children.push_back(part({5.0f, 0.0f, 0.0f}));
+		AddValue(
+			primary.Children.front(),
+			"PivotOffset",
+			engine::core::CFrame(engine::core::Vector3{0.0f, 1.0f, 0.0f})
+		);
+		model.Roots.push_back(std::move(primary));
+		engine::bake::RobloxInstance stored = PartNode("Model", "Stored");
+		AddValue(stored, "WorldPivotData", engine::core::CFrame(engine::core::Vector3{1.0f, 2.0f, 3.0f}));
+		model.Roots.push_back(std::move(stored));
+		engine::bake::RobloxInstance plain = PartNode("Model", "Plain");
+		plain.Children.push_back(part({0.0f, 0.0f, 0.0f}));
+		plain.Children.push_back(part({4.0f, 0.0f, 0.0f}));
+		model.Roots.push_back(std::move(plain));
+
+		engine::ecs::Store store("roblox-pivots");
+		studio::RobloxImportResult report;
+		std::string error;
+		REQUIRE(studio::ImportRobloxPlace(store, model, {}, {}, report, error));
+		const auto pivot = [&](const char *name) {
+			return engine::scene::PivotOf(store, store.FindFirstRoot(name)).Position;
+		};
+		CHECK(pivot("Primary") == engine::core::Vector3{5.0f, 1.0f, 0.0f});
+		CHECK(pivot("Stored") == engine::core::Vector3{1.0f, 2.0f, 3.0f});
+		CHECK(pivot("Plain") == engine::core::Vector3{2.0f, 0.0f, 0.0f});
+	}
+
 	SECTION("roblox references resolve to the instances they name") {
 		// Preorder: Boards 0, Board 1, Stray 2, Sign 3. The board's adornee comes
 		// later in the tree, so it can only resolve once everything is built.
