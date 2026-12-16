@@ -208,25 +208,41 @@ namespace engine::scene {
 	// @return `true` when the entity has the tag.
 	bool HasTag(const ecs::Store &store, ecs::Entity entity, const core::Name &name);
 
+	// Whether `CollectionService` counts an instance: it is a service or below
+	// one.
+	//
+	// An unparented instance carries its tags and is not collected, as on
+	// Roblox, so a clone kept as a spare announces nothing until it is parented.
+	// A world with no Workspace has no tree to be in and counts every instance.
+	//
+	// @param store  The world.
+	// @param entity The instance.
+	// @return `true` when the instance is in the tree.
+	bool IsCollected(const ecs::Store &store, ecs::Entity entity);
+
 	// One reader's place in the tag edges.
 	//
-	// An authority logs its edges and the reader keeps a sequence. A replica
-	// adopts `Tags` rows and the table whole, so no edge is logged there and the
-	// reader keeps what it last saw to compare with.
+	// An edge is an instance in the tree coming to carry a tag or ceasing to: by
+	// a tag written, by entering or leaving the tree, or by a clone that arrives
+	// tagged. Only the first is logged, and a replica adopts `Tags` rows with no
+	// log at all, so the reader keeps what it last saw and compares.
 	struct TagCursor {
 		// The next `TagTable::Changes` sequence to read.
 		uint64_t Sequence = 1;
 
-		// Whether the three below hold a replica's state.
+		// Whether the rest holds what the world looked like.
 		bool Compares = false;
 
-		// The epoch of `Tags` writes last compared.
+		// The epochs last compared: `Tags` writes, then `Hierarchy` writes and
+		// rows.
 		uint64_t Version = 0;
+		uint64_t TreeVersion = 0;
+		uint64_t TreeMembership = 0;
 
 		// The table's names when last compared.
 		std::vector<core::Name> Names;
 
-		// The mask of every tagged instance when last compared, by entity id.
+		// The mask of every collected instance when last compared, by entity id.
 		std::map<uint64_t, uint32_t> Held;
 	};
 
@@ -239,8 +255,8 @@ namespace engine::scene {
 
 	// The changes since `cursor`, which then moves past the newest.
 	//
-	// In a replica an instance that lost a tag by being destroyed is not
-	// reported, as in an authority.
+	// Logged edges come first and in order, then the ones only a comparison
+	// finds. An instance that lost a tag by being destroyed is not reported.
 	//
 	// @param store  The world.
 	// @param cursor The reader's position, advanced in place.

@@ -1,4 +1,6 @@
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 
 #include <algorithm>
@@ -242,16 +244,32 @@ namespace engine::scene {
 		return bit != 0 && (tags->Mask & bit) != 0;
 	}
 
+	bool IsCollected(const ecs::Store &store, ecs::Entity entity) {
+		const ecs::Entity workspace = WorkspaceOf(store);
+		if (workspace == ecs::NULL_ENTITY) return true;
+		for (ecs::Entity parent = store.ParentOf(entity); parent != ecs::NULL_ENTITY;
+			 parent = store.ParentOf(entity)) {
+			entity = parent;
+		}
+		// Workspace is a `WorldRoot`, not a `Service`.
+		return entity == workspace || store.IsA(entity, ServiceClass());
+	}
+
 	namespace {
-		// Moves a replica's reader to the tags as they are, handing `report` each
-		// edge on the way.
+		// Moves a reader to the tags as they are, handing `report` each edge on
+		// the way.
 		template <typename Report> void CompareTags(ecs::Store &store, TagCursor &cursor, Report &&report) {
+			store.Observe<Tags>();
+			store.Observe<ecs::Hierarchy>();
 			const TagTable *table = store.Resource<TagTable>();
 			if (table == nullptr) return;
-			store.Observe<Tags>();
 			const uint64_t version = store.ComponentChangeVersion<Tags>();
+			const uint64_t treeVersion = store.ComponentChangeVersion<ecs::Hierarchy>();
+			const uint64_t treeMembership = store.ComponentMembershipVersion<ecs::Hierarchy>();
 			const bool renamed = cursor.Names != table->Names;
-			if (cursor.Compares && !renamed && cursor.Version == version) return;
+			if (cursor.Compares && !renamed && cursor.Version == version &&
+				cursor.TreeVersion == treeVersion && cursor.TreeMembership == treeMembership)
+				return;
 
 			const auto nameOf = [](const std::vector<core::Name> &names, uint32_t mask, size_t bit) {
 				return bit < names.size() && (mask & (1u << bit)) != 0 ? names[bit] : core::Name();
@@ -277,7 +295,7 @@ namespace engine::scene {
 
 			std::map<uint64_t, uint32_t> held;
 			store.Each<const Tags>([&](ecs::Entity instance, const Tags &tags) {
-				if (tags.Mask == 0) return;
+				if (tags.Mask == 0 || !IsCollected(store, instance)) return;
 				held.emplace(instance.Id, tags.Mask);
 				const auto before = cursor.Held.find(instance.Id);
 				compare(instance, before == cursor.Held.end() ? 0 : before->second, tags.Mask);
@@ -289,6 +307,8 @@ namespace engine::scene {
 			cursor.Held = std::move(held);
 			cursor.Names = table->Names;
 			cursor.Version = version;
+			cursor.TreeVersion = treeVersion;
+			cursor.TreeMembership = treeMembership;
 			cursor.Compares = true;
 		}
 	}
@@ -296,41 +316,51 @@ namespace engine::scene {
 	TagCursor FirstTagChange(ecs::Store &store) {
 		TagCursor cursor;
 		if (const TagTable *table = store.Resource<TagTable>()) cursor.Sequence = table->NextChange;
-		if (store.AdoptOnly()) {
-			cursor.Compares = true;
-			cursor.Version = ~uint64_t{0};
-			CompareTags(store, cursor, [](TagChangeKind, ecs::Entity, const core::Name &) {});
-		}
+		CompareTags(store, cursor, [](TagChangeKind, ecs::Entity, const core::Name &) {});
+		cursor.Compares = true;
 		return cursor;
 	}
 
 	std::vector<TagChange> TakeTagChanges(ecs::Store &store, TagCursor &cursor) {
 		std::vector<TagChange> out;
 		if (store.AdoptOnly()) {
-			// A world turned into a replica after this reader began starts from
-			// what it holds now.
-			const bool begun = cursor.Compares;
 			KeepLocalTags(store);
 			CompareTags(store, cursor, [&](TagChangeKind kind, ecs::Entity instance, const core::Name &tag) {
-				if (begun) out.push_back({cursor.Sequence++, kind, instance, tag});
+				out.push_back({cursor.Sequence++, kind, instance, tag});
 			});
 			return out;
 		}
 		const TagTable *table = store.Resource<TagTable>();
-		if (table == nullptr) {
-			return out;
-		}
+		if (table == nullptr) return out;
 		if (cursor.Sequence > table->NextChange) {
 			// A restored table counts from its own start; a cursor past it
 			// would skip everything until the count caught up.
 			cursor.Sequence = table->Changes.empty() ? table->NextChange : table->Changes.front().Sequence;
 		}
 		for (const TagChange &change : table->Changes) {
-			if (change.Sequence >= cursor.Sequence) {
+			if (change.Sequence < cursor.Sequence) continue;
+			if (change.Kind == TagChangeKind::TagRegistered || change.Kind == TagChangeKind::TagReleased) {
 				out.push_back(change);
+				continue;
 			}
+			const uint32_t bit = table->Find(change.Tag);
+			const auto held = cursor.Held.find(change.Instance.Id);
+			const bool known = held != cursor.Held.end() && (held->second & bit) != 0;
+			if (change.Kind == TagChangeKind::InstanceAdded) {
+				if (known || !store.Alive(change.Instance) || !IsCollected(store, change.Instance)) continue;
+				cursor.Held[change.Instance.Id] |= bit;
+			} else {
+				if (!known) continue;
+				held->second &= ~bit;
+			}
+			out.push_back(change);
 		}
 		cursor.Sequence = table->NextChange;
+		// The log has told of every name already.
+		cursor.Names = table->Names;
+		CompareTags(store, cursor, [&](TagChangeKind kind, ecs::Entity instance, const core::Name &tag) {
+			out.push_back({cursor.Sequence, kind, instance, tag});
+		});
 		return out;
 	}
 }

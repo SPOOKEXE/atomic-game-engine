@@ -34,16 +34,15 @@
 //
 // --- the signals ----------------------------------------------------------
 //
-// `scene::AddTag`, `RemoveTag` and `RegisterTag` append each edge to the
-// table's own bounded log, and each runtime reads it past its own cursor at the
-// barrier, after the tree signals. `GetInstanceAddedSignal(tag)` is one
-// `SignalKind` filtered by the tag name on the connection, which is how
-// `GetPropertyChangedSignal` and `OpenChannel` already work.
+// Each runtime reads `scene::TakeTagChanges` at the barrier, after the tree
+// signals. `GetInstanceAddedSignal(tag)` is one `SignalKind` filtered by the tag
+// name on the connection, which is how `GetPropertyChangedSignal` and
+// `OpenChannel` already work.
 //
-// **Only edits this machine made are heard.** A replica receives masks in
-// deltas, which do not pass through `AddTag`, and a mask restored by an editor
-// undo is a component write. An instance destroyed before the barrier fires
-// nothing, because a signal cannot carry a destroyed instance.
+// An edge is an instance in the tree coming to carry the tag or ceasing to, so a
+// tagged instance fires the added signal when it is parented and the removed one
+// when it is taken out. One destroyed before the barrier fires nothing, because
+// a signal cannot carry a destroyed instance.
 //
 // @tier L9 · shared
 
@@ -123,6 +122,8 @@ namespace engine::script {
 		// answer it from a script: a mask says what one row carries and only a
 		// walk says who carries a bit.
 		//
+		// An unparented instance is left out, as on Roblox: `scene::IsCollected`.
+		//
 		// **An unregistered tag is an empty list, not an error**, which departs
 		// from the ECS surface's rule that a query naming an undeclared
 		// component raises. The two look alike and are not: a component is
@@ -152,8 +153,8 @@ namespace engine::script {
 			}
 
 			std::vector<ecs::Entity> tagged;
-			store.Each<const scene::Tags>([bit, &tagged](ecs::Entity entity, const scene::Tags &tags) {
-				if ((tags.Mask & bit) != 0) {
+			store.Each<const scene::Tags>([&](ecs::Entity entity, const scene::Tags &tags) {
+				if ((tags.Mask & bit) != 0 && scene::IsCollected(store, entity)) {
 					tagged.push_back(entity);
 				}
 			});

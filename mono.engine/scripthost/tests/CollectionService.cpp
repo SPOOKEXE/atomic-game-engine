@@ -59,6 +59,7 @@ TEST_CASE("the service and the instance tag one thing", "[scripting][collection]
 
 	MustRun(*runtime, R"(
 		local part = Instance.new('Part')
+		part.Parent = workspace
 
 		assert(CollectionService:AddTag(part, 'door'), 'a part can carry a tag')
 		assert(part:HasTag('door'), 'the instance sees what the service set')
@@ -76,6 +77,7 @@ TEST_CASE("the service and the instance tag one thing", "[scripting][collection]
 		-- Any instance can carry tags, and both spellings agree about a
 		-- container exactly as they do about a part.
 		local folder = Instance.new('Folder')
+		folder.Parent = workspace
 		assert(CollectionService:AddTag(folder, 'door'), 'a container carries a tag')
 		assert(folder:HasTag('door'), 'and says so from the other side too')
 		folder:AddTag('lock')
@@ -144,6 +146,7 @@ TEST_CASE("a tag nothing carries is an empty list", "[scripting][collection]") {
 		assert(#CollectionService:GetAllTags() == 0, 'a fresh world has registered nothing')
 
 		local part = Instance.new('Part')
+		part.Parent = workspace
 		assert(#CollectionService:GetTagged('nobody') == 0, 'nothing carries it')
 		assert(CollectionService:HasTag(part, 'nobody') == false, 'and this does not either')
 		assert(#CollectionService:GetTags(part) == 0, 'an untagged part lists nothing')
@@ -167,7 +170,9 @@ TEST_CASE("a removed tag leaves the list and stays in the world", "[scripting][c
 
 	MustRun(*runtime, R"(
 		local kept = Instance.new('Part')
+		kept.Parent = workspace
 		local dropped = Instance.new('Part')
+		dropped.Parent = workspace
 
 		-- Registered in this order so the sort has something to do: 'zebra'
 		-- first, 'apple' second, and `GetAllTags` must still answer apple first.
@@ -198,7 +203,9 @@ TEST_CASE("a destroyed instance leaves the tag list", "[scripting][collection]")
 
 	MustRun(*runtime, R"(
 		local doomed = Instance.new('Part')
+		doomed.Parent = workspace
 		local survivor = Instance.new('Part')
+		survivor.Parent = workspace
 		assert(CollectionService:AddTag(doomed, 'door'))
 		assert(CollectionService:AddTag(survivor, 'door'))
 		assert(#CollectionService:GetTagged('door') == 2)
@@ -293,4 +300,39 @@ TEST_CASE("tag signals fire at the barrier in both languages", "[scripting][coll
 			})");
 		}
 	}
+}
+
+TEST_CASE("a tagged clone is collected while it is in the tree", "[scripting][collection]") {
+	Store store = Fresh("collection_clone");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	REQUIRE(runtime != nullptr);
+
+	// The count after each edge says `GetTagged` agrees with the signals.
+	MustRun(*runtime, R"(
+		workspace:SetAttribute('heard', '')
+		local function note(text)
+			local count = #CollectionService:GetTagged('door')
+			workspace:SetAttribute('heard', workspace:GetAttribute('heard') .. text .. count)
+		end
+		CollectionService:GetInstanceAddedSignal('door'):Connect(function(door) note('+' .. door.Name) end)
+		CollectionService:GetInstanceRemovedSignal('door'):Connect(function(door) note('-' .. door.Name) end)
+		local template = Instance.new('Part')
+		template.Name = 'A'
+		template:AddTag('door')
+		local clone = template:Clone()
+		clone.Name = 'B'
+		note(clone:HasTag('door') and 'spare' or 'untagged')
+		local ticks = 0
+		RunService.Heartbeat:Connect(function()
+			ticks += 1
+			if ticks == 2 then clone.Parent = workspace end
+			if ticks == 4 then clone.Parent = nil end
+		end)
+	)");
+	for (int tick = 0; tick < 5; tick++)
+		runtime->Heartbeat(1.0f / 60.0f);
+	MustRun(*runtime, R"(
+		local heard = workspace:GetAttribute('heard')
+		assert(heard == 'spare0+B1-B0', 'heard ' .. heard)
+	)");
 }
