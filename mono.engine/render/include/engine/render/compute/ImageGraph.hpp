@@ -40,7 +40,9 @@ namespace engine::render {
 
 	// Evaluates only the selected dirty dependency cone before consumers record.
 	// Publishes an ordinary texture in `owner`; unchanged calls submit no work.
-	// Same-size updates preserve TextureHandle. Refusal retains accepted pixels.
+	// Images keep only the channels that differ and sample as four. Same-size updates
+	// preserve TextureHandle until one needs more channels than the texture keeps.
+	// Refusal retains accepted pixels.
 	// A graph too large to keep resident runs as one job at a time, a slice of pixel
 	// work per call, freeing each intermediate after its last reader; those calls
 	// return Pending.

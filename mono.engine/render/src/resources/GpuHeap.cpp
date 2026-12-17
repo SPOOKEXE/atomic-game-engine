@@ -206,6 +206,31 @@ namespace engine::render::gpu {
 		return texture;
 	}
 
+	SDL_GPUTexture *CreateTexture(
+		SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info, const core::ChannelLayout &layout
+	) {
+		if (info == nullptr || layout == core::ChannelLayout{}) return CreateTexture(device, info);
+		// One byte per channel, red lowest, as vulkan-sampled-swizzle.patch reads it.
+		Sint64 swizzle = 0;
+		for (size_t channel = 0; channel < layout.From.size(); ++channel) {
+			const int8_t from = layout.From[channel];
+			const Sint64 source = from == core::ChannelLayout::ZERO	 ? 4
+								  : from == core::ChannelLayout::ONE ? 5
+																	 : from;
+			swizzle |= source << (channel * 8);
+		}
+		SDL_GPUTextureCreateInfo mapped = *info;
+		mapped.props = SDL_CreateProperties();
+		if (mapped.props == 0 ||
+			!SDL_SetNumberProperty(mapped.props, "Atomic.gpu.texture.sampled_swizzle", swizzle)) {
+			SDL_DestroyProperties(mapped.props);
+			return nullptr;
+		}
+		SDL_GPUTexture *const texture = CreateTexture(device, &mapped);
+		SDL_DestroyProperties(mapped.props);
+		return texture;
+	}
+
 	void ReleaseTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture) {
 		Remove(device, texture, ResourceKind::Texture);
 		SDL_ReleaseGPUTexture(device, texture);

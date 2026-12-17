@@ -26,6 +26,13 @@ before allocation or graph traversal, and report a diagnostic with durable
 node and port text. Evaluation is pure for a document and selected output. It
 uses no wall clock, ambient randomness or renderer state.
 
+## A node kind says which channels it repeats
+
+`Channels.cpp` finds the channels each node's image repeats, and the GPU host stores
+only the rest. A kind it does not name keeps four. Add a new or changed kind there and to
+the random graphs in `tests/Channels.cpp`: a channel claimed equal that is not loses its
+pixels on the GPU only.
+
 ## Keep execution out of this module
 
 GPU evaluation lives in `render`; editor interaction belongs in Studio;

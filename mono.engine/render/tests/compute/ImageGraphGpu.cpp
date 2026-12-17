@@ -60,7 +60,7 @@ namespace {
 		};
 	}
 
-	// Ordinary texture-table output has no graph resource slot. Download it directly,
+	// Ordinary texture-table output has no graph resource slot. Download what it samples as,
 	// with padded pitch, after its producer submission has entered the same queue.
 	render::test::CapturedImage
 	CaptureTexture(render::Renderer &renderer, core::Name name, core::Name owner, size_t bytesPerPixel = 4) {
@@ -71,9 +71,16 @@ namespace {
 		REQUIRE(width <= 2048);
 		REQUIRE(height <= 2048);
 		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
-		auto *texture = static_cast<SDL_GPUTexture *>(renderer.TextureHandle(name, owner));
 		REQUIRE(device != nullptr);
-		REQUIRE(texture != nullptr);
+		const auto texture = render::test::SampledCopy(
+			renderer,
+			static_cast<SDL_GPUTexture *>(renderer.TextureHandle(name, owner)),
+			width,
+			height,
+			bytesPerPixel == 2						   ? SDL_GPU_TEXTUREFORMAT_R16_FLOAT
+			: renderer.TextureSamplesSRGB(name, owner) ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
+													   : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
+		);
 		render::test::CapturedImage image;
 		image.Width = width;
 		image.Height = height;
@@ -97,7 +104,7 @@ namespace {
 		auto *copy = SDL_BeginGPUCopyPass(command.get());
 		REQUIRE(copy != nullptr);
 		SDL_GPUTextureRegion source{};
-		source.texture = texture;
+		source.texture = texture.get();
 		source.w = width;
 		source.h = height;
 		source.d = 1;
@@ -1015,6 +1022,55 @@ TEST_CASE(
 	}
 
 	{
+		// A grey graph keeps one channel per image, and a coloured edit replaces the handle once.
+		constexpr size_t PIXELS = 40 * 40;
+		const core::Name owner("gpu-imagegraph-grey"), graph("grey"), output("grey.png");
+		Document document = Procedural(
+			{{"cells", Voronoi{40, 40, 4}, {}, {}},
+			 {"soft", Blur{4}, {"cells"}, {}},
+			 {"tint", Ramp{Channel::Red, RampInterpolation::Linear, {}}, {"soft"}, {}}},
+			"tint"
+		);
+		document.Outputs[0].Space = OutputSpace::SRGB;
+		auto &stops = std::get<Ramp>(document.Nodes[2].Value).Stops;
+		const std::vector<RampStop> grey{{0, {255, 255, 255, 255}}, {1, {20, 20, 20, 255}}};
+		const std::vector<RampStop> colour{{0, {255, 200, 100, 255}}, {1, {20, 40, 90, 255}}};
+		Diagnostic diagnostic;
+		const auto cook = [&](const std::vector<RampStop> &wanted) {
+			stops = wanted;
+			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
+			REQUIRE(
+				render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
+				render::ImageGraphEvaluation::Updated
+			);
+			const auto expected = Reference(document);
+			const auto actual = CaptureTexture(fixture.Render, output, owner);
+			render::test::ImageTolerance allowed;
+			allowed.Absolute = 2.0 / 255;
+			allowed.AllowedMismatchedPixels = 16;
+			render::test::CheckImage(
+				fixture.Render,
+				"imagegraph",
+				output.Text(),
+				"CPU imagegraph reference",
+				{expected.Width, expected.Height, render::test::ImageFormat::Rgba8Unorm, expected.Pixels, 0},
+				actual.View(),
+				allowed
+			);
+			return fixture.Render.TextureHandle(output, owner);
+		};
+		const auto before = render::ImageGraphProfile(fixture.Render).AllocatedBytes;
+		void *const narrow = cook(grey);
+		// No other graph here has this size, so the blur's rows are new too. Three byte images, the blur's
+		// 16-bit rows and a 16-bit linear copy of the sRGB output.
+		CHECK(render::ImageGraphProfile(fixture.Render).AllocatedBytes - before == PIXELS * (3 + 2 + 2));
+		void *const full = cook(colour);
+		CHECK(full != narrow);
+		CHECK(cook(grey) == full);
+		fixture.Render.DropContentOwner(owner);
+	}
+
+	{
 		// Float outputs publish R16F and unlowered mesh attributes are refused.
 		const core::Name owner("gpu-imagegraph-float"), graph("float-graph"), output("float.png");
 		Document document{
@@ -1189,7 +1245,7 @@ namespace {
 	imagegraph::Document DetailGraph(uint32_t size, size_t count) {
 		using namespace imagegraph;
 		Document document{
-			.Nodes = {{"sum0", Solid{size, size, {20, 20, 20, 255}}, {}, {}}},
+			.Nodes = {{"sum0", Solid{size, size, {20, 22, 24, 255}}, {}, {}}},
 			.Outputs = {{"height", "soft", OutputSpace::Linear}, {"normal", "normal", OutputSpace::Linear}},
 			.Parameters = {},
 			.Bindings = {},
@@ -1226,8 +1282,9 @@ TEST_CASE(
 		const core::Name owner("gpu-imagegraph-sliced"), height("height.png"), normal("normal.png");
 		imagegraph::Diagnostic diagnostic;
 		size_t calls = 0;
-		// Forty-three nodes of 32 MiB each would keep 1.4 GiB resident.
-		const auto document = DetailGraph(2048, 13);
+		// Twenty-five coloured nodes of 32 MiB and forty-four grey ones of 8 MiB would keep
+		// 1.1 GiB resident.
+		const auto document = DetailGraph(2048, 22);
 		const core::Name graph("sliced");
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 		const auto before = render::ImageGraphProfile(fixture.Render);

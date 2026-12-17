@@ -103,6 +103,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A content texture may store fewer channels than it samples as (`ChannelStorage`).
   A sampler rebuilds them; a blit, a copy and a download do not. Copy one with
   `DrawTexture`, and never assume four bytes a texel for it.
+- A content texture may store fewer channels than it samples as (`ChannelStorage`).
+  A sampler rebuilds them; a blit, a copy and a download do not. Copy one with
+  `DrawTexture`, and never assume four bytes a texel for it.
 - All meshes share one buffer set, and a mesh is a range in it. Freed ranges are
   reused only after `DEFERRED_FRAMES`, since a frame in flight may still read them.
 - Samplers keep `max_lod` above any mip count. Zero pins every fetch to level 0.

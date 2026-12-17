@@ -4,6 +4,7 @@
 // their host; these copies and signatures exist only to reuse accepted GPU work.
 
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "resources/ChannelStorage.hpp"
 
 #include <engine/imagegraph/Document.hpp>
 #include <engine/render/Renderer.hpp>
@@ -29,18 +30,23 @@ namespace engine::render {
 	};
 	static_assert(sizeof(ImageGraphGpuUniforms) == 448);
 
+	// One device image: its size, with the bytes it really takes, and the channels it keeps.
+	struct ImageGraphGpuImage {
+		imagegraph::ImageExtent Extent;
+		ChannelStorage Storage;
+
+		bool operator==(const ImageGraphGpuImage &) const = default;
+	};
 	struct ImageGraphGpuNode {
 		SDL_GPUTexture *Texture = nullptr;
-		// Wide row pass of a blur; null for every other kind.
-		SDL_GPUTexture *Scratch = nullptr;
-		imagegraph::ImageExtent Extent;
+		ImageGraphGpuImage Image;
 		uint64_t AuthoredSignature = 0;
 		uint64_t AcceptedSignature = 0;
 	};
 	struct ImageGraphGpuPublication {
 		core::Name Name;
 		SDL_GPUTexture *Texture = nullptr; // Owned by TextureTable after commit.
-		imagegraph::ImageExtent Extent;
+		ImageGraphGpuImage Image;
 		imagegraph::OutputSpace Space = imagegraph::OutputSpace::SRGB;
 		imagegraph::OutputFormat Format = imagegraph::OutputFormat::RGBA8;
 		uint64_t Signature = 0;
@@ -64,14 +70,15 @@ namespace engine::render {
 	struct ImageGraphGpuJob {
 		struct Pooled {
 			SDL_GPUTexture *Texture = nullptr;
-			imagegraph::ImageExtent Extent;
-			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			ImageGraphGpuImage Image;
 			bool Free = true;
 		};
 		const ImageGraphGpuDocument *Graph = nullptr;
 		core::Name Published;
 		uint64_t Signature = 0;
 		imagegraph::ExecutionPlan Execution;
+		// What each node's image stores.
+		std::vector<ImageGraphGpuImage> Shapes;
 		std::vector<uint32_t> Readers;
 		// Pool index of each node's image, or -1.
 		std::vector<int32_t> Images;
@@ -92,7 +99,6 @@ namespace engine::render {
 		uint64_t Signature = 0;
 		uint64_t PublicationSignature = 0;
 		size_t Output = 0;
-		size_t PublishSlot = 0;
 	};
 
 	struct ImageGraphGpuState {
@@ -104,8 +110,13 @@ namespace engine::render {
 		static constexpr uint64_t RESIDENT_WORK = uint64_t(1024) * 1024 * 1024;
 		// A job nobody asked for in this long is abandoned for the next graph.
 		static constexpr std::chrono::seconds JOB_IDLE{2};
-		// Each node may retire its texture and a blur scratch, plus one publication.
-		static constexpr size_t MAXIMUM_RETIRED = imagegraph::Limits::MaximumNodes * 2 + 1;
+		// Each node may retire its texture, plus one publication.
+		static constexpr size_t MAXIMUM_RETIRED = imagegraph::Limits::MaximumNodes + 1;
+		// Blur scratch shapes kept for the next blur.
+		static constexpr size_t MAXIMUM_SCRATCHES = 4;
+		// Intermediate and publication formats; see INTERMEDIATES and PUBLICATIONS.
+		static constexpr size_t INTERMEDIATE_FORMATS = 6;
+		static constexpr size_t PUBLICATION_FORMATS = 8;
 		struct Pending {
 			SDL_GPUFence *Fence = nullptr;
 			std::array<SDL_GPUTexture *, MAXIMUM_RETIRED> Retired{};
@@ -116,11 +127,22 @@ namespace engine::render {
 			uint64_t Key = 0;
 			bool Inserted = false;
 		};
-		// Byte and wide intermediate pipelines; Wide is null when rgba16 storage is unsupported.
-		SDL_GPUComputePipeline *Compute = nullptr;
-		SDL_GPUComputePipeline *Wide = nullptr;
-		// Publication passes by target: sRGB RGBA8, linear RGBA8, R16F and RGBA16F.
-		std::array<SDL_GPUGraphicsPipeline *, 4> Publish{};
+		// The wide row pass of a blur. Nothing in one outlives its blur, so every graph shares them.
+		struct Scratch {
+			SDL_GPUTexture *Texture = nullptr;
+			ImageGraphGpuImage Image;
+			std::chrono::steady_clock::time_point Used{};
+		};
+		// One pipeline for each storage format, made when a node first writes it, and whether the
+		// device can write it at all.
+		std::array<SDL_GPUComputePipeline *, INTERMEDIATE_FORMATS> Compute{};
+		std::array<bool, INTERMEDIATE_FORMATS> Writable{};
+		// One pass for each published format, likewise.
+		std::array<SDL_GPUGraphicsPipeline *, PUBLICATION_FORMATS> Publish{};
+		std::array<bool, PUBLICATION_FORMATS> Drawable{};
+		std::vector<Scratch> Scratches;
+		// Channels of each node in the document being evaluated, kept for its allocation.
+		std::vector<core::ChannelLayout> Layouts;
 		std::unordered_map<uint64_t, ImageGraphGpuDocument> Documents;
 		std::array<Pending, MAXIMUM_PENDING> PendingSubmissions{};
 		ImageGraphGpuJob Job;
@@ -141,12 +163,14 @@ namespace engine::render {
 			TextureTable &,
 			const Reservation &,
 			SDL_GPUTexture *,
-			const imagegraph::ImageExtent &,
+			const ImageGraphGpuImage &,
 			imagegraph::OutputSpace,
 			imagegraph::OutputFormat
 		);
 		void Touch(TextureTable &, core::Name owner, core::Name name);
 		void Collect(SDL_GPUDevice *);
+		// A scratch of this shape, made when no earlier blur left one; null when that fails.
+		SDL_GPUTexture *TakeScratch(SDL_GPUDevice *, const ImageGraphGpuImage &);
 		void AbandonJob(SDL_GPUDevice *);
 		void ReleaseDocument(SDL_GPUDevice *, TextureTable &, ImageGraphGpuDocument &);
 		void Shutdown(SDL_GPUDevice *, TextureTable &);
@@ -154,6 +178,7 @@ namespace engine::render {
 
 	// Native node family with up to four sampled inputs. Writes `rows` rows of
 	// one bounded image from `firstRow`, a multiple of eight; zero rows means all of them.
+	// `stored` is `ChannelStorage::Selection` of the target.
 	bool RecordImageGraphNode(
 		SDL_GPUCommandBuffer *,
 		SDL_GPUComputePipeline *,
@@ -161,15 +186,17 @@ namespace engine::render {
 		const std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumInputs> &,
 		SDL_GPUTexture *,
 		const ImageGraphGpuUniforms &,
+		uint32_t stored,
 		uint32_t firstRow = 0,
 		uint32_t rows = 0
 	);
 	// The part of a source a publication copies and how. A zero extent copies
-	// the whole source.
+	// the whole source. Stored is `ChannelStorage::Selection` of the target.
 	struct PublicationSource {
 		uint32_t Width = 0;
 		uint32_t Height = 0;
 		bool Opaque = false;
+		uint32_t Stored = ChannelStorage{}.Selection();
 	};
 	// Draws an intermediate into a publication target; decode applies only to sRGB RGBA8.
 	bool RecordImageGraphPublication(

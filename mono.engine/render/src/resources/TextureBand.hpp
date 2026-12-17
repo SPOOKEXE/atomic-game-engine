@@ -10,6 +10,7 @@
 //
 // @tier L12 · client
 
+#include <engine/core/ChannelLayout.hpp>
 #include <engine/core/Name.hpp>
 
 #include <cstddef>
@@ -30,6 +31,7 @@ namespace engine::render {
 		const core::Name &name,
 		const assets::TextureData &image,
 		size_t bandBytes,
-		core::Name owner = {}
+		core::Name owner = {},
+		const core::ChannelLayout &layout = {}
 	);
 }

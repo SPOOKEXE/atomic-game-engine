@@ -154,21 +154,12 @@ namespace engine::render {
 			if (source.Texture == nullptr ||
 				(layer.Shown == source.Texture && layer.Revision == source.Revision))
 				continue;
-			SDL_GPUBlitInfo blit{};
-			blit.source.texture = source.Texture;
-			blit.source.w = source.Width;
-			blit.source.h = source.Height;
-			blit.destination.texture = Texture;
-			blit.destination.layer_or_depth_plane = uint32_t(index);
 			layer.Width = std::min(source.Width, Side);
 			layer.Height = std::min(source.Height, Side);
-			blit.destination.w = layer.Width;
-			blit.destination.h = layer.Height;
-			blit.load_op = SDL_GPU_LOADOP_LOAD;
-			blit.filter = layer.Width == source.Width && layer.Height == source.Height
-							  ? SDL_GPU_FILTER_NEAREST
-							  : SDL_GPU_FILTER_LINEAR;
-			SDL_BlitGPUTexture(command, &blit);
+			if (!state.DrawTexture(
+					command, source.Texture, {Texture, Format, uint32_t(index), layer.Width, layer.Height}
+				))
+				continue;
 			layer.Shown = source.Texture;
 			layer.Revision = source.Revision;
 			changed = true;

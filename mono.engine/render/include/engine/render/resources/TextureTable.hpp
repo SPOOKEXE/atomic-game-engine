@@ -9,13 +9,13 @@
 // @tier L12 · client
 
 #include <engine/assets/Texture.hpp>
+#include <engine/core/ChannelLayout.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/render/resources/Flipbook.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -26,10 +26,13 @@ struct SDL_GPUSampler;
 struct SDL_GPUTexture;
 
 namespace engine::render {
-	// Device bytes stored for one uploaded pixel, including format expansion.
-	// @param format The source texture layout.
-	// @return The resident pixel stride, or empty for an unknown format.
-	std::optional<uint32_t> TextureUploadBytesPerPixel(assets::TextureFormat format) noexcept;
+	struct ChannelStorage;
+
+	// Device bytes an image takes once added, its smaller levels included. Reads the pixels,
+	// because an image whose channels repeat is stored with fewer of them.
+	// @param image The decoded image.
+	// @return The resident bytes, or zero for an unknown format.
+	size_t TextureResidentBytes(const assets::TextureData &image);
 
 	// One named image in a texture-table transaction. The caller owns Image
 	// through the synchronous AddBatch call.
@@ -199,7 +202,10 @@ namespace engine::render {
 
 		// Uploads a texture under a name, replacing one already there.
 		//
-		// Uploads immediately because textures are independent resources.
+		// Uploads immediately because textures are independent resources. An
+		// eight-bit image whose channels repeat, such as a grey map or a white
+		// shape cut out by its alpha, is stored with one or two components and
+		// samples exactly as before.
 		//
 		// @param name  The name a `SurfaceAppearance` or a submesh will ask
 		//              for.
@@ -211,7 +217,9 @@ namespace engine::render {
 
 		// Uploads a single-level texture from pixels the caller keeps, as `Add`
 		// does, without first copying them into a `TextureData`. The editable
-		// image path uses it: a 4096-square image is 64 MiB a copy.
+		// image path uses it: a 4096-square image is 64 MiB a copy. The pixels
+		// may change again soon, so they are stored as `shape` says without
+		// looking for repeated channels.
 		//
 		// @param shape  Width, height and format, with empty `Pixels` and `Mips`
 		//               and no flipbook. Anything else is refused.
@@ -243,9 +251,14 @@ namespace engine::render {
 
 		// Uploads the next rows of a new single-level texture, at most `bandBytes` of
 		// them, and publishes it with the last. One upload is in progress at a time:
-		// naming another texture abandons it. Keeps no source copy.
+		// naming another texture abandons it. Keeps no source copy. `layout` is what
+		// the caller knows about repeated channels; the pixels are not searched.
 		TextureBandStatus AddBand(
-			const core::Name &name, const assets::TextureData &image, size_t bandBytes, core::Name owner = {}
+			const core::Name &name,
+			const assets::TextureData &image,
+			size_t bandBytes,
+			core::Name owner = {},
+			const core::ChannelLayout &layout = {}
 		);
 
 		// Replaces up to six names together. A refusal leaves every old entry
@@ -419,6 +432,10 @@ namespace engine::render {
 		// Returns false for an absent name and leaves `format` alone.
 		bool FormatOf(const core::Name &name, assets::TextureFormat &format, core::Name owner = {}) const;
 
+		// Which channels the texture is known to repeat. Four plain channels for an absent
+		// name, an adopted texture and an image nothing was found in.
+		core::ChannelLayout LayoutOf(const core::Name &name, core::Name owner = {}) const;
+
 		// Pixel content generation, distinct from animation timing. Missing names return zero.
 		uint64_t RevisionOf(const core::Name &name, core::Name owner = {}) const;
 
@@ -528,6 +545,8 @@ namespace engine::render {
 			uint32_t Width = 0;
 			uint32_t Height = 0;
 			assets::TextureFormat Format = assets::TextureFormat::RGBA8_LINEAR;
+			// The channels the device copy repeats; with Format it gives the storage.
+			core::ChannelLayout Layout;
 
 			// **The sheet layout, kept because the pass that plays it has only a
 			// name.** A GIF bakes to an ordinary texture carrying its grid,
@@ -566,7 +585,7 @@ namespace engine::render {
 			std::shared_ptr<Streamed> Stream;
 		};
 
-		// Creates one device texture and fills it, widening `R8` on the way.
+		// Creates one device texture and fills it, narrowing to `storage` on the way.
 		//
 		// **Shared by `Add` and by the default's upload**, because two copies of
 		// a create-transfer-copy-submit sequence is two chances to get the row
@@ -579,6 +598,7 @@ namespace engine::render {
 		//
 		// @param image  The shape and the mip levels. Assumed valid; callers check.
 		// @param base   The base level's pixels: `image.Pixels`, or a borrowed span.
+		// @param storage The device format and channels to keep.
 		// @param label  What to name in a log line if it fails.
 		// @param bytes  Set to what the upload cost in device memory.
 		// @return The texture, or null.
@@ -586,16 +606,19 @@ namespace engine::render {
 		SDL_GPUTexture *Upload(
 			const assets::TextureData &image,
 			std::span<const std::byte> base,
+			const ChannelStorage &storage,
 			std::string_view label,
 			size_t &bytes,
 			uint32_t firstLevel = 0
 		);
 
-		// The body of `Add` and `AddBorrowed`; `base` is the base level's pixels.
+		// The body of `Add` and `AddBorrowed`; `base` is the base level's pixels and
+		// `layout` what is known about its channels.
 		bool AddFrom(
 			const core::Name &name,
 			const assets::TextureData &image,
 			std::span<const std::byte> base,
+			const core::ChannelLayout &layout,
 			core::Name owner
 		);
 
@@ -605,6 +628,7 @@ namespace engine::render {
 			SDL_GPUTexture *texture,
 			size_t bytes,
 			const assets::TextureData &image,
+			const core::ChannelLayout &layout,
 			std::span<const std::byte> source,
 			bool retainSource
 		);

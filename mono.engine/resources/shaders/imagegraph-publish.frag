@@ -3,7 +3,8 @@
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
 layout(set = 2, binding = 0) uniform sampler2D encodedImage;
-// x: decode sRGB, yz: the source rectangle in pixels or zero for the whole
+// x: bit 0 decodes sRGB, and from bit 8 two bits name the channel each stored
+// component of the target takes. yz: the source rectangle in pixels or zero for the whole
 // image, w: write opaque alpha.
 layout(set = 3, binding = 0, std140) uniform Publication {
 	uvec4 Control;
@@ -21,6 +22,10 @@ void main() {
 	vec4 encoded = texelFetch(encodedImage, pixel, 0);
 	// The sRGB colour target encodes these linear values back into the authored
 	// bytes. Ordinary image/material consumers then receive correct sampled colour.
-	outColour = publication.Control.x == 1u ? vec4(Decode(encoded.rgb), encoded.a) : encoded;
-	if (publication.Control.w == 1u) outColour.a = 1.0;
+	vec4 colour = (publication.Control.x & 1u) != 0u ? vec4(Decode(encoded.rgb), encoded.a) : encoded;
+	if (publication.Control.w == 1u) colour.a = 1.0;
+	uint stored = publication.Control.x >> 8;
+	outColour = vec4(
+		colour[stored & 3u], colour[(stored >> 2) & 3u], colour[(stored >> 4) & 3u], colour[(stored >> 6) & 3u]
+	);
 }

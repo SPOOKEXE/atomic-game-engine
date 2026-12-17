@@ -39,6 +39,7 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
+#include "resources/TextureDraw.hpp"
 #include "weather/GpuParticleFieldUniforms.hpp"
 #include "weather/WeatherGpu.hpp"
 #include "weather/WeatherTemporal.hpp"
@@ -120,6 +121,8 @@ namespace engine::render {
 		DeviceCaps Caps;
 		ImageGraphGpuState ImageGraphs;
 		bool EnsureImageGraphPipelines();
+		// The compute pipeline that writes one intermediate format, created on first use.
+		SDL_GPUComputePipeline *ImageGraphPipeline(SDL_GPUTextureFormat);
 		// Creates the publication pipeline for one target slot on first use.
 		bool EnsureImageGraphPublication(size_t slot);
 		ImageGraphEvaluation AdvanceImageGraphJob(
@@ -127,7 +130,7 @@ namespace engine::render {
 			const imagegraph::ExecutionPlan &,
 			std::span<SDL_GPUTexture *const> sourceTextures,
 			std::span<const assets::TextureFormat> sourceFormats,
-			const imagegraph::ImageExtent &published,
+			const ImageGraphGpuImage &published,
 			imagegraph::Diagnostic &
 		);
 
@@ -3701,6 +3704,14 @@ namespace engine::render {
 		);
 		// The white single-layer array, made on first use.
 		SDL_GPUTexture *EnsureFallbackArrayTexture();
+		// A pipeline that fills a viewport of one `format` target through a fragment shader.
+		SDL_GPUGraphicsPipeline *CreateImagePipeline(
+			const char *fragment, uint32_t samplers, uint32_t uniformBuffers, SDL_GPUTextureFormat format
+		);
+		// `render::DrawTexture`.
+		bool DrawTexture(SDL_GPUCommandBuffer *, SDL_GPUTexture *source, const TextureDrawTarget &);
+		// One for each format drawn into.
+		std::unordered_map<SDL_GPUTextureFormat, SDL_GPUGraphicsPipeline *> TextureDrawPipelines;
 
 		SDL_GPUTexture *OverlayTexture = nullptr;
 		SDL_GPUTransferBuffer *OverlayTransfer = nullptr;

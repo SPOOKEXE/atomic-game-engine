@@ -1329,21 +1329,16 @@ namespace engine::render {
 			gpu::ReleaseTexture(Device, texture);
 			return nullptr;
 		}
-		for (size_t index = 0; index < sources.size(); ++index) {
-			uint32_t sourceWidth = 0, sourceHeight = 0;
-			Textures.SizeOf(layers[index], sourceWidth, sourceHeight, ownerOf(layers[index]));
-			SDL_GPUBlitInfo blit{};
-			blit.source.texture = sources[index];
-			blit.source.w = sourceWidth;
-			blit.source.h = sourceHeight;
-			blit.destination.texture = texture;
-			blit.destination.layer_or_depth_plane = static_cast<Uint32>(index);
-			blit.destination.w = width;
-			blit.destination.h = height;
-			blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
-			blit.filter = SDL_GPU_FILTER_LINEAR;
-			SDL_BlitGPUTexture(command, &blit);
-		}
+		for (size_t index = 0; index < sources.size(); ++index)
+			if (!DrawTexture(
+					command,
+					sources[index],
+					{texture, info.format, static_cast<uint32_t>(index), width, height}
+				)) {
+				SDL_CancelGPUCommandBuffer(command);
+				gpu::ReleaseTexture(Device, texture);
+				return nullptr;
+			}
 		if (info.num_levels > 1) SDL_GenerateMipmapsForGPUTexture(command, texture);
 		SDL_SubmitGPUCommandBuffer(command);
 		if (entry.Texture != nullptr) gpu::ReleaseTexture(Device, entry.Texture);

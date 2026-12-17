@@ -17,75 +17,35 @@ using namespace engine;
 
 TEST_CASE("texture upload mappings retain numeric layouts", "[render][texture-format]") {
 	using engine::render::detail::CopyPixelsForUpload;
-	using engine::render::detail::TextureFormatForUpload;
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::RGBA8)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
-	);
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::RGBA8_LINEAR)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM
-	);
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::RGBA16_FLOAT)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
-	);
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::RGBA32_FLOAT)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT
-	);
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::R16_FLOAT)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R16_FLOAT
-	);
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::R32_FLOAT)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R32_FLOAT
-	);
-	CHECK(TextureFormatForUpload(assets::TextureFormat::RGBA4_UNORM)->UploadBytesPerPixel == 4);
-	CHECK(
-		TextureFormatForUpload(assets::TextureFormat::RGBA4_SRGB)->DeviceFormat ==
-		SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
-	);
-	CHECK_FALSE(TextureFormatForUpload(static_cast<assets::TextureFormat>(255)).has_value());
-	const std::array uploadStrides{
-		std::pair{assets::TextureFormat::RGBA8, 4u},
-		std::pair{assets::TextureFormat::RGBA8_LINEAR, 4u},
-		std::pair{assets::TextureFormat::R8, 4u},
-		std::pair{assets::TextureFormat::RGBA4_UNORM, 4u},
-		std::pair{assets::TextureFormat::RGBA4_SRGB, 4u},
-		std::pair{assets::TextureFormat::RGBA16_FLOAT, 8u},
-		std::pair{assets::TextureFormat::RGBA32_FLOAT, 16u},
-		std::pair{assets::TextureFormat::R16_FLOAT, 2u},
-		std::pair{assets::TextureFormat::R32_FLOAT, 4u},
+	using engine::render::detail::TextureStorageFor;
+	const std::array storages{
+		std::tuple{assets::TextureFormat::RGBA8, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, 4u},
+		std::tuple{assets::TextureFormat::RGBA8_LINEAR, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 4u},
+		std::tuple{assets::TextureFormat::R8, SDL_GPU_TEXTUREFORMAT_R8_UNORM, 1u},
+		std::tuple{assets::TextureFormat::RGBA4_UNORM, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 4u},
+		std::tuple{assets::TextureFormat::RGBA4_SRGB, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, 4u},
+		std::tuple{assets::TextureFormat::RGBA16_FLOAT, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 8u},
+		std::tuple{assets::TextureFormat::RGBA32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT, 16u},
+		std::tuple{assets::TextureFormat::R16_FLOAT, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, 2u},
+		std::tuple{assets::TextureFormat::R32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, 4u},
 	};
-	for (const auto &[format, expectedBytes] : uploadStrides)
-		CHECK(engine::render::TextureUploadBytesPerPixel(format) == expectedBytes);
-	CHECK_FALSE(engine::render::TextureUploadBytesPerPixel(static_cast<assets::TextureFormat>(255)));
+	for (const auto &[format, device, bytes] : storages) {
+		const auto storage = TextureStorageFor(format);
+		REQUIRE(storage.has_value());
+		CHECK(storage->Format == device);
+		CHECK(storage->BytesPerPixel == bytes);
+	}
+	CHECK_FALSE(TextureStorageFor(static_cast<assets::TextureFormat>(255)).has_value());
 
-	const std::array<std::byte, 2> red{std::byte{91}, std::byte{208}};
-	std::array<std::byte, 8> expandedRed{};
-	const std::array<std::byte, 8> expectedExpandedRed{
-		std::byte{91},
-		std::byte{91},
-		std::byte{91},
-		std::byte{255},
-		std::byte{208},
-		std::byte{208},
-		std::byte{208},
-		std::byte{255}
-	};
-	REQUIRE(CopyPixelsForUpload(assets::TextureFormat::R8, red, expandedRed));
-	CHECK(expandedRed == expectedExpandedRed);
-
+	const auto packed = *TextureStorageFor(assets::TextureFormat::RGBA4_UNORM);
 	const std::array<std::byte, 2> rgba4{std::byte{0x34}, std::byte{0x12}};
 	std::array<std::byte, 4> rgba8{};
 	const std::array<std::byte, 4> expectedRgba8{std::byte{68}, std::byte{51}, std::byte{34}, std::byte{17}};
-	REQUIRE(CopyPixelsForUpload(assets::TextureFormat::RGBA4_UNORM, rgba4, rgba8));
+	REQUIRE(CopyPixelsForUpload(assets::TextureFormat::RGBA4_UNORM, packed, rgba4, rgba8));
 	CHECK(rgba8 == expectedRgba8);
 	CHECK_FALSE(
 		engine::render::detail::CopyPixelsForUpload(
-			assets::TextureFormat::RGBA4_UNORM, rgba4, std::span<std::byte>(rgba8).first(3)
+			assets::TextureFormat::RGBA4_UNORM, packed, rgba4, std::span<std::byte>(rgba8).first(3)
 		)
 	);
 	const std::array<std::byte, 8> halfWords{
@@ -99,7 +59,12 @@ TEST_CASE("texture upload mappings retain numeric layouts", "[render][texture-fo
 		std::byte{0x44}
 	};
 	std::array<std::byte, 8> copied{};
-	REQUIRE(CopyPixelsForUpload(assets::TextureFormat::RGBA16_FLOAT, halfWords, copied));
+	REQUIRE(CopyPixelsForUpload(
+		assets::TextureFormat::RGBA16_FLOAT,
+		*TextureStorageFor(assets::TextureFormat::RGBA16_FLOAT),
+		halfWords,
+		copied
+	));
 	CHECK(copied == halfWords);
 }
 
@@ -153,7 +118,7 @@ TEST_CASE(
 		CHECK(limited.CapacityBytes() == builtInBytes + 4);
 		assets::TextureData pixel;
 		pixel.Width = pixel.Height = 1;
-		pixel.Pixels.assign(4, std::byte{0});
+		pixel.Pixels.assign(4, std::byte{1});
 		REQUIRE(limited.Add(core::Name("first"), pixel));
 		CHECK_FALSE(limited.Add(core::Name("second"), pixel));
 		limited.Shutdown();

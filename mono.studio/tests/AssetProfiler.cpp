@@ -22,7 +22,7 @@ TEST_CASE("the asset profiler measures host and GPU residency per asset", "[stud
 		CHECK(footprint.GpuResidentBytes == expected);
 	}
 
-	SECTION("asset profiler counts every expanded texture mip on the gpu") {
+	SECTION("asset profiler counts every texture mip on the gpu") {
 		engine::assets::TextureData texture;
 		texture.Width = 4;
 		texture.Height = 2;
@@ -33,7 +33,7 @@ TEST_CASE("the asset profiler measures host and GPU residency per asset", "[stud
 		const studio::AssetFootprint footprint = studio::TextureFootprint(texture);
 		CHECK(footprint.DecodedBytes == 11);
 		CHECK(footprint.CpuResidentBytes == 0);
-		CHECK(footprint.GpuResidentBytes == (4 * 2 + 2 * 1 + 1 * 1) * 4);
+		CHECK(footprint.GpuResidentBytes == 4 * 2 + 2 * 1 + 1 * 1);
 	}
 
 	SECTION("asset profiler reports native float and expanded packed texture residency") {

@@ -5,6 +5,7 @@
 
 #include "RenderImageComparison.hpp"
 #include "resources/GpuHeap.hpp"
+#include "resources/TextureDraw.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Version.hpp>
@@ -56,6 +57,41 @@ namespace engine::render::test {
 			REQUIRE(Render.IsHeadless());
 		}
 	};
+
+	struct TextureRelease {
+		SDL_GPUDevice *Device = nullptr;
+		void operator()(SDL_GPUTexture *texture) const {
+			gpu::ReleaseTexture(Device, texture);
+		}
+	};
+
+	// Draws what a sampler reads from `texture` into a texture of `format`. The bytes of a
+	// content texture are not its pixels: one that repeats a channel stores it once.
+	inline std::unique_ptr<SDL_GPUTexture, TextureRelease> SampledCopy(
+		Renderer &renderer,
+		SDL_GPUTexture *texture,
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format
+	) {
+		auto *device = static_cast<SDL_GPUDevice *>(renderer.Backend().Device);
+		REQUIRE(device != nullptr);
+		REQUIRE(texture != nullptr);
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = format;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = info.num_levels = 1;
+		std::unique_ptr<SDL_GPUTexture, TextureRelease> copy(gpu::CreateTexture(device, &info), {device});
+		REQUIRE(copy != nullptr);
+		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
+		REQUIRE(command != nullptr);
+		REQUIRE(DrawTexture(renderer, command, texture, {copy.get(), format, 0, width, height}));
+		REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+		return copy;
+	}
 
 	// Copies one declared four-byte graph image after its producer submission.
 	// The padded rows deliberately exercise transfer pitch at odd image widths.

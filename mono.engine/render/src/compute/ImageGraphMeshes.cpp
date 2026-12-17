@@ -1,9 +1,11 @@
 #include "resources/TextureBand.hpp"
+#include "resources/TextureFormatSupport.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/imagegraph/Channels.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
@@ -148,6 +150,7 @@ namespace engine::render {
 			const core::Name tile = TileName(node.Value, *mesh, owner, wide);
 			Named.insert_or_assign(UploadKey(owner, tile), Tile{node.Value, wide});
 			const std::string path(tile.Text());
+			const core::ChannelLayout layout = imagegraph::MeshTileLayout(node.Value);
 			if (std::none_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
 					return binding.Path == path;
 				}))
@@ -160,7 +163,8 @@ namespace engine::render {
 					 .Width = request.Width,
 					 .Height = request.Height,
 					 .Format =
-						 wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR}
+						 wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR,
+					 .Layout = layout}
 				);
 			node.Value = imagegraph::Source{path, imagegraph::SourceInterpretation::Data};
 		}
@@ -180,7 +184,9 @@ namespace engine::render {
 		std::erase_if(Uploads, [&](const Upload &upload) {
 			return upload.Owner == job.Owner && upload.Texture == job.Texture;
 		});
-		const size_t bytes = job.Result.Texture.Pixels.size();
+		const auto &texture = job.Result.Texture;
+		const size_t bytes = size_t(texture.Width) * texture.Height *
+							 detail::TextureStorageFor(texture.Format, job.Result.Layout)->BytesPerPixel;
 		size_t resident = bytes;
 		for (const auto &upload : Uploads)
 			resident += upload.Bytes;
@@ -189,7 +195,8 @@ namespace engine::render {
 			renderer.DropTexture(Uploads.front().Texture, Uploads.front().Owner);
 			Uploads.erase(Uploads.begin());
 		}
-		const auto status = AddTextureBand(renderer, job.Texture, job.Result.Texture, BAND_BYTES, job.Owner);
+		const auto status =
+			AddTextureBand(renderer, job.Texture, texture, BAND_BYTES, job.Owner, job.Result.Layout);
 		if (status == TextureBandStatus::Partial) return true;
 		const bool added = status == TextureBandStatus::Added;
 		if (added) {
@@ -243,6 +250,7 @@ namespace engine::render {
 		const uint64_t slot = SlotKey(tileNode.Node, owner, tileNode.Wide);
 		auto rasterise = [tileNode, request, data = std::move(data)] {
 			RasterResult result;
+			result.Layout = imagegraph::MeshTileLayout(tileNode.Node);
 			try {
 				std::vector<float> rgba;
 				if (imagegraph::RasteriseMesh(tileNode.Node, data, rgba, result.Diagnostic))

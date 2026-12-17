@@ -6,6 +6,7 @@
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/imagegraph/Channels.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 
 #include <algorithm>
@@ -77,6 +78,32 @@ namespace engine::render {
 		// warp): the node is seamless. Mirrors SEAMLESS in imagegraph-nodes.glsl.
 		constexpr uint32_t SEAMLESS_BIT = 256;
 
+		bool OneChannel(assets::TextureFormat format) {
+			return format == assets::TextureFormat::R8 || format == assets::TextureFormat::R16_FLOAT ||
+				   format == assets::TextureFormat::R32_FLOAT;
+		}
+		// Whether a source node puts sampled colour back into sRGB.
+		bool EncodesSource(assets::TextureFormat format, imagegraph::SourceInterpretation interpretation) {
+			return format == assets::TextureFormat::RGBA8 || format == assets::TextureFormat::RGBA4_SRGB ||
+				   interpretation == imagegraph::SourceInterpretation::Colour;
+		}
+		// Channels of a source node's image, given those of the texture it reads.
+		core::ChannelLayout SourceLayout(
+			assets::TextureFormat format,
+			imagegraph::SourceInterpretation interpretation,
+			const core::ChannelLayout &texture
+		) {
+			if (OneChannel(format))
+				return interpretation == imagegraph::SourceInterpretation::Data ? core::ChannelLayout::Red()
+																				: core::ChannelLayout::Grey();
+			if (!EncodesSource(format, interpretation) || texture.From[3] < 0) return texture;
+			// Encoding changes colour and leaves alpha, so alpha no longer repeats a colour.
+			constexpr int ALPHA = 4;
+			return core::ChannelLayout::FromTags(
+				std::array<int, 4>{texture.From[0], texture.From[1], texture.From[2], ALPHA}
+			);
+		}
+
 		bool FloatCoordinate(double value) {
 			return std::isfinite(value) && std::abs(value) <= std::numeric_limits<float>::max() &&
 				   (value == 0 || std::abs(value) >= std::numeric_limits<float>::denorm_min());
@@ -101,18 +128,12 @@ namespace engine::render {
 				[&](const auto &value) {
 					using T = std::decay_t<decltype(value)>;
 					if constexpr (std::is_same_v<T, imagegraph::Source>) {
-						const bool encodedSampler = sourceFormat == assets::TextureFormat::RGBA8 ||
-													sourceFormat == assets::TextureFormat::RGBA4_SRGB;
-						out.Control[2] = encodedSampler ||
-										 value.Interpretation == imagegraph::SourceInterpretation::Colour;
-						if (sourceFormat == assets::TextureFormat::R8 ||
-							sourceFormat == assets::TextureFormat::R16_FLOAT ||
-							sourceFormat == assets::TextureFormat::R32_FLOAT) {
-							// Ordinary R8 uploads expand to grayscale, but numeric imports
-							// retain the raw asset layout's missing green/blue channels.
+						out.Control[2] = EncodesSource(sourceFormat, value.Interpretation);
+						// An R8 texture samples as grey, but numeric imports read the missing
+						// green and blue of every one-channel asset as zero.
+						if (OneChannel(sourceFormat))
 							out.Control[2] |=
 								value.Interpretation == imagegraph::SourceInterpretation::Data ? 4u : 2u;
-						}
 					}
 					if constexpr (std::is_same_v<T, imagegraph::Solid>)
 						for (size_t channel = 0; channel < 4; ++channel)
@@ -293,41 +314,161 @@ namespace engine::render {
 		}
 		SDL_GPUTexture *Allocate(
 			SDL_GPUDevice *device,
-			const imagegraph::ImageExtent &extent,
-			SDL_GPUTextureFormat format,
+			const ImageGraphGpuImage &image,
 			SDL_GPUTextureUsageFlags usage,
 			ImageGraphGpuState &state
 		) {
 			SDL_GPUTextureCreateInfo description{};
 			description.type = SDL_GPU_TEXTURETYPE_2D;
-			description.format = format;
+			description.format = image.Storage.Format;
 			description.usage = usage;
-			description.width = extent.Width;
-			description.height = extent.Height;
+			description.width = image.Extent.Width;
+			description.height = image.Extent.Height;
 			description.layer_count_or_depth = description.num_levels = 1;
 			description.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			SDL_GPUTexture *texture = gpu::CreateTexture(device, &description);
+			SDL_GPUTexture *texture = gpu::CreateTexture(device, &description, image.Storage.Layout);
 			if (texture) {
-				state.Profile.AllocatedBytes += extent.Bytes;
-				state.Profile.ResidentBytes += extent.Bytes;
-				core::Metrics::Count("render.imagegraph.allocated_bytes", extent.Bytes);
+				state.Profile.AllocatedBytes += image.Extent.Bytes;
+				state.Profile.ResidentBytes += image.Extent.Bytes;
+				core::Metrics::Count("render.imagegraph.allocated_bytes", image.Extent.Bytes);
 			}
 			return texture;
 		}
-		// A blur's row pass is always wide.
-		size_t ScratchBytes(const imagegraph::ImageExtent &extent) {
-			return size_t(extent.Width) * extent.Height * 8;
-		}
-		constexpr std::array<SDL_GPUTextureFormat, 4> PUBLICATION_FORMATS{
+		constexpr SDL_GPUTextureUsageFlags INTERMEDIATE_USAGE =
+			SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+		constexpr SDL_GPUTextureUsageFlags PUBLICATION_USAGE =
+			SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		constexpr SDL_GPUTextureFormat BYTE_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		constexpr SDL_GPUTextureFormat WIDE_FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM;
+		constexpr std::array<SDL_GPUTextureFormat, ImageGraphGpuState::INTERMEDIATE_FORMATS> INTERMEDIATES{
+			BYTE_FORMAT,
+			SDL_GPU_TEXTUREFORMAT_R8G8_UNORM,
+			SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+			WIDE_FORMAT,
+			SDL_GPU_TEXTUREFORMAT_R16G16_UNORM,
+			SDL_GPU_TEXTUREFORMAT_R16_UNORM
+		};
+		// The program that writes each of INTERMEDIATES.
+		constexpr std::array<const char *, ImageGraphGpuState::INTERMEDIATE_FORMATS> INTERMEDIATE_SHADERS{
+			"imagegraph.comp",
+			"imagegraph-rg8.comp",
+			"imagegraph-r8.comp",
+			"imagegraph-wide.comp",
+			"imagegraph-rg16.comp",
+			"imagegraph-r16.comp"
+		};
+		// Slot 0 is also the scene publication's target.
+		constexpr std::array<SDL_GPUTextureFormat, ImageGraphGpuState::PUBLICATION_FORMATS> PUBLICATIONS{
 			SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
 			SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
 			SDL_GPU_TEXTUREFORMAT_R16_FLOAT,
-			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+			SDL_GPU_TEXTUREFORMAT_R8_UNORM,
+			SDL_GPU_TEXTUREFORMAT_R8G8_UNORM,
+			SDL_GPU_TEXTUREFORMAT_R16_UNORM,
+			SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT
 		};
-		size_t PublicationSlot(imagegraph::OutputFormat format, imagegraph::OutputSpace space) {
-			if (format == imagegraph::OutputFormat::R16F) return 2;
-			if (format == imagegraph::OutputFormat::RGBA16F) return 3;
-			return space == imagegraph::OutputSpace::SRGB ? 0 : 1;
+		// Index of `format`, or the table's size when it is not listed.
+		template <size_t Count>
+		size_t
+		FormatSlot(const std::array<SDL_GPUTextureFormat, Count> &formats, SDL_GPUTextureFormat format) {
+			return static_cast<size_t>(std::find(formats.begin(), formats.end(), format) - formats.begin());
+		}
+		// The smallest storage for `layout` the device can write, or all four channels of `full`.
+		template <size_t Count>
+		ChannelStorage Stored(
+			const std::array<SDL_GPUTextureFormat, Count> &formats,
+			const std::array<bool, Count> &usable,
+			SDL_GPUTextureFormat full,
+			const core::ChannelLayout &layout
+		) {
+			const ChannelStorage narrow = StoreChannels(full, layout);
+			const size_t slot = FormatSlot(formats, narrow.Format);
+			return slot < Count && usable[slot] ? narrow : StoreChannels(full, {});
+		}
+		ImageGraphGpuImage Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage) {
+			return {
+				{extent.Width, extent.Height, size_t(extent.Width) * extent.Height * storage.BytesPerPixel},
+				storage
+			};
+		}
+		// What a node's result needs. `full` is BYTE_FORMAT or WIDE_FORMAT.
+		ImageGraphGpuImage IntermediateImage(
+			const ImageGraphGpuState &state,
+			const imagegraph::ImageExtent &extent,
+			SDL_GPUTextureFormat full,
+			const core::ChannelLayout &layout
+		) {
+			return Image(extent, Stored(INTERMEDIATES, state.Writable, full, layout));
+		}
+		// What an output needs. `full` is the PublicationFormat of it.
+		ImageGraphGpuImage PublicationImage(
+			const ImageGraphGpuState &state,
+			const imagegraph::ImageExtent &extent,
+			SDL_GPUTextureFormat full,
+			const core::ChannelLayout &layout
+		) {
+			return Image(extent, Stored(PUBLICATIONS, state.Drawable, full, layout));
+		}
+		// The row pass behind a blur: the blurred image's channels, always wide.
+		ImageGraphGpuImage ScratchImage(const ImageGraphGpuState &state, const ImageGraphGpuImage &output) {
+			return IntermediateImage(state, output.Extent, WIDE_FORMAT, output.Storage.Layout);
+		}
+		// Whether an image of this size, family and layout can be written into `resident`. One
+		// that keeps more channels than it needs stays, so an animated property that reaches
+		// zero or one does not replace a texture every time.
+		bool Fits(
+			const ImageGraphGpuImage &resident,
+			const ImageGraphGpuImage &wanted,
+			SDL_GPUTextureFormat full,
+			const core::ChannelLayout &layout
+		) {
+			if (resident.Extent.Width != wanted.Extent.Width ||
+				resident.Extent.Height != wanted.Extent.Height)
+				return false;
+			return resident.Storage == wanted.Storage ||
+				   (resident.Storage.Layout.Holds(layout) &&
+					StoreChannels(full, resident.Storage.Layout) == resident.Storage);
+		}
+		SDL_GPUTextureFormat
+		PublicationFormat(imagegraph::OutputFormat format, imagegraph::OutputSpace space) {
+			if (format == imagegraph::OutputFormat::R16F) return SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
+			if (format == imagegraph::OutputFormat::RGBA16F) return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			return space == imagegraph::OutputSpace::SRGB ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
+														  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+		}
+		// Puts a finished image into its publication. `full` is the output's PublicationFormat.
+		bool Publish(
+			SDL_GPUCommandBuffer *command,
+			const ImageGraphGpuState &state,
+			SDL_GPUSampler *sampler,
+			SDL_GPUTexture *source,
+			const ImageGraphGpuImage &stored,
+			SDL_GPUTexture *target,
+			const ImageGraphGpuImage &published,
+			SDL_GPUTextureFormat full
+		) {
+			const bool decode = full == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+			if (decode || stored.Storage != published.Storage)
+				return RecordImageGraphPublication(
+					command,
+					state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
+					sampler,
+					source,
+					target,
+					decode,
+					{.Stored = published.Storage.Selection()}
+				);
+			auto *pass = SDL_BeginGPUCopyPass(command);
+			if (!pass) return false;
+			SDL_GPUTextureLocation from{}, to{};
+			from.texture = source;
+			to.texture = target;
+			SDL_CopyGPUTextureToTexture(
+				pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
+			);
+			SDL_EndGPUCopyPass(pass);
+			return true;
 		}
 		void
 		Release(SDL_GPUDevice *device, SDL_GPUTexture *texture, size_t bytes, ImageGraphGpuState &state) {
@@ -357,7 +498,7 @@ namespace engine::render {
 		TextureTable &table,
 		const Reservation &reservation,
 		SDL_GPUTexture *texture,
-		const imagegraph::ImageExtent &extent,
+		const ImageGraphGpuImage &image,
 		imagegraph::OutputSpace space,
 		imagegraph::OutputFormat format
 	) {
@@ -367,15 +508,16 @@ namespace engine::render {
 		table.RetainedCopyBytes -= std::min(table.RetainedCopyBytes, entry.SourcePixels.size());
 		entry = {};
 		entry.Texture = texture;
-		entry.Bytes = extent.Bytes;
-		entry.Width = extent.Width;
-		entry.Height = extent.Height;
+		entry.Bytes = image.Extent.Bytes;
+		entry.Width = image.Extent.Width;
+		entry.Height = image.Extent.Height;
+		entry.Layout = image.Storage.Layout;
 		entry.Format = format == imagegraph::OutputFormat::R16F		 ? assets::TextureFormat::R16_FLOAT
 					   : format == imagegraph::OutputFormat::RGBA16F ? assets::TextureFormat::RGBA16_FLOAT
 					   : space == imagegraph::OutputSpace::SRGB		 ? assets::TextureFormat::RGBA8
 																	 : assets::TextureFormat::RGBA8_LINEAR;
 		entry.Revision = ++table.ContentGeneration;
-		table.UploadedBytes += extent.Bytes;
+		table.UploadedBytes += image.Extent.Bytes;
 		table.Awaiting.erase(reservation.Key);
 		return retired;
 	}
@@ -391,6 +533,12 @@ namespace engine::render {
 				imagegraph_gpu_detail::Release(device, pending.Retired[index], pending.Bytes[index], *this);
 			pending = {};
 		}
+		const auto now = std::chrono::steady_clock::now();
+		std::erase_if(Scratches, [&](const Scratch &scratch) {
+			if (now - scratch.Used < JOB_IDLE) return false;
+			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
+			return true;
+		});
 		for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; ++slot) {
 			if (!Timestamps.Pending(slot)) continue;
 			std::array<double, VulkanTimestamps::MARKS> times{};
@@ -407,9 +555,30 @@ namespace engine::render {
 			TimingSequences[slot] = 0;
 		}
 	}
+	SDL_GPUTexture *ImageGraphGpuState::TakeScratch(SDL_GPUDevice *device, const ImageGraphGpuImage &image) {
+		const auto now = std::chrono::steady_clock::now();
+		for (Scratch &scratch : Scratches)
+			if (scratch.Image == image) {
+				scratch.Used = now;
+				return scratch.Texture;
+			}
+		if (Scratches.size() >= MAXIMUM_SCRATCHES) {
+			// SDL keeps a released texture alive until the passes that use it complete.
+			const auto oldest =
+				std::min_element(Scratches.begin(), Scratches.end(), [](const Scratch &a, const Scratch &b) {
+					return a.Used < b.Used;
+				});
+			imagegraph_gpu_detail::Release(device, oldest->Texture, oldest->Image.Extent.Bytes, *this);
+			Scratches.erase(oldest);
+		}
+		SDL_GPUTexture *texture =
+			imagegraph_gpu_detail::Allocate(device, image, imagegraph_gpu_detail::INTERMEDIATE_USAGE, *this);
+		if (texture) Scratches.push_back({texture, image, now});
+		return texture;
+	}
 	void ImageGraphGpuState::AbandonJob(SDL_GPUDevice *device) {
-		for (const auto &image : Job.Pool)
-			imagegraph_gpu_detail::Release(device, image.Texture, image.Extent.Bytes, *this);
+		for (const auto &pooled : Job.Pool)
+			imagegraph_gpu_detail::Release(device, pooled.Texture, pooled.Image.Extent.Bytes, *this);
 		Job = {};
 	}
 	void ImageGraphGpuState::ReleaseDocument(
@@ -418,16 +587,13 @@ namespace engine::render {
 		if (Job.Graph == &graph) AbandonJob(device);
 		// SDL defers native destruction until submitted readers complete. Dropping
 		// the public handle now prevents later submissions from reusing it.
-		for (auto &node : graph.Nodes) {
-			imagegraph_gpu_detail::Release(device, node.Texture, node.Extent.Bytes, *this);
-			imagegraph_gpu_detail::Release(
-				device, node.Scratch, imagegraph_gpu_detail::ScratchBytes(node.Extent), *this
-			);
-		}
+		for (auto &node : graph.Nodes)
+			imagegraph_gpu_detail::Release(device, node.Texture, node.Image.Extent.Bytes, *this);
 		for (const auto &publication : graph.Publications) {
 			if (table.Find(publication.Name, graph.Owner) != publication.Texture) continue;
 			if (table.Drop(publication.Name, graph.Owner))
-				Profile.ResidentBytes -= std::min<uint64_t>(Profile.ResidentBytes, publication.Extent.Bytes);
+				Profile.ResidentBytes -=
+					std::min<uint64_t>(Profile.ResidentBytes, publication.Image.Extent.Bytes);
 		}
 		graph = {};
 	}
@@ -447,43 +613,52 @@ namespace engine::render {
 				imagegraph_gpu_detail::Release(device, pending.Retired[index], pending.Bytes[index], *this);
 			pending = {};
 		}
+		for (const Scratch &scratch : Scratches)
+			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
+		Scratches.clear();
 		Timestamps.Shutdown();
-		if (Compute) SDL_ReleaseGPUComputePipeline(device, Compute);
-		if (Wide) SDL_ReleaseGPUComputePipeline(device, Wide);
+		for (auto *&pipeline : Compute) {
+			if (pipeline) SDL_ReleaseGPUComputePipeline(device, pipeline);
+			pipeline = nullptr;
+		}
 		for (auto *&pipeline : Publish) {
 			if (pipeline) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
 			pipeline = nullptr;
 		}
-		Compute = nullptr;
-		Wide = nullptr;
+		Writable = {};
+		Drawable = {};
 		Profile = {};
 		Sequence = 0;
 		TimingSequences = {};
 	}
 
+	SDL_GPUComputePipeline *Renderer::Impl::ImageGraphPipeline(SDL_GPUTextureFormat format) {
+		const size_t slot = imagegraph_gpu_detail::FormatSlot(imagegraph_gpu_detail::INTERMEDIATES, format);
+		if (slot == imagegraph_gpu_detail::INTERMEDIATES.size()) return nullptr;
+		auto *&pipeline = ImageGraphs.Compute[slot];
+		if (!pipeline)
+			pipeline =
+				LoadComputePipeline(imagegraph_gpu_detail::INTERMEDIATE_SHADERS[slot], 4, 0, 1, 0, 8, 8);
+		return pipeline;
+	}
+
 	bool Renderer::Impl::EnsureImageGraphPipelines() {
-		const auto storageUsage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-		const auto colourUsage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-		if (!ImageGraphs.Compute) {
-			if (!SDL_GPUTextureSupportsFormat(
-					Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTURETYPE_2D, storageUsage
-				))
-				return false;
-			ImageGraphs.Compute = LoadComputePipeline("imagegraph.comp", 4, 0, 1, 0, 8, 8);
-			// Wide precision and blur need rgba16 storage; without it they are refused.
-			if (SDL_GPUTextureSupportsFormat(
-					Device, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM, SDL_GPU_TEXTURETYPE_2D, storageUsage
-				))
-				ImageGraphs.Wide = LoadComputePipeline("imagegraph-wide.comp", 4, 0, 1, 0, 8, 8);
+		using namespace imagegraph_gpu_detail;
+		if (!ImageGraphs.Writable[0]) {
+			for (size_t slot = 0; slot < INTERMEDIATES.size(); ++slot)
+				ImageGraphs.Writable[slot] = SDL_GPUTextureSupportsFormat(
+					Device, INTERMEDIATES[slot], SDL_GPU_TEXTURETYPE_2D, INTERMEDIATE_USAGE
+				);
+			for (size_t slot = 0; slot < PUBLICATIONS.size(); ++slot)
+				ImageGraphs.Drawable[slot] = SDL_GPUTextureSupportsFormat(
+					Device, PUBLICATIONS[slot], SDL_GPU_TEXTURETYPE_2D, PUBLICATION_USAGE
+				);
 		}
-		if (!ImageGraphs.Publish[0] &&
-			!SDL_GPUTextureSupportsFormat(
-				Device, imagegraph_gpu_detail::PUBLICATION_FORMATS[0], SDL_GPU_TEXTURETYPE_2D, colourUsage
-			))
-			return false;
-		if (ImageGraphs.Compute && !ImageGraphs.Profile.HasGpuTimings)
+		if (!ImageGraphs.Writable[0] || !ImageGraphs.Drawable[0]) return false;
+		const bool ready = ImageGraphPipeline(BYTE_FORMAT) != nullptr;
+		if (ready && !ImageGraphs.Profile.HasGpuTimings)
 			ImageGraphs.Profile.HasGpuTimings = ImageGraphs.Timestamps.Probe(Device);
-		if (ImageGraphs.Compute && !ImageGraphs.Instrumented) {
+		if (ready && !ImageGraphs.Instrumented) {
 			// Establish bounded metric rows before a successful submit commits ownership.
 			for (std::string_view metric :
 				 {"render.imagegraph.cache_hits",
@@ -495,28 +670,13 @@ namespace engine::render {
 				core::Metrics::Count(metric, 0);
 			ImageGraphs.Instrumented = true;
 		}
-		return ImageGraphs.Compute && EnsureImageGraphPublication(0);
+		return ready && EnsureImageGraphPublication(0);
 	}
 
 	bool Renderer::Impl::EnsureImageGraphPublication(size_t slot) {
 		if (ImageGraphs.Publish[slot]) return true;
-		SDL_GPUShader *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		SDL_GPUShader *fragment = LoadShader("imagegraph-publish.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		if (vertex && fragment) {
-			SDL_GPUColorTargetDescription target{};
-			target.format = imagegraph_gpu_detail::PUBLICATION_FORMATS[slot];
-			SDL_GPUGraphicsPipelineCreateInfo pipeline{};
-			pipeline.vertex_shader = vertex;
-			pipeline.fragment_shader = fragment;
-			pipeline.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			pipeline.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			pipeline.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			pipeline.target_info.color_target_descriptions = &target;
-			pipeline.target_info.num_color_targets = 1;
-			ImageGraphs.Publish[slot] = SDL_CreateGPUGraphicsPipeline(Device, &pipeline);
-		}
-		if (vertex) SDL_ReleaseGPUShader(Device, vertex);
-		if (fragment) SDL_ReleaseGPUShader(Device, fragment);
+		ImageGraphs.Publish[slot] =
+			CreateImagePipeline("imagegraph-publish.frag", 1, 1, imagegraph_gpu_detail::PUBLICATIONS[slot]);
 		return ImageGraphs.Publish[slot] != nullptr;
 	}
 
@@ -571,7 +731,8 @@ namespace engine::render {
 				return Refuse(diagnostic, {}, "resident graph count exceeded");
 			if (!State->EnsureImageGraphPipelines())
 				return Refuse(diagnostic, {}, "GPU image composition unavailable");
-			const bool wideAvailable = State->ImageGraphs.Wide != nullptr;
+			// Blur and wide precision need rgba16 storage.
+			const bool wideAvailable = State->ImageGraphs.Writable[FormatSlot(INTERMEDIATES, WIDE_FORMAT)];
 			if (candidate.Document.Storage == imagegraph::Precision::Wide && !wideAvailable)
 				return Refuse(diagnostic, {}, "wide precision needs rgba16 storage images");
 			for (const auto &node : candidate.Document.Nodes) {
@@ -615,8 +776,7 @@ namespace engine::render {
 					auto &resident =
 						previous.Nodes[static_cast<size_t>(old - previous.Document.Nodes.begin())];
 					candidate.Nodes[index].Texture = std::exchange(resident.Texture, nullptr);
-					candidate.Nodes[index].Scratch = std::exchange(resident.Scratch, nullptr);
-					candidate.Nodes[index].Extent = resident.Extent;
+					candidate.Nodes[index].Image = resident.Image;
 					candidate.Nodes[index].AcceptedSignature = resident.AcceptedSignature;
 				}
 				candidate.Publications = std::move(previous.Publications);
@@ -638,7 +798,7 @@ namespace engine::render {
 		const imagegraph::ExecutionPlan &execution,
 		std::span<SDL_GPUTexture *const> sourceTextures,
 		std::span<const assets::TextureFormat> sourceFormats,
-		const imagegraph::ImageExtent &published,
+		const ImageGraphGpuImage &published,
 		imagegraph::Diagnostic &diagnostic
 	) {
 		using namespace imagegraph_gpu_detail;
@@ -647,7 +807,6 @@ namespace engine::render {
 		auto &graph = request.Graph;
 		auto &job = state.Job;
 		const auto now = std::chrono::steady_clock::now();
-		const bool wide = graph.Document.Storage == imagegraph::Precision::Wide;
 		const auto fail = [&](std::string_view node, std::string_view message) {
 			state.AbandonJob(Device);
 			state.JobRetryAt = now + ImageGraphGpuState::JOB_IDLE;
@@ -673,20 +832,25 @@ namespace engine::render {
 			}
 			// Nothing kept from a smaller version of this graph is read again.
 			for (auto &node : graph.Nodes) {
-				Release(Device, node.Texture, node.Extent.Bytes, state);
-				Release(Device, node.Scratch, ScratchBytes(node.Extent), state);
-				node.Texture = node.Scratch = nullptr;
+				Release(Device, node.Texture, node.Image.Extent.Bytes, state);
+				node.Texture = nullptr;
 				node.AcceptedSignature = 0;
 			}
 			// A full texture table is reported before the work rather than after it.
 			ImageGraphGpuState::Reservation room;
-			if (!state.Reserve(Textures, graph.Owner, request.Published, published.Bytes, room))
+			if (!state.Reserve(Textures, graph.Owner, request.Published, published.Extent.Bytes, room))
 				return fail({}, "texture publication budget exceeded");
 			state.Cancel(Textures, room);
 			job.Graph = &graph;
 			job.Published = request.Published;
 			job.Signature = request.Signature;
 			job.Execution = execution;
+			const auto full =
+				graph.Document.Storage == imagegraph::Precision::Wide ? WIDE_FORMAT : BYTE_FORMAT;
+			job.Shapes.assign(graph.Nodes.size(), {});
+			for (const size_t index : execution.Order)
+				job.Shapes[index] =
+					IntermediateImage(state, execution.Extents[index], full, state.Layouts[index]);
 			job.Images.assign(graph.Nodes.size(), -1);
 			job.Readers.assign(graph.Nodes.size(), 0);
 			for (const size_t index : execution.Order)
@@ -695,31 +859,23 @@ namespace engine::render {
 			job.Touched = now;
 		}
 		const size_t target = job.Execution.Target;
-		const auto take = [&](const imagegraph::ImageExtent &extent, SDL_GPUTextureFormat format) -> int32_t {
+		const auto take = [&](const ImageGraphGpuImage &shape) -> int32_t {
 			for (size_t index = 0; index < job.Pool.size(); ++index) {
-				auto &image = job.Pool[index];
-				if (!image.Free || image.Extent != extent || image.Format != format) continue;
-				image.Free = false;
+				auto &pooled = job.Pool[index];
+				if (!pooled.Free || pooled.Image != shape) continue;
+				pooled.Free = false;
 				return static_cast<int32_t>(index);
 			}
 			// Free images of another shape are dropped before the job grows.
-			for (size_t index = 0; index < job.Pool.size(); ++index) {
-				auto &image = job.Pool[index];
-				if (!image.Free || !image.Texture) continue;
-				Release(Device, image.Texture, image.Extent.Bytes, state);
-				image.Texture = nullptr;
-				image.Extent = {};
-				image.Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+			for (auto &pooled : job.Pool) {
+				if (!pooled.Free || !pooled.Texture) continue;
+				Release(Device, pooled.Texture, pooled.Image.Extent.Bytes, state);
+				pooled.Texture = nullptr;
+				pooled.Image = {};
 			}
-			SDL_GPUTexture *texture = Allocate(
-				Device,
-				extent,
-				format,
-				SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
-				state
-			);
+			SDL_GPUTexture *texture = Allocate(Device, shape, INTERMEDIATE_USAGE, state);
 			if (!texture) return -1;
-			job.Pool.push_back({texture, extent, format, false});
+			job.Pool.push_back({texture, shape, false});
 			return static_cast<int32_t>(job.Pool.size() - 1);
 		};
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
@@ -729,8 +885,6 @@ namespace engine::render {
 			return fail(node, message);
 		};
 		uint64_t budget = ImageGraphGpuState::JOB_SLICE_WORK, dispatches = 0;
-		const auto format =
-			wide ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		while (budget > 0 && job.Position < job.Execution.Order.size()) {
 			const size_t index = job.Execution.Order[job.Position];
 			const auto &node = graph.Document.Nodes[index];
@@ -742,11 +896,10 @@ namespace engine::render {
 				break;
 			}
 			const bool blur = std::holds_alternative<imagegraph::Blur>(node.Value);
-			if (job.Images[index] < 0 && (job.Images[index] = take(extent, format)) < 0)
+			if (job.Images[index] < 0 && (job.Images[index] = take(job.Shapes[index])) < 0)
 				return cancel(node.Id, "GPU intermediate allocation failed");
 			if (blur && job.Scratch < 0) {
-				const imagegraph::ImageExtent scratch{extent.Width, extent.Height, ScratchBytes(extent)};
-				job.Scratch = take(scratch, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM);
+				job.Scratch = take(ScratchImage(state, job.Shapes[index]));
 				if (job.Scratch < 0) return cancel(node.Id, "GPU blur scratch allocation failed");
 			}
 			ImageGraphGpuUniforms uniforms;
@@ -760,17 +913,31 @@ namespace engine::render {
 			if (sourceTextures[index]) bound[0] = sourceTextures[index];
 			for (size_t slot = 0; slot < inputs.size(); ++slot)
 				bound[slot] = job.Pool[size_t(job.Images[inputs[slot]])].Texture;
-			SDL_GPUTexture *output = job.Pool[size_t(job.Images[index])].Texture;
-			SDL_GPUComputePipeline *pipeline = wide || (blur && job.Pass == 0) ? state.Wide : state.Compute;
+			const auto *written = &job.Pool[size_t(job.Images[index])];
 			if (blur) {
 				uniforms.Control[3] = job.Pass;
-				(job.Pass == 0 ? output : bound[0]) = job.Pool[size_t(job.Scratch)].Texture;
+				const auto &scratch = job.Pool[size_t(job.Scratch)];
+				if (job.Pass == 0)
+					written = &scratch;
+				else
+					bound[0] = scratch.Texture;
 			}
+			const ChannelStorage &storage = written->Image.Storage;
+			SDL_GPUComputePipeline *pipeline = ImageGraphPipeline(storage.Format);
+			if (!pipeline) return cancel(node.Id, "GPU compute program is unavailable");
 			const uint64_t perRow = std::max<uint64_t>(1, job.Execution.Work[index] / extent.Height);
 			const uint64_t fits = std::max<uint64_t>(8, budget / perRow / 8 * 8);
 			const auto rows = static_cast<uint32_t>(std::min<uint64_t>(fits, extent.Height - job.Row));
 			if (!RecordImageGraphNode(
-					command, pipeline, Textures.PixelSampler(), bound, output, uniforms, job.Row, rows
+					command,
+					pipeline,
+					Textures.PixelSampler(),
+					bound,
+					written->Texture,
+					uniforms,
+					storage.Selection(),
+					job.Row,
+					rows
 				))
 				return cancel(node.Id, "GPU compute recording failed");
 			++dispatches;
@@ -799,40 +966,20 @@ namespace engine::render {
 		SDL_GPUTexture *publicationTarget = nullptr;
 		const auto &binding = graph.Document.Outputs[request.Output];
 		if (finished) {
-			const bool copy = request.PublishSlot == 1 && !wide;
-			publicationTarget = Allocate(
-				Device,
-				published,
-				PUBLICATION_FORMATS[request.PublishSlot],
-				SDL_GPU_TEXTUREUSAGE_SAMPLER | (copy ? 0u : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET),
-				state
-			);
+			publicationTarget = Allocate(Device, published, PUBLICATION_USAGE, state);
 			if (!publicationTarget) return cancel({}, "GPU output allocation failed");
-			SDL_GPUTexture *image = job.Pool[size_t(job.Images[target])].Texture;
-			bool recorded = true;
-			if (copy) {
-				auto *pass = SDL_BeginGPUCopyPass(command);
-				recorded = pass != nullptr;
-				if (pass) {
-					SDL_GPUTextureLocation source{}, destination{};
-					source.texture = image;
-					destination.texture = publicationTarget;
-					SDL_CopyGPUTextureToTexture(
-						pass, &source, &destination, published.Width, published.Height, 1, false
-					);
-					SDL_EndGPUCopyPass(pass);
-				}
-			} else
-				recorded = RecordImageGraphPublication(
+			const auto &image = job.Pool[size_t(job.Images[target])];
+			if (!Publish(
 					command,
-					state.Publish[request.PublishSlot],
+					state,
 					Textures.PixelSampler(),
-					image,
+					image.Texture,
+					image.Image,
 					publicationTarget,
-					request.PublishSlot == 0
-				);
-			if (!recorded) {
-				Release(Device, publicationTarget, published.Bytes, state);
+					published,
+					PublicationFormat(binding.Format, binding.Space)
+				)) {
+				Release(Device, publicationTarget, published.Extent.Bytes, state);
 				return cancel({}, "GPU publication recording failed");
 			}
 		}
@@ -842,15 +989,15 @@ namespace engine::render {
 		}
 		ImageGraphGpuState::Reservation reservation;
 		if (finished &&
-			!state.Reserve(Textures, graph.Owner, request.Published, published.Bytes, reservation)) {
-			Release(Device, publicationTarget, published.Bytes, state);
+			!state.Reserve(Textures, graph.Owner, request.Published, published.Extent.Bytes, reservation)) {
+			Release(Device, publicationTarget, published.Extent.Bytes, state);
 			return cancel({}, "texture publication budget exceeded");
 		}
 		state.JobFence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
 		if (!state.JobFence) {
 			if (finished) {
 				state.Cancel(Textures, reservation);
-				Release(Device, publicationTarget, published.Bytes, state);
+				Release(Device, publicationTarget, published.Extent.Bytes, state);
 			}
 			return fail({}, "GPU submission failed");
 		}
@@ -865,7 +1012,8 @@ namespace engine::render {
 			std::find_if(graph.Publications.begin(), graph.Publications.end(), [&](const auto &entry) {
 				return entry.Name == request.Published;
 			});
-		const size_t retiredBytes = publication == graph.Publications.end() ? 0 : publication->Extent.Bytes;
+		const size_t retiredBytes =
+			publication == graph.Publications.end() ? 0 : publication->Image.Extent.Bytes;
 		Release(
 			Device,
 			state.Commit(Textures, reservation, publicationTarget, published, binding.Space, binding.Format),
@@ -887,8 +1035,8 @@ namespace engine::render {
 		state.AbandonJob(Device);
 		++ResourceEpoch;
 		++state.Profile.Evaluations;
-		state.Profile.CopiedBytes += published.Bytes;
-		core::Metrics::Count("render.imagegraph.published_bytes", published.Bytes);
+		state.Profile.CopiedBytes += published.Extent.Bytes;
+		core::Metrics::Count("render.imagegraph.published_bytes", published.Extent.Bytes);
 		return ImageGraphEvaluation::Updated;
 	}
 
@@ -938,8 +1086,9 @@ namespace engine::render {
 		const size_t targetIndex = graph.Plan.Outputs[outputIndex];
 		const auto space = graph.Document.Outputs[outputIndex].Space;
 		const auto format = graph.Document.Outputs[outputIndex].Format;
-		const bool wide = graph.Document.Storage == imagegraph::Precision::Wide;
-		const size_t publishSlot = PublicationSlot(format, space);
+		const auto intermediateFormat =
+			graph.Document.Storage == imagegraph::Precision::Wide ? WIDE_FORMAT : BYTE_FORMAT;
+		const auto publicationFormat = PublicationFormat(format, space);
 		std::array<uint8_t, imagegraph::Limits::MaximumNodes> needed{};
 		std::array<uint64_t, imagegraph::Limits::MaximumNodes> signatures{};
 		std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumNodes> sourceTextures{};
@@ -1038,8 +1187,8 @@ namespace engine::render {
 		std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumNodes> textures{};
 		std::array<ImageGraphGpuUniforms, imagegraph::Limits::MaximumNodes> uniforms{};
 		std::array<uint8_t, imagegraph::Limits::MaximumNodes> allocated{};
-		std::array<SDL_GPUTexture *, imagegraph::Limits::MaximumNodes> scratches{};
-		std::array<uint8_t, imagegraph::Limits::MaximumNodes> allocatedScratch{};
+		// What each node writes: its resident image where that fits, a new one otherwise.
+		std::array<ImageGraphGpuImage, imagegraph::Limits::MaximumNodes> images{};
 		imagegraph::ExecutionPlan execution;
 		SDL_GPUTexture *publicationTarget = nullptr;
 		bool allocatedPublication = false;
@@ -1048,7 +1197,7 @@ namespace engine::render {
 		bool committed = false;
 		bool borrowedExecution = false;
 		uint64_t executionSignature = Fold(graph.GeometrySignature, targetIndex);
-		imagegraph::ImageExtent published;
+		ImageGraphGpuImage published;
 		SDL_GPUCommandBuffer *command = nullptr;
 		uint32_t timingSlot = VulkanTimestamps::NO_SLOT;
 		const auto cleanup = [&] {
@@ -1064,16 +1213,12 @@ namespace engine::render {
 			}
 			for (size_t index = 0; index < graph.Nodes.size(); ++index) {
 				if (allocated[index]) {
-					Release(State->Device, textures[index], execution.Extents[index].Bytes, state);
+					Release(State->Device, textures[index], images[index].Extent.Bytes, state);
 					allocated[index] = 0;
-				}
-				if (allocatedScratch[index]) {
-					Release(State->Device, scratches[index], ScratchBytes(execution.Extents[index]), state);
-					allocatedScratch[index] = 0;
 				}
 			}
 			if (allocatedPublication) {
-				Release(State->Device, publicationTarget, published.Bytes, state);
+				Release(State->Device, publicationTarget, published.Extent.Bytes, state);
 				allocatedPublication = false;
 			}
 			if (borrowedExecution) {
@@ -1108,22 +1253,46 @@ namespace engine::render {
 				if (!imagegraph::Prepare(graph.Document, graph.Plan, output, sources, execution, diagnostic))
 					return ImageGraphEvaluation::Refused;
 			}
-			const auto &outputExtent = execution.Extents[targetIndex];
-			published = {
-				outputExtent.Width,
-				outputExtent.Height,
-				size_t(outputExtent.Width) * outputExtent.Height * imagegraph::BytesPerPixel(format)
-			};
-			if (!State->EnsureImageGraphPublication(publishSlot))
-				return refuse({}, "GPU output format is unavailable");
+			std::array<core::ChannelLayout, imagegraph::Limits::MaximumNodes> sourceLayouts{};
+			for (size_t index : execution.Order) {
+				const auto *source = std::get_if<imagegraph::Source>(&graph.Document.Nodes[index].Value);
+				if (!source) continue;
+				const auto *binding = SourceBinding(graph, *source);
+				sourceLayouts[index] = SourceLayout(
+					sourceFormats[index],
+					source->Interpretation,
+					binding->ContentAddressed ? binding->Layout
+											  : State->Textures.LayoutOf(binding->Texture, binding->Owner)
+				);
+			}
+			imagegraph::ChannelLayouts(graph.Document, graph.Plan, sourceLayouts, state.Layouts);
 			size_t newBytes = 0;
+			std::array<ImageGraphGpuImage, ImageGraphGpuState::MAXIMUM_SCRATCHES> newScratches{};
+			size_t newScratchCount = 0;
 			for (size_t index : execution.Order) {
 				const auto &extent = execution.Extents[index];
 				const auto &resident = graph.Nodes[index];
-				const bool blur = std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value);
-				if (!resident.Texture || resident.Extent != extent) newBytes += extent.Bytes;
-				if (blur && (!resident.Scratch || resident.Extent != extent))
-					newBytes += ScratchBytes(extent);
+				const auto &layout = state.Layouts[index];
+				images[index] = IntermediateImage(state, extent, intermediateFormat, layout);
+				allocated[index] =
+					!resident.Texture || !Fits(resident.Image, images[index], intermediateFormat, layout);
+				if (allocated[index])
+					newBytes += images[index].Extent.Bytes;
+				else
+					images[index] = resident.Image;
+				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
+					const auto scratch = ScratchImage(state, images[index]);
+					const bool held =
+						std::any_of(state.Scratches.begin(), state.Scratches.end(), [&](const auto &kept) {
+							return kept.Image == scratch;
+						});
+					const auto counted = newScratches.begin() + static_cast<ptrdiff_t>(newScratchCount);
+					if (!held && newScratchCount < newScratches.size() &&
+						std::find(newScratches.begin(), counted, scratch) == counted) {
+						newScratches[newScratchCount++] = scratch;
+						newBytes += scratch.Extent.Bytes;
+					}
+				}
 				const auto input = graph.Plan.Inputs[index].empty()
 									   ? extent
 									   : execution.Extents[graph.Plan.Inputs[index][0]];
@@ -1139,17 +1308,26 @@ namespace engine::render {
 					return ImageGraphEvaluation::Refused;
 				}
 			}
-			allocatedPublication = publication == graph.Publications.end() ||
-								   publication->Extent != published || publication->Space != space ||
-								   publication->Format != format;
-			if (allocatedPublication) newBytes += published.Bytes;
+			const auto &outputLayout = state.Layouts[targetIndex];
+			published =
+				PublicationImage(state, execution.Extents[targetIndex], publicationFormat, outputLayout);
+			allocatedPublication = publication == graph.Publications.end() || publication->Space != space ||
+								   publication->Format != format ||
+								   !Fits(publication->Image, published, publicationFormat, outputLayout);
+			if (allocatedPublication)
+				newBytes += published.Extent.Bytes;
+			else
+				published = publication->Image;
+			if (!State->EnsureImageGraphPublication(FormatSlot(PUBLICATIONS, published.Storage.Format))) {
+				cleanup();
+				return refuse({}, "GPU output format is unavailable");
+			}
 			if (execution.PixelWork > ImageGraphGpuState::RESIDENT_WORK ||
 				state.Profile.ResidentBytes > imagegraph::Limits::MaximumRetainedBytes ||
 				newBytes > imagegraph::Limits::MaximumRetainedBytes - state.Profile.ResidentBytes) {
-				allocatedPublication = false;
 				const uint64_t signature = Fold(publicationSignature, executionSignature);
 				const auto result = State->AdvanceImageGraphJob(
-					{graph, publishedTexture, signature, publicationSignature, outputIndex, publishSlot},
+					{graph, publishedTexture, signature, publicationSignature, outputIndex},
 					execution,
 					sourceTextures,
 					sourceFormats,
@@ -1164,68 +1342,37 @@ namespace engine::render {
 			for (size_t index : execution.Order) {
 				const auto *source = std::get_if<imagegraph::Source>(&graph.Document.Nodes[index].Value);
 				if (!source || sourceTextures[index] ||
-					(graph.Nodes[index].Texture && graph.Nodes[index].AcceptedSignature == signatures[index]))
+					(!allocated[index] && graph.Nodes[index].AcceptedSignature == signatures[index]))
 					continue;
-				allocatedPublication = false;
 				cleanup();
 				graph.NeededSource = SourceBinding(graph, *source)->Texture;
 				return ImageGraphEvaluation::Pending;
 			}
-			if (!state.Reserve(State->Textures, owner, publishedTexture, published.Bytes, reservation)) {
+			if (!state.Reserve(
+					State->Textures, owner, publishedTexture, published.Extent.Bytes, reservation
+				)) {
 				cleanup();
 				return refuse({}, "texture publication budget exceeded");
 			}
 			reserved = true;
-			const auto storage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 			for (size_t index : execution.Order) {
-				const auto &resident = graph.Nodes[index];
-				const auto &extent = execution.Extents[index];
-				textures[index] = resident.Texture;
-				scratches[index] = resident.Scratch;
-				if (!resident.Texture || resident.Extent != extent) {
-					textures[index] = Allocate(
-						State->Device,
-						extent,
-						wide ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM
-							 : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-						storage,
-						state
-					);
-					allocated[index] = textures[index] != nullptr;
-					if (!textures[index]) {
-						cleanup();
-						return refuse(graph.Document.Nodes[index].Id, "GPU intermediate allocation failed");
-					}
+				if (!allocated[index]) {
+					textures[index] = graph.Nodes[index].Texture;
+					continue;
 				}
-				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value) &&
-					(!resident.Scratch || resident.Extent != extent)) {
-					const imagegraph::ImageExtent scratch{extent.Width, extent.Height, ScratchBytes(extent)};
-					scratches[index] = Allocate(
-						State->Device, scratch, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM, storage, state
-					);
-					allocatedScratch[index] = scratches[index] != nullptr;
-					if (!scratches[index]) {
-						cleanup();
-						return refuse(graph.Document.Nodes[index].Id, "GPU blur scratch allocation failed");
-					}
+				textures[index] = Allocate(State->Device, images[index], INTERMEDIATE_USAGE, state);
+				if (!textures[index]) {
+					cleanup();
+					return refuse(graph.Document.Nodes[index].Id, "GPU intermediate allocation failed");
 				}
 			}
-			// Byte-precision linear RGBA8 is a plain copy; every other target is drawn.
-			const bool copyPublication = publishSlot == 1 && !wide;
-			if (allocatedPublication) {
-				publicationTarget = Allocate(
-					State->Device,
-					published,
-					PUBLICATION_FORMATS[publishSlot],
-					SDL_GPU_TEXTUREUSAGE_SAMPLER | (copyPublication ? 0u : SDL_GPU_TEXTUREUSAGE_COLOR_TARGET),
-					state
-				);
-				if (!publicationTarget) {
-					cleanup();
-					return refuse({}, "GPU output allocation failed");
-				}
-			} else
-				publicationTarget = publication->Texture;
+			publicationTarget = allocatedPublication
+									? Allocate(State->Device, published, PUBLICATION_USAGE, state)
+									: publication->Texture;
+			if (!publicationTarget) {
+				cleanup();
+				return refuse({}, "GPU output allocation failed");
+			}
 			command = SDL_AcquireGPUCommandBuffer(State->Device);
 			if (!command) {
 				cleanup();
@@ -1241,67 +1388,52 @@ namespace engine::render {
 				if (sourceTextures[index]) inputs[0] = sourceTextures[index];
 				for (size_t slot = 0; slot < graph.Plan.Inputs[index].size(); ++slot)
 					inputs[slot] = textures[graph.Plan.Inputs[index][slot]];
-				SDL_GPUComputePipeline *pipeline = wide ? state.Wide : state.Compute;
-				bool recorded = true;
-				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
-					// Rows into wide scratch, then columns into the node's own storage.
-					ImageGraphGpuUniforms rows = uniforms[index];
-					rows.Control[3] = 0;
-					recorded = RecordImageGraphNode(
-						command, state.Wide, State->Textures.PixelSampler(), inputs, scratches[index], rows
-					);
-					ImageGraphGpuUniforms columns = uniforms[index];
-					columns.Control[3] = 1;
-					inputs[0] = scratches[index];
-					recorded = recorded && RecordImageGraphNode(
-											   command,
-											   pipeline,
-											   State->Textures.PixelSampler(),
-											   inputs,
-											   textures[index],
-											   columns
-										   );
+				const auto record = [&](SDL_GPUTexture *target,
+										const ImageGraphGpuImage &image,
+										const ImageGraphGpuUniforms &values) {
+					SDL_GPUComputePipeline *pipeline = State->ImageGraphPipeline(image.Storage.Format);
+					if (!target || !pipeline) return false;
 					++dispatches;
-				} else
-					recorded = RecordImageGraphNode(
+					return RecordImageGraphNode(
 						command,
 						pipeline,
 						State->Textures.PixelSampler(),
 						inputs,
-						textures[index],
-						uniforms[index]
+						target,
+						values,
+						image.Storage.Selection()
 					);
+				};
+				bool recorded = true;
+				if (std::holds_alternative<imagegraph::Blur>(graph.Document.Nodes[index].Value)) {
+					// Rows into wide scratch, then columns into the node's own storage.
+					const auto image = ScratchImage(state, images[index]);
+					SDL_GPUTexture *scratch = state.TakeScratch(State->Device, image);
+					ImageGraphGpuUniforms pass = uniforms[index];
+					pass.Control[3] = 0;
+					recorded = record(scratch, image, pass);
+					pass.Control[3] = 1;
+					inputs[0] = scratch;
+					recorded = recorded && record(textures[index], images[index], pass);
+				} else
+					recorded = record(textures[index], images[index], uniforms[index]);
 				if (!recorded) {
 					cleanup();
 					return refuse(graph.Document.Nodes[index].Id, "GPU compute recording failed");
 				}
-				++dispatches;
 			}
-			if (!copyPublication) {
-				if (!RecordImageGraphPublication(
-						command,
-						state.Publish[publishSlot],
-						State->Textures.PixelSampler(),
-						textures[targetIndex],
-						publicationTarget,
-						publishSlot == 0
-					)) {
-					cleanup();
-					return refuse({}, "GPU publication recording failed");
-				}
-			} else {
-				auto *copy = SDL_BeginGPUCopyPass(command);
-				if (!copy) {
-					cleanup();
-					return refuse({}, "GPU publication copy recording failed");
-				}
-				SDL_GPUTextureLocation source{}, destination{};
-				source.texture = textures[targetIndex];
-				destination.texture = publicationTarget;
-				SDL_CopyGPUTextureToTexture(
-					copy, &source, &destination, outputExtent.Width, outputExtent.Height, 1, false
-				);
-				SDL_EndGPUCopyPass(copy);
+			if (!Publish(
+					command,
+					state,
+					State->Textures.PixelSampler(),
+					textures[targetIndex],
+					images[targetIndex],
+					publicationTarget,
+					published,
+					publicationFormat
+				)) {
+				cleanup();
+				return refuse({}, "GPU publication recording failed");
 			}
 			state.Timestamps.Mark(command);
 			SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
@@ -1320,16 +1452,14 @@ namespace engine::render {
 			};
 			for (size_t index : execution.Order) {
 				auto &resident = graph.Nodes[index];
-				if (allocated[index]) retire(resident.Texture, resident.Extent.Bytes);
-				if (allocatedScratch[index]) retire(resident.Scratch, ScratchBytes(resident.Extent));
-				resident.Scratch = scratches[index];
+				if (allocated[index]) retire(resident.Texture, resident.Image.Extent.Bytes);
 				resident.Texture = textures[index];
-				resident.Extent = execution.Extents[index];
+				resident.Image = images[index];
 				resident.AcceptedSignature = signatures[index];
 			}
 			if (allocatedPublication) {
 				const size_t retiredBytes =
-					publication == graph.Publications.end() ? 0 : publication->Extent.Bytes;
+					publication == graph.Publications.end() ? 0 : publication->Image.Extent.Bytes;
 				retire(
 					state.Commit(State->Textures, reservation, publicationTarget, published, space, format),
 					retiredBytes
@@ -1348,7 +1478,7 @@ namespace engine::render {
 			++state.Profile.Evaluations;
 			++state.Profile.CommandBuffers;
 			state.Profile.ComputeDispatches += dispatches;
-			state.Profile.CopiedBytes += published.Bytes;
+			state.Profile.CopiedBytes += published.Extent.Bytes;
 			state.Profile.CpuRecordingMicroseconds =
 				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
 			graph.Executions[outputIndex] = std::move(execution);
@@ -1356,7 +1486,7 @@ namespace engine::render {
 			committed = true;
 			core::Metrics::Count("render.imagegraph.dispatches", dispatches);
 			core::Metrics::Count("render.imagegraph.command_buffers", 1);
-			core::Metrics::Count("render.imagegraph.published_bytes", published.Bytes);
+			core::Metrics::Count("render.imagegraph.published_bytes", published.Extent.Bytes);
 			diagnostic = {};
 			return ImageGraphEvaluation::Updated;
 		} catch (const std::bad_alloc &) {

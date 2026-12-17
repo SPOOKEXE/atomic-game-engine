@@ -72,6 +72,7 @@ namespace engine::render {
 	  private:
 		struct RasterResult {
 			assets::TextureData Texture;
+			core::ChannelLayout Layout;
 			imagegraph::Diagnostic Diagnostic;
 		};
 		struct Tile {

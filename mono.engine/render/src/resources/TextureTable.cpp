@@ -27,16 +27,16 @@ namespace engine::render {
 			return (uint64_t(owner.Id()) << 32) | name.Id();
 		}
 
-		std::optional<size_t> UploadedByteCount(const assets::TextureData &image) {
-			const auto format = detail::TextureFormatForUpload(image.Format);
-			if (!format) return std::nullopt;
+		std::optional<size_t>
+		UploadedByteCount(const assets::TextureData &image, const std::optional<ChannelStorage> &storage) {
+			if (!storage) return std::nullopt;
 			uint64_t bytes = 0;
 			for (uint32_t level = 0; level < image.LevelCount(); level++) {
 				const uint64_t pixels =
 					uint64_t(assets::MipExtent(image.Width, level)) * assets::MipExtent(image.Height, level);
-				if (pixels > std::numeric_limits<uint64_t>::max() / format->UploadBytesPerPixel)
+				if (pixels > std::numeric_limits<uint64_t>::max() / storage->BytesPerPixel)
 					return std::nullopt;
-				const uint64_t levelBytes = pixels * format->UploadBytesPerPixel;
+				const uint64_t levelBytes = pixels * storage->BytesPerPixel;
 				if (levelBytes > std::numeric_limits<size_t>::max() - bytes) return std::nullopt;
 				bytes += levelBytes;
 			}
@@ -44,10 +44,9 @@ namespace engine::render {
 		}
 	}
 
-	std::optional<uint32_t> TextureUploadBytesPerPixel(assets::TextureFormat format) noexcept {
-		const auto support = detail::TextureFormatForUpload(format);
-		if (!support) return std::nullopt;
-		return support->UploadBytesPerPixel;
+	size_t TextureResidentBytes(const assets::TextureData &image) {
+		const auto storage = detail::TextureStorageFor(image.Format, ScanChannels(image, image.Pixels));
+		return UploadedByteCount(image, storage).value_or(0);
 	}
 
 	TextureTable::~TextureTable() {
@@ -104,7 +103,15 @@ namespace engine::render {
 		// than at the moment somebody selects a part.
 		size_t defaultBytes = 0;
 		const assets::TextureData defaultTexture = DefaultTexture();
-		DefaultHandle = Upload(defaultTexture, defaultTexture.Pixels, "default", defaultBytes);
+		DefaultHandle = Upload(
+			defaultTexture,
+			defaultTexture.Pixels,
+			*detail::DeviceStorageFor(
+				Device, defaultTexture.Format, ScanChannels(defaultTexture, defaultTexture.Pixels)
+			),
+			"default",
+			defaultBytes
+		);
 		if (DefaultHandle == nullptr) {
 			return false;
 		}
@@ -114,7 +121,15 @@ namespace engine::render {
 		// the worst moment to discover the device cannot make a texture.
 		size_t missingBytes = 0;
 		const assets::TextureData missingTexture = MissingTexture();
-		MissingHandle = Upload(missingTexture, missingTexture.Pixels, "missing", missingBytes);
+		MissingHandle = Upload(
+			missingTexture,
+			missingTexture.Pixels,
+			*detail::DeviceStorageFor(
+				Device, missingTexture.Format, ScanChannels(missingTexture, missingTexture.Pixels)
+			),
+			"missing",
+			missingBytes
+		);
 		if (MissingHandle == nullptr) {
 			return false;
 		}
@@ -177,22 +192,21 @@ namespace engine::render {
 	SDL_GPUTexture *TextureTable::Upload(
 		const assets::TextureData &image,
 		std::span<const std::byte> base,
+		const ChannelStorage &storage,
 		std::string_view label,
 		size_t &bytes,
 		uint32_t firstLevel
 	) {
 		ENGINE_PROFILE_CAT("texture upload", core::ProfileCategory::Assets);
-		const auto format = detail::TextureFormatForUpload(image.Format);
-		const auto uploadSize = UploadedByteCount(image);
-		if (Device == nullptr || !format || !uploadSize ||
-			*uploadSize > std::numeric_limits<uint32_t>::max() ||
+		const auto uploadSize = UploadedByteCount(image, storage);
+		if (Device == nullptr || !uploadSize || *uploadSize > std::numeric_limits<uint32_t>::max() ||
 			!detail::SupportsTextureFormat(Device, image.Format) || firstLevel >= image.LevelCount())
 			return nullptr;
 		const uint32_t levels = image.LevelCount() - firstLevel;
 		size_t chainBytes = 0;
 		for (uint32_t level = 0; level < levels; level++)
 			chainBytes += size_t(assets::MipExtent(image.Width, firstLevel + level)) *
-						  assets::MipExtent(image.Height, firstLevel + level) * format->UploadBytesPerPixel;
+						  assets::MipExtent(image.Height, firstLevel + level) * storage.BytesPerPixel;
 
 		// **Every level staged back to back in one buffer**, so a chain costs one
 		// transfer allocation and one copy pass rather than fifteen of each. The
@@ -205,7 +219,7 @@ namespace engine::render {
 
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = format->DeviceFormat;
+		info.format = storage.Format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = assets::MipExtent(image.Width, firstLevel);
 		info.height = assets::MipExtent(image.Height, firstLevel);
@@ -213,7 +227,7 @@ namespace engine::render {
 		info.num_levels = levels;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info, storage.Layout);
 		if (texture == nullptr) {
 			ENGINE_ERROR("texture table: {}: {}", label, SDL_GetError());
 			return nullptr;
@@ -231,8 +245,8 @@ namespace engine::render {
 		}
 
 		// **Staged straight into the mapped transfer buffer**, one pass over the
-		// pixels. R8 and packed RGBA4 expand on the way; every other format is a
-		// plain copy.
+		// pixels. Packed RGBA4 expands and repeated channels are left out on the
+		// way; every other image is a plain copy.
 		auto *mapped = static_cast<std::byte *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
 		bool staged = mapped != nullptr;
 		{
@@ -243,9 +257,9 @@ namespace engine::render {
 				const std::span<const std::byte> source = chain == 0 ? base : image.Mips[chain - 1];
 				const uint64_t pixels =
 					uint64_t(assets::MipExtent(image.Width, chain)) * assets::MipExtent(image.Height, chain);
-				const size_t destinationBytes = static_cast<size_t>(pixels * format->UploadBytesPerPixel);
+				const size_t destinationBytes = static_cast<size_t>(pixels * storage.BytesPerPixel);
 				staged = detail::CopyPixelsForUpload(
-					image.Format, source, std::span(mapped + written, destinationBytes)
+					image.Format, storage, source, std::span(mapped + written, destinationBytes)
 				);
 				written += destinationBytes;
 			}
@@ -283,10 +297,10 @@ namespace engine::render {
 				&source,
 				&region,
 				false,
-				static_cast<uint64_t>(width) * height * format->UploadBytesPerPixel,
+				static_cast<uint64_t>(width) * height * storage.BytesPerPixel,
 				"texture mips"
 			);
-			offset += static_cast<size_t>(width) * height * format->UploadBytesPerPixel;
+			offset += static_cast<size_t>(width) * height * storage.BytesPerPixel;
 		}
 
 		SDL_EndGPUCopyPass(copy);
@@ -301,6 +315,7 @@ namespace engine::render {
 		SDL_GPUTexture *texture,
 		size_t bytes,
 		const assets::TextureData &image,
+		const core::ChannelLayout &layout,
 		std::span<const std::byte> source,
 		bool retainSource
 	) {
@@ -316,6 +331,7 @@ namespace engine::render {
 			.Width = image.Width,
 			.Height = image.Height,
 			.Format = image.Format,
+			.Layout = layout,
 			.FlipbookSide = image.FlipbookSide,
 			.FlipbookFrames = image.FlipbookFrames,
 			.FlipbookFrameRate = image.FlipbookFrameRate,
@@ -390,7 +406,7 @@ namespace engine::render {
 		if (Device == nullptr || !name.IsValid() || !image.IsValid()) {
 			return false;
 		}
-		return AddFrom(name, image, image.Pixels, owner);
+		return AddFrom(name, image, image.Pixels, ScanChannels(image, image.Pixels), owner);
 	}
 
 	bool TextureTable::AddBorrowed(
@@ -405,7 +421,7 @@ namespace engine::render {
 			shape.FlipbookFrames != 0 || !shape.FlipbookFrameDurations.empty() ||
 			uint64_t(shape.Width) * shape.Height * stride != pixels.size())
 			return false;
-		return AddFrom(name, shape, pixels, owner);
+		return AddFrom(name, shape, pixels, {}, owner);
 	}
 
 	bool TextureTable::Refill(
@@ -415,10 +431,11 @@ namespace engine::render {
 		core::Name owner
 	) {
 		const auto found = Textures.find(TextureKey(name, owner));
-		const auto format = detail::TextureFormatForUpload(shape.Format);
+		// An entry `Add` narrowed has other bytes than this and is made again.
+		const auto storage = detail::TextureStorageFor(shape.Format);
 		const size_t bytes =
-			format ? size_t(shape.Width) * shape.Height * format->UploadBytesPerPixel : size_t{0};
-		if (Device == nullptr || found == Textures.end() || !format || found->second.Width != shape.Width ||
+			storage ? size_t(shape.Width) * shape.Height * storage->BytesPerPixel : size_t{0};
+		if (Device == nullptr || found == Textures.end() || !storage || found->second.Width != shape.Width ||
 			found->second.Height != shape.Height || found->second.Format != shape.Format ||
 			found->second.Bytes != bytes || found->second.Stream != nullptr ||
 			!found->second.SourcePixels.empty() || !shape.Mips.empty() ||
@@ -434,7 +451,8 @@ namespace engine::render {
 		if (transfer == nullptr) return false;
 		auto *mapped = static_cast<std::byte *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
 		const bool staged =
-			mapped != nullptr && detail::CopyPixelsForUpload(shape.Format, pixels, std::span(mapped, bytes));
+			mapped != nullptr &&
+			detail::CopyPixelsForUpload(shape.Format, *storage, pixels, std::span(mapped, bytes));
 		if (mapped != nullptr) SDL_UnmapGPUTransferBuffer(Device, transfer);
 		if (!staged) {
 			gpu::ReleaseTransferBuffer(Device, transfer);
@@ -465,12 +483,14 @@ namespace engine::render {
 		const core::Name &name,
 		const assets::TextureData &image,
 		std::span<const std::byte> base,
+		const core::ChannelLayout &layout,
 		core::Name owner
 	) {
 		// The chain counts against the ceiling too - it is a third of a texture's
 		// device memory, and a pre-check that ignored it would let a full table
 		// take an upload it then could not afford.
-		const auto uploadSize = UploadedByteCount(image);
+		const auto storage = detail::DeviceStorageFor(Device, image.Format, layout);
+		const auto uploadSize = UploadedByteCount(image, storage);
 		if (!uploadSize || !detail::SupportsTextureFormat(Device, image.Format)) return false;
 		const size_t bytes = *uploadSize;
 		const auto existing = Textures.find(TextureKey(name, owner));
@@ -499,7 +519,7 @@ namespace engine::render {
 				   ) > StreamBaseSide)
 				++firstLevel;
 		size_t uploadBytes = 0;
-		SDL_GPUTexture *texture = Upload(image, base, name.Text(), uploadBytes, firstLevel);
+		SDL_GPUTexture *texture = Upload(image, base, *storage, name.Text(), uploadBytes, firstLevel);
 		if (texture == nullptr) {
 			return false;
 		}
@@ -508,7 +528,7 @@ namespace engine::render {
 		Entry prepared;
 		Entry *destination = existing == Textures.end() ? nullptr : &existing->second;
 		try {
-			prepared = Describe(texture, uploadBytes, image, base, retainSource);
+			prepared = Describe(texture, uploadBytes, image, storage->Layout, base, retainSource);
 			if (destination == nullptr)
 				destination = &Textures.try_emplace(TextureKey(name, owner)).first->second;
 		} catch (const std::bad_alloc &) {
@@ -555,12 +575,17 @@ namespace engine::render {
 	}
 
 	TextureBandStatus TextureTable::AddBand(
-		const core::Name &name, const assets::TextureData &image, size_t bandBytes, core::Name owner
+		const core::Name &name,
+		const assets::TextureData &image,
+		size_t bandBytes,
+		core::Name owner,
+		const core::ChannelLayout &layout
 	) {
-		const auto format = detail::TextureFormatForUpload(image.Format);
-		const auto size = UploadedByteCount(image);
-		if (Device == nullptr || !name.IsValid() || !image.IsValid() || !format || !size ||
-			image.LevelCount() != 1 || Textures.contains(TextureKey(name, owner)) ||
+		if (Device == nullptr) return TextureBandStatus::Refused;
+		const auto storage = detail::DeviceStorageFor(Device, image.Format, layout);
+		const auto size = UploadedByteCount(image, storage);
+		if (!name.IsValid() || !image.IsValid() || !size || image.LevelCount() != 1 ||
+			Textures.contains(TextureKey(name, owner)) ||
 			!detail::SupportsTextureFormat(Device, image.Format))
 			return TextureBandStatus::Refused;
 		const uint64_t key = TextureKey(name, owner);
@@ -572,20 +597,20 @@ namespace engine::render {
 		if (Bands.Texture == nullptr) {
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
-			info.format = format->DeviceFormat;
+			info.format = storage->Format;
 			info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
 			info.width = image.Width;
 			info.height = image.Height;
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			Bands = {key, gpu::CreateTexture(Device, &info), 0, image.Width, image.Height};
+			Bands = {key, gpu::CreateTexture(Device, &info, storage->Layout), 0, image.Width, image.Height};
 			if (Bands.Texture == nullptr) {
 				Bands = {};
 				return TextureBandStatus::Refused;
 			}
 		}
-		const size_t rowBytes = size_t(image.Width) * format->UploadBytesPerPixel;
+		const size_t rowBytes = size_t(image.Width) * storage->BytesPerPixel;
 		const size_t sourceRow = size_t(image.Width) * assets::BytesPerPixel(image.Format);
 		const auto rows = static_cast<uint32_t>(
 			std::min<size_t>(std::max<size_t>(1, bandBytes / rowBytes), image.Height - Bands.Row)
@@ -600,6 +625,7 @@ namespace engine::render {
 		bool copied =
 			mapped != nullptr && detail::CopyPixelsForUpload(
 									 image.Format,
+									 *storage,
 									 std::span(image.Pixels).subspan(sourceRow * Bands.Row, sourceRow * rows),
 									 std::span(mapped, rowBytes * rows)
 								 );
@@ -631,7 +657,7 @@ namespace engine::render {
 		Bands.Row += rows;
 		if (Bands.Row < image.Height) return TextureBandStatus::Partial;
 		try {
-			Entry entry = Describe(Bands.Texture, *size, image, image.Pixels, false);
+			Entry entry = Describe(Bands.Texture, *size, image, storage->Layout, image.Pixels, false);
 			entry.Revision = ++ContentGeneration;
 			Textures.insert_or_assign(key, std::move(entry));
 		} catch (const std::bad_alloc &) {
@@ -651,6 +677,7 @@ namespace engine::render {
 			uint64_t Key = 0;
 			SDL_GPUTexture *Texture = nullptr;
 			Entry Prepared;
+			ChannelStorage Storage;
 			bool Inserted = false;
 		};
 		std::array<Pending, 6> pending{};
@@ -659,8 +686,11 @@ namespace engine::render {
 		for (size_t index = 0; index < images.size(); ++index) {
 			const TextureBatchImage &item = images[index];
 			if (!item.Name.IsValid() || item.Image == nullptr || !item.Image->IsValid() ||
-				!UploadedByteCount(*item.Image) || !detail::SupportsTextureFormat(Device, item.Image->Format))
+				!detail::SupportsTextureFormat(Device, item.Image->Format))
 				return false;
+			pending[index].Storage = *detail::DeviceStorageFor(
+				Device, item.Image->Format, ScanChannels(*item.Image, item.Image->Pixels)
+			);
 			pending[index].Key = TextureKey(item.Name, owner);
 			for (size_t earlier = 0; earlier < index; ++earlier)
 				if (pending[earlier].Key == pending[index].Key) return false;
@@ -671,8 +701,8 @@ namespace engine::render {
 			}
 		}
 		size_t newBytes = 0;
-		for (const TextureBatchImage &item : images) {
-			const auto uploaded = UploadedByteCount(*item.Image);
+		for (size_t index = 0; index < images.size(); ++index) {
+			const auto uploaded = UploadedByteCount(*images[index].Image, pending[index].Storage);
 			if (!uploaded) return false;
 			const size_t bytes = *uploaded;
 			if (residentBytes > MaximumBytes || newBytes > MaximumBytes - residentBytes ||
@@ -700,7 +730,8 @@ namespace engine::render {
 		for (size_t index = 0; index < images.size(); ++index) {
 			const auto &image = *images[index].Image;
 			size_t uploadBytes = 0;
-			pending[index].Texture = Upload(image, image.Pixels, images[index].Name.Text(), uploadBytes);
+			pending[index].Texture =
+				Upload(image, image.Pixels, pending[index].Storage, images[index].Name.Text(), uploadBytes);
 			if (pending[index].Texture == nullptr) {
 				cleanup();
 				return false;
@@ -710,8 +741,14 @@ namespace engine::render {
 				image.Pixels.size() > MAXIMUM_RETAINED_COPY_BYTES - retainedBytes - newRetainedBytes;
 			const bool retainSource = RetainSources && !sourceTooLarge && !retainedOverLimit;
 			try {
-				pending[index].Prepared =
-					Describe(pending[index].Texture, uploadBytes, image, image.Pixels, retainSource);
+				pending[index].Prepared = Describe(
+					pending[index].Texture,
+					uploadBytes,
+					image,
+					pending[index].Storage.Layout,
+					image.Pixels,
+					retainSource
+				);
 			} catch (const std::bad_alloc &) {
 				cleanup();
 				return false;
@@ -770,6 +807,12 @@ namespace engine::render {
 		return true;
 	}
 
+	core::ChannelLayout TextureTable::LayoutOf(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return {};
+		const auto found = Textures.find(TextureKey(name, owner));
+		return found == Textures.end() ? core::ChannelLayout{} : found->second.Layout;
+	}
+
 	uint64_t TextureTable::RevisionOf(const core::Name &name, core::Name owner) const {
 		if (!name.IsValid()) return 0;
 		const auto found = Textures.find(TextureKey(name, owner));
@@ -809,7 +852,7 @@ namespace engine::render {
 		assets::TextureFormat format
 	) {
 		if (Device == nullptr || !name.IsValid() || texture == nullptr ||
-			!detail::TextureFormatForUpload(format)) {
+			!detail::TextureStorageFor(format)) {
 			return false;
 		}
 
@@ -867,8 +910,7 @@ namespace engine::render {
 		assets::TextureFormat format
 	) {
 		retired = nullptr;
-		if (Device == nullptr || !name.IsValid() || texture == nullptr ||
-			!detail::TextureFormatForUpload(format))
+		if (Device == nullptr || !name.IsValid() || texture == nullptr || !detail::TextureStorageFor(format))
 			return false;
 		const auto existing = Textures.find(TextureKey(name, owner));
 		if (existing != Textures.end() && existing->second.Texture == texture) return false;
@@ -1015,12 +1057,13 @@ namespace engine::render {
 		};
 		std::vector<Plan> plans;
 		size_t fixed = 0;
-		const auto chain = [](const assets::TextureData &image, uint32_t first) {
-			const auto format = detail::TextureFormatForUpload(image.Format);
+		const auto chain = [](const Entry &entry, uint32_t first) {
+			const assets::TextureData &image = *entry.Stream->Source;
+			const auto storage = detail::TextureStorageFor(entry.Format, entry.Layout);
 			size_t bytes = 0;
 			for (uint32_t level = first; level < image.LevelCount(); ++level)
 				bytes += size_t(assets::MipExtent(image.Width, level)) *
-						 assets::MipExtent(image.Height, level) * (format ? format->UploadBytesPerPixel : 4);
+						 assets::MipExtent(image.Height, level) * (storage ? storage->BytesPerPixel : 4);
 			return bytes;
 		};
 		for (auto &[key, entry] : Textures) {
@@ -1045,16 +1088,16 @@ namespace engine::render {
 		const auto total = [&] {
 			size_t bytes = fixed;
 			for (const Plan &plan : plans)
-				bytes += chain(*plan.Held->Stream->Source, plan.Target);
+				bytes += chain(*plan.Held, plan.Target);
 			return bytes;
 		};
 		for (size_t bytes = total(); bytes > StreamBudget;) {
 			bool coarsened = false;
 			for (Plan &plan : plans) {
 				if (plan.Target >= plan.Held->Stream->Base) continue;
-				const size_t before = chain(*plan.Held->Stream->Source, plan.Target);
+				const size_t before = chain(*plan.Held, plan.Target);
 				++plan.Target;
-				bytes -= before - chain(*plan.Held->Stream->Source, plan.Target);
+				bytes -= before - chain(*plan.Held, plan.Target);
 				coarsened = true;
 				if (bytes <= StreamBudget) break;
 			}
@@ -1072,15 +1115,21 @@ namespace engine::render {
 			auto &stream = *plan.Held->Stream;
 			if (plan.Target == stream.Resident) continue;
 			const uint32_t next = plan.Target < stream.Resident ? stream.Resident - 1 : plan.Target;
-			const size_t cost = chain(*stream.Source, next);
+			const size_t cost = chain(*plan.Held, next);
 			if (next < stream.Resident && StreamUploaded > 0 && StreamUploaded + cost > StreamUploadPerFrame)
 				continue;
 			// Never past the budget, even for one frame.
 			const size_t grows = cost > plan.Held->Bytes ? cost - plan.Held->Bytes : 0;
 			if (UploadedBytes + grows > StreamBudget || UploadedBytes + grows > MaximumBytes) continue;
 			size_t bytes = 0;
-			SDL_GPUTexture *texture =
-				Upload(*stream.Source, stream.Source->Pixels, stream.Label, bytes, next);
+			SDL_GPUTexture *texture = Upload(
+				*stream.Source,
+				stream.Source->Pixels,
+				*detail::TextureStorageFor(plan.Held->Format, plan.Held->Layout),
+				stream.Label,
+				bytes,
+				next
+			);
 			if (texture == nullptr) continue;
 			Retired.emplace_back(StreamFrame, plan.Held->Texture);
 			UploadedBytes = UploadedBytes - plan.Held->Bytes + bytes;

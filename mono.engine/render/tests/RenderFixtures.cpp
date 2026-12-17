@@ -869,9 +869,10 @@ TEST_CASE(
 			// Retire before any readback wait. The submitted draw still owns its reads.
 			fixture.Render.DropContentOwner(first);
 			const auto after = fixture.Render.MemoryStatistics();
-			CHECK(after.TextureBytes + 4 == before.TextureBytes);
+			// A flat pixel of zeros and ones keeps one byte.
+			CHECK(after.TextureBytes + 1 == before.TextureBytes);
 			CHECK(after.Textures + 1 == before.Textures);
-			CHECK(after.ReleasedBytes == before.ReleasedBytes + 4);
+			CHECK(after.ReleasedBytes == before.ReleasedBytes + 1);
 			CHECK(fixture.Render.TextureHandle(common, first) == nullptr);
 			CHECK(fixture.Render.TextureHandle(common, second) == survivor);
 			const auto inFlight = CaptureResource(

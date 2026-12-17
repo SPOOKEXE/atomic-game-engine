@@ -916,6 +916,9 @@ namespace engine::render {
 
 		State->GpuQueues.Shutdown();
 		State->ImageGraphs.Shutdown(device, State->Textures);
+		for (const auto &[format, pipeline] : State->TextureDrawPipelines)
+			if (pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(device, pipeline);
+		State->TextureDrawPipelines.clear();
 
 		for (Impl::PendingSceneSubmission &submission : State->GraphResources.PendingSceneSubmissions) {
 			if (submission.Fence != nullptr) {

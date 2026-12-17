@@ -43,13 +43,7 @@ namespace studio {
 			decoded += level.size();
 		}
 
-		uint64_t gpu = 0;
-		const uint32_t residentBytesPerPixel =
-			engine::render::TextureUploadBytesPerPixel(texture.Format).value_or(0);
-		for (uint32_t level = 0; level < texture.LevelCount(); level++) {
-			gpu += static_cast<uint64_t>(engine::assets::MipExtent(texture.Width, level)) *
-				   engine::assets::MipExtent(texture.Height, level) * residentBytesPerPixel;
-		}
+		const uint64_t gpu = engine::render::TextureResidentBytes(texture);
 		return {.DecodedBytes = decoded, .CpuResidentBytes = 0, .GpuResidentBytes = gpu};
 	}
 

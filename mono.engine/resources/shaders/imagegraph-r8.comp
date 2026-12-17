@@ -1,0 +1,7 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Byte-precision imagegraph intermediates whose four channels come from one value.
+layout(set = 1, binding = 0, r8) writeonly uniform image2D targetImage;
+
+#include "imagegraph-nodes.glsl"

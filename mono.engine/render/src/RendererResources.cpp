@@ -253,11 +253,12 @@ namespace engine::render {
 		const core::Name &name,
 		const assets::TextureData &image,
 		size_t bandBytes,
-		core::Name owner
+		core::Name owner,
+		const core::ChannelLayout &layout
 	) {
 		auto &State = RendererAccess::State(renderer);
 		if (State == nullptr || State->Device == nullptr) return TextureBandStatus::Refused;
-		const TextureBandStatus status = State->Textures.AddBand(name, image, bandBytes, owner);
+		const TextureBandStatus status = State->Textures.AddBand(name, image, bandBytes, owner, layout);
 		if (status == TextureBandStatus::Added) ++State->ResourceEpoch;
 		return status;
 	}
