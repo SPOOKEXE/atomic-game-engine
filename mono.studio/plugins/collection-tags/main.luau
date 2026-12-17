@@ -817,40 +817,56 @@ end
 
 -- --- keeping up with the place ---------------------------------------------
 
--- One string describing every tag, so a change made elsewhere (another panel,
--- an undo) is noticed without a signal for it.
-local function signature(tags: { TagInfo }): string
-	local parts = {}
-	for _, tag in tags do
-		table.insert(
-			parts,
-			table.concat({
-				tag.Name,
-				tag.Color:ToHex(),
-				tag.Icon,
-				tag.Group,
-				tag.DrawType,
-				tostring(tag.Visible),
-				tostring(tag.AlwaysOnTop),
-				tostring(#TagManager.Tagged(tag.Name)),
-			}, "|")
-		)
+-- One string describing every tag's name and settings, so a change made
+-- elsewhere (another panel, an undo) is noticed without a signal for it. It
+-- leaves out who carries a tag: listing carriers costs far more than a poll
+-- may, and the tag signals report them.
+local function signature(): string
+	local parts = CollectionService:GetAllTags()
+	local folder = TagManager.Folder(false)
+	if folder then
+		for _, child in folder:GetChildren() do
+			local tag = TagManager.Get(child.Name)
+			table.insert(
+				parts,
+				table.concat({
+					tag.Name,
+					tag.Color:ToHex(),
+					tag.Icon,
+					tag.Group,
+					tag.DrawType,
+					tostring(tag.Visible),
+					tostring(tag.AlwaysOnTop),
+				}, "|")
+			)
+		end
 	end
 	return table.concat(parts, "\n")
 end
 
 local listening: { [string]: { RBXScriptConnection } } = {}
 
+-- A running game may tag and untag every frame, and a redraw reads every tag,
+-- so redraws the place asks for are spaced out: the first is at once, the next
+-- waits until redrawing would take at most a twentieth of the time.
+local REDRAW_GAP = 0.25
+local placeChanged = false
+local redrawAfter = 0
+
+local function placeEdited()
+	placeChanged = true
+end
+
 -- Hears each tag's instance edges, so the world view follows a tag added from
--- a script or the Properties panel at once.
+-- a script or the Properties panel.
 local function listen(tags: { TagInfo })
 	local wanted: { [string]: boolean } = {}
 	for _, tag in tags do
 		wanted[tag.Name] = true
 		if listening[tag.Name] == nil then
 			listening[tag.Name] = {
-				CollectionService:GetInstanceAddedSignal(tag.Name):Connect(changed),
-				CollectionService:GetInstanceRemovedSignal(tag.Name):Connect(changed),
+				CollectionService:GetInstanceAddedSignal(tag.Name):Connect(placeEdited),
+				CollectionService:GetInstanceRemovedSignal(tag.Name):Connect(placeEdited),
 			}
 		end
 	end
@@ -868,7 +884,7 @@ local lastSignature = ""
 
 local function render()
 	local tags = TagManager.List(state.showHidden)
-	local now = signature(tags)
+	local now = signature()
 	if now ~= lastSignature then
 		lastSignature = now
 		state.worldDirty = true
@@ -895,12 +911,8 @@ local function render()
 end
 
 TagManager.OnChanged(changed)
-CollectionService.TagAdded:Connect(function(_tag: string)
-	changed()
-end)
-CollectionService.TagRemoved:Connect(function(_tag: string)
-	changed()
-end)
+CollectionService.TagAdded:Connect(placeEdited)
+CollectionService.TagRemoved:Connect(placeEdited)
 Selection.SelectionChanged:Connect(function()
 	state.message = ""
 	state.dirty = true
@@ -953,13 +965,19 @@ RunService.Heartbeat:Connect(function(delta: number)
 	sincePoll += delta
 	if sincePoll >= 1 then
 		sincePoll = 0
-		local now = signature(TagManager.List(state.showHidden))
-		if now ~= lastSignature then
+		if signature() ~= lastSignature then
 			changed()
 		end
 	end
+	local began = os.clock()
+	if placeChanged and began >= redrawAfter then
+		placeChanged = false
+		changed()
+	end
 	if state.worldDirty or (state.dirty and widget.Enabled) then
 		render()
+		local ended = os.clock()
+		redrawAfter = ended + math.max(REDRAW_GAP, (ended - began) * 20)
 	end
 	-- Only when the pointer moved or something it might be over changed, so
 	-- an idle editor casts no rays.
