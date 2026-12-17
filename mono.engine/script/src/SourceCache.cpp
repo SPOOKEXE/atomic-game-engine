@@ -4,10 +4,10 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/script/DataModel.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/DataSceneService.hpp>
 #include <engine/script/EventNarratives.hpp>
 #include <engine/script/Instances.hpp>
