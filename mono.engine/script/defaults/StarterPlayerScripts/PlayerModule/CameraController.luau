@@ -297,7 +297,7 @@ local function isIgnored(part: Instance, character: Instance?): boolean
 		end
 	end
 	for _, player in Players:GetPlayers() do
-		local other = player.Character
+		local other = (player :: Player).Character
 		if other ~= nil and part:IsDescendantOf(other) then
 			return true
 		end
