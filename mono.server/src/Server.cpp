@@ -230,6 +230,9 @@ namespace server {
 		// exactly like an origin that went down.
 		constexpr uint64_t RELAY_GRANT_SECONDS = 24 * 60 * 60;
 
+		// How long a join waits for its client to ask for a player.
+		constexpr double PLAYER_WAIT_SECONDS = 1.0;
+
 		// The session a relay's own grant is issued under.
 		//
 		// **Not zero, because zero is not a session** - `GrantScope::IsValid`
@@ -2225,7 +2228,20 @@ namespace server {
 			// the world from inside a walk of it would be entering it twice.
 			Replication->Authority().SetPreface([](engine::ecs::Entity entity,
 												   const engine::ecs::Store &store) {
-				return engine::scene::InReplicatedFirst(store, entity);
+				return engine::scene::ArrivesFirst(store, entity);
+			});
+			// A client's first scripts read `Players.LocalPlayer`, so the player
+			// is in the first blob: its request for one is a message behind the
+			// connection that carries it.
+			Replication->Authority().SetJoinReady([this](
+													   engine::replication::ClientId client,
+													   const engine::ecs::Store &store
+												   ) {
+				const auto [wait, first] = AwaitingPlayer.try_emplace(client.Index);
+				if (first || wait->second.Generation != client.Generation)
+					wait->second = {client.Generation, PollNow + PLAYER_WAIT_SECONDS};
+				return PollNow >= wait->second.Until ||
+					   engine::scene::PlayersOf(store) == engine::ecs::NULL_ENTITY;
 			});
 			// And the parts nearest the joining player, so a large world arrives
 			// around them first. See `Authority::SetJoinNearness`.
@@ -2348,6 +2364,9 @@ namespace server {
 									   engine::replication::ClientId client,
 									   std::span<const std::byte> payload
 								   ) {
+			// The first thing a client says is who it plays, if anybody. Whatever it
+			// is gets its answer below, before the next publish.
+			AwaitingPlayer.insert_or_assign(client.Index, PlayerWait{client.Generation, 0.0});
 			if (ReceivePlayerPresentation(client, payload)) return;
 			if (const auto caller = Players.find(client.Index);
 				caller != Players.end() && caller->second.Generation == client.Generation) {
@@ -2475,6 +2494,7 @@ namespace server {
 		// entity not alive. Leaving it behind would be a body owned for ever by
 		// somebody who has gone.
 		Replication->OnDropped([this](engine::replication::ClientId client) {
+			AwaitingPlayer.erase(client.Index);
 			std::erase_if(PlayerPresentations, [client](const auto &peer) { return peer->Client == client; });
 			const auto departure = PortalDepartures.find(client.Index);
 			if (departure != PortalDepartures.end() && departure->second.Client == client) {
@@ -3902,6 +3922,17 @@ namespace server {
 		// before this tick's delta is built against it.
 		Replication->Poll(nowSeconds);
 
+		// Retain refused bytes without requiring the client to repeat an already
+		// delivered request. Ahead of the publish, so a client knows its player
+		// before the world that holds it.
+		const auto sendReplies = [this, nowSeconds] {
+			std::erase_if(AdmissionReplies, [this, nowSeconds](const auto &entry) {
+				const auto &reply = entry.second;
+				return Replication->SendTo(reply.Client, reply.Bytes, nowSeconds);
+			});
+		};
+		sendReplies();
+
 		// **Where everybody is, before the delta is built against it.** The
 		// score sorts a client's world by distance from its viewpoint, so a
 		// viewpoint refreshed *after* the publish would order every tick by
@@ -4097,12 +4128,8 @@ namespace server {
 		Replication->ClearInputs();
 
 		Replication->Advance(nowSeconds);
-		// Advance frees the next send allowance. Retain refused bytes without
-		// requiring the client to repeat an already delivered request.
-		std::erase_if(AdmissionReplies, [this, nowSeconds](const auto &entry) {
-			const auto &reply = entry.second;
-			return Replication->SendTo(reply.Client, reply.Bytes, nowSeconds);
-		});
+		// Advance frees the next send allowance.
+		sendReplies();
 	}
 
 	bool Server::ConfigureWorldPlacement() {

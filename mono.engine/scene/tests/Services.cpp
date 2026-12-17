@@ -1214,6 +1214,16 @@ TEST_CASE("only ReplicatedFirst is replicated first", "[scene][services]") {
 	CHECK(!engine::scene::InReplicatedFirst(store, shared));
 	CHECK(!engine::scene::InReplicatedFirst(store, workspace));
 
+	// A script in it needs the services and the players to exist, not their contents.
+	const Entity player = engine::scene::AddPlayer(store, "First");
+	const Entity held = store.CreateInstance(plain, "Held");
+	store.SetParent(held, shared);
+	CHECK(engine::scene::ArrivesFirst(store, deep));
+	CHECK(engine::scene::ArrivesFirst(store, shared));
+	CHECK(engine::scene::ArrivesFirst(store, workspace));
+	CHECK(engine::scene::ArrivesFirst(store, player));
+	CHECK(!engine::scene::ArrivesFirst(store, held));
+
 	// Reparenting changes the answer immediately and the next ordering follows it.
 	store.SetParent(screen, shared);
 	checkOrderParity();

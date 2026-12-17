@@ -1613,6 +1613,13 @@ namespace engine::scene {
 		return false;
 	}
 
+	bool ArrivesFirst(const Store &store, Entity instance) {
+		const ClassId guiService = Classes::Find(core::Name("GuiService"));
+		return store.Has<ServiceComponent>(instance) || store.IsA(instance, PlayerClass()) ||
+			   (guiService.IsValid() && store.ClassOf(instance) == guiService) ||
+			   InReplicatedFirst(store, instance);
+	}
+
 	ServiceScope ScopeOfInstance(const Store &store, Entity instance) {
 		// **Up to the root, and the *root* is what carries the scope.** A
 		// service is always a root - `InstallServices` parents eleven of them to

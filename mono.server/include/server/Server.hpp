@@ -1482,6 +1482,14 @@ namespace server {
 			uint64_t MotionSentTick = 0;
 		};
 
+		// When each connection's join stops waiting for its first message, which is
+		// the request for a player. Zero once it has come.
+		struct PlayerWait {
+			uint32_t Generation = 0;
+			double Until = 0.0;
+		};
+		std::unordered_map<uint32_t, PlayerWait> AwaitingPlayer;
+
 		// Who is in this game, keyed by client slot.
 		//
 		// **The map ownership is decided through.** A client's delta is checked

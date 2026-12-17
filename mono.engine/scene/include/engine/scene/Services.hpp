@@ -445,6 +445,12 @@ namespace engine::scene {
 	// @since v0.25
 	bool InReplicatedFirst(const ecs::Store &store, ecs::Entity instance, ecs::ClassId replicatedFirst);
 
+	// Whether a joining client gets `instance` before the world: everything in
+	// `ReplicatedFirst`, and the bare services and `Player` rows, so a script
+	// there finds `GetService` and `Players.LocalPlayer` answering at once and
+	// waits only for what is inside them.
+	bool ArrivesFirst(const ecs::Store &store, ecs::Entity instance);
+
 	// Which player this host is, when it is a client.
 	//
 	// **A resource rather than a component, because there is one of it.** A
