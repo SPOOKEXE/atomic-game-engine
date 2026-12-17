@@ -29,6 +29,7 @@
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/Chat.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -772,6 +773,29 @@ TEST_CASE(
 		CHECK(keyboardTop > request.Display.Height * 0.5f);
 		CHECK(box().AbsolutePosition.Y + box().AbsoluteSize.Y < request.Display.Height * 0.5f);
 		CHECK(box().AbsoluteSize.X <= request.Display.Width * 0.4f);
+
+		// A channel nobody has spoken in keeps the tabs, so there is a way back.
+		for (const char *channel : {"General", "System"})
+			REQUIRE(
+				engine::scene::AddChatMember(
+					replica.World, engine::scene::AddChatChannel(replica.World, channel), replica.Local
+				) != NULL_ENTITY
+			);
+		replica.Tick();
+		replica.Tick();
+		REQUIRE(scripts->Run(
+			javascript ? "game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui').FindFirstChild('Chat')"
+						 ".FindFirstChild('Window').FindFirstChild('Channels').FindFirstChild('System')"
+						 ".VirtualLeftClick();\n"
+					   : "game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Channels.System:"
+						 "VirtualLeftClick()\n",
+			"tab"
+		));
+		replica.Tick();
+		const Entity shownLine = replica.World.FindFirstChild(log, "Line1");
+		CHECK_FALSE(replica.World.Get<engine::gui::Element>(shownLine)->Visible);
+		const Entity tabs = replica.World.FindFirstChild(window, "Channels");
+		CHECK(replica.World.Get<engine::gui::Element>(tabs)->Visible);
 
 		const Entity installed = replica.World.FindFirstChild(
 			engine::scene::ServiceOf(replica.World, engine::ecs::Classes::Find(Name("ReplicatedFirst"))),

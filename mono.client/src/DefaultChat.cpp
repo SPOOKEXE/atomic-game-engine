@@ -140,6 +140,8 @@ local history = {}
 local current = 'General'
 -- Whether the entry has the keyboard.
 local typing = false
+-- How many lines have come, in every channel.
+local order = 0
 
 local function linesOf(channel)
 	local lines = history[channel]
@@ -166,8 +168,9 @@ local function redraw()
 		label.Text = line and line.Text or ''
 		label.TextColor3 = (line and line.Notice) and Color3.new(0.67, 0.67, 0.67) or Color3.new(1, 1, 1)
 	end
-	-- Only the entry shows until somebody talks.
-	local active = #shown > 0 or typing
+	-- Only the entry shows until somebody talks. An empty channel keeps its tabs,
+	-- which are the way back out of it.
+	local active = order > 0 or typing
 	window.BackgroundTransparency = active and 0.6 or 1
 	tabs.Visible = active
 	log.Visible = active
@@ -187,7 +190,6 @@ log:GetPropertyChangedSignal('CanvasPosition'):Connect(function()
 	following = log.CanvasPosition.Y >= bottom() - LINE_HEIGHT
 end)
 
-local order = 0
 local function push(channel, text, notice)
 	order += 1
 	local lines = linesOf(channel)
@@ -419,6 +421,8 @@ const history = {};
 let current = 'General';
 // Whether the entry has the keyboard.
 let typing = false;
+// How many lines have come, in every channel.
+let order = 0;
 
 function linesOf(channel) {
 	if (!history[channel]) history[channel] = [];
@@ -438,8 +442,9 @@ function redraw() {
 		label.Text = line ? line.Text : '';
 		label.TextColor3 = line && line.Notice ? Color3.new(0.67, 0.67, 0.67) : Color3.new(1, 1, 1);
 	}
-	// Only the entry shows until somebody talks.
-	const active = shown.length > 0 || typing;
+	// Only the entry shows until somebody talks. An empty channel keeps its tabs,
+	// which are the way back out of it.
+	const active = order > 0 || typing;
 	window.BackgroundTransparency = active ? 0.6 : 1;
 	tabs.Visible = active;
 	log.Visible = active;
@@ -459,7 +464,6 @@ log.GetPropertyChangedSignal('CanvasPosition').Connect(() => {
 	following = log.CanvasPosition.Y >= bottom() - LINE_HEIGHT;
 });
 
-let order = 0;
 function push(channel, text, notice) {
 	order += 1;
 	const lines = linesOf(channel);
