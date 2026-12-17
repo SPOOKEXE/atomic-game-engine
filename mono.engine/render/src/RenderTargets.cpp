@@ -250,6 +250,7 @@ namespace engine::render {
 		frame.Pending = true;
 		GraphResources.StagedSceneFrames.push_back({slot, selected, frame.Sequence});
 		scene.NextRetainedFrame = (selected + 1) % SceneSlot::RETAINED_FRAMES;
+		scene.RetainedTargetSequence = frame.Sequence;
 		return true;
 	}
 
@@ -276,10 +277,12 @@ namespace engine::render {
 			if (staged.Slot >= SceneSlots.size() || staged.Frame >= SceneSlot::RETAINED_FRAMES) {
 				continue;
 			}
-			SceneSlot::RetainedFrame &frame = SceneSlots[staged.Slot].Retained[staged.Frame];
+			SceneSlot &scene = SceneSlots[staged.Slot];
+			SceneSlot::RetainedFrame &frame = scene.Retained[staged.Frame];
 			if (frame.Sequence == staged.Sequence) {
 				frame.Pending = false;
 			}
+			if (scene.RetainedTargetSequence == staged.Sequence) scene.RetainedTargetSequence = 0;
 		}
 		GraphResources.StagedSceneFrames.clear();
 		// Failed command retirement may be uncertain. Keep depth reservations

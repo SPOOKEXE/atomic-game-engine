@@ -1240,6 +1240,41 @@ TEST_CASE("an earlier view of a batch shows the screen interface when asked", "[
 	CHECK(shows(0));
 }
 
+TEST_CASE("repainting only the host interface keeps the published scene texture", "[render][gpu]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("host-repaint-pipeline");
+	REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
+	const auto backend = fixture.Render.Backend();
+	const render::SceneTarget target{64, 64};
+	render::View view;
+	view.Target = &target;
+	view.World = 7;
+	view.WorldName = core::Name("host-repaint-world");
+	view.Pipeline = pipelineName;
+	render::OverlayImage overlay;
+	const auto draw = [&](render::PresentationDamage damage) {
+		view.Damage = damage;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(backend.Device)));
+		fixture.Render.PumpCompute();
+		return fixture.Render.SceneTexture();
+	};
+
+	// The host binds this handle, so a new one is another repaint of the host.
+	void *const drawn = draw(render::View{}.Damage);
+	REQUIRE(drawn != nullptr);
+	for (int repaint = 0; repaint < 3; repaint++)
+		CHECK(draw({.HostInterface = true}) == drawn);
+	CHECK(draw({.Scene = true}) != drawn);
+}
+
 TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gpu][particle-light]") {
 	using namespace engine;
 	render::test::FixtureDevice fixture;

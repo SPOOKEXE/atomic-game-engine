@@ -786,8 +786,16 @@ namespace engine::render {
 				}
 			}
 		}
+
+		// Only a target `output-image` wrote is copied. `SceneTexture` names the
+		// newest copy, so copying an unchanged target would hand the host another
+		// handle, which is a change to its draw list, which is another repaint: an
+		// idle editor would redraw for ever on its own repaints.
+		Impl::SceneSlot &target = State->SlotAt(Input.TargetSlot);
+		if (Prepared.Damage.SceneImage() || Prepared.UploadOverlay) target.RetainedTargetSequence = 0;
 		if (Prepared.Offscreen) {
-			if (!State->RetainSceneFrame(Live.Command, Input.TargetSlot, Result)) {
+			if (target.RetainedTargetSequence == 0 &&
+				!State->RetainSceneFrame(Live.Command, Input.TargetSlot, Result)) {
 				Result.SpatialDepth = {};
 				Result.SpatialDepthProjection.reset();
 				Result.SpatialSnapshotSequence = 0;

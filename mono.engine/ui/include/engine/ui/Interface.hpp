@@ -197,9 +197,9 @@ namespace engine::ui {
 		// Headless hosts are treated as focused.
 		bool HasFocus() const;
 
-		// Persistent geometry signature of the completed host frame. Texture
-		// handles are excluded: a viewport publishing a new retained scene image
-		// changes a binding, not the Studio chrome around it.
+		// Persistent signature of the completed host frame: its geometry and the
+		// textures it binds. A viewport publishing a new retained scene image
+		// moves it, which is what brings that image to the window.
 		uint64_t Signature() const;
 
 		// Whether the interface consumed the mouse this frame.

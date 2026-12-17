@@ -2809,6 +2809,11 @@ namespace engine::render {
 			std::array<RetainedFrame, RETAINED_FRAMES> Retained;
 			uint32_t PublishedFrame = NO_RETAINED_FRAME;
 			uint32_t NextRetainedFrame = 0;
+
+			// The `RetainedFrame::Sequence` that holds what `Texture` holds now, 0
+			// while no copy does: nothing drawn yet, every retained frame was busy,
+			// or the submission carrying the copy was dropped.
+			uint64_t RetainedTargetSequence = 0;
 		};
 
 		std::vector<SceneSlot> SceneSlots;
