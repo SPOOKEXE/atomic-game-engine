@@ -240,6 +240,24 @@ TEST_CASE(
 	CHECK((eye.Position - client.Head()).Magnitude() == Approx(12.0f).margin(0.05f));
 }
 
+TEST_CASE("a respawn keeps the player's zoom, however far off the last body fell", "[game][playermodule]") {
+	using namespace game_player_module_test;
+	Client client;
+	client.Input().Down.Set(scene::KeyCode::I, true);
+	client.Frames(10);
+	client.Input().Down.Set(scene::KeyCode::I, false);
+	client.Frames(1);
+	const CFrame before = client.Eye();
+	const float zoom = (before.Position - client.Head()).Magnitude();
+
+	client.Model = scene::LoadCharacter(client.Store, client.Player, CFrame(Vector3{0.0f, 3.0f, -25.0f}));
+	REQUIRE(client.Model != ecs::NULL_ENTITY);
+	client.Root = client.Store.Get<scene::Character>(client.Model)->Root;
+	client.Frames(2);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(zoom).margin(0.05f));
+	CHECK(client.Eye().LookVector().Dot(before.LookVector()) == Approx(1.0f).margin(1e-3f));
+}
+
 TEST_CASE("shift lock turns the body through intent and Scriptable is left alone", "[game][playermodule]") {
 	using namespace game_player_module_test;
 	Client client;

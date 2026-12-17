@@ -46,7 +46,7 @@ local HEAD_HEIGHT = 1.5
 local SHOULDER_OFFSET = 1.75
 -- How far back the camera starts.
 local DEFAULT_DISTANCE = 12
--- How far a camera is adopted from when the subject changes; further than this
+-- How far a carried camera is adopted from at its first subject; further than this
 -- is a fresh view rather than a continuation.
 local ADOPT_DISTANCE = 60
 -- Distance above the minimum that counts as first person.
@@ -99,8 +99,8 @@ local basis = CFrame.identity
 local subjectRoot: BasePart? = nil
 -- The humanoid `followLocalCharacter` last made the subject, and whether any
 -- subject has been followed yet. The first character this module picks itself
--- starts behind it; later ones, and a subject the camera arrived with (a
--- `CameraContinuation`), continue from the camera's pose.
+-- starts behind it; a subject the camera arrived with (a `CameraContinuation`)
+-- continues from the camera's pose, and later ones keep its heading and zoom.
 local autoSubject: Instance? = nil
 local followedBefore = false
 local seenSerial = 0
@@ -239,9 +239,11 @@ local function setFacing(direction: Vector3)
 	end
 end
 
--- Starts following a new root from wherever the camera is now, so a respawn
--- or a camera carried in from another world continues rather than jumps. A
--- `fresh` start, or a camera too far away, starts behind the root instead.
+-- Starts following a new root, looking the way the camera looks now. A camera
+-- carried in from another world takes its zoom from its pose; after the first
+-- subject the zoom is the player's own, since a respawn can be any distance
+-- from where the last body fell. A `fresh` start, or a carried camera too far
+-- away, starts behind the root instead.
 local function adopt(camera: Camera, root: BasePart, focus: Vector3, fresh: boolean)
 	subjectRoot = root
 	local serial, frame, crossed = root:GetPortalTransit()
@@ -252,11 +254,11 @@ local function adopt(camera: Camera, root: BasePart, focus: Vector3, fresh: bool
 	clearFade()
 	local low, high = settings()
 	local offset = camera.CFrame.Position - focus
-	if not fresh and offset.Magnitude <= ADOPT_DISTANCE * scale then
+	if followedBefore or (not fresh and offset.Magnitude <= ADOPT_DISTANCE * scale) then
 		local look = camera.CFrame.LookVector
 		yaw = math.atan2(-look.X, -look.Z)
 		pitch = math.clamp(math.asin(math.clamp(look.Y, -1, 1)), -PITCH_LIMIT, PITCH_LIMIT)
-		distance = math.clamp(offset.Magnitude / scale, low, high)
+		distance = math.clamp(if followedBefore then distance else offset.Magnitude / scale, low, high)
 	else
 		local look = root.CFrame.LookVector
 		yaw = math.atan2(-look.X, -look.Z)
