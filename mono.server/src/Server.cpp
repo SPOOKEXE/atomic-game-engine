@@ -2233,16 +2233,15 @@ namespace server {
 			// A client's first scripts read `Players.LocalPlayer`, so the player
 			// is in the first blob: its request for one is a message behind the
 			// connection that carries it.
-			Replication->Authority().SetJoinReady([this](
-													   engine::replication::ClientId client,
-													   const engine::ecs::Store &store
-												   ) {
-				const auto [wait, first] = AwaitingPlayer.try_emplace(client.Index);
-				if (first || wait->second.Generation != client.Generation)
-					wait->second = {client.Generation, PollNow + PLAYER_WAIT_SECONDS};
-				return PollNow >= wait->second.Until ||
-					   engine::scene::PlayersOf(store) == engine::ecs::NULL_ENTITY;
-			});
+			Replication->Authority().SetJoinReady(
+				[this](engine::replication::ClientId client, const engine::ecs::Store &store) {
+					const auto [wait, first] = AwaitingPlayer.try_emplace(client.Index);
+					if (first || wait->second.Generation != client.Generation)
+						wait->second = {client.Generation, PollNow + PLAYER_WAIT_SECONDS};
+					return PollNow >= wait->second.Until ||
+						   engine::scene::PlayersOf(store) == engine::ecs::NULL_ENTITY;
+				}
+			);
 			// And the parts nearest the joining player, so a large world arrives
 			// around them first. See `Authority::SetJoinNearness`.
 			Replication->Authority().SetJoinNearness(

@@ -3259,11 +3259,7 @@ namespace client {
 						(void)SDL_GetWindowSize(Window, &width, &height);
 					std::vector<SDL_Event> fingers;
 					const bool taken = Device.Take(
-						event,
-						static_cast<float>(width),
-						static_cast<float>(height),
-						TextInputActive,
-						fingers
+						event, static_cast<float>(width), static_cast<float>(height), TextInputActive, fingers
 					);
 					for (const SDL_Event &finger : fingers)
 						(void)Input.HandleSyntheticEvent(finger);
@@ -4209,7 +4205,10 @@ namespace client {
 				if (!(factoryPaused && id == Rendered)) {
 					Universe_->Enter(id, [pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
 						(void)engine::scene::SetViewportSize(
-							store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight), points
+							store,
+							static_cast<uint32_t>(pixelWidth),
+							static_cast<uint32_t>(pixelHeight),
+							points
 						);
 					});
 				}
@@ -4373,22 +4372,27 @@ namespace client {
 			// through it, so setting the eye afterwards would aim every mirror
 			// at where the client stood last frame.
 			if (ReportedJoin) {
-				Universe_->Enter(Replicated, [this, pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
-					// The source rig can retire before destination admission finishes.
-					// Keep its last eye in that gap instead of borrowing the local demo's.
-					if (!PortalNext || !PortalNext->Camera)
-						// The local demo fits its far plane to its own bounds. That lens
-						// must not become the network character's persistent camera lens.
-						(void)AimReplicaViewer(store, ComposedFrame, engine::scene::Camera{});
+				Universe_->Enter(
+					Replicated, [this, pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
+						// The source rig can retire before destination admission finishes.
+						// Keep its last eye in that gap instead of borrowing the local demo's.
+						if (!PortalNext || !PortalNext->Camera)
+							// The local demo fits its far plane to its own bounds. That lens
+							// must not become the network character's persistent camera lens.
+							(void)AimReplicaViewer(store, ComposedFrame, engine::scene::Camera{});
 
-					// **After `AimReplicaViewer` and not before it**, because
-					// that call writes a whole `ActiveCamera` out when it mints
-					// the viewer, and `SetResource` replaces rather than merges.
-					// See `scene::SetViewportSize`.
-					(void)engine::scene::SetViewportSize(
-						store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight), points
-					);
-				});
+						// **After `AimReplicaViewer` and not before it**, because
+						// that call writes a whole `ActiveCamera` out when it mints
+						// the viewer, and `SetResource` replaces rather than merges.
+						// See `scene::SetViewportSize`.
+						(void)engine::scene::SetViewportSize(
+							store,
+							static_cast<uint32_t>(pixelWidth),
+							static_cast<uint32_t>(pixelHeight),
+							points
+						);
+					}
+				);
 
 				Universe_->Present(Replicated, presentationDelta, PresentationAlpha(Replicated));
 
