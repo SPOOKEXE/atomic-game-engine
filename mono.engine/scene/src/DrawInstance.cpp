@@ -48,6 +48,10 @@ namespace engine::scene {
 		// well-known non-zero start is only so an empty list does not hash to
 		// zero and collide with an uninitialised field.
 		constexpr uint64_t SIGNATURE_SEED = 0xCBF29CE484222325ull;
+
+		constexpr uint32_t Pack(uint8_t first, uint8_t second, uint8_t third, uint8_t fourth) {
+			return uint32_t{first} << 24 | uint32_t{second} << 16 | uint32_t{third} << 8 | fourth;
+		}
 	}
 
 	bool IsTransparent(const DrawInstance &instance) {
@@ -496,8 +500,106 @@ namespace engine::scene {
 		RecordRuns(instances, order, base, opaque, runs);
 	}
 
+	namespace {
+		// Everything `render` binds per draw, so equal looks can share one. A
+		// collision only ends a run early.
+		uint64_t LookOf(const DrawInstance &instance) {
+			uint64_t look = SIGNATURE_SEED;
+			const auto mix = [&look](uint32_t high, uint32_t low) {
+				look = MixSignature(look, Pair(high, low));
+			};
+			mix(instance.Mesh.Id(), instance.Texture.Id());
+			mix(instance.NormalMap.Id(), instance.RoughnessMap.Id());
+			mix(instance.OcclusionMap.Id(), instance.HeightMap.Id());
+			mix(instance.MetalnessMap.Id(), instance.EmissiveMap.Id());
+			mix(instance.PackedPbrMap.Id(),
+				Pack(
+					instance.RoughnessChannel,
+					instance.OcclusionChannel,
+					instance.HeightChannel,
+					instance.MetalnessChannel
+				));
+			mix(BitsOf(instance.SpecularFactor), BitsOf(instance.TransmissionFactor));
+			mix(BitsOf(instance.IndexOfRefraction), BitsOf(instance.Thickness));
+			mix(instance.MaterialTexture0.Id(), instance.MaterialTexture1.Id());
+			mix(instance.Shader.Id(), instance.SourceWorld.Id());
+			mix(instance.MaterialParameterMask,
+				Pack(
+					static_cast<uint8_t>(instance.Alpha),
+					static_cast<uint8_t>(instance.Resample),
+					static_cast<uint8_t>(instance.LodStrategyMode),
+					0
+				));
+			if (instance.MaterialParameterMask != 0) {
+				for (size_t value = 0; value < std::size(instance.MaterialParameters); value += 2)
+					mix(BitsOf(instance.MaterialParameters[value]),
+						BitsOf(instance.MaterialParameters[value + 1]));
+			}
+			return look;
+		}
+	}
+
+	bool
+	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage) {
+		// Fewer draws than this cost a frame next to nothing.
+		constexpr size_t MINIMUM_RUNS = 256;
+		constexpr size_t GRAIN = 2048;
+		if (order.size() < MINIMUM_RUNS) return false;
+
+		storage.Looks.resize(order.size());
+		parallel::Jobs::For(
+			order.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++)
+					storage.Looks[at] = order[at] < instances.size() ? LookOf(instances[order[at]]) : 0;
+			},
+			2
+		);
+		size_t runs = 1;
+		for (size_t at = 1; at < order.size(); at++)
+			runs += storage.Looks[at] != storage.Looks[at - 1] ? 1 : 0;
+		if (runs < MINIMUM_RUNS) return false;
+
+		// Number the looks as they first appear, stopping once there are too many
+		// for grouping to halve the draws.
+		storage.Known.clear();
+		storage.Starts.clear();
+		storage.Groups.resize(order.size());
+		for (size_t at = 0; at < order.size(); at++) {
+			if (at > 0 && storage.Looks[at] == storage.Looks[at - 1]) {
+				storage.Groups[at] = storage.Groups[at - 1];
+			} else {
+				const auto next = static_cast<uint32_t>(storage.Starts.size());
+				const auto [known, fresh] = storage.Known.try_emplace(storage.Looks[at], next);
+				if (fresh) {
+					if (storage.Starts.size() >= runs / 2) return false;
+					storage.Starts.push_back(0);
+				}
+				storage.Groups[at] = known->second;
+			}
+			storage.Starts[storage.Groups[at]]++;
+		}
+
+		// A counting sort, which keeps each group's own order.
+		uint32_t start = 0;
+		for (uint32_t &group : storage.Starts) {
+			const uint32_t size = group;
+			group = start;
+			start += size;
+		}
+		storage.Grouped.resize(order.size());
+		for (size_t at = 0; at < order.size(); at++)
+			storage.Grouped[storage.Starts[storage.Groups[at]]++] = order[at];
+		std::copy(storage.Grouped.begin(), storage.Grouped.end(), order.begin());
+		return true;
+	}
+
 	ScenePlan OrderScene(
-		std::span<const DrawInstance> instances, const core::Vector3 &eye, std::vector<uint32_t> &order
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<uint32_t> &order,
+		LookGrouping *grouping
 	) {
 		ScenePlan plan;
 
@@ -560,6 +662,14 @@ namespace engine::scene {
 		// partition above, for the reason `ScenePlan::SurfaceCasters` gives.
 		plan.ReflectedCasters =
 			static_cast<uint32_t>(PartitionCasters(instances, head.subspan(0, plan.Reflected)));
+		if (grouping != nullptr) {
+			GroupByLook(instances, head.subspan(0, plan.ReflectedCasters), *grouping);
+			GroupByLook(
+				instances,
+				head.subspan(plan.ReflectedCasters, plan.Reflected - plan.ReflectedCasters),
+				*grouping
+			);
+		}
 
 		// **The mirrors are grouped by surface and then split by caster inside
 		// each group**, which is the order the two demands can both be met in.

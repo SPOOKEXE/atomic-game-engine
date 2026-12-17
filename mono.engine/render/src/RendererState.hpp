@@ -1648,6 +1648,7 @@ namespace engine::render {
 		// The submission order, rebuilt each frame and kept so it is not
 		// reallocated per frame. See `scene::OrderForDrawing`.
 		std::vector<uint32_t> DrawOrder;
+		scene::LookGrouping Looks;
 
 		// Entity-list and viewpoint storage belongs to the renderer rather than one
 		// `RenderView` call. Filter chains clear their contents between views while

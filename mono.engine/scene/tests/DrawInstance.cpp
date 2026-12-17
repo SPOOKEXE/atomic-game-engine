@@ -244,6 +244,34 @@ TEST_CASE("PartitionCasters moves casters to the front and keeps world order", "
 	CHECK(engine::scene::PartitionCasters(instances, order) == 0);
 }
 
+TEST_CASE("GroupByLook gathers each look and keeps its own order", "[scene][drawinstance]") {
+	constexpr uint32_t COUNT = 900;
+	std::vector<DrawInstance> instances(COUNT);
+	std::vector<uint32_t> order(COUNT);
+	engine::scene::LookGrouping storage;
+	const engine::core::Name parts[] = {
+		engine::core::Name("trunk"), engine::core::Name("leaf"), engine::core::Name("leaf")
+	};
+	for (uint32_t index = 0; index < COUNT; index++) {
+		instances[index].Mesh = parts[index % 3];
+		// One mesh in two materials is two looks.
+		instances[index].SpecularFactor = index % 3 == 2 ? 0.5f : 1.0f;
+		order[index] = index;
+	}
+	REQUIRE(engine::scene::GroupByLook(instances, order, storage));
+	for (uint32_t at = 0; at < COUNT; at++)
+		REQUIRE(order[at] == (at % (COUNT / 3)) * 3 + at / (COUNT / 3));
+
+	// Nothing to gather: grouped already, or every entry its own look.
+	const std::vector<uint32_t> grouped = order;
+	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
+	CHECK(order == grouped);
+	for (uint32_t index = 0; index < COUNT; index++)
+		instances[index].SpecularFactor = static_cast<float>(index);
+	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
+	CHECK(order == grouped);
+}
+
 // The arithmetic the shadow pass performs, exercised through the function the
 // renderer calls. Every field of `ScenePlan` becomes a `first_instance` and a
 // count on a draw call, and a range short by one loses a caster off screen

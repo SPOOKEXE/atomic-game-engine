@@ -796,6 +796,14 @@ namespace engine::render {
 			));
 		}
 		Prepared.PlainOpaque = static_cast<uint32_t>(Prepared.OpaqueCount) - Prepared.SurfaceInCamera;
+		{
+			ENGINE_PROFILE_CAT("group looks", core::ProfileCategory::Render);
+			scene::GroupByLook(
+				State->VisibleInstances,
+				std::span<uint32_t>(State->DrawOrder.data(), Prepared.PlainOpaque),
+				State->Looks
+			);
+		}
 
 		// **Grouped by index within that run, because each index owns a
 		// texture.** The screen pass binds a sampler and pushes a projection per
@@ -1088,7 +1096,8 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("order scene", core::ProfileCategory::Render);
 			const auto started =
 				profileCpuNodes ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-			Prepared.Plan = scene::OrderScene(State->SceneInstances, Prepared.SceneEye, State->SceneOrder);
+			Prepared.Plan =
+				scene::OrderScene(State->SceneInstances, Prepared.SceneEye, State->SceneOrder, &State->Looks);
 			if (profileCpuNodes) {
 				if (const graph::Node *worldNode = Recording.GraphNode(core::Name("world"));
 					worldNode != nullptr) {

@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::scene {
@@ -477,6 +478,34 @@ namespace engine::scene {
 	// @return How many at the front of `order` cast a shadow.
 	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order);
 
+	// Storage `GroupByLook` reuses from one call to the next.
+	struct LookGrouping {
+		std::vector<uint64_t> Looks;
+		std::vector<uint32_t> Groups;
+		std::vector<uint32_t> Starts;
+		std::vector<uint32_t> Grouped;
+		std::unordered_map<uint64_t, uint32_t> Known;
+	};
+
+	// Gathers entries that share a mesh and a material, in place, so that a run
+	// of them is one instanced draw.
+	//
+	// A forest lists trunk, leaves, trunk, leaves, and every part is then a draw
+	// of its own. Entries of one look keep the order they had, and looks come in
+	// the order they first appear.
+	//
+	// An order with few runs, or one that grouping would not shorten much, is
+	// left as it is.
+	//
+	// Only for opaque instances: a blended order is back to front.
+	//
+	// @param instances The draw list the indices refer to.
+	// @param order     Indices into `instances`, reordered in place.
+	// @param storage   Reused scratch.
+	// @return Whether the order was regrouped.
+	bool
+	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage);
+
 	// Moves the instances that show a surface to the back of an order, in place.
 	//
 	// **The twin of `PartitionCasters`, and it exists because there were four
@@ -816,8 +845,13 @@ namespace engine::scene {
 	// @param instances The draw list.
 	// @param eye       Where the view is, for the blended sort.
 	// @param order     Filled with indices into `instances`. Resized first.
+	// @param grouping  Given, the plain opaque casters and the plain opaque
+	//                  rest are each put through `GroupByLook`.
 	// @return Where each pass starts and how long it is.
 	ScenePlan OrderScene(
-		std::span<const DrawInstance> instances, const core::Vector3 &eye, std::vector<uint32_t> &order
+		std::span<const DrawInstance> instances,
+		const core::Vector3 &eye,
+		std::vector<uint32_t> &order,
+		LookGrouping *grouping = nullptr
 	);
 }

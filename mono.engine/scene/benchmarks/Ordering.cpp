@@ -235,6 +235,21 @@ BENCH_PER_ITEM("OrderForDrawing · 10k instances, 25% transparent", 10'000) {
 	Consume(OrderForDrawing(instances, EYE, Order()));
 }
 
+BENCH_PER_ITEM("GroupByLook · 50k instances, four looks in turn", 50'000) {
+	static const std::vector<DrawInstance> instances = [] {
+		std::vector<DrawInstance> made = SceneOf(50'000, 0, 0);
+		for (size_t index = 0; index < made.size(); index++)
+			made[index].SpecularFactor = static_cast<float>(index % 4);
+		return made;
+	}();
+	static engine::scene::LookGrouping storage;
+	std::vector<uint32_t> &order = Order();
+	order.resize(instances.size());
+	for (uint32_t index = 0; index < order.size(); index++)
+		order[index] = index;
+	Consume(engine::scene::GroupByLook(instances, order, storage));
+}
+
 BENCH_PER_ITEM("PartitionCasters · 10k opaque instances", 10'000) {
 	const std::vector<DrawInstance> &instances = SceneOf(10'000, 0, 0);
 	std::vector<uint32_t> &order = Order();
