@@ -1187,7 +1187,7 @@ namespace {
 		CHECK(greenRow < blueRow);
 	}
 
-	// A nearer mouth's ambient light leaves a farther mouth's lens alone.
+	// A nearer mouth's ambient light leaves a farther mouth's lens alone and adds to its light.
 	void OverlappingMouths(WormholeDevice &device) {
 		INFO("a nearer mouth's ambient light leaves a farther mouth's lens alone");
 		Renderer &renderer = device.Fixture.Render;
@@ -1275,9 +1275,10 @@ namespace {
 		};
 		// The ambient reach in lens radii (WORMHOLE_AMBIENT_REACH).
 		constexpr double AMBIENT_REACH = 4.0;
-		// Far-lens pixels outside the near lens whose wall point is in the near
-		// mouth's ambient sphere: before the fix its ambient draw wrote the grey
-		// wall over them.
+		// Far-lens pixels outside the near lens that show the far red room, whose
+		// straight ray ends on wall inside the near mouth's ambient sphere: that
+		// light belongs to the wall, so it must not reach them. Lens pixels that
+		// show the wall are left out, because the wall there is lit by both.
 		size_t checked = 0;
 		size_t same = 0;
 		for (uint32_t y = 0; y < SIDE; ++y) {
@@ -1289,8 +1290,9 @@ namespace {
 				if (!hits(ray, farCentre, lens * 0.9) || hits(ray, nearCentre, lens * 1.3)) continue;
 				const glm::dvec3 point = origin + ray * ((-3.5 - origin.z) / ray.z);
 				if (glm::length(point - nearCentre) > AMBIENT_REACH * lens * 0.95) continue;
-				++checked;
 				const glm::vec3 before(alone[y * SIDE + x]);
+				if (before.r < 2.0f * before.g) continue;
+				++checked;
 				const glm::vec3 after(both[y * SIDE + x]);
 				same += glm::length(after - before) <= 1e-3f + 0.02f * glm::length(before) ? 1 : 0;
 			}
@@ -1298,6 +1300,34 @@ namespace {
 		std::cout << "wormhole overlap: checked=" << checked << " same=" << same << '\n';
 		REQUIRE(checked > 10);
 		CHECK(same == checked);
+
+		// On the wall beside both lenses the two mouths' light adds up, so no
+		// edge shows where one mouth's reach or bounds end on the other's light.
+		const auto dark = render(0);
+		std::swap(view.Lighting.Wormholes[0], view.Lighting.Wormholes[1]);
+		const auto nearAlone = render(1);
+		size_t shared = 0;
+		size_t added = 0;
+		for (uint32_t y = 0; y < SIDE; ++y) {
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				const glm::vec2 uv{(float(x) + 0.5f) / SIDE, (float(y) + 0.5f) / SIDE};
+				const glm::vec4 clip =
+					inverse * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, 0.5f, 1.0f);
+				const glm::dvec3 ray = glm::normalize(glm::dvec3(clip) / double(clip.w) - origin);
+				if (hits(ray, farCentre, lens * 1.1) || hits(ray, nearCentre, lens * 1.1)) continue;
+				const size_t pixel = y * SIDE + x;
+				const glm::vec3 base(dark[pixel]);
+				const glm::vec3 far = glm::vec3(alone[pixel]) - base;
+				const glm::vec3 near = glm::vec3(nearAlone[pixel]) - base;
+				if (far.r < 0.02f * base.r || near.r < 0.02f * base.r) continue;
+				++shared;
+				const glm::vec3 wanted = base + far + near;
+				added += glm::length(glm::vec3(both[pixel]) - wanted) <= 0.01f * glm::length(wanted) ? 1 : 0;
+			}
+		}
+		std::cout << "wormhole overlap: shared=" << shared << " added=" << added << '\n';
+		REQUIRE(shared > 10);
+		CHECK(added == shared);
 	}
 
 	// What a pixel of the no-seam scenes shows.
@@ -1600,13 +1630,12 @@ namespace {
 		CHECK(same * 100 >= wall * 95);
 	}
 
-	// Parallax at a depth edge: a pillar stands in front of a far wall behind a
-	// wide doorway, and the eye looks through from off to one side, so it sees
-	// wall the mouth centre's cube saw only as pillar. The parallax search finds
-	// no wall there and lands on the pillar's silhouette, which smeared the
-	// pillar's edge across the wall in streaks (Portals-1-world's garden). The
-	// streak pixels are those inside the opening, clear of every colour edge of
-	// the unbroken room, that do not show what the room shows there.
+	// A pillar stands in front of a far wall behind a wide doorway, and the eye
+	// looks through from off to one side, so it sees wall and pillar sides that
+	// the mouth's centre cannot. A picture taken from the centre has nothing to
+	// show there and draws streaks (WormholeDoors' gardens). The streak pixels are
+	// those inside the opening, clear of every colour edge of the unbroken room,
+	// that do not show what the room shows there.
 	// A pillar in front of a far wall leaves no streaks through a doorway.
 	void PillarStreaks(WormholeDevice &device) {
 		INFO("a pillar in front of a far wall leaves no streaks through a doorway");
@@ -1708,9 +1737,7 @@ namespace {
 		}
 		std::cout << "wormhole pillar: pixels=" << inside << " streaks=" << streaks << '\n';
 		REQUIRE(inside > 5000);
-		// 3196 of 33536 before the depth edge test, 1502 after: what is left is a
-		// band beside the silhouette that the cube never saw.
-		CHECK(streaks * 100 <= inside * 6);
+		CHECK(streaks == 0);
 	}
 
 	// Parallax through a doorway seen from above: the WormholeDoors hub's view of
@@ -1908,8 +1935,9 @@ namespace {
 
 		// A green body a third of a stud past mouth B, nearly on the cube's
 		// centre, in front of a grey wall. Through mouth A the eye should see
-		// exactly what it sees with the same scene moved to A and no doorway.
-		const auto scene = [&](float x) {
+		// exactly what it sees with the same scene moved to A and no doorway. So
+		// too when the body is still on its way out, half of it behind mouth B.
+		const auto scene = [&](float x, bool leaving) {
 			std::array<scene::DrawInstance, 2> rows{};
 			rows[0].Source = 10;
 			rows[0].Mesh = card;
@@ -1923,6 +1951,9 @@ namespace {
 			rows[1].Rig = 12;
 			rows[1].Mesh = card;
 			rows[1].Frame = core::CFrame(core::Vector3{x, 0.0f, -0.3f});
+			if (leaving)
+				rows[1].Frame =
+					core::CFrame{core::Vector3{x, 0.0f, 0.0f}} * core::CFrame::Angles(0.0f, -1.2f, 0.0f);
 			rows[1].HalfExtent = {0.8f, 1.0f, 0.01f};
 			rows[1].Tint = {0.05f, 1.0f, 0.05f};
 			rows[1].EmissiveTint = {0.05f, 1.0f, 0.05f};
@@ -1951,8 +1982,8 @@ namespace {
 		pair.Depth = 0.001f;
 		pair.Softness = 0.02f;
 
-		const auto greenOf = [&](float x, size_t pairs) {
-			const auto rows = scene(x);
+		const auto greenOf = [&](float x, size_t pairs, bool leaving) {
+			const auto rows = scene(x, leaving);
 			view.Instances = std::span(rows);
 			view.Lighting.Wormholes[0] = pair;
 			view.Lighting.WormholeCount = pairs;
@@ -1967,20 +1998,23 @@ namespace {
 					pixels[index].g > 2.0f * pixels[index].r && pixels[index].g > 2.0f * pixels[index].b;
 			return green;
 		};
-		const std::vector<uint8_t> direct = greenOf(0.0f, 0);
-		const std::vector<uint8_t> through = greenOf(1000.0f, 1);
-		size_t seen = 0;
-		size_t differ = 0;
-		for (size_t index = 0; index < direct.size(); ++index) {
-			seen += direct[index];
-			differ += direct[index] != through[index] ? 1 : 0;
+		for (const bool leaving : {false, true}) {
+			CAPTURE(leaving);
+			const std::vector<uint8_t> direct = greenOf(0.0f, 0, leaving);
+			const std::vector<uint8_t> through = greenOf(1000.0f, 1, leaving);
+			size_t seen = 0;
+			size_t differ = 0;
+			for (size_t index = 0; index < direct.size(); ++index) {
+				seen += direct[index];
+				differ += direct[index] != through[index] ? 1 : 0;
+			}
+			std::cout << "wormhole doorway body: leaving=" << leaving << " direct=" << seen
+					  << " differ=" << differ << '\n';
+			REQUIRE(seen > 500);
+			// Drawn from the eye through the doorway it lines up but for a few
+			// edge pixels.
+			CHECK(differ * 50 <= seen);
 		}
-		std::cout << "wormhole doorway body: direct=" << seen << " differ=" << differ << '\n';
-		REQUIRE(seen > 500);
-		// The cube alone sees the body from a third of a stud and spreads it over
-		// most of the opening; drawn through the doorway it lines up but for its
-		// edge pixels.
-		CHECK(differ * 10 <= seen);
 	}
 
 	// A part halfway through a doorway shows whole from both mouths.

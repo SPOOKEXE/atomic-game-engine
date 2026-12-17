@@ -136,7 +136,9 @@ namespace engine::render {
 	// needs to look as sharp as the scene around it), at most the larger
 	// mouth's screen extent, in powers of two with `MirrorCaptureExtent`'s
 	// hysteresis. Then the largest faces halve, farthest pair first, until
-	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped.
+	// the texels fit WORMHOLE_PIXEL_BUDGET; a pair at the floor is dropped. A
+	// flat doorway (`IsFlatDoorway`) is never seen in its cubes, only lit by
+	// their lowest mips, so its faces stay at the floor.
 	//
 	// @return How many leading entries of `out` were written, nearest first.
 	size_t PlanWormholes(const WormholePlanRequest &request, std::span<WormholePairPlan> out);
@@ -211,15 +213,14 @@ namespace engine::render {
 		glm::vec4 Parallax{0.0f};
 		// x the mouth ambient gain (0 off), y its reach in lens radii, z the
 		// cube face index plus one when the ambient draw lights a cube face
-		// (0 for the view), w the parallax reach in lens radii.
+		// (0 for the view, -1 for a doorway's layer), w the parallax reach in lens radii.
 		glm::vec4 Ambient{0.0f};
 		// xy one pixel in UV;
 		// z the sign side B's chart reflection (`wormhole::ChartReflection`)
 		// puts on X and Y; Z is always reflected.
 		glm::vec4 Texel{0.0f};
 		// Spheres (xyz world centre, w radius) around other mouths' pixels
-		// this draw skips: the sphere mouths drawn after it for the lens draw,
-		// every mouth drawn before it for the ambient draw.
+		// this draw skips: the sphere mouths drawn after it.
 		glm::vec4 Covers[MAX_LIVE_WORMHOLE_PAIRS * 2]{};
 		// x how many Covers are set.
 		glm::vec4 CoverCount{0.0f};
@@ -285,6 +286,43 @@ namespace engine::render {
 	// the way through), so this is the partner's frame times `from`'s inverse.
 	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from);
 
+	// Whether a pair is a doorway too thin, too short and too hard at its rims
+	// to bend a ray over more than a twentieth of its opening. It is drawn as a
+	// hole: the world beyond it is drawn again from the eye (`ViewThroughDoorway`)
+	// instead of read from the other mouth's cube, and nothing is marched.
+	// Never a pair with a far world, whose surroundings are not here to draw.
+	bool IsFlatDoorway(const scene::WormholeState &pair);
+
+	// The view's camera carried through one mouth of a flat doorway.
+	struct DoorwayView {
+		// The opening's pixels in the view; empty when none of it is on screen.
+		PixelRect Rect;
+		// The view's own projection from the carried camera, so what it draws
+		// lands on the pixel that looks at it through the opening.
+		glm::mat4 ViewProjection{1.0f};
+		// The same with its near plane on the partner's plane, so nothing on the
+		// eye's side of the partner hides what is beyond it. Left unclipped when
+		// the eye is within DOORWAY_CLIP_SEPARATION of the plane, where the
+		// skewed depth would have no precision left.
+		glm::mat4 Clipped{1.0f};
+		// `Clipped` narrowed to Rect, to cull what the opening does not show.
+		glm::mat4 Opening{1.0f};
+		// The carried camera's place and look direction.
+		glm::vec3 Eye{0.0f};
+		glm::vec3 Forward{0.0f, 0.0f, -1.0f};
+		// The partner's plane, its normal pointing away from the eye's side.
+		glm::vec4 Plane{0.0f};
+	};
+	inline constexpr float DOORWAY_CLIP_SEPARATION = 0.02f;
+	DoorwayView ViewThroughDoorway(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const core::CFrame &camera,
+		const glm::mat4 &projection,
+		uint32_t width,
+		uint32_t height
+	);
+
 	// Whether a row stands in mouth `side` of a doorway pair: it pokes out of
 	// both faces of the opening and its cross-section fits through, however long
 	// it is. A frame post beside the opening, a film lying in it and a wall
@@ -342,6 +380,20 @@ namespace engine::render {
 		const DoorwaySlots &slots,
 		const scene::WormholeState &pair,
 		size_t side,
+		std::vector<uint8_t> &marked
+	);
+
+	// Keeps in `marked` (what `MarkDoorwayBodies` marked) only the limbs of a
+	// character on its way out of a doorway that are still behind `plane`
+	// (`DoorwayView::Plane`): they belong to a rig that reaches past the plane,
+	// and they trail it on the eye's side, where the clipped view draws nothing.
+	// Parts have a twin at the other mouth for that half; a rig has none.
+	//
+	// @return How many slots are left marked.
+	size_t KeepTrailingLimbs(
+		std::span<const scene::DrawInstance> instances,
+		std::span<const uint32_t> order,
+		const glm::vec4 &plane,
 		std::vector<uint8_t> &marked
 	);
 }

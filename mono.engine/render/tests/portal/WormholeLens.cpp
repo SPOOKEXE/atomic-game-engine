@@ -120,8 +120,8 @@ TEST_CASE("doorways side by side share the cube budget and stay as sharp as the 
 		scene::WormholeState &pair = pairs[index];
 		pair.Shape = scene::WormholeShape::Box;
 		pair.Size = {2.5f, 4.0f, 0.05f};
-		pair.Depth = 0.001f;
-		pair.Softness = 0.001f;
+		pair.Depth = 0.25f;
+		pair.Softness = 0.25f;
 		pair.FrameA = core::CFrame{core::Vector3{(float(index) - 1.5f) * 6.5f, 4.0f, 0.4f}};
 		pair.FrameB = core::CFrame{core::Vector3{(float(index) - 1.5f) * 30.0f, 4.0f, -500.0f}};
 		pair.EntityA = 2 * index + 1;
@@ -149,6 +149,22 @@ TEST_CASE("doorways side by side share the cube budget and stay as sharp as the 
 		texels += 12ull * plans[index].Face * plans[index].Face;
 	}
 	CHECK(texels <= WORMHOLE_PIXEL_BUDGET);
+
+	// A flat doorway is not seen in its cubes, so it leaves the budget alone.
+	for (scene::WormholeState &pair : pairs)
+		pair.Depth = 0.001f;
+	const size_t flat = PlanWormholes(
+		{.Pairs = pairs,
+		 .ViewProjection = viewProjection,
+		 .Eye = {0, 5, 16},
+		 .Width = 960,
+		 .Height = 540,
+		 .Held = {}},
+		plans
+	);
+	REQUIRE(flat == 4);
+	for (size_t index = 0; index < flat; ++index)
+		CHECK(plans[index].Face == MIN_WORMHOLE_FACE);
 }
 
 TEST_CASE("wormhole cubes refresh less often with distance", "[render][wormhole]") {
@@ -280,6 +296,94 @@ TEST_CASE("a doorway shows its partner's surroundings straight through", "[rende
 	CHECK(seen.z == Catch::Approx(13.0f).margin(1e-4));
 	const glm::vec4 back = ThroughDoorway(pair, 0) * seen;
 	CHECK(back.z == Catch::Approx(-15.0f).margin(1e-4));
+}
+
+TEST_CASE("only a doorway that bends nothing is drawn as a hole", "[render][wormhole]") {
+	const scene::WormholeState pair = SkipDoorway();
+	CHECK(IsFlatDoorway(pair));
+	const auto with = [&](auto &&change) {
+		scene::WormholeState other = pair;
+		change(other);
+		return IsFlatDoorway(other);
+	};
+	CHECK_FALSE(with([](auto &other) { other.Shape = scene::WormholeShape::Sphere; }));
+	CHECK_FALSE(with([](auto &other) { other.Depth = 0.5f; }));
+	CHECK_FALSE(with([](auto &other) { other.Squash = 0.5f; }));
+	// A far world's surroundings are not here to draw again.
+	CHECK_FALSE(with([](auto &other) { other.RemoteSide = 1; }));
+	// Softness is capped by the depth, so a soft rim alone bends nothing.
+	CHECK(with([](auto &other) { other.Softness = 5.0f; }));
+}
+
+TEST_CASE(
+	"the view through a flat doorway keeps its pixels and cuts at the far mouth", "[render][wormhole]"
+) {
+	// The partner is turned and far off, and the eye is off to one side.
+	scene::WormholeState pair = SkipDoorway();
+	pair.FrameA = core::CFrame{core::Vector3{4.0f, 3.0f, -2.0f}};
+	pair.FrameB = core::CFrame{core::Vector3{900.0f, 3.0f, 40.0f}} * core::CFrame::Angles(0.0f, 1.1f, 0.0f);
+	const core::CFrame camera = core::CFrame::LookAt({6.0f, 4.0f, 3.0f}, {4.0f, 3.0f, -2.0f});
+	scene::Camera lens;
+	lens.FieldOfViewRadians = 1.2f;
+	lens.NearPlane = 0.1f;
+	lens.FarPlane = 1000.0f;
+	const scene::CameraMatrices matrices = scene::ResolveCamera(camera, lens, 1.0f);
+	const DoorwayView view = ViewThroughDoorway(pair, 0, camera, matrices.Projection, 512, 512);
+	REQUIRE(view.Rect.Width > 0);
+
+	// What stands at `local` beyond mouth A's plane, were there no doorway, and
+	// its place beside mouth B.
+	const auto directly = [&](core::Vector3 local) {
+		const core::Vector3 at = pair.FrameA.PointToWorldSpace(local);
+		return matrices.ViewProjection * glm::vec4(at.X, at.Y, at.Z, 1.0f);
+	};
+	const auto through = [&](const glm::mat4 &viewProjection, core::Vector3 local) {
+		const core::Vector3 at = pair.FrameB.PointToWorldSpace(local);
+		return viewProjection * glm::vec4(at.X, at.Y, at.Z, 1.0f);
+	};
+	for (const core::Vector3 local : {core::Vector3{0.5f, -1.0f, -0.01f}, {-3.0f, 2.0f, -40.0f}}) {
+		const glm::vec4 want = directly(local);
+		const glm::vec4 seen = through(view.Clipped, local);
+		CHECK(seen.x / seen.w == Catch::Approx(want.x / want.w).margin(1e-3));
+		CHECK(seen.y / seen.w == Catch::Approx(want.y / want.w).margin(1e-3));
+		CHECK(seen.z >= 0.0f);
+		CHECK(seen.z <= seen.w);
+	}
+	// The wall's near half at mouth B is in front of the plane: cut away, though
+	// the unclipped view has it.
+	CHECK(through(view.Clipped, {0.5f, 0.0f, 0.5f}).z < 0.0f);
+	CHECK(through(view.ViewProjection, {0.5f, 0.0f, 0.5f}).z > 0.0f);
+
+	// Level with the plane there is no room to clip in, and nothing diverges.
+	const DoorwayView level = ViewThroughDoorway(
+		pair, 0, core::CFrame{core::Vector3{4.0f, 3.0f, -2.0f}}, matrices.Projection, 512, 512
+	);
+	CHECK(level.Clipped == level.ViewProjection);
+	// Off screen, nothing is drawn.
+	const core::CFrame away = core::CFrame::LookAt({6.0f, 4.0f, 8.0f}, {8.0f, 4.0f, 80.0f});
+	CHECK(ViewThroughDoorway(pair, 0, away, matrices.Projection, 512, 512).Rect.Width == 0);
+}
+
+TEST_CASE("a character leaving a doorway keeps the limbs still behind it", "[render][wormhole]") {
+	// The plane at z = 0, beyond it toward -z.
+	const glm::vec4 plane{0.0f, 0.0f, -1.0f, 0.0f};
+	std::array<scene::DrawInstance, 6> rows{};
+	const auto place = [&](size_t index, uint64_t rig, float z) {
+		rows[index].Rig = rig;
+		rows[index].Frame.Position = {0.0f, 0.0f, z};
+		rows[index].HalfExtent = {0.1f, 0.1f, 0.1f};
+	};
+	place(0, 7, -0.3f); // through already, though its height is more than that
+	rows[0].HalfExtent.Y = 2.0f;
+	place(1, 7, 0.0f); // across the plane
+	place(2, 7, 1.0f); // trailing
+	place(3, 8, 1.0f); // someone standing on the eye's side, hidden by the plane
+	place(4, 0, 0.0f); // a part, which has its own twin
+	place(5, 7, 1.0f); // trailing, but never marked
+	const std::array<uint32_t, 6> order{0, 1, 2, 3, 4, 5};
+	std::vector<uint8_t> marked{1, 1, 1, 1, 1, 0};
+	CHECK(KeepTrailingLimbs(rows, order, plane, marked) == 2);
+	CHECK(marked == std::vector<uint8_t>{0, 1, 1, 0, 0, 0});
 }
 
 TEST_CASE("a part halfway through a doorway has one twin at the other mouth", "[render][wormhole]") {

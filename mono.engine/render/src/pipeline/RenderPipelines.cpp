@@ -357,6 +357,9 @@ namespace engine::render {
 		// Scene colour, linear depth and the far mouth's cube strip.
 		SDL_GPUShader *wormholeAmbientFragment =
 			LoadShader("wormhole-ambient.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
+		// Linear depth, the world drawn through the doorway and the environment.
+		SDL_GPUShader *wormholeDoorwayFragment =
+			LoadShader("wormhole-doorway.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		for (auto *shader :
 			 {opaqueVertex,
 			  packedOpaqueVertex,
@@ -587,21 +590,24 @@ namespace engine::render {
 			}
 		}
 
-		const auto fullscreen =
-			[&](std::string_view name, SDL_GPUShader *fragment, SDL_GPUTextureFormat format) {
-				SDL_GPUColorTargetDescription target{};
-				target.format = format;
+		const auto fullscreen = [&](std::string_view name,
+									SDL_GPUShader *fragment,
+									SDL_GPUTextureFormat format,
+									const SDL_GPUColorTargetBlendState &blend = {}) {
+			SDL_GPUColorTargetDescription target{};
+			target.format = format;
+			target.blend_state = blend;
 
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = overlayVertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				return graphics(name, &info);
-			};
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = overlayVertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.target_info.color_target_descriptions = &target;
+			info.target_info.num_color_targets = 1;
+			return graphics(name, &info);
+		};
 
 		if (pbrSupported) {
 			DepthLinearPipeline =
@@ -644,14 +650,33 @@ namespace engine::render {
 			}
 			if (WormholePipeline == nullptr) ENGINE_ERROR("wormhole pipeline: {}", SDL_GetError());
 			if (wormholeAmbientFragment) {
+				// Adds each mouth's light and keeps the target's alpha.
+				SDL_GPUColorTargetBlendState add{};
+				add.enable_blend = true;
+				add.color_blend_op = SDL_GPU_BLENDOP_ADD;
+				add.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+				add.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+				add.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+				add.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+				add.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
 				WormholeAmbientPipeline = fullscreen(
 					"WormholeAmbientPipeline",
 					wormholeAmbientFragment,
-					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+					add
 				);
 			}
 			if (WormholeAmbientPipeline == nullptr)
 				ENGINE_ERROR("wormhole ambient pipeline: {}", SDL_GetError());
+			if (wormholeDoorwayFragment) {
+				WormholeDoorwayPipeline = fullscreen(
+					"WormholeDoorwayPipeline",
+					wormholeDoorwayFragment,
+					SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+				);
+			}
+			if (WormholeDoorwayPipeline == nullptr)
+				ENGINE_ERROR("wormhole doorway pipeline: {}", SDL_GetError());
 			if (DepthLinearPipeline == nullptr || DepthValidityPipeline == nullptr ||
 				CameraMotionPipeline == nullptr || SsaoPipeline == nullptr ||
 				SsaoUpsamplePipeline == nullptr || DeferredLightingPipeline == nullptr ||
@@ -1264,6 +1289,7 @@ namespace engine::render {
 		releaseShader(tonemapFragment);
 		releaseShader(wormholeFragment);
 		releaseShader(wormholeAmbientFragment);
+		releaseShader(wormholeDoorwayFragment);
 		releaseShader(overlayVertex);
 		releaseShader(imageFragment);
 		releaseShader(overlayFragment);

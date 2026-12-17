@@ -27,6 +27,9 @@
 // Mode 3 is the eye in a throat: one full-screen draw marching every pixel
 // from the eye's own surface point, so walking through has no switch to pop.
 //
+// A doorway too flat to bend a ray (`IsFlatDoorway` in WormholeLens.hpp) is not
+// drawn here but by wormhole-doorway.frag.
+//
 // Marched draws (modes 2 and 3) run twice. The exit pass (Mode.w 3) marches
 // every ray that meets the lens at half resolution and writes its encoded
 // exit. The full-resolution draw then blends the four exits around each pixel
@@ -507,8 +510,7 @@ vec3 ExitColour(MarchResult result, vec3 momentum, out vec3 hit, out float found
 	}
 	// Partly covered texels blend toward the sky with their coverage.
 	vec3 world = normalize(mat3(own ? pass.OwnToWorld : pass.OtherToWorld) * local);
-	vec2 uv = vec2(atan(world.x, world.z) / (2.0 * PI) + 0.5, asin(clamp(world.y, -1.0, 1.0)) / -PI + 0.5);
-	vec3 sky = texture(environmentImage, uv).rgb;
+	vec3 sky = texture(environmentImage, EnvironmentUv(world)).rgb;
 	return mix(sky, texel.rgb, clamp(texel.a * 2.0, 0.0, 1.0));
 }
 
@@ -584,29 +586,6 @@ float BendEnter(vec3 origin, vec3 direction, float from) {
 	return exit;
 }
 
-// Whether the scene point this pixel shows is a throat rider, which the main
-// pass drew at its apparent place: it stays in front of the lens image.
-bool ShowsRider(vec3 eye, vec3 ray) {
-	int count = int(pass.RiderCount.x + 0.5);
-	if (count == 0) {
-		return false;
-	}
-	float rayForward = dot(pass.CameraDepth.xyz, ray);
-	if (!(rayForward > 1e-6)) {
-		return false;
-	}
-	float sceneDistance = texture(linearDepth, inUv).r;
-	float eyeDepth = dot(pass.CameraDepth, vec4(eye, 1.0));
-	vec3 point = eye + ray * ((sceneDistance - eyeDepth) / rayForward);
-	for (int index = 0; index < count; ++index) {
-		vec4 sphere = pass.Riders[index];
-		if (distance(point, sphere.xyz) <= sphere.w) {
-			return true;
-		}
-	}
-	return false;
-}
-
 void main() {
 	int mode = int(pass.Mode.z + 0.5);
 	if (mode == 0) {
@@ -662,7 +641,7 @@ void main() {
 		}
 	}
 
-	if (ShowsRider(eye, ray)) {
+	if (ShowsRider(eye, ray, texture(linearDepth, inUv).r)) {
 		discard;
 	}
 	MarchResult result;

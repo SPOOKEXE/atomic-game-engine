@@ -263,26 +263,27 @@ bool Settle(WormholeSurface surface, vec4 position, vec4 direction, out SurfaceS
 	return size > 1e-6;
 }
 
-// How far a point on a flat mouth face is from the face's rim.
-float FlatFaceReach(WormholeSurface surface, vec4 point) {
-	float scale = SquashScale(surface, point.w);
-	vec2 at = point.xy / scale;
-	float opening;
+// `OpeningDistance` in Shape.cpp for the shapes with a flat face: the signed
+// distance in the XY plane to the opening, negative inside. Zero for a shape
+// without one.
+float OpeningDistance(WormholeSurface surface, vec2 at) {
 	switch (surface.Kind) {
 	case SHAPE_DISC:
 	case SHAPE_CYLINDER:
-		opening = length(at) - surface.Size.x;
-		break;
+		return length(at) - surface.Size.x;
 	case SHAPE_BOX:
-		opening = max(abs(at.x) - surface.Size.x, abs(at.y) - surface.Size.y);
-		break;
+		return max(abs(at.x) - surface.Size.x, abs(at.y) - surface.Size.y);
 	case SHAPE_PRISM:
-		opening = TriangleDistance(at.x, at.y, surface.Size.x);
-		break;
+		return TriangleDistance(at.x, at.y, surface.Size.x);
 	default:
 		return 0.0;
 	}
-	return -scale * min(opening, 0.0);
+}
+
+// How far a point on a flat mouth face is from the face's rim.
+float FlatFaceReach(WormholeSurface surface, vec4 point) {
+	float scale = SquashScale(surface, point.w);
+	return -scale * min(OpeningDistance(surface, point.xy / scale), 0.0);
 }
 
 float StepLength(WormholeSurface surface, SurfaceState state, float minimum, float maximum, float scale) {

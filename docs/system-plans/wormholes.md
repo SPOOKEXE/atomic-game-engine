@@ -148,9 +148,20 @@ cube A or cube B, the 4D velocity maps back to a 3D direction.
    mouth's screen extent; update rate by distance; a cap on live mouths. Past
    the texel budget the largest faces halve first, so mouths at one distance
    share it evenly.
+6. Flat doorways: a thin mouth whose size, depth and softness along its normal
+   are within 5% of the opening's inner radius, at squash 1 and with both
+   mouths in one world, bends nothing the eye can see (`IsFlatDoorway`). It is
+   drawn as a hole and skips steps 2 and 4: the world past the partner is
+   drawn from the eye carried through the doorway, with the near plane on the
+   partner's plane (`ViewThroughDoorway`), and shown inside the opening. A cube
+   lacks every side the mouth's centre cannot see, which put streaks beside a
+   pillar behind a door and moved them with the eye. The cubes of a flat
+   doorway stay at the smallest face and only give its ambient light.
 
 Shadows and lights do not cross. A mouth can emit an ambient term sampled from
-the far cube's low mip, which replaces the seam light and beam shadow work.
+the far cube's low mip, which replaces the seam light and beam shadow work. All
+of it is added to the scene before any mouth is drawn, so the light of mouths
+side by side on one wall adds up.
 Cubes take that term too, so the ground around a mouth seen through another
 mouth is lit as the view lights it; a cross-world mouth's cube faces arrive
 with their linear depth, so the near world's light lights the far floor
@@ -361,7 +372,7 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
 | No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |
 | No seam, 1920 by 1080 | same | 5983, 0, 0, 98.1% | same | same | same |
-| No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 1502 of 33536 (3196 before the depth edge test) | same | same | same |
+| No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 0 of 33536 | same | same | same |
 
 No frame rate: the Geometry table (CPU library, no time step), and Shader vs
 CPU, Golden views and Occlusion, which render fixed poses. The no-seam numbers
@@ -388,11 +399,13 @@ to 3.01 ms; contact, pile and stack ticks are unchanged within noise.
 
 Known limits:
 
-- Behind a near object in the far world the cube saw nothing, so the depth edge
+- Behind a near object in the far world a cube saw nothing, so the depth edge
   test shows the background beside the silhouette there instead of the edge
-  smeared across it. That band is still not what the eye would see: 4.5% of the
-  pillar check's pixels, and thin slivers beside the pillar in the
-  WormholeDoors square door.
+  smeared across it. That band is not what the eye would see. It is left in
+  mouths that bend light and in doorways between two worlds; a flat doorway in
+  one world uses no cube.
+- The world seen through a doorway has the shadow cascades of the near camera,
+  so far from it the sun shadows appear once the eye is through.
 - The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
   the depth edge reads (3.26 ms before them in the same session).
 

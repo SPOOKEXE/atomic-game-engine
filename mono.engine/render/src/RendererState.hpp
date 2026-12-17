@@ -757,6 +757,8 @@ namespace engine::render {
 		TargetPipeline WormholePipeline;
 		// wormhole-ambient.frag: each mouth's light on the scene around it.
 		TargetPipeline WormholeAmbientPipeline;
+		// wormhole-doorway.frag: a doorway too flat to bend a ray.
+		TargetPipeline WormholeDoorwayPipeline;
 		TargetPipeline BloomPipeline;
 		TargetPipeline DepthOfFieldPipeline;
 		TargetPipeline GodRaysPipeline;

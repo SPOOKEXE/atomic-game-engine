@@ -2,12 +2,11 @@
 #extension GL_GOOGLE_include_directive : require
 
 // The light the far world lets through one wormhole mouth onto the scene
-// around it, drawn before that mouth's lens draw and scissored to its ambient
-// sphere. Every scene pixel in reach is lit, inside the lens sphere too: the
-// lens draw then overwrites the pixels it bends and discards the ones its
-// ray left unbent, so the scene it shows there (a wall around a doorway)
-// keeps this light and no edge shows at the lens sphere. Pixels a mouth drawn
-// earlier lensed are left.
+// around it, added to that scene before any mouth is drawn and scissored to
+// its ambient sphere. Every scene pixel in reach is lit, inside the lens
+// sphere too: a mouth's own draw then overwrites the pixels it bends and
+// discards the ones its ray left unbent, so the scene it shows there (a wall
+// around a doorway) keeps this light and no edge shows at the lens sphere.
 // Kept apart from wormhole.frag so these cheap pixels do not pay for the
 // march's registers.
 //
@@ -17,9 +16,10 @@
 // the cube's strip and its device depth, and the pass matrices are the face
 // camera's. Ambient.w is 1 for a far world's cube, whose sampler 1 is each
 // face's linear depth (0 where it saw nothing) instead. Ambient.z is 0 for
-// the view, where sampler 1 is linear depth.
+// the view, where sampler 1 is linear depth, and -1 for a doorway's layer of
+// the world through it: an image of the view's size with device depth.
 //
-// Sampler 0 scene colour, 1 linear (or a cube's device) depth, 2 the other
+// Sampler 0 scene colour, 1 linear (or a cube's or layer's device) depth, 2 the other
 // mouth's cube strip.
 
 #include "projection.glsl"
@@ -64,17 +64,18 @@ vec2 SceneUv() {
 // less where a far world's face saw nothing.
 float SceneDistance() {
 	float stored = texture(linearDepth, SceneUv()).r;
-	if (pass.Ambient.z < 0.5 || pass.Ambient.w > 0.5) {
+	if (abs(pass.Ambient.z) < 0.5 || pass.Ambient.w > 0.5) {
 		return stored;
 	}
 	vec3 point = WorldAtHardwareDepth(pass.InverseViewProjection, inUv, stored);
 	return dot(pass.CameraDepth, vec4(point, 1.0));
 }
 
-// Light the far world lets through a mouth onto scene geometry near it, from
-// the far cube's lowest mips toward the point (straight through the throat),
-// falling off as a sphere light of the mouth's bounding radius, level within
-// that radius. Ambient x is the gain, y the reach in lens radii.
+// The light to add for what the far world lets through a mouth onto scene
+// geometry near it; a negative alpha adds none. It comes from the far cube's
+// lowest mips toward the point (straight through the throat), falling off as a
+// sphere light of the mouth's bounding radius, level within that radius.
+// Ambient x is the gain, y the reach in lens radii.
 vec4 MouthAmbient(vec3 eye, vec3 ray, float sceneDistance) {
 	float rayForward = dot(pass.CameraDepth.xyz, ray);
 	if (pass.Ambient.x <= 0.0 || !(rayForward > 1e-6)) {
@@ -98,8 +99,7 @@ vec4 MouthAmbient(vec3 eye, vec3 ray, float sceneDistance) {
 	float spread = max(distanceToMouth, radius);
 	float falloff = (radius * radius) / (spread * spread);
 	falloff *= 1.0 - smoothstep(0.5 * pass.Ambient.y * lens, pass.Ambient.y * lens, distanceToMouth);
-	vec4 scene = texture(sceneColour, SceneUv());
-	return vec4(scene.rgb * (1.0 + pass.Ambient.x * light * falloff), scene.a);
+	return vec4(texture(sceneColour, SceneUv()).rgb * pass.Ambient.x * light * falloff, 0.0);
 }
 
 void main() {
@@ -109,7 +109,7 @@ void main() {
 		discard;
 	}
 	float sceneDistance = SceneDistance();
-	if (!(sceneDistance > 0.0) || CoveredByLens(eye, ray, sceneDistance)) {
+	if (!(sceneDistance > 0.0)) {
 		discard;
 	}
 	vec4 lit = MouthAmbient(eye, ray, sceneDistance);

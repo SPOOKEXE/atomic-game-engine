@@ -199,11 +199,13 @@ namespace engine::render {
 				extent = std::max(extent, mouth.EyeInside ? 2 * MAX_WORMHOLE_FACE : mouth.Extent);
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
-			plan.Face = std::clamp(
-				MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
-				MIN_WORMHOLE_FACE,
-				MAX_WORMHOLE_FACE
-			);
+			plan.Face = IsFlatDoorway(pair)
+							? MIN_WORMHOLE_FACE
+							: std::clamp(
+								  MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
+								  MIN_WORMHOLE_FACE,
+								  MAX_WORMHOLE_FACE
+							  );
 			plan.RefreshInterval = RefreshIntervalFor(nearest[count]);
 			candidates[count++] = plan;
 		}
@@ -379,6 +381,77 @@ namespace engine::render {
 		return (far * near.Inverse()).ToMatrix();
 	}
 
+	bool IsFlatDoorway(const scene::WormholeState &pair) {
+		if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR) return false;
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		if (!wormhole::IsThinShape(shape) || std::abs(wormhole::EffectiveSquash(shape) - 1.0) > 1e-3)
+			return false;
+		const double opening = -wormhole::OpeningDistance(shape, 0.0, 0.0);
+		const double bend =
+			shape.Size.Z + wormhole::EffectiveDepth(shape) + wormhole::EffectiveSoftness(shape);
+		return bend <= 0.05 * opening;
+	}
+
+	DoorwayView ViewThroughDoorway(
+		const scene::WormholeState &pair,
+		size_t mouth,
+		const core::CFrame &camera,
+		const glm::mat4 &projection,
+		uint32_t width,
+		uint32_t height
+	) {
+		DoorwayView view;
+		const core::CFrame &near = mouth == 0 ? pair.FrameA : pair.FrameB;
+		const core::CFrame &far = mouth == 0 ? pair.FrameB : pair.FrameA;
+		const glm::mat4 seen = scene::ResolveSurfaceCamera(camera, projection).ViewProjection;
+		const MouthFootprint footprint = FootprintOf(
+			near, float(wormhole::BoundingRadius(LibraryShape(pair))), seen, camera.Position, width, height
+		);
+		if (!footprint.Visible) return view;
+		view.Rect = footprint.Rect;
+
+		const core::CFrame carried = far * (near.Inverse() * camera);
+		view.Eye = {carried.Position.X, carried.Position.Y, carried.Position.Z};
+		const core::Vector3 forward = carried.LookVector();
+		view.Forward = {forward.X, forward.Y, forward.Z};
+		const glm::vec3 centre{far.Position.X, far.Position.Y, far.Position.Z};
+		glm::vec3 normal = glm::mat3_cast(far.Rotation()) * glm::vec3(0.0f, 0.0f, 1.0f);
+		float separation = glm::dot(centre - view.Eye, normal);
+		if (separation < 0.0f) {
+			normal = -normal;
+			separation = -separation;
+		}
+		const float offset = glm::dot(normal, centre);
+		view.Plane = glm::vec4(normal, -offset);
+
+		view.ViewProjection = scene::ResolveSurfaceCamera(carried, projection).ViewProjection;
+		view.Clipped = view.ViewProjection;
+		// The skew is derived for a perspective projection, the one kind whose
+		// last row reads the view depth.
+		if (separation > DOORWAY_CLIP_SEPARATION && projection[2][3] != 0.0f)
+			view.Clipped = scene::ResolveSurfaceCamera(
+							   carried,
+							   scene::ObliqueProjection(
+								   projection, carried, core::Vector3{normal.x, normal.y, normal.z}, offset
+							   )
+			)
+							   .ViewProjection;
+
+		// Rect's part of the image stretched over the whole of it.
+		const glm::vec2 scale{float(width) / float(view.Rect.Width), float(height) / float(view.Rect.Height)};
+		const glm::vec2 middle{
+			(float(view.Rect.X) + 0.5f * float(view.Rect.Width)) / float(width) * 2.0f - 1.0f,
+			1.0f - (float(view.Rect.Y) + 0.5f * float(view.Rect.Height)) / float(height) * 2.0f
+		};
+		glm::mat4 narrow(1.0f);
+		narrow[0][0] = scale.x;
+		narrow[1][1] = scale.y;
+		narrow[3][0] = -middle.x * scale.x;
+		narrow[3][1] = -middle.y * scale.y;
+		view.Opening = narrow * view.Clipped;
+		return view;
+	}
+
 	bool StandsInDoorway(const scene::DrawInstance &row, const scene::WormholeState &pair, size_t side) {
 		// Every row of the view comes through here, so the ones nowhere near the
 		// mouth go first. Twice the size's length holds any shape's opening.
@@ -497,5 +570,46 @@ namespace engine::render {
 			marked[slot] = 1;
 		});
 		return count;
+	}
+
+	size_t KeepTrailingLimbs(
+		std::span<const scene::DrawInstance> instances,
+		std::span<const uint32_t> order,
+		const glm::vec4 &plane,
+		std::vector<uint8_t> &marked
+	) {
+		// How far past the plane a row's centre is, and its box's reach along the
+		// plane's normal. A sphere would call a limb a whole height away trailing,
+		// and it would then be drawn over the glass in front of it.
+		const auto placed = [&](const scene::DrawInstance &row) {
+			const glm::vec3 centre{row.Frame.Position.X, row.Frame.Position.Y, row.Frame.Position.Z};
+			const glm::vec3 half{row.HalfExtent.X, row.HalfExtent.Y, row.HalfExtent.Z};
+			const glm::vec3 across = glm::transpose(glm::mat3_cast(row.Frame.Rotation())) * glm::vec3(plane);
+			return std::pair{glm::dot(glm::vec3(plane), centre) + plane.w, glm::dot(glm::abs(across), half)};
+		};
+		const auto rowAt = [&](size_t slot) -> const scene::DrawInstance * {
+			if (marked[slot] == 0 || slot >= order.size() || order[slot] >= instances.size()) return nullptr;
+			return &instances[order[slot]];
+		};
+		std::vector<uint64_t> crossing;
+		for (size_t slot = 0; slot < marked.size(); ++slot) {
+			const scene::DrawInstance *row = rowAt(slot);
+			if (!row || row->Rig == 0) continue;
+			const auto [past, reach] = placed(*row);
+			if (past + reach > 0.0f) crossing.push_back(row->Rig);
+		}
+		size_t kept = 0;
+		for (size_t slot = 0; slot < marked.size(); ++slot) {
+			const scene::DrawInstance *row = rowAt(slot);
+			bool trails = false;
+			if (row && row->Rig != 0) {
+				const auto [past, reach] = placed(*row);
+				trails = past - reach < 0.0f &&
+						 std::find(crossing.begin(), crossing.end(), row->Rig) != crossing.end();
+			}
+			marked[slot] = trails ? 1 : 0;
+			kept += trails ? 1 : 0;
+		}
+		return kept;
 	}
 }

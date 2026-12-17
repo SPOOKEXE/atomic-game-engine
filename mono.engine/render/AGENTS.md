@@ -100,6 +100,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `Take`, which destroys the record. Do not replace this with a timer.
 - `TextureTable::Find` returns null for an unknown name and callers depend on that.
   `MeshTable::Resolve` never returns null and answers the fallback mesh.
+- A content texture may store fewer channels than it samples as (`ChannelStorage`).
+  A sampler rebuilds them; a blit, a copy and a download do not. Copy one with
+  `DrawTexture`, and never assume four bytes a texel for it.
 - All meshes share one buffer set, and a mesh is a range in it. Freed ranges are
   reused only after `DEFERRED_FRAMES`, since a frame in flight may still read them.
 - Samplers keep `max_lod` above any mip count. Zero pins every fetch to level 0.
@@ -141,6 +144,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `wormholes.cubes`, apart from the lens.
 - The lens pipeline binds every sampler `wormhole.frag` declares. The count is also
   given in `RenderPipelines.cpp`, so change both.
+- A flat doorway (`IsFlatDoorway`) is drawn as a hole by `wormhole-doorway.frag`, from
+  the eye and not from a cube. A change to the cube path does not reach it.
 - Its `environment` input is optional. Cubes of a cross-world stand-in come through
   `View::WormholeFaces` and stay black until all six faces landed.
 - Riders are left out of every cube. The main pass draws each once, at its apparent
