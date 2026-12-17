@@ -65,6 +65,9 @@ threads that remain and why.
   lock here can fix it. The other calls are safe from any thread.
 - **Never give `Pool` a destructor**, even to quiet a leak checker. Destroying a
   pool with parked workers hangs the process at exit, after its tests have passed.
+- **A dispatch never waits for a worker that has not started.** Once the caller
+  runs out of ranges it takes back every name nobody answered to, so a loop does
+  not pay for the last sleeper the loop before it woke.
 - Only the pinned workers spin before they sleep. A whole pool spinning across
   hyperthreads is slower on a loaded machine.
 

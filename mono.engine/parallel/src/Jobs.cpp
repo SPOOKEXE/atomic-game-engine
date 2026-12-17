@@ -92,16 +92,19 @@ namespace engine::parallel {
 		// sees its new `Wake` before it blocks, or the waker sees it asleep and
 		// rings its band.
 		//
-		// `Wake` holds the batch generation, which counts in twos, and `BUSY` in
-		// the low bit while the worker runs side work. A dispatcher names a
-		// worker by exchanging an idle word for the new generation, so a worker
-		// inside a long task is skipped rather than waited for.
+		// `Wake` holds the generation of the last batch that named the worker,
+		// which counts in fours, and two flags. `NAMED` stands from when a
+		// dispatcher names it until it takes the batch up, or until the dispatcher
+		// runs out of ranges and takes the name back: a worker that is slow to
+		// wake is then not waited for. `BUSY` stands while it runs a batch or side
+		// work, and a dispatcher skips it rather than wait out a long task.
 		struct alignas(64) WorkerSlot {
 			std::atomic<uint32_t> Wake{0};
 			std::atomic<bool> Asleep{false};
 		};
 
 		constexpr uint32_t BUSY = 1;
+		constexpr uint32_t NAMED = 2;
 
 		// Where a band of workers sleeps. Waking sleepers one futex call at a
 		// time costs the dispatching thread a syscall per worker, which over a
@@ -310,7 +313,7 @@ namespace engine::parallel {
 			unsigned wanted,
 			std::vector<unsigned> *missed = nullptr
 		) {
-			const uint32_t generation = pool.Generation += 2;
+			const uint32_t generation = pool.Generation += 4;
 			pool.Current = &batch;
 			pool.Inside.store(wanted, std::memory_order_relaxed);
 			std::fill(pool.Touched.begin(), pool.Touched.end(), uint8_t{0});
@@ -326,7 +329,7 @@ namespace engine::parallel {
 					}
 				}
 				if ((idle & BUSY) != 0 ||
-					!slot.Wake.compare_exchange_strong(idle, generation, std::memory_order_seq_cst)) {
+					!slot.Wake.compare_exchange_strong(idle, generation | NAMED, std::memory_order_seq_cst)) {
 					if (missed != nullptr) missed->push_back(workers[at]);
 					continue;
 				}
@@ -341,6 +344,23 @@ namespace engine::parallel {
 			}
 			Ring(pool.Bands.get(), pool.Touched);
 			return named;
+		}
+
+		// Let go of every worker the current batch named that has not taken it up.
+		// Only for a batch with no range left: what those workers would do is find
+		// that out, and the next dispatch would wait for the last of them to wake.
+		void Unname(Pool &pool) {
+			const unsigned size = pool.Size.load(std::memory_order_relaxed);
+			uint32_t released = 0;
+			for (unsigned worker = 0; worker < size; worker++) {
+				uint32_t named = pool.Generation | NAMED;
+				std::atomic<uint32_t> &wake = pool.Slots[worker].Wake;
+				if (wake.load(std::memory_order_relaxed) == named &&
+					wake.compare_exchange_strong(named, pool.Generation, std::memory_order_seq_cst))
+					released++;
+			}
+			// Nobody else waits on this count.
+			if (released != 0) pool.Inside.fetch_sub(released, std::memory_order_acq_rel);
 		}
 
 		// Hold one range until participant totals are published.
@@ -521,12 +541,11 @@ namespace engine::parallel {
 			return tasks && !Forced.load(std::memory_order_relaxed);
 		}
 
-		// Block until `slot.Wake` moves off `seen`, side work appears or the pool
+		// Block until a dispatcher names this worker, side work appears or the pool
 		// stops, spinning first when this worker is a spinner.
-		void
-		AwaitWork(Pool &pool, WorkerSlot &slot, SleepBand &band, uint32_t seen, bool spins, bool background) {
+		void AwaitWork(Pool &pool, WorkerSlot &slot, SleepBand &band, bool spins, bool background) {
 			const auto found = [&] {
-				return slot.Wake.load(std::memory_order_seq_cst) != seen || HasSideWork(background) ||
+				return (slot.Wake.load(std::memory_order_seq_cst) & NAMED) != 0 || HasSideWork(background) ||
 					   pool.Stopping.load(std::memory_order_seq_cst);
 			};
 			if (found()) {
@@ -580,28 +599,32 @@ namespace engine::parallel {
 			WorkerSlot &slot = pool.Slots[workerIndex];
 			SleepBand &band = pool.Bands[workerIndex / BAND_WIDTH];
 			const bool background = workerIndex >= pool.BackgroundFrom;
-			uint32_t seen = 0;
 			for (;;) {
 				const bool spins = workerIndex < pool.Spinners.load(std::memory_order_relaxed);
-				AwaitWork(pool, slot, band, seen, spins, background);
+				AwaitWork(pool, slot, band, spins, background);
 				if (pool.Stopping.load(std::memory_order_acquire)) {
 					return;
 				}
 
-				// Fails when a batch named this worker first, and then `seen`
-				// holds its generation.
-				if (slot.Wake.compare_exchange_strong(seen, seen | BUSY, std::memory_order_seq_cst)) {
+				// Fails when a dispatcher named this worker, or took the name back,
+				// in between.
+				uint32_t word = slot.Wake.load(std::memory_order_seq_cst);
+				const uint32_t generation = word & ~NAMED;
+				if (!slot.Wake.compare_exchange_strong(word, generation | BUSY, std::memory_order_seq_cst))
+					continue;
+				if ((word & NAMED) == 0) {
 					pool.SideBusy.fetch_add(1, std::memory_order_relaxed);
 					if (!HelpOpenBatch(pool)) {
 						(void)pool::RunReadyTask(background, pool.Stopping);
 					}
 					pool.SideBusy.fetch_sub(1, std::memory_order_relaxed);
-					slot.Wake.store(seen, std::memory_order_seq_cst);
+					slot.Wake.store(generation, std::memory_order_seq_cst);
 					continue;
 				}
 
-				// Only a worker the dispatcher counted into `Inside` is named,
-				// so the batch is live until this worker counts itself out.
+				// Only a worker the dispatcher counted into `Inside` is named, and
+				// a batch taken up is never taken back, so it is live until this
+				// worker counts itself out.
 				Batch &batch = *pool.Current;
 				if (batch.AssignedWorkers == nullptr) {
 					Drain(batch);
@@ -609,6 +632,9 @@ namespace engine::parallel {
 					DrainAssigned(batch, workerIndex);
 				}
 
+				// Nameable again before it is out, because the next batch starts
+				// once everybody is.
+				slot.Wake.store(generation, std::memory_order_seq_cst);
 				if (pool.Inside.fetch_sub(1, std::memory_order_acq_rel) == 1) {
 					pool.Inside.notify_all();
 				}
@@ -952,6 +978,7 @@ namespace engine::parallel {
 
 			drained = Drain(batch, 0);
 		}
+		Unname(pool);
 
 		const uint64_t joined = core::Clock::Nanoseconds();
 		{
