@@ -15,6 +15,8 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -80,6 +82,15 @@ namespace cadence_town_bench {
 			if (!Runtime->Run(source, "TownCadence")) throw std::runtime_error(Runtime->LastError());
 			physics::RegisterPhysicsSystems(Physics);
 			physics::RegisterCharacterSystems(Physics);
+			// The Luau controller is what walks a Humanoid, so a JavaScript town
+			// binds it in a companion, as a hosted world does.
+			(void)script::InstallDefaultPlayerScripts(Storage);
+			if (language == Language::JavaScript) {
+				auto companion = script::MakeRuntime(Storage, Language::Luau);
+				companion->SelectEngineDefaultsOnly();
+				Runtime->SetCompanion(std::move(companion));
+			}
+			script::InstallCharacterController(Storage, Physics, Runtime);
 			const auto workspace = scene::WorkspaceOf(Storage);
 			Target =
 				Storage.FindFirstChild(workspace, population == 2 ? "Practice Target" : "Practice Target 1");

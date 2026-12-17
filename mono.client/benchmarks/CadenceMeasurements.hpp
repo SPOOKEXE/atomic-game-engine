@@ -12,6 +12,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/script/Runtime.hpp>
 
@@ -815,6 +816,12 @@ namespace cadence_bench {
 				store.Set(last, finish);
 				const auto beam =
 					store.CreateInstance(engine::ecs::Classes::Find(Name("Beam")), "CosmeticBeam");
+				// Under `Workspace`, since a beam in storage is not drawn.
+				for (const Entity held : {first, last, beam})
+					Require(
+						store.SetParent(held, engine::scene::WorkspaceOf(store)),
+						"cadence beam parent refused"
+					);
 				engine::effects::Beam shape;
 				shape.Attachment0 = first;
 				shape.Attachment1 = last;

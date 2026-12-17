@@ -16,7 +16,11 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/script/CharacterController.hpp>
+#include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
+#include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Bench.hpp>
 
 TEST_SUITE_ID("client.bench.update-cadence.native")
@@ -35,6 +39,7 @@ namespace cadence_native_bench {
 		ecs::Scheduler Physics;
 		std::vector<Actor> Actors;
 		BeamSet Beams;
+		std::shared_ptr<script::Runtime> Controller;
 		Entity Player;
 		uint64_t SourceRevision = 1;
 		size_t BoneCount = 0, RayFan = 1;
@@ -52,6 +57,11 @@ namespace cadence_native_bench {
 			physics::PreparePhysicsWorld(Storage);
 			physics::RegisterPhysicsSystems(Physics);
 			physics::RegisterCharacterSystems(Physics);
+			// The Luau controller is what walks a Humanoid.
+			(void)script::InstallDefaultPlayerScripts(Storage);
+			Controller = script::MakeRuntime(Storage, script::Language::Luau);
+			Require(Controller != nullptr, "cadence native controller unavailable");
+			script::InstallCharacterController(Storage, Physics, Controller);
 			Player = scene::AddPlayer(Storage, "Cadence benchmark owner");
 			Require(Player != ecs::NULL_ENTITY, "cadence native player creation failed");
 			const auto workspace = scene::WorkspaceOf(Storage);
@@ -75,7 +85,9 @@ namespace cadence_native_bench {
 			scene::PartDesc floor;
 			floor.Frame.Position = {static_cast<float>(count) * 2.5f, -.5f, -20};
 			floor.Size = {static_cast<float>(count) * 5 + 8, 1, 128};
-			(void)scene::MakePart(Storage, floor);
+			Require(
+				Storage.SetParent(scene::MakePart(Storage, floor), workspace), "cadence native floor refused"
+			);
 			for (size_t index = 0; index < count; ++index) {
 				Actor actor;
 				actor.Model = Storage.CreateInstance(ecs::Classes::Find(Name("Model")), "Citizen");
@@ -123,11 +135,12 @@ namespace cadence_native_bench {
 				humanoid.RootPart = actor.Root;
 				humanoid.WalkSpeed = 1;
 				Storage.Set(actor.Humanoid, humanoid);
-				Storage.Set(actor.Model, scene::Character{actor.Root, actor.Humanoid, {}});
+				Storage.Set(actor.Model, scene::Character{actor.Root, actor.Humanoid});
 				scene::PartDesc target;
 				target.Frame.Position = {static_cast<float>(index) * 5, 2.5f, -50};
 				target.Size = {2, 4, 2};
 				actor.Target = scene::MakePart(Storage, target);
+				Require(Storage.SetParent(actor.Target, workspace), "cadence native target refused");
 				scene::Humanoid targetHealth;
 				targetHealth.Health = actor.InitialTargetHealth;
 				targetHealth.MaxHealth = actor.InitialTargetHealth;
@@ -159,7 +172,10 @@ namespace cadence_native_bench {
 				obstacle.Size = {.5f, 3, .5f};
 				obstacle.Frame.QuaternionY = .25881904f;
 				obstacle.Frame.QuaternionW = .96592583f;
-				(void)scene::MakePart(Storage, obstacle);
+				Require(
+					Storage.SetParent(scene::MakePart(Storage, obstacle), workspace),
+					"cadence native obstacle refused"
+				);
 			}
 			std::vector<Entity> owners;
 			for (const auto &actor : Actors)
@@ -177,8 +193,10 @@ namespace cadence_native_bench {
 				const bool combat =
 					window == Window::CombatBurst || (window == Window::SingleCombat && index == 0);
 				Require(script::SetNpcCombat(Storage, actor.Model, combat), "cadence native combat refused");
-				const auto owner = window == Window::PlayerOwned && index == 0 ? Player : Entity{};
-				Storage.GetMutable<scene::Character>(actor.Model)->Owner = owner;
+				if (window == Window::PlayerOwned && index == 0)
+					Storage.Set(actor.Model, scene::NetworkOwner{Player});
+				else if (Storage.Has<scene::NetworkOwner>(actor.Model))
+					Storage.Remove<scene::NetworkOwner>(actor.Model);
 				if (window == Window::Invalidation) {
 					++Storage.GetMutable<scene::UpdateCadence>(actor.Model)->Revision;
 					Storage.GetMutable<scene::AnimationTrack>(actor.Track)->WeightTarget = .4f;

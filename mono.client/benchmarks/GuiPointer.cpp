@@ -306,7 +306,8 @@ BENCH("GUI wheel screen scroller and spatial canvas", 1) {
 	const auto events = fixture.Router.Update(fixture.World, fixture.List, routed);
 	const float after = fixture.World.Get<engine::gui::Scrolling>(fixture.Scroller)->CanvasPosition.Y;
 	Require(
-		events.empty() && std::abs((after - before) + pointer.Wheel * 60.0f) < 0.01f,
+		!events.empty() && events.back().Kind == engine::gui::EventKind::Scrolled &&
+			std::abs((after - before) + pointer.Wheel * 60.0f) < 0.01f,
 		"GUI pointer wheel oracle changed"
 	);
 	engine::testing::Consume(after);
