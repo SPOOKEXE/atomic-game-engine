@@ -1106,6 +1106,48 @@ namespace engine::physics {
 			return gap;
 		}
 
+		// Whether a shape is the same from both ends of every axis, so that
+		// `ProjectionRadius` measures it.
+		bool Centred(const ShapeInstance &shape) {
+			return shape.Shape == scene::ShapeKind::Box || shape.Shape == scene::ShapeKind::Sphere ||
+				   shape.Shape == scene::ShapeKind::Cylinder || shape.Shape == scene::ShapeKind::Capsule;
+		}
+
+		// Whether one direction alone shows that two shapes stay apart for the
+		// whole of a motion: their shadows on it are further apart than the motion
+		// can close. Most neighbours in a heap slide past or away, and this settles
+		// them without a distance search.
+		//
+		// @param relative How fast the first moves against the second.
+		// @param turning  The most any point of either moves by turning, metres a
+		//                 second.
+		bool StayApart(
+			const ShapeInstance &first,
+			const ShapeInstance &second,
+			const core::Vector3 &relative,
+			float turning,
+			float seconds
+		) {
+			if (!Centred(first) || !Centred(second)) return false;
+			// Past anything the sweep would take for a touch, which is a millimetre.
+			constexpr float CLEAR = 0.0015f;
+			const core::Vector3 offset = second.Frame.Position - first.Frame.Position;
+			const auto parts = [&](const core::Vector3 &axis) {
+				const float along = offset.Dot(axis);
+				const float closing = along >= 0.0f ? relative.Dot(axis) : -relative.Dot(axis);
+				const float gap =
+					std::abs(along) - ProjectionRadius(first, axis) - ProjectionRadius(second, axis);
+				return gap > CLEAR + (std::max(closing, 0.0f) + turning) * seconds;
+			};
+			if (parts(offset.Unit())) return true;
+			for (const ShapeInstance *shape : {&first, &second}) {
+				if (shape->Shape != scene::ShapeKind::Box) continue;
+				for (const core::Vector3 &axis : shape->Axis)
+					if (parts(axis)) return true;
+			}
+			return false;
+		}
+
 		ConvexSweep SweepConvexMotionOnly(
 			const ShapeInstance &first,
 			const core::Vector3 &firstLinear,
@@ -1132,6 +1174,7 @@ namespace engine::physics {
 			const float angularBound =
 				firstAngular.Magnitude() * firstRadius + secondAngular.Magnitude() * secondRadius;
 			const core::Vector3 relativeLinear = firstLinear - secondLinear;
+			if (StayApart(first, second, relativeLinear, angularBound, seconds)) return answer;
 			const float relativeSpeed = relativeLinear.Magnitude();
 			float elapsed = 0.0f;
 			core::Vector3 lastNormal = core::Vector3::YAxis;
