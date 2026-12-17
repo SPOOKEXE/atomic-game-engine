@@ -19,6 +19,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Rings`, `Playground`, `Slide`, `Workshop` | First scenes: scripted parts, a character world, a physics park, meshes and images made in Luau. |
 | `ContactRules` | What parts touch and who hears of it: a conveyor, a hazard trigger, balls that ignore their launcher, a one-way platform and batched queries. |
 | `CollisionModes` | `CollisionDetection` side by side: the same fast shots at a thin pane, and a ball that rallies along the ground twice a step, as `Discrete`, `Swept` and `Continuous`. |
+| `MidairCollision` | Two fast bodies that meet in midair, at 50 to 3200 metres a second: head on, crossing, grazing, missing by 5 mm and a bullet through a plate, with the error in point, time, speed and momentum for every collision mode. |
 | `Demolition` | Things that come apart: a wall bricks are knocked out of, a tower cut at its foot, a shelf overloaded by crates, a rope that snaps. |
 | `Rubble` | Debris simulated on the device that draws it: loads of bricks, pebbles, pipes and rocks land on a ramp, a hollow made of triangles and a sliding lift, are blasted about and swept clean. |
 | `DrivingRange` | A car to walk up to and drive, a car that a script drives round a circle, and people who fall limp where a car reaches them and stand up again. |
