@@ -220,8 +220,13 @@ namespace engine::physics {
 			s.Aa[4] -= rest[2];
 			s.Aa[5] -= rest[3];
 			// Along the normal it is at full stiffness.
-			if (follows) AddAlong(penalty - k, c.Normal, cx, cy, cz, s);
-			return !follows || Sum4(penalty - k) == 0.0f;
+			if (!follows) return true;
+			float more[LANES];
+			(penalty - k).Store(more);
+			// Every lane of a flat touch is at full stiffness already.
+			if (more[0] == 0.0f && more[1] == 0.0f && more[2] == 0.0f && more[3] == 0.0f) return true;
+			AddAlong(penalty - k, c.Normal, cx, cy, cz, s);
+			return Sum(more) == 0.0f;
 		}
 
 		static void AccumulateRoll(
