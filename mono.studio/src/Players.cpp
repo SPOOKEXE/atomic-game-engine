@@ -240,7 +240,8 @@ namespace studio {
 			// and `InputBegan` reports them as taken, as in the client.
 			if (engine::gui::FocusedTextBox(store) != engine::ecs::NULL_ENTITY)
 				input->TypeKeys(input->Typing, translated.Previous);
-			else input->Typing = {};
+			else
+				input->Typing = {};
 
 			// The keys as typed, before a device without a keyboard hides them:
 			// an emulated pad reads them.

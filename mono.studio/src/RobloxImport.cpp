@@ -28,8 +28,8 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
-#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>

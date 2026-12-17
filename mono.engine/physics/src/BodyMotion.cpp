@@ -46,7 +46,8 @@ namespace engine::physics {
 			ecs::Entity found = ecs::NULL_ENTITY;
 			store.EachChild(model, [&](ecs::Entity child) {
 				const scene::Humanoid *humanoid = store.Get<scene::Humanoid>(child);
-				if (found == ecs::NULL_ENTITY && humanoid != nullptr && humanoid->RootPart == root) found = child;
+				if (found == ecs::NULL_ENTITY && humanoid != nullptr && humanoid->RootPart == root)
+					found = child;
 			});
 			return found;
 		}

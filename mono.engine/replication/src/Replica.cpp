@@ -450,10 +450,9 @@ namespace engine::replication {
 		for (const ComponentDelta &component : delta.Components) {
 			const auto take = [&](ecs::Entity entity) {
 				const auto at = std::lower_bound(
-					Arriving_.begin(),
-					Arriving_.end(),
-					entity.Id,
-					[](const Arrival &arriving, uint64_t id) { return arriving.Entity.Id < id; }
+					Arriving_.begin(), Arriving_.end(), entity.Id, [](const Arrival &arriving, uint64_t id) {
+						return arriving.Entity.Id < id;
+					}
 				);
 				if (at == Arriving_.end() || at->Entity != entity || at->Owed == 0) return;
 				if (std::ranges::find(at->Rows, component.Component) != at->Rows.end()) return;
@@ -631,7 +630,8 @@ namespace engine::replication {
 				Arrival{
 					.Entity = entity,
 					.Since = Publications_,
-					.Owed = structure.Owed.empty() ? uint8_t{0} : std::to_integer<uint8_t>(structure.Owed[at]),
+					.Owed =
+						structure.Owed.empty() ? uint8_t{0} : std::to_integer<uint8_t>(structure.Owed[at]),
 				}
 			);
 		}

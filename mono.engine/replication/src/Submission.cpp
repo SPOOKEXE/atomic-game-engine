@@ -245,7 +245,8 @@ namespace engine::replication {
 						outcome.Deferred.push_back(DeferredParent{entity, node->Parent});
 					}
 				} else {
-					const bool news = heard && !SameOnWire(descriptor, store.GetComponent(entity, id), scratch.data());
+					const bool news =
+						heard && !SameOnWire(descriptor, store.GetComponent(entity, id), scratch.data());
 					store.SetComponent(entity, id, scratch.data());
 					if (news) store.KeepChangedRaw(entity, id);
 				}

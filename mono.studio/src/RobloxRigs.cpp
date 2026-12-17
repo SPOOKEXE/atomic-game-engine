@@ -2,8 +2,8 @@
 
 #include <engine/core/types/TweenInfo.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
 #include <algorithm>

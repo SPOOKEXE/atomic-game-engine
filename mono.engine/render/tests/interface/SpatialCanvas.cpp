@@ -345,9 +345,8 @@ TEST_CASE("a billboard's canvas is studs against the camera, resolved every fram
 		World world("render_canvas.attachment");
 		world.Camera(Vector3{0.0f, 0.0f, 20.0f}, 1.2f);
 		const Entity part = world.Part(Vector3{4.0f, 1.0f, -2.0f}, Vector3{1.0f, 1.0f, 1.0f});
-		const Entity point = world.Data.CreateInstance(
-			engine::ecs::Classes::Find(engine::core::Name("Attachment")), "Damage"
-		);
+		const Entity point =
+			world.Data.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("Attachment")), "Damage");
 		world.Data.GetMutable<engine::scene::Attachment>(point)->Frame.Position = Vector3{0.0f, 3.0f, 0.0f};
 		world.Data.SetParent(point, part);
 		const Entity billboard = world.Collector("BillboardGui", point);

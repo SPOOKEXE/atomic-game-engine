@@ -2164,7 +2164,8 @@ TEST_CASE("a key typed into a box is reported as taken and moves nobody", "[scri
 		frame({KeyCode::Return}, false);
 		frame({}, false);
 		CHECK(
-			Trace(store, log) == "+W:false:true;-W:false;+T:true:false;+Return:true:false;-T:true;-Return:true;"
+			Trace(store, log) ==
+			"+W:false:true;-W:false;+T:true:false;+Return:true:false;-T:true;-Return:true;"
 		);
 	}
 }
@@ -4633,7 +4634,9 @@ TEST_CASE("the tree signals fire at the barrier", "[scripting]") {
 	CHECK(store.FindFirstChild(log(), "ancestry-Mover-Away") != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("a destroyed instance reads no parent, holds nobody and drops what is written to it", "[scripting]") {
+TEST_CASE(
+	"a destroyed instance reads no parent, holds nobody and drops what is written to it", "[scripting]"
+) {
 	// Past the delivery of the removal, when nothing of the instance is left.
 	RegisterClasses();
 	for (const Language language : {Language::Luau, Language::JavaScript}) {

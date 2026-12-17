@@ -2249,7 +2249,8 @@ TEST_CASE("a spawned entity is not put in the tree before all of its rows", "[re
 	for (; ticks < 600 && shown < made.size(); ticks++) {
 		// Only values can be lost. What was created goes on the reliable channel.
 		pair.Tick([&](size_t index) {
-			const auto kind = engine::replication::PeekMessageKind(pair.Authority_.Outgoing(pair.Handle)[index]);
+			const auto kind =
+				engine::replication::PeekMessageKind(pair.Authority_.Outgoing(pair.Handle)[index]);
 			return lossy && kind == engine::replication::MessageKind::Delta &&
 				   Random::Float(sent++, 7) < 0.3f;
 		});
