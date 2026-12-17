@@ -2438,6 +2438,10 @@ namespace engine::scene {
 		 "Temporary per-view camera frame used during presentation without changing the camera's "
 		 "authored transform.",
 		 true},
+		{"scene.ViewportPoints",
+		 "Resource: the live camera's image in the logical pixels the interface and the pointer use, on "
+		 "a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved.",
+		 true},
 		{"scene.PresentedView",
 		 "The eye, field of view and image size a host last presented one camera through, kept "
 		 "between frames so `Camera:ViewportPointToRay` maps the pointer through the drawn view. "
@@ -3612,6 +3616,15 @@ namespace engine::scene {
 				auto *views = static_cast<ViewEye *>(destination);
 				for (size_t index = 0; index < count; ++index)
 					views[index] = {};
+			}
+		);
+		ecs::Components::Register<ViewportPoints>(
+			"scene.ViewportPoints",
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *points = static_cast<ViewportPoints *>(destination);
+				for (size_t index = 0; index < count; ++index)
+					points[index] = {};
 			}
 		);
 		ecs::Components::Register<PresentedView>(

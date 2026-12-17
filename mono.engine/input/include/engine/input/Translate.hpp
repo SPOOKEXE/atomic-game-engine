@@ -43,8 +43,9 @@ namespace engine::input {
 		uint64_t Revision = 0; // Platform update revision.
 	};
 
-	// One primary pointer sample in window pixels. Held motion samples let a
-	// drag move before its release when all events arrive between two draws.
+	// One sample of the mouse's primary button or of one finger, in window
+	// pixels. Held motion samples let a drag move before its release when all
+	// events arrive between two draws.
 	struct PrimaryPointerSample {
 		// Where the event occurred, in window pixels.
 		core::Vector2 Position;
@@ -52,8 +53,12 @@ namespace engine::input {
 		bool Down = false;
 		// Ends capture without activating its target.
 		bool Cancelled = false;
-		// Held motion, which may replace the preceding held motion sample.
+		// Held motion, which may replace the same pointer's preceding one.
 		bool Motion = false;
+		// This lift ended a tap.
+		bool Tapped = false;
+		// The finger's `scene::TouchEvent::Contact`, or zero for the mouse.
+		uint32_t Finger = 0;
 	};
 
 	// Device-neutral edits the GUI applies in the order they arrived.
@@ -147,12 +152,12 @@ namespace engine::input {
 		// wheel, a finger or a focus change.
 		//
 		// **A touch is not also a click.** SDL turns the first finger into mouse
-		// events marked `SDL_TOUCH_MOUSEID`; those are dropped here, and the
-		// finger itself moves `MousePosition` and drives the 2D interface's
-		// primary pointer instead, so a tap still presses a GUI button while
-		// `InputState::Buttons`, `InputBegan` and `Mouse.Button1Down` hear
-		// nothing. Every finger lands in `Touches()`, with taps and pinches
-		// recognised here from the ordered samples. **Returns whether it was consumed rather than
+		// events marked `SDL_TOUCH_MOUSEID`; those are dropped here. Every finger
+		// queues its own `PrimarySamples` instead, so each presses a GUI button
+		// while `InputState::Buttons` and `Mouse.Button1Down` hear nothing. The
+		// first finger also moves `MousePosition`. Every finger lands in
+		// `Touches()`, with gestures recognised here from the ordered samples.
+		// **Returns whether it was consumed rather than
 		// swallowing it**, because the caller also feeds `Actions` and an editor's interface
 		// layer, and each of them decides for itself.
 		//
@@ -172,6 +177,11 @@ namespace engine::input {
 		// @param event The synthetic event from the caller-owned pump.
 		// @return `true` when this event changed the state.
 		bool HandleSyntheticEvent(const SDL_Event &event);
+
+		// Moves the touch clock on. A long press is a finger that did nothing, so
+		// no event brings it. Call once a frame after the pump, with the clock SDL
+		// stamps events from (`SDL_GetTicksNS`).
+		void Advance(uint64_t nanoseconds);
 
 		// Cancels synthetic holds without releasing physical keys or buttons.
 		// The host must also cancel any queued work associated with those holds.
@@ -305,10 +315,12 @@ namespace engine::input {
 			bool Active = false;
 			// Moved further than a tap allows.
 			bool Travelled = false;
-			// Took part in a pinch, so lifting it is not a tap.
-			bool Pinched = false;
-			// Drives the interface's primary pointer.
+			// Was held long enough to be a long press.
+			bool LongPressed = false;
+			// Moves `MousePosition`.
 			bool Primary = false;
+			// Lost its samples to an overflow, so it presses nothing until it lifts.
+			bool Suppressed = false;
 			// Arrived through `HandleSyntheticEvent`.
 			bool Synthetic = false;
 		};
@@ -319,20 +331,41 @@ namespace engine::input {
 		std::array<TouchContact, scene::MAX_TOUCHES> Contacts{};
 		uint32_t NextContact = 1;
 		core::Vector2 TouchSurface{1.0f, 1.0f};
-		bool PrimaryTouchDown = false;
+		// The latest touch time seen, for events that carry none.
+		uint64_t TouchNanoseconds = 0;
 
-		// The pinch in progress: two contact slots, the distance between them
-		// when it began, and the last scale and time reported for velocity.
+		// The pinch and rotation in progress: two contact slots, the distance and
+		// angle between them when they began, and what was last reported, for
+		// velocity.
 		bool Pinching = false;
 		size_t PinchFirst = 0;
 		size_t PinchSecond = 0;
 		float PinchStartDistance = 0.0f;
 		float PinchLastScale = 1.0f;
+		float RotateLastAngle = 0.0f;
+		float RotateTurn = 0.0f;
 		uint64_t PinchLastNanoseconds = 0;
+
+		// The drag of every finger held, from the first landing to the last lift.
+		struct PanGesture {
+			// The mean motion of the fingers.
+			core::Vector2 Total;
+			core::Vector2 Velocity;
+			core::Vector2 Start;
+			uint64_t StartNanoseconds = 0;
+			uint64_t LastNanoseconds = 0;
+			uint32_t Contact = 0;
+			uint8_t Fingers = 0;
+			bool Panning = false;
+		};
+		PanGesture Pan;
 
 		bool HandleFinger(const SDL_TouchFingerEvent &finger, uint32_t type, bool synthetic);
 		void EndTouch(size_t slot, core::Vector2 at, uint64_t nanoseconds, bool cancelled);
 		void PushPinch(scene::TouchGesturePhase phase, uint64_t nanoseconds);
+		void PushPan(scene::TouchEventKind kind, scene::TouchGesturePhase phase);
+		void PushLongPress(const TouchContact &contact, scene::TouchGesturePhase phase);
+		void CancelPointers(bool mouse);
 		bool PrimaryHeld() const;
 		void QueuePrimarySample(PrimaryPointerSample sample);
 		void QueueEdit(PresentationEditEvent event);

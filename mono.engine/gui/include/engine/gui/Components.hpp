@@ -1023,11 +1023,22 @@ namespace engine::gui {
 		// Whether the tree is rebuilt when the player respawns.
 		bool ResetOnSpawn = true;
 
-		// Whether the canvas covers the top bar's strip as well.
+		// Whether the canvas covers the whole screen. Wins over `SafeInsets`.
 		bool IgnoreGuiInset = false;
 
+		// The area the canvas keeps to otherwise. Zero, which is
+		// `ScreenInsets::None`, reads as `CoreUISafeInsets`; see `Insets`.
+		ScreenInsets SafeInsets = ScreenInsets::None;
+
 		// Keeps object-representation serialization deterministic.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[2] = {};
+
+		// The area the canvas covers: `IgnoreGuiInset` and `ScreenInsets` are two
+		// spellings of this one answer.
+		ScreenInsets Insets() const {
+			if (IgnoreGuiInset) return ScreenInsets::None;
+			return SafeInsets == ScreenInsets::None ? ScreenInsets::CoreUISafeInsets : SafeInsets;
+		}
 	};
 
 	// The one affine map from a collector's logical canvas into the presentation
@@ -2461,6 +2472,24 @@ namespace engine::gui {
 		ecs::Entity Hovered;
 		// The element the button went down on and still holds, or null.
 		ecs::Entity Pressed;
+	};
+
+	// The viewer's screen as the interface was last laid out on it, each area of
+	// `ScreenInsets` as a rectangle in `GuiObject.AbsolutePosition`'s space.
+	//
+	// `Layout` writes it onto the `GuiService`, whose `GetInsetArea`,
+	// `GetGuiInset` and `TopbarInset` read it. Never saved or replicated: each
+	// client's screen is its own.
+	//
+	// @since v0.27
+	struct ScreenAreas {
+		// Indexed by `ScreenInsets`.
+		core::Rect Areas[4];
+
+		// One area.
+		const core::Rect &Of(ScreenInsets insets) const {
+			return Areas[static_cast<size_t>(insets)];
+		}
 	};
 
 	// Viewer-local input-method text. Kept apart from the serializable service

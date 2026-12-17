@@ -45,6 +45,7 @@
 #include "SoundMethods.hpp"
 
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
@@ -208,6 +209,38 @@ namespace engine::script {
 			}
 			const scene::DeviceProfile *device = scene::EmulatedDevice(call.World());
 			call.ReturnBoolean(device != nullptr && device->TenFoot);
+		}
+
+		// The viewer's screen, for the `GuiService` methods below. Zeros where no
+		// interface has been laid out, as on a server.
+		gui::ScreenAreas ScreenOf(ScriptCall &call, const char *method) {
+			if (call.Subject() != gui::GuiServiceOf(call.World()))
+				call.Raise((std::string(method) + " needs the GuiService").c_str());
+			const auto *areas = call.World().Get<gui::ScreenAreas>(call.Subject());
+			return areas != nullptr ? *areas : gui::ScreenAreas{};
+		}
+
+		// `GuiService:GetInsetArea(Enum.ScreenInsets)`: that part of the screen as
+		// a `Rect`, in the pixels `AbsolutePosition` and a pointer are in.
+		void GetInsetArea(ScriptCall &call) {
+			const gui::ScreenAreas areas = ScreenOf(call, "GetInsetArea");
+			core::Name member;
+			if (!call.ReadEnum(0, core::Name("ScreenInsets"), member))
+				call.Raise("expected an Enum.ScreenInsets");
+			size_t ordinal = 0;
+			(void)ecs::EnumTable::OrdinalOf(core::Name("ScreenInsets"), member, ordinal);
+			call.ReturnValue(ScriptValue::Of(areas.Of(static_cast<gui::ScreenInsets>(ordinal))));
+		}
+
+		// `GuiService:GetGuiInset()`: how far the area an ordinary `ScreenGui`
+		// covers is from the screen's top left and bottom right corners.
+		void GetGuiInset(ScriptCall &call) {
+			const gui::ScreenAreas areas = ScreenOf(call, "GetGuiInset");
+			const core::Rect &whole = areas.Of(gui::ScreenInsets::None);
+			const core::Rect &kept = areas.Of(gui::ScreenInsets::CoreUISafeInsets);
+			call.ReturnVector2s(
+				std::array<core::Vector2, 2>{kept.Min - whole.Min, whole.Max - kept.Max}
+			);
 		}
 
 		void EmulateClick(ScriptCall &call) {
@@ -832,9 +865,11 @@ namespace engine::script {
 			call.World().Set(call.Subject(), gui::VideoPlaying{false});
 		}
 
-		constexpr std::array<InstanceMethod, 34> GUI_METHODS{{
+		constexpr std::array<InstanceMethod, 36> GUI_METHODS{{
 			{"GetGuiObjectsAtPosition", GetGuiObjectsAtPosition},
 			{"IsTenFootInterface", IsTenFootInterface},
+			{"GetInsetArea", GetInsetArea},
+			{"GetGuiInset", GetGuiInset},
 			{"Connect", ConnectNodePorts},
 			{"Disconnect", DisconnectNodeInput},
 			{"RefreshGroups", RefreshNodeCanvasGroups},

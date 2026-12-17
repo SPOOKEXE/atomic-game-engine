@@ -2693,6 +2693,8 @@ namespace engine::script {
 		for (auto &entry : bound->Prototypes) {
 			JS_FreeValue(context, entry.second);
 		}
+		for (const auto &[contact, finger] : bound->TouchObjects)
+			JS_FreeValue(context, finger);
 		for (const auto &[key, item] : bound->EnumItems)
 			JS_FreeValue(context, item);
 		for (const auto &[source, origin] : bound->SourceOrigins)

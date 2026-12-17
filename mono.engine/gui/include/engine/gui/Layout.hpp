@@ -125,6 +125,16 @@ namespace engine::gui {
 	// @since v0.8
 	using Screen = DisplayProfile;
 
+	// How tall the strip of `ScreenInsets::TopbarSafeInsets` is when no host
+	// reserves one: Roblox's bar, in logical pixels.
+	constexpr float TOPBAR_HEIGHT = 58.0f;
+
+	// The rectangle of one area of a screen, in the logical pixels a `ScreenGui`
+	// lays out in. Empty for a screen whose numbers are not usable.
+	//
+	// @since v0.27
+	core::Rect InsetArea(const Screen &screen, ScreenInsets insets);
+
 	// The host presentation extent before collector transforms are applied.
 	core::Vector2 ScreenPresentationSize(const Screen &screen);
 

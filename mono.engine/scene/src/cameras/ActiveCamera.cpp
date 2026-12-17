@@ -3,6 +3,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/cameras/ViewportRay.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -148,9 +149,16 @@ namespace engine::scene {
 		return matrices;
 	}
 
-	bool SetViewportSize(ecs::Store &store, uint32_t width, uint32_t height) {
+	bool SetViewportSize(
+		ecs::Store &store, uint32_t width, uint32_t height, std::optional<core::Vector2> points
+	) {
 		if (width == 0 || height == 0) {
 			return false;
+		}
+		if (const auto *told = store.Resource<ViewportPoints>(); points && points->X > 0.0f && points->Y > 0.0f) {
+			if (told == nullptr || told->Size != *points) store.SetResource(ViewportPoints{*points});
+		} else if (told != nullptr) {
+			store.RemoveResource<ViewportPoints>();
 		}
 
 		const ActiveCamera *active = store.Resource<ActiveCamera>();

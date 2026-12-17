@@ -10,6 +10,7 @@
 
 #include "GuiInputText.hpp"
 #include "LodPreview.hpp"
+#include "PlayedInput.hpp"
 #include "SimulationInspection.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -3081,6 +3082,9 @@ namespace studio {
 				previewGuiDrag = AuthorityOf(shown) == EditAuthority::Authoritative;
 			}
 		}
+		// A phone has no mouse: while one is played, the author's is a finger.
+		const bool fingersOnly = IsReplicaWorld(shown) && EmulatesTouchOnly(index);
+
 		std::vector<engine::gui::GuiEvent> events;
 		Universe->Enter(shown, [&](Store &store) {
 			if (previewGuiDrag && store.Identity() == GuiDragging.StoreIdentity &&
@@ -3108,7 +3112,7 @@ namespace studio {
 			// `UserInputService:GetMouseLocation()` in a played client is this
 			// canvas-space pointer, the same space its `ScreenGui`s are laid
 			// out in. Only the selected panel moves it, as only it has the keys.
-			if (selected && IsReplicaWorld(shown)) {
+			if (selected && IsReplicaWorld(shown) && !fingersOnly) {
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->MousePosition = pointer.Position;
 				}
@@ -3171,6 +3175,15 @@ namespace studio {
 			const float aspect = panel.RenderSize.y > 0.0f ? panel.RenderSize.x / panel.RenderSize.y : 0.0f;
 			client::GuiFrameInput frameInput;
 			frameInput.Pointer = pointer;
+			if (fingersOnly) {
+				frameInput.Pointer.Inside = false;
+				frameInput.Pointer.Down = false;
+				frameInput.Pointer.SecondaryDown = false;
+				frameInput.Pointer.Wheel = 0.0f;
+			}
+			std::vector<engine::input::PrimaryPointerSample> fingers;
+			if (PlayedInput->FingerViewport == index) fingers.swap(PlayedInput->Fingers);
+			frameInput.Samples = fingers;
 			client::GuiFrameEvents routed;
 			client::RouteGuiPointerFrame(
 				store,
@@ -3195,7 +3208,7 @@ namespace studio {
 				});
 			if ((untaken || (!ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
 							 !ImGui::IsMouseDown(ImGuiMouseButton_Right))) &&
-				selected) {
+				selected && !fingersOnly) {
 				if (panel.IsValid()) {
 					engine::render::AdornmentPointer adornment;
 					adornment.Ray = panel.PanelToRay(glm::vec2(mouse.x, mouse.y));
@@ -3505,8 +3518,13 @@ namespace studio {
 				engine::gui::Pointer cancelled;
 				cancelled.Inside = false;
 				cancelled.Cancelled = true;
-				const auto emitted = GuiRouters[index].Update(store, GuiLists[index].Commands(), cancelled);
-				events.insert(events.end(), emitted.begin(), emitted.end());
+				std::vector<uint32_t> pointers = GuiRouters[index].HeldFingers();
+				pointers.push_back(0);
+				for (const uint32_t finger : pointers) {
+					cancelled.Finger = finger;
+					const auto emitted = GuiRouters[index].Update(store, GuiLists[index].Commands(), cancelled);
+					events.insert(events.end(), emitted.begin(), emitted.end());
+				}
 			});
 		}
 		GuiRouters[index].Forget();

@@ -1055,6 +1055,13 @@ namespace engine::script {
 				Set(MakeVector2(Context, value));
 			}
 
+			void ReturnVector2s(std::span<const core::Vector2> values) override {
+				JSValue list = JS_NewArray(Context);
+				for (uint32_t index = 0; index < values.size(); index++)
+					JS_SetPropertyUint32(Context, list, index, MakeVector2(Context, values[index]));
+				Set(list);
+			}
+
 			void ReturnRay(const core::Ray &value) override {
 				Set(MakeRay(Context, value));
 			}

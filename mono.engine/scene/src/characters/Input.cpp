@@ -195,6 +195,14 @@ namespace engine::scene {
 		return "End";
 	}
 
+	const char *Describe(SwipeDirection direction) {
+		static constexpr std::array<const char *, static_cast<size_t>(SwipeDirection::Count)> NAMES{
+			"Right", "Left", "Up", "Down", "None"
+		};
+		const auto index = static_cast<size_t>(direction);
+		return index < NAMES.size() ? NAMES[index] : "None";
+	}
+
 	const char *Describe(InputSource source) {
 		const auto index = static_cast<size_t>(source);
 		return index < SOURCE_NAMES.size() ? SOURCE_NAMES[index].data() : SOURCE_NAMES[0].data();

@@ -6,8 +6,8 @@ This document describes future work. It extends the current SDL translator,
 world input resources, script services, client intent path, Studio keybinds,
 replication input channel, and recording tools. It does not claim that named
 game actions, touch layouts, input profiles, local multiplayer, pen input, or
-XR input exist today. Raw touch exists: `input::Translator` records fingers,
-taps and pinches in `scene::TouchState`, `UserInputService` fires the touch
+XR input exist today. Raw touch exists: `input::Translator` records fingers and
+their gestures in `scene::TouchState`, `UserInputService` fires the touch
 signals, and the default `ControlModule` builds a script-owned thumbstick and
 jump button (see [player scripts](characters/player-scripts.md#touch-and-click-to-move)). General scripted devices and external tracking ingress
 are specified in the [VirtualDeviceService plan](virtual-device-service.md)

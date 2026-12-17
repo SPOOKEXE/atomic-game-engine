@@ -36,7 +36,7 @@ namespace studio {
 		//
 		// The television presets have no safe-area inset: a modern console
 		// reports none. The title-safe frame is a guide, drawn at 90%.
-		constexpr std::array<DevicePreset, 21> PRESETS{{
+		constexpr std::array<DevicePreset, 22> PRESETS{{
 			{.Id = "panel", .Name = "Viewport", .Family = DeviceFamily::Desktop, .Inputs = DESKTOP},
 
 			{.Id = "phone-island",
@@ -101,6 +101,16 @@ namespace studio {
 			 .Safe = DisplayInsets{0.0f, 24.0f, 0.0f, 0.0f},
 			 .SafeRotated = DisplayInsets{24.0f, 0.0f, 0.0f, 0.0f}},
 
+			{.Id = "tablet-10",
+			 .Name = "Tablet 10.9\"",
+			 .Family = DeviceFamily::Tablet,
+			 .Inputs = TOUCH,
+			 .Width = 820.0f,
+			 .Height = 1180.0f,
+			 .PixelRatio = 2.0f,
+			 .Safe = DisplayInsets{0.0f, 24.0f, 0.0f, 20.0f},
+			 .SafeRotated = DisplayInsets{0.0f, 24.0f, 0.0f, 20.0f},
+			 .HomeIndicator = true},
 			{.Id = "tablet-11",
 			 .Name = "Tablet 11\"",
 			 .Family = DeviceFamily::Tablet,
@@ -360,6 +370,16 @@ namespace studio {
 		Rotated = false;
 		Headset = HeadsetRig{};
 		Pad = {};
+	}
+
+	void DeviceEmulation::Follow(const DeviceEmulation &other) {
+		Select(other.Preset);
+		Rotated = other.Rotated;
+		Inputs = other.Inputs;
+		NativeResolution = other.NativeResolution;
+		ShowGuides = other.ShowGuides;
+		Stereo = other.Stereo;
+		Touch = {};
 	}
 
 	bool DeviceEmulation::StereoActive() const {

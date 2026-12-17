@@ -698,7 +698,7 @@ namespace engine::gui {
 			running = Fold(running, value.ReferenceResolution);
 			running = Fold(running, value.Behavior);
 			running = Fold(running, value.ResetOnSpawn);
-			running = Fold(running, value.IgnoreGuiInset);
+			running = Fold(running, static_cast<int>(value.Insets()));
 			return Fold(running, value.ScaleMode);
 		}
 

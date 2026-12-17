@@ -631,6 +631,15 @@ namespace engine::gui {
 			Fingers.clear();
 		}
 
+		// The fingers this router is following, as `Pointer::Finger`. What a caller
+		// that takes the interface away cancels, one by one.
+		std::vector<uint32_t> HeldFingers() const {
+			std::vector<uint32_t> held;
+			for (const FingerGesture &finger : Fingers)
+				held.push_back(finger.Finger);
+			return held;
+		}
+
 		// The `ScrollingFrame` whose bar is being dragged, or null.
 		//
 		// **A grabbed bar is not a pressed element and does not become one.** It

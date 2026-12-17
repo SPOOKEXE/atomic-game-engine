@@ -314,6 +314,112 @@ declare extern type TouchPinchSignal with
 	): RBXScriptConnection
 end
 
+-- What `TouchPan` calls a handler with.
+declare extern type TouchPanSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchSwipe` calls a handler with.
+declare extern type TouchSwipeSignal with
+	function Connect(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchLongPress` calls a handler with.
+declare extern type TouchLongPressSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchTapInWorld` calls a handler with.
+declare extern type TouchTapInWorldSignal with
+	function Connect(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchRotate` calls a handler with.
+declare extern type TouchRotateSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -338,6 +444,10 @@ declare extern type UserInputServiceType with
 
 	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
+
+	-- What to show prompts and controls for: the kind of device last used, among
+	-- the ones this machine has.
+	read PreferredInput: Enum_PreferredInput
 
 	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
@@ -370,18 +480,38 @@ declare extern type UserInputServiceType with
 	-- `UserInputType.Touch` and the finger's position in window pixels.
 	-- `gameProcessedEvent` is true when the finger landed on a GUI element
 	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
-	-- each finger as well.
+	-- each finger as well, and so do a `GuiObject`'s, all with the same object.
 	read TouchStarted: InputSignal
 	read TouchMoved: InputSignal
 	read TouchEnded: InputSignal
 
-	-- A finger lifted soon after landing without travelling or pinching.
+	-- A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	-- fires for the same tap with its one position.
 	read TouchTap: TouchTapSignal
+	read TouchTapInWorld: TouchTapInWorldSignal
+
+	-- A finger held half a second where it landed, then each move until it lifts.
+	read TouchLongPress: TouchLongPressSignal
 
 	-- Two fingers moving apart or together: their positions, their distance
 	-- over the distance when the pinch began, how fast that changes per
 	-- second, and `Begin`, `Change` or `End`.
 	read TouchPinch: TouchPinchSignal
+
+	-- The same two fingers turning around each other: the turn since it began, in
+	-- radians and clockwise, and how fast it turns per second.
+	read TouchRotate: TouchRotateSignal
+
+	-- The held fingers dragged: the first two's positions, how far they moved
+	-- together since the first landed, and pixels per second.
+	read TouchPan: TouchPanSignal
+
+	-- A quick drag that lifted: which way, and how many fingers.
+	read TouchSwipe: TouchSwipeSignal
+
+	-- Fires with nothing when the property's answer changes: `TouchEnabled` and
+	-- the other device flags, `PreferredInput`, or a property a script wrote.
+	function GetPropertyChangedSignal(self, property: string): PropertyChangedSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -417,9 +547,9 @@ end
 
 -- **What `UserInputService` deliberately does not have**, which is the half a
 -- migrating author needs most. `script/src/UserInputService.cpp` names each and
--- what closing it would take; the short version is that there is no touch
--- surface, cursor image in `render` or keyboard-layout query below L12, so the
--- six touch signals, `MouseIcon` and `GetStringForKeyCode` remain absent.
+-- what closing it would take; the short version is that there is no cursor
+-- image in `render` or keyboard-layout query below L12, so `MouseIcon` and
+-- `GetStringForKeyCode` remain absent.
 -- `TextBoxFocused` and its twin are absent for a different reason: the
 -- fact exists and reaches a script as `textBox.Focused`, and a world-subject row
 -- firing about an instance would put the two input pumps in each other's work.
@@ -1014,6 +1144,9 @@ end
 declare extern type Enum_PassStage extends EnumItem with
 end
 
+declare extern type Enum_PreferredInput extends EnumItem with
+end
+
 declare extern type Enum_RenderPriority extends EnumItem with
 end
 
@@ -1024,6 +1157,9 @@ declare extern type Enum_RibbonTool extends EnumItem with
 end
 
 declare extern type Enum_ScaleType extends EnumItem with
+end
+
+declare extern type Enum_ScreenInsets extends EnumItem with
 end
 
 declare extern type Enum_ScreenSpaceReflectionsQuality extends EnumItem with
@@ -1087,6 +1223,9 @@ declare extern type Enum_SurfaceEffect extends EnumItem with
 end
 
 declare extern type Enum_SurfaceSizingMode extends EnumItem with
+end
+
+declare extern type Enum_SwipeDirection extends EnumItem with
 end
 
 declare extern type Enum_TeleportRequestDecision extends EnumItem with
@@ -1758,6 +1897,11 @@ declare Enum: {
 		Lighting: Enum_PassStage,
 		Transparent: Enum_PassStage,
 	},
+	PreferredInput: {
+		KeyboardAndMouse: Enum_PreferredInput,
+		Gamepad: Enum_PreferredInput,
+		Touch: Enum_PreferredInput,
+	},
 	RenderPriority: {
 		First: Enum_RenderPriority,
 		Input: Enum_RenderPriority,
@@ -1787,6 +1931,12 @@ declare Enum: {
 		Tile: Enum_ScaleType,
 		Fit: Enum_ScaleType,
 		Crop: Enum_ScaleType,
+	},
+	ScreenInsets: {
+		None: Enum_ScreenInsets,
+		DeviceSafeInsets: Enum_ScreenInsets,
+		CoreUISafeInsets: Enum_ScreenInsets,
+		TopbarSafeInsets: Enum_ScreenInsets,
 	},
 	ScreenSpaceReflectionsQuality: {
 		Off: Enum_ScreenSpaceReflectionsQuality,
@@ -1902,6 +2052,13 @@ declare Enum: {
 	SurfaceSizingMode: {
 		FixedSize: Enum_SurfaceSizingMode,
 		PixelsPerStud: Enum_SurfaceSizingMode,
+	},
+	SwipeDirection: {
+		Right: Enum_SwipeDirection,
+		Left: Enum_SwipeDirection,
+		Up: Enum_SwipeDirection,
+		Down: Enum_SwipeDirection,
+		None: Enum_SwipeDirection,
 	},
 	TeleportRequestDecision: {
 		NotProcessed: Enum_TeleportRequestDecision,
@@ -4478,6 +4635,10 @@ declare extern type GuiService extends Instance with
 	AutoSelectGuiEnabled: boolean
 	MenuIsOpen: boolean
 	SelectedObject: Instance
+	read TopbarInset: Rect
+	function GetGuiInset(self): (Vector2, Vector2)
+	function GetInsetArea(self, screenInsets: Enum_ScreenInsets): Rect
+	function IsTenFootInterface(self): boolean
 end
 
 declare extern type GuiBase3d extends GuiBase with
@@ -4989,6 +5150,7 @@ end
 
 declare extern type ScreenGui extends LayerCollector with
 	IgnoreGuiInset: boolean
+	ScreenInsets: Enum_ScreenInsets
 end
 
 declare extern type SurfaceGui extends LayerCollector with

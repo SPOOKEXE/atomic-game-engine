@@ -3487,7 +3487,8 @@
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "SelectedObject", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["gui.GuiServiceState"], "writes": ["gui.GuiServiceState"]}
+				{"name": "SelectedObject", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["gui.GuiServiceState"], "writes": ["gui.GuiServiceState"]},
+				{"name": "TopbarInset", "type": "Rect", "kind": "computed", "bytes": 16, "writable": false, "nullable": false, "reads": ["gui.ScreenAreas"], "writes": []}
 			]
 		},
 		{
@@ -5486,6 +5487,7 @@
 				{"name": "ResetOnSpawn", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["gui.Layer"], "writes": ["gui.Layer"]},
 				{"name": "RootLocalizationTable", "type": "LocalizationTable", "kind": "computed", "bytes": 8, "writable": true, "nullable": true, "reads": ["gui.LocalizationScope"], "writes": ["gui.LocalizationScope"]},
 				{"name": "ScaleMode", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "CollectorScaleMode", "reads": ["gui.Layer"], "writes": ["gui.Layer"]},
+				{"name": "ScreenInsets", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ScreenInsets", "reads": ["gui.Layer"], "writes": ["gui.Layer"]},
 				{"name": "Theme", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["gui.ThemeBinding"], "writes": ["gui.ThemeBinding"]},
 				{"name": "ZIndexBehavior", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ZIndexBehavior", "reads": ["gui.Layer"], "writes": ["gui.Layer"]}
 			]
@@ -6872,10 +6874,12 @@
 		{"name": "ParticleOrientation", "members": ["FacingCamera", "FacingCameraWorldUp", "VelocityParallel", "VelocityPerpendicular"]},
 		{"name": "ParticleResponse", "members": ["Bounce", "Stick", "Die"]},
 		{"name": "PassStage", "members": ["Lighting", "Transparent"]},
+		{"name": "PreferredInput", "members": ["KeyboardAndMouse", "Gamepad", "Touch"]},
 		{"name": "RenderPriority", "members": ["First", "Input", "Camera", "Character", "Last"]},
 		{"name": "ResamplerMode", "members": ["Default", "Pixelated"]},
 		{"name": "RibbonTool", "members": ["None", "Select", "Scale", "Rotate", "Move", "Transform", "ColorPicker", "MaterialPicker", "Group", "Ungroup"]},
 		{"name": "ScaleType", "members": ["Stretch", "Slice", "Tile", "Fit", "Crop"]},
+		{"name": "ScreenInsets", "members": ["None", "DeviceSafeInsets", "CoreUISafeInsets", "TopbarSafeInsets"]},
 		{"name": "ScreenSpaceReflectionsQuality", "members": ["Off", "Half", "Full"]},
 		{"name": "ScriptLanguage", "members": ["Luau", "JavaScript"]},
 		{"name": "ScrollBarInset", "members": ["None", "ScrollBar", "Always"]},
@@ -6897,6 +6901,7 @@
 		{"name": "StrokeSizingMode", "members": ["FixedSize", "ScaledSize"]},
 		{"name": "SurfaceEffect", "members": ["None", "NightVision", "Thermal", "Cctv", "Swirl"]},
 		{"name": "SurfaceSizingMode", "members": ["FixedSize", "PixelsPerStud"]},
+		{"name": "SwipeDirection", "members": ["Right", "Left", "Up", "Down", "None"]},
 		{"name": "TeleportRequestDecision", "members": ["NotProcessed", "Denied", "Processed"]},
 		{"name": "TeleportResult", "members": ["Success", "Failure", "GameNotFound", "GameEnded", "GameFull", "Unauthorized", "Flooded", "IsTeleporting"]},
 		{"name": "TeleportState", "members": ["RequestedFromServer", "Started", "WaitingForServer", "Failed", "InProgress"]},

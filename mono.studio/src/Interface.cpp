@@ -20,6 +20,7 @@
 #include <engine/ui/Prompts.hpp>
 #include <engine/ui/Theme.hpp>
 
+#include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
@@ -35,6 +36,7 @@
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
+#include <utility>
 #include <studio/PlayLink.hpp>
 #include <studio/Presentation.hpp>
 #include <studio/Widgets.hpp>
@@ -815,6 +817,16 @@ namespace studio {
 		// panel or moving focus elsewhere.
 		const WorldId driven = target == NONE ? WorldId{} : ViewportWorld(target);
 
+		// Fingers belong to the panel they landed on.
+		if (PlayedInput->FingerViewport != target) {
+			PlayedInput->Translator.CancelSyntheticInput();
+			PlayedInput->Fingers.clear();
+			const size_t left = std::exchange(PlayedInput->FingerViewport, target);
+			if (left < GuiRouters.size() && !GuiRouters[left].HeldFingers().empty())
+				RetireViewportGuiInput(left);
+		}
+		PlayedInput->Translator.Advance(SDL_GetTicksNS());
+
 		size_t played = NONE;
 		for (size_t index = 0; index <= Extras.size(); index++) {
 			const ViewportState *panel = ExtraAt(index);
@@ -850,6 +862,7 @@ namespace studio {
 				panel != nullptr ? panel->Hovered || panel->Panning : ViewportHovered || ViewportPanning;
 
 			EmulateTouch(index, mine && (pointer || (panel != nullptr ? panel->Active : ViewportActive)));
+			if (mine) PlayQueuedTouches(index);
 			if (DrivePlayer(
 					world,
 					mine && pointer,

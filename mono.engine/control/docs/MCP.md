@@ -135,7 +135,7 @@ Every row is described by the running program and is callable only when listed.
 | Discovery | `negotiate` | Read the exact advertised operation, capability, and limit contract before using an optional feature. |
 | Engine and worlds | `engine_info`, `world_list`, `world_tree` | Identify this engine and inspect the available worlds and bounded instance tree. |
 | Instances and components | `instance_get`, `instance_set`, `entity_create`, `entity_destroy`, `engine_components`, `component_list`, `entity_query`, `component_get`, `component_set` | Inspect and edit authoritative entities, class properties, and engine or world component schemas. |
-| Input automation | `emulate_mouse_move`, `emulate_click`, `emulate_mouse_wheel`, `emulate_key`, `emulate_text` | Queue semantic pointer, keyboard, and UTF-8 text input through an interactive host's normal event boundary. |
+| Input automation | `emulate_mouse_move`, `emulate_click`, `emulate_mouse_wheel`, `emulate_key`, `emulate_text`, `emulate_touch` | Queue semantic pointer, keyboard, UTF-8 text and finger input through an interactive host's normal event boundary. |
 | Profiling | `profile_frame` | Read bounded frame-profile data. |
 | Architecture | `layer_table`, `module_get`, `module_may_link` | Inspect the compiled module graph and whether a proposed edge is allowed. |
 | Script surface | `class_list`, `class_get`, `script_check` | Discover class properties and type-check bounded Luau input without evaluating it. |

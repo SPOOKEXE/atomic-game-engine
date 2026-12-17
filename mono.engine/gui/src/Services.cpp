@@ -134,10 +134,7 @@ namespace engine::gui {
 	}
 
 	Vector2 GuiInset(const Screen &screen) {
-		return Vector2{
-			std::max(screen.SafeArea.Left, screen.Occluded.Left),
-			std::max({screen.TopInset, screen.SafeArea.Top, screen.Occluded.Top}),
-		};
+		return InsetArea(screen, ScreenInsets::CoreUISafeInsets).Min;
 	}
 
 	bool Select(Store &store, Entity instance) {

@@ -644,6 +644,7 @@ namespace studio {
 		  PendingUniverseOpenInfo(State->PendingUniverseOpenInfo),
 		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
+		PlayedInput->Translator.EnablePresentationInput();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
 	}
 
@@ -2895,7 +2896,9 @@ namespace studio {
 			// screenshot's size is not the panel's, so no script hears of it.
 			if (IsReplicaWorld(shown) && !screenshotFrame) {
 				Universe->Enter(shown, [&](Store &store) {
-					(void)engine::scene::SetViewportSize(store, targetSize.Width, targetSize.Height);
+					(void)engine::scene::SetViewportSize(
+						store, targetSize.Width, targetSize.Height, DeviceCanvas(viewport)
+					);
 				});
 			}
 			if (shown.IsValid() && shown != visual) {
@@ -3020,7 +3023,9 @@ namespace studio {
 					// and before portal fitting reads its aspect ratio.
 					if (target.IsValid()) {
 						Universe->Enter(visual, [&](Store &store) {
-							(void)engine::scene::SetViewportSize(store, target.Width, target.Height);
+							(void)engine::scene::SetViewportSize(
+								store, target.Width, target.Height, DeviceCanvas(viewport)
+							);
 						});
 					}
 

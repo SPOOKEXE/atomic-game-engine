@@ -5,14 +5,16 @@
 --
 -- Modes, by `Camera.CameraType`:
 --   Custom, Follow   orbit the subject: right-drag, a locked pointer, a
---                    one-finger drag on the right half of a touch screen or
---                    the right stick turns; the wheel, I/O and a pinch zoom
+--                    one-finger drag on a touch screen or the right stick
+--                    turns; the wheel, I/O and a pinch zoom
 --                    between the player's CameraMinZoomDistance and
 --                    CameraMaxZoomDistance. Zoomed to the minimum, or with
 --                    Player.CameraMode = LockFirstPerson, the eye sits at the
 --                    head (first person). Shift toggles shift lock when
 --                    Player.DevEnableMouseLock allows it.
 --   anything else    hands off: a script owns the pose.
+-- A finger is the camera's when it lands on no GUI and the thumbstick did not
+-- take it, so one thumb walks while the other looks or two others zoom.
 -- First person and shift lock lock the pointer and send the camera's heading as
 -- the body's facing (`Player:SetFacingDirection`), so the authority turns it.
 --
@@ -33,6 +35,8 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+
+local ControlModule = require(script.Parent.ControlModule)
 
 local CameraController = {}
 
@@ -76,9 +80,6 @@ local OCCLUSION_CASTS = 16
 local IGNORE_TAG = "IgnorePoppercam"
 -- Radians per pixel of a one-finger touch drag.
 local TOUCH_RADIANS_PER_PIXEL = 0.006
--- The ScreenGui whose size says where the screen's halves are. The default
--- ControlModule builds it; the left half belongs to its thumbstick.
-local TOUCH_GUI = "TouchGui"
 
 type Mode = "Classic" | "FirstPerson" | "ShiftLock"
 
@@ -110,11 +111,14 @@ local bodyFade = 0
 local lockedPointer = false
 local sentFacing = false
 local wheelNotches = 0
--- The finger turning the camera, and the motion it has made since the last frame.
-local turnTouch: InputObject? = nil
+-- The fingers that landed on no GUI, in the order they did: one of them turns
+-- the camera and two zoom it. And the turn made since the last frame.
+local touches: { InputObject } = {}
 local touchTurn = Vector2.new()
--- The zoom distance when the current pinch began, or nil when none is.
+-- The zoom distance and the gap between the two fingers when the current pinch
+-- began, or nil when none is.
 local pinchFrom: number? = nil
+local pinchGap = 0
 
 local function localPlayer(): Player?
 	return Players.LocalPlayer :: Player?
@@ -366,18 +370,6 @@ local function armReach(from: Vector3, direction: Vector3, length: number, chara
 	return arm.EntryDistance + throat + far, farBlocker
 end
 
--- Where the screen's halves split, in pixels, or nil before TouchGui is laid out.
-local function touchSplit(): number?
-	local player = localPlayer()
-	local playerGui = if player then player:FindFirstChild("PlayerGui") else nil
-	local gui = if playerGui then playerGui:FindFirstChild(TOUCH_GUI) else nil
-	if gui == nil or not gui:IsA("ScreenGui") then
-		return nil
-	end
-	local width = (gui :: ScreenGui).AbsoluteSize.X
-	return if width > 0 then width / 2 else nil
-end
-
 local function pointerTurn(): Vector2
 	local turning = UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default
 		or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
@@ -544,43 +536,57 @@ local function onInputChanged(input: InputObject, processed: boolean)
 	end
 end
 
--- A finger landing on the right half, or anywhere when there is no TouchGui to
--- split the screen, turns the camera until it lifts.
-local function onTouchStarted(input: InputObject, processed: boolean)
-	if processed or turnTouch ~= nil then
-		return
+-- The camera's fingers: the free ones the controls did not take.
+local function cameraTouches(): { InputObject }
+	local free = {}
+	for _, touch in touches do
+		if not ControlModule:OwnsTouch(touch) then
+			table.insert(free, touch)
+		end
 	end
-	local split = touchSplit()
-	if split ~= nil and input.Position.X < split then
-		return
-	end
-	turnTouch = input
+	return free
 end
 
+local function touchGap(first: InputObject, second: InputObject): number
+	local apart = first.Position - second.Position
+	return Vector2.new(apart.X, apart.Y).Magnitude
+end
+
+local function onTouchStarted(input: InputObject, processed: boolean)
+	if not processed then
+		table.insert(touches, input)
+		pinchFrom = nil
+	end
+end
+
+-- One finger turns. Two spreading zoom in, and pinching zooms out.
 local function onTouchMoved(input: InputObject, _processed: boolean)
-	if input == turnTouch and pinchFrom == nil then
+	local free = cameraTouches()
+	if input ~= free[1] and input ~= free[2] then
+		return
+	end
+	if #free == 1 then
 		touchTurn += Vector2.new(input.Delta.X, input.Delta.Y)
+		return
+	end
+	local gap = touchGap(free[1], free[2])
+	if pinchFrom == nil then
+		-- The gap before this motion, so the first move zooms as well.
+		local other = if input == free[1] then free[2] else free[1]
+		local before = input.Position - input.Delta - other.Position
+		pinchGap = math.max(Vector2.new(before.X, before.Y).Magnitude, 1)
+		pinchFrom = distance
+	end
+	if gap >= 1 then
+		local low, high = settings()
+		distance = math.clamp((pinchFrom :: number) * pinchGap / gap, low, high)
 	end
 end
 
 local function onTouchEnded(input: InputObject, _processed: boolean)
-	if input == turnTouch then
-		turnTouch = nil
-	end
-end
-
--- Spreading two fingers zooms in, pinching them zooms out.
-local function onTouchPinch(_positions: { Vector2 }, scale: number, _velocity: number, state: typeof(Enum.UserInputState.Begin), processed: boolean)
-	if state == Enum.UserInputState.Begin then
-		pinchFrom = if processed then nil else distance
-		return
-	end
-	local from = pinchFrom
-	if from ~= nil and scale > 0 then
-		local low, high = settings()
-		distance = math.clamp(from / scale, low, high)
-	end
-	if state == Enum.UserInputState.End then
+	local at = table.find(touches, input)
+	if at ~= nil then
+		table.remove(touches, at)
 		pinchFrom = nil
 	end
 end
@@ -598,7 +604,6 @@ function CameraController:Enable()
 	table.insert(connections, UserInputService.TouchStarted:Connect(onTouchStarted))
 	table.insert(connections, UserInputService.TouchMoved:Connect(onTouchMoved))
 	table.insert(connections, UserInputService.TouchEnded:Connect(onTouchEnded))
-	table.insert(connections, UserInputService.TouchPinch:Connect(onTouchPinch))
 end
 
 -- Stops placing the camera and leaves it where it is.
@@ -612,7 +617,7 @@ function CameraController:Disable()
 		connection:Disconnect()
 	end
 	table.clear(connections)
-	turnTouch = nil
+	table.clear(touches)
 	touchTurn = Vector2.new()
 	pinchFrom = nil
 	setPointerLocked(false)

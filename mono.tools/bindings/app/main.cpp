@@ -928,6 +928,112 @@ declare extern type TouchPinchSignal with
 	): RBXScriptConnection
 end
 
+-- What `TouchPan` calls a handler with.
+declare extern type TouchPanSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchSwipe` calls a handler with.
+declare extern type TouchSwipeSignal with
+	function Connect(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			swipeDirection: Enum_SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchLongPress` calls a handler with.
+declare extern type TouchLongPressSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchTapInWorld` calls a handler with.
+declare extern type TouchTapInWorldSignal with
+	function Connect(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
+-- What `TouchRotate` calls a handler with.
+declare extern type TouchRotateSignal with
+	function Connect(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+	function Once(
+		self,
+		handler: (
+			touchPositions: { Vector2 },
+			rotation: number,
+			velocity: number,
+			state: Enum_UserInputState,
+			gameProcessedEvent: boolean
+		) -> ()
+	): RBXScriptConnection
+end
+
 -- What the gamepad connection signals call a handler with.
 declare extern type GamepadConnectionSignal with
 	function Connect(self, handler: (gamepad: Enum_UserInputType) -> ()): RBXScriptConnection
@@ -966,6 +1072,10 @@ declare extern type UserInputServiceType with
 	-- True when the machine has a touch screen or a finger has landed.
 	read TouchEnabled: boolean
 
+	-- What to show prompts and controls for: the kind of device last used, among
+	-- the ones this machine has.
+	read PreferredInput: Enum_PreferredInput
+
 	-- These devices are not implemented, so their capability flags stay false.
 	read VREnabled: boolean
 	read AccelerometerEnabled: boolean
@@ -997,18 +1107,38 @@ declare extern type UserInputServiceType with
 	-- `UserInputType.Touch` and the finger's position in window pixels.
 	-- `gameProcessedEvent` is true when the finger landed on a GUI element
 	-- that takes input. `InputBegan`, `InputChanged` and `InputEnded` fire for
-	-- each finger as well.
+	-- each finger as well, and so do a `GuiObject`'s, all with the same object.
 	read TouchStarted: InputSignal
 	read TouchMoved: InputSignal
 	read TouchEnded: InputSignal
 
-	-- A finger lifted soon after landing without travelling or pinching.
+	-- A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	-- fires for the same tap with its one position.
 	read TouchTap: TouchTapSignal
+	read TouchTapInWorld: TouchTapInWorldSignal
+
+	-- A finger held half a second where it landed, then each move until it lifts.
+	read TouchLongPress: TouchLongPressSignal
 
 	-- Two fingers moving apart or together: their positions, their distance
 	-- over the distance when the pinch began, how fast that changes per
 	-- second, and `Begin`, `Change` or `End`.
 	read TouchPinch: TouchPinchSignal
+
+	-- The same two fingers turning around each other: the turn since it began, in
+	-- radians and clockwise, and how fast it turns per second.
+	read TouchRotate: TouchRotateSignal
+
+	-- The held fingers dragged: the first two's positions, how far they moved
+	-- together since the first landed, and pixels per second.
+	read TouchPan: TouchPanSignal
+
+	-- A quick drag that lifted: which way, and how many fingers.
+	read TouchSwipe: TouchSwipeSignal
+
+	-- Fires with nothing when the property's answer changes: `TouchEnabled` and
+	-- the other device flags, `PreferredInput`, or a property a script wrote.
+	function GetPropertyChangedSignal(self, property: string): PropertyChangedSignal
 
 	function IsKeyDown(self, key: Enum_KeyCode): boolean
 
@@ -1044,9 +1174,9 @@ end
 
 -- **What `UserInputService` deliberately does not have**, which is the half a
 -- migrating author needs most. `script/src/UserInputService.cpp` names each and
--- what closing it would take; the short version is that there is no touch
--- surface, cursor image in `render` or keyboard-layout query below L12, so the
--- six touch signals, `MouseIcon` and `GetStringForKeyCode` remain absent.
+-- what closing it would take; the short version is that there is no cursor
+-- image in `render` or keyboard-layout query below L12, so `MouseIcon` and
+-- `GetStringForKeyCode` remain absent.
 -- `TextBoxFocused` and its twin are absent for a different reason: the
 -- fact exists and reaches a script as `textBox.Focused`, and a world-subject row
 -- firing about an instance would put the two input pumps in each other's work.
@@ -4162,6 +4292,11 @@ declare task: {
 				out << "\tInsertRequested: NodeInsertSignal\n";
 			}
 			if (name == "RenderCamera") out << "\tfunction Render(self): ()\n";
+			if (name == "GuiService") {
+				out << "\tfunction GetGuiInset(self): (Vector2, Vector2)\n";
+				out << "\tfunction GetInsetArea(self, screenInsets: Enum_ScreenInsets): Rect\n";
+				out << "\tfunction IsTenFootInterface(self): boolean\n";
+			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
 					out << "\tfunction " << method << "(self): ()\n";
@@ -4987,6 +5122,102 @@ declare interface TouchPinchSignal {
 	): RBXScriptConnection;
 }
 
+// What `TouchPan` calls a handler with.
+declare interface TouchPanSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchSwipe` calls a handler with.
+declare interface TouchSwipeSignal {
+	Connect(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchLongPress` calls a handler with.
+declare interface TouchLongPressSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchTapInWorld` calls a handler with.
+declare interface TouchTapInWorldSignal {
+	Connect(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchRotate` calls a handler with.
+declare interface TouchRotateSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
 // What the gamepad connection signals call a handler with.
 declare interface GamepadConnectionSignal {
 	Connect(handler: (gamepad: Enum.UserInputType) => void): RBXScriptConnection;
@@ -5009,6 +5240,10 @@ declare interface UserInputService {
 
 	// True when the machine has a touch screen or a finger has landed.
 	readonly TouchEnabled: boolean;
+
+	// What to show prompts and controls for: the kind of device last used, among
+	// the ones this machine has.
+	readonly PreferredInput: Enum.PreferredInput;
 
 	// These devices are not implemented, so their capability flags stay false.
 	readonly VREnabled: boolean;
@@ -5033,19 +5268,40 @@ declare interface UserInputService {
 	readonly LastInputTypeChanged: LastInputTypeSignal;
 
 	// One finger landing, moving and lifting, as `UserInputType.Touch` in
-	// window pixels. Each event builds its own `InputObject` in this language.
+	// window pixels. The same `InputObject` is handed over from `TouchStarted` to
+	// `TouchEnded`, and by a `GuiObject`'s input signals.
 	// `gameProcessedEvent` is true when the finger landed on a GUI element that
 	// takes input.
 	readonly TouchStarted: InputSignal;
 	readonly TouchMoved: InputSignal;
 	readonly TouchEnded: InputSignal;
 
-	// A finger lifted soon after landing without travelling or pinching.
+	// A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	// fires for the same tap with its one position.
 	readonly TouchTap: TouchTapSignal;
+	readonly TouchTapInWorld: TouchTapInWorldSignal;
+
+	// A finger held half a second where it landed, then each move until it lifts.
+	readonly TouchLongPress: TouchLongPressSignal;
 
 	// Two fingers' positions, their distance over the distance at the start,
 	// how fast that changes per second, and `Begin`, `Change` or `End`.
 	readonly TouchPinch: TouchPinchSignal;
+
+	// The same two fingers turning around each other: the turn since it began, in
+	// radians and clockwise, and how fast it turns per second.
+	readonly TouchRotate: TouchRotateSignal;
+
+	// The held fingers dragged: the first two's positions, how far they moved
+	// together since the first landed, and pixels per second.
+	readonly TouchPan: TouchPanSignal;
+
+	// A quick drag that lifted: which way, and how many fingers.
+	readonly TouchSwipe: TouchSwipeSignal;
+
+	// Fires with nothing when the property's answer changes: `TouchEnabled` and
+	// the other device flags, `PreferredInput`, or a property a script wrote.
+	GetPropertyChangedSignal(property: string): PropertyChangedSignal;
 
 	IsKeyDown(key: Enum.KeyCode): boolean;
 
@@ -5076,9 +5332,9 @@ declare interface UserInputService {
 }
 
 // What `UserInputService` deliberately does not have, and it is the half a
-// migrating author needs most: no touch surface, no cursor image in `render`,
-// and no keyboard-layout query below L12. The six touch signals, `MouseIcon`
-// and `GetStringForKeyCode` are absent rather than present and useless.
+// migrating author needs most: no cursor image in `render` and no
+// keyboard-layout query below L12. `MouseIcon` and `GetStringForKeyCode` are
+// absent rather than present and useless.
 // `TextBoxFocused` and its twin are absent for a different reason: the fact
 // exists and reaches a script as `textBox.Focused`, and a world-subject row
 // firing about an instance would put the two input pumps in each other's work.
@@ -7589,6 +7845,11 @@ declare const task: {
 				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 			}
 			if (name == "RenderCamera") out << "\tRender(): void;\n";
+			if (name == "GuiService") {
+				out << "\tGetGuiInset(): [Vector2, Vector2];\n";
+				out << "\tGetInsetArea(screenInsets: Enum.ScreenInsets): Rect;\n";
+				out << "\tIsTenFootInterface(): boolean;\n";
+			}
 			if (name == "Sound") {
 				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
 					out << "\t" << method << "(): void;\n";

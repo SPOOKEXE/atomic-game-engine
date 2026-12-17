@@ -2187,6 +2187,20 @@ namespace studio {
 		// @param owns  Whether this panel owns the pointer this frame.
 		void EmulateTouch(size_t index, bool owns);
 
+		// Feeds the fingers `emulate_touch` queued to the played panel's device, and
+		// keeps every finger's samples for that panel's interface.
+		void PlayQueuedTouches(size_t index);
+
+		// The logical size of the display a panel's device has.
+		engine::core::Vector2 DeviceCanvas(size_t index);
+
+		// Whether a panel emulates a device that has a touch screen, and one that
+		// has no mouse beside it.
+		//@{
+		bool EmulatesTouch(size_t index);
+		bool EmulatesTouchOnly(size_t index);
+		//@}
+
 		// How one panel maps between the world and itself, this frame.
 		//
 		// Built from the camera `PresentWorld` is about to use, so the two

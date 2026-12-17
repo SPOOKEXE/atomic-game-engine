@@ -804,6 +804,8 @@ namespace {
 			event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
 			event.key.key = key;
 			event.key.down = down;
+			// The frame before this one has read what it was given.
+			editor.PlayedInput->Translator.ConsumePresentation();
 			editor.PlayedInput->Translator.HandleEvent(event);
 			if (Open) ImGui::EndFrame();
 			ImGui::NewFrame();
@@ -1344,6 +1346,33 @@ TEST_CASE(
 			CHECK(started.Position.X == 196.5f);
 			CHECK(started.Position.Y == 213.0f);
 		});
+
+		// Played no more, the panel hears its finger lift and nothing after it,
+		// and playing it again does not replay what it missed.
+		const auto heard = [&] {
+			uint64_t written = 0;
+			editor.Universe->Enter(replica, [&](Store &store) {
+				written = store.Resource<engine::scene::TouchState>()->Written;
+			});
+			return written;
+		};
+		finger.type = SDL_EVENT_FINGER_UP;
+		REQUIRE(editor.PlayedInput->Translator.HandleSyntheticEvent(finger));
+		CHECK_FALSE(editor.DrivePlayer(replica, false, false, false, &phone));
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *touches = store.Resource<engine::scene::TouchState>();
+			CHECK(touches->Active == 0);
+			bool ended = false;
+			for (uint64_t at = touches->Oldest(); at < touches->Written; at++)
+				ended = ended || touches->At(at).Kind == engine::scene::TouchEventKind::Ended;
+			CHECK(ended);
+		});
+		const uint64_t after = heard();
+		finger.type = SDL_EVENT_FINGER_DOWN;
+		REQUIRE(editor.PlayedInput->Translator.HandleSyntheticEvent(finger));
+		CHECK_FALSE(editor.DrivePlayer(replica, false, false, false, &phone));
+		CHECK(editor.DrivePlayer(replica, true, false, true, &phone));
+		CHECK(heard() == after);
 
 		editor.Runs.clear();
 		editor.Universe.reset();

@@ -2353,10 +2353,12 @@ TEST_CASE(
 			UIS.InputBegan.Connect((input, processed) => {
 				note('began:' + input.UserInputType.Name + ':' + String(processed));
 			});
+			let held = null;
 			UIS.TouchStarted.Connect((input, processed) => {
+				held = input;
 				note('start:' + input.Position.X + ':' + String(processed));
 			});
-			UIS.TouchMoved.Connect(input => { note('move:' + input.Delta.X + ':true'); });
+			UIS.TouchMoved.Connect(input => { note('move:' + input.Delta.X + ':' + String(input === held)); });
 			UIS.TouchEnded.Connect(input => { note('end:' + input.UserInputState.Name); });
 			UIS.TouchTap.Connect((positions, processed) => {
 				note('tap:' + positions.length + ':' + positions[0].X + ':' + String(processed));
@@ -2397,6 +2399,7 @@ TEST_CASE(
 		pinch.Position = {400.0f, 400.0f};
 		pinch.Other = {600.0f, 400.0f};
 		pinch.Scale = 2.0f;
+		pinch.Fingers = 2;
 		ring->Push(pinch);
 
 		const bool beat = runtime->Heartbeat(0.016f);
@@ -2413,6 +2416,184 @@ TEST_CASE(
 			Trace(store, log) ==
 			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
 		);
+	}
+}
+
+TEST_CASE("a button and the service hand over one InputObject per finger", "[scripting][input]") {
+	using engine::scene::TouchEvent;
+	using engine::scene::TouchEventKind;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		RegisterClasses();
+		engine::gui::RegisterGuiClasses();
+		Store store("script_test");
+		store.SetResource(engine::scene::InputState{});
+		store.SetResource(engine::scene::TouchState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity trace = MakeLog(store);
+		const Entity button = store.CreateInstance(engine::gui::GuiClass("TextButton"), "Attack");
+		REQUIRE(store.SetParent(button, engine::scene::WorkspaceOf(store)));
+		MustRun(*runtime, language == Language::Luau ? R"(
+			local UIS = game:GetService('UserInputService')
+			local button = workspace:FindFirstChild('Attack')
+			local active, log = nil, ''
+			local trace = workspace:FindFirstChild('Log')
+			button.InputBegan:Connect(function(input) active = input end)
+			UIS.InputEnded:Connect(function(input)
+				log ..= if input == active then 'mine;' else 'other;'
+				trace.Name = log
+			end)
+		)" : R"(
+			const UIS = game.GetService('UserInputService');
+			const button = workspace.FindFirstChild('Attack');
+			let active = null, log = '';
+			const trace = workspace.FindFirstChild('Log');
+			button.InputBegan.Connect(input => { active = input; });
+			UIS.InputEnded.Connect(input => {
+				log += input === active ? 'mine;' : 'other;';
+				trace.Name = log;
+			});
+		)");
+		REQUIRE(runtime->Heartbeat(0.016f));
+		const auto touch = [&](TouchEventKind kind, uint32_t contact) {
+			TouchEvent event;
+			event.Kind = kind;
+			event.Contact = contact;
+			store.ResourceMutable<engine::scene::TouchState>()->Push(event);
+		};
+		// Finger 1 steers, finger 2 presses the button and lifts first.
+		touch(TouchEventKind::Started, 1);
+		touch(TouchEventKind::Started, 2);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		engine::gui::GuiEvent pressed;
+		pressed.Kind = engine::gui::EventKind::InputBegan;
+		pressed.Instance = button;
+		pressed.Finger = 2;
+		runtime->DeliverGuiEvents({&pressed, 1});
+		REQUIRE(runtime->Heartbeat(0.016f));
+		touch(TouchEventKind::Ended, 2);
+		touch(TouchEventKind::Ended, 1);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;");
+	}
+}
+
+TEST_CASE("touch gestures carry Roblox's arguments, and a changed device is heard", "[scripting][input]") {
+	using engine::scene::TouchEvent;
+	using engine::scene::TouchEventKind;
+	using engine::scene::TouchGesturePhase;
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		RegisterClasses();
+		Store store("script_test");
+		store.SetResource(engine::scene::InputState{});
+		store.SetResource(engine::scene::TouchState{});
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const Entity trace = MakeLog(store);
+		MustRun(*runtime, language == Language::Luau ? R"(
+			local UIS = game:GetService('UserInputService')
+			local log = ''
+			local trace = workspace:FindFirstChild('Log')
+			local function note(...)
+				local parts = {}
+				for _, value in {...} do table.insert(parts, tostring(value)) end
+				log ..= table.concat(parts, ' ') .. ';'
+				trace.Name = log
+			end
+			UIS.TouchPan:Connect(function(positions, total, velocity, state, processed)
+				note('pan', #positions, total.X, velocity.Y, state.Name, processed)
+			end)
+			UIS.TouchRotate:Connect(function(positions, turn, velocity, state, processed)
+				note('rotate', #positions, turn, velocity, state.Name, processed)
+			end)
+			UIS.TouchSwipe:Connect(function(direction, count, processed)
+				note('swipe', direction.Name, count, processed)
+			end)
+			UIS.TouchLongPress:Connect(function(positions, state, processed)
+				note('long', positions[1].X, state.Name, processed)
+			end)
+			UIS.TouchTapInWorld:Connect(function(position, processed)
+				note('world', position.X, processed)
+			end)
+			for _, name in {'TouchEnabled', 'KeyboardEnabled', 'PreferredInput'} do
+				UIS:GetPropertyChangedSignal(name):Connect(function()
+					local value = UIS[name]
+					note(name, if type(value) == 'boolean' then value else value.Name)
+				end)
+			end
+			note(UIS.PreferredInput.Name, pcall(UIS.GetPropertyChangedSignal, UIS, 'Nothing') == false)
+		)" : R"(
+			const UIS = game.GetService('UserInputService');
+			let log = '';
+			const trace = workspace.FindFirstChild('Log');
+			const note = (...parts) => {
+				log += parts.map(String).join(' ') + ';';
+				trace.Name = log;
+			};
+			UIS.TouchPan.Connect((positions, total, velocity, state, processed) => {
+				note('pan', positions.length, total.X, velocity.Y, state.Name, processed);
+			});
+			UIS.TouchRotate.Connect((positions, turn, velocity, state, processed) => {
+				note('rotate', positions.length, turn, velocity, state.Name, processed);
+			});
+			UIS.TouchSwipe.Connect((direction, count, processed) => {
+				note('swipe', direction.Name, count, processed);
+			});
+			UIS.TouchLongPress.Connect((positions, state, processed) => {
+				note('long', positions[0].X, state.Name, processed);
+			});
+			UIS.TouchTapInWorld.Connect((position, processed) => { note('world', position.X, processed); });
+			for (const name of ['TouchEnabled', 'KeyboardEnabled', 'PreferredInput']) {
+				UIS.GetPropertyChangedSignal(name).Connect(() => {
+					const value = UIS[name];
+					note(name, typeof value === 'boolean' ? value : value.Name);
+				});
+			}
+			let refused = false;
+			try { UIS.GetPropertyChangedSignal('Nothing'); } catch { refused = true; }
+			note(UIS.PreferredInput.Name, refused);
+		)");
+		REQUIRE(runtime->Heartbeat(0.016f));
+
+		auto *ring = store.ResourceMutable<engine::scene::TouchState>();
+		TouchEvent event;
+		event.Phase = TouchGesturePhase::Change;
+		event.Contact = 1;
+		event.Position = {40.0f, 10.0f};
+		event.Fingers = 2;
+		event.Kind = TouchEventKind::Pan;
+		event.Delta = {25.0f, 0.0f};
+		event.PanVelocity = {0.0f, 8.0f};
+		ring->Push(event);
+		event.Kind = TouchEventKind::Rotate;
+		event.Scale = 0.5f;
+		event.Velocity = 2.0f;
+		ring->Push(event);
+		event.Kind = TouchEventKind::Swipe;
+		event.Direction = engine::scene::SwipeDirection::Left;
+		ring->Push(event);
+		event.Fingers = 1;
+		event.Kind = TouchEventKind::LongPress;
+		ring->Push(event);
+		event.Kind = TouchEventKind::Tap;
+		ring->Push(event);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(
+			std::string(store.InstanceNameOf(trace).Text()) ==
+			"KeyboardAndMouse true;pan 2 25 8 Change false;rotate 2 0.5 2 Change false;"
+			"swipe Left 2 false;long 40 Change false;world 40 false;"
+		);
+
+		// The world is now played on a phone.
+		engine::scene::DeviceProfile phone;
+		phone.Inputs = static_cast<uint8_t>(engine::scene::DeviceInput::Touch);
+		store.SetResource(phone);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		REQUIRE(runtime->Heartbeat(0.016f));
+		const std::string heard(store.InstanceNameOf(trace).Text());
+		CHECK(heard.ends_with("world 40 false;KeyboardEnabled false;TouchEnabled true;PreferredInput Touch;"));
 	}
 }
 
@@ -4494,6 +4675,15 @@ TEST_CASE("require evaluates each ModuleScript once and refuses what is not one"
 		workspace.CurrentCamera.FieldOfView = 45
 		assert(math.abs(read() - 45) < 0.01 and math.abs(before - 45) > 0.1)
 	)");
+
+	// A client script beside the server's shares one value among its own
+	// requires too, and not the server's.
+	CHECK(RunLocalCameraFixture(store, *runtime, Language::Luau, R"(
+		local first = require(workspace.Counter)
+		assert(first == require(workspace.Counter), 'two client requires produced two tables')
+		assert(first.Count == 1, 'the client read the server module')
+	)"));
+	CHECK(runtime->LastError().empty());
 
 	// Each refusal names its cause rather than handing back a nil that fails
 	// three files away. A cycle is named rather than exhausting the C stack.

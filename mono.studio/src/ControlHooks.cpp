@@ -2,6 +2,7 @@
 
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
+#include "PlayedInput.hpp"
 
 #include <engine/control/features/DataScene.hpp>
 #include <engine/control/features/Script.hpp>
@@ -309,6 +310,34 @@ namespace studio {
 						}
 						failure = "input event is unknown";
 						return json(nullptr);
+					}
+				);
+				// Fingers land on the played panel's emulated device, so their
+				// coordinates are its canvas's and not Studio's window's.
+				inputContext.Surface.AddTouchTools(
+					[inputContext](
+						const engine::control::TouchAutomationEvent &event, std::string &failure
+					) -> json {
+						Editor &host = inputContext.Host;
+						const size_t viewport = host.FocusedIsViewport ? host.FocusedViewport : 0;
+						if (!host.EmulatesTouch(viewport)) {
+							failure = "viewport " + std::to_string(viewport) +
+									  " emulates no touch device; choose one with device_emulation";
+							return nullptr;
+						}
+						if (host.PlayedInput->PendingTouches.size() >= 64) {
+							failure = "input queue is full";
+							return nullptr;
+						}
+						const engine::core::Vector2 canvas = host.DeviceCanvas(viewport);
+						if (event.X < 0.0f || event.Y < 0.0f || event.X >= canvas.X || event.Y >= canvas.Y) {
+							failure = "touch coordinates are outside the device's " +
+									  std::to_string(static_cast<int>(canvas.X)) + " by " +
+									  std::to_string(static_cast<int>(canvas.Y)) + " canvas";
+							return nullptr;
+						}
+						host.PlayedInput->PendingTouches.push_back(event);
+						return json{{"queued", true}, {"viewport", viewport}};
 					}
 				);
 			},

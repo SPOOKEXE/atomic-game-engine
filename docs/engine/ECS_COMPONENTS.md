@@ -133,6 +133,7 @@ state until v0.19.
 | `gui.Resolved` | 80 | 4 | yes | . | . | . | yes | Where the layout pass actually put a 2D element: absolute position, size and rotation, the clip rectangle, the drawn text size and the paint order. |
 | `gui.ResolvedStyle` | 792 | 8 | yes | . | yes | . | yes | Viewer-local result of resolving theme tokens, class rules, interaction state and direct properties. |
 | `gui.Scale` | 4 | 4 | yes | yes | . | . | . | `UIScale`: a factor that grows the parent and everything inside it, offsets, padding, corners, strokes and text sizes alike. |
+| `gui.ScreenAreas` | 64 | 4 | yes | . | . | . | . | The viewer's screen as the interface was last laid out on it, one rectangle per `Enum.ScreenInsets`, read by `GuiService:GetInsetArea`, `GetGuiInset` and `TopbarInset`. |
 | `gui.ScrollMotion` | 48 | 8 | yes | . | . | . | yes | Local overscroll state for a `ScrollingFrame`: how far a drag has pulled the canvas past its end, and the spring returning it after release. |
 | `gui.ScrollState` | 48 | 4 | yes | . | . | . | yes | What the layout worked out about a `ScrollingFrame`: the pixel canvas extent, the visible window after any bar inset, and the two thumb rectangles. |
 | `gui.Scrolling` | 64 | 4 | yes | . | . | . | . | What a `ScrollingFrame` authors: the canvas size and position, which axes scroll, and the bars' thickness, colour, images and inset. |
@@ -438,7 +439,7 @@ state until v0.19.
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
 | `scene.Tool` | 32 | 4 | yes | . | . | . | . | On a `Tool` instance: where its handle sits relative to the grip point, whether it can be used, and whether a click uses it. The grip pose and `ActivateTool` read it. |
 | `scene.ToolActivationState` | 176 | 8 | . | . | . | . | yes | Resource: the world's accepted tool uses, which each script runtime reads past its own cursor, the uses a replica still has to send, and the rate each client spends. Never saved. |
-| `scene.TouchState` | 3088 | 8 | yes | yes | . | . | yes | Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, tap, pinch) with a write count each script runtime reads up to, plus whether touch is present. It is a machine's own input, never another's. |
+| `scene.TouchState` | 7184 | 8 | yes | yes | . | . | yes | Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, tap, long press, pan, swipe, pinch, rotate) with a write count each script runtime reads up to, plus whether touch is present. It is a machine's own input, never another's. |
 | `scene.TrackedTriangle` | 20 | 4 | yes | yes | . | . | . | A surface point on its parent MeshTracker's mesh: a triangle, barycentric weights and an offset along the normal, the same spot in every pose. Computed when read. |
 | `scene.TrackedVertex` | 4 | 4 | yes | yes | . | . | . | One vertex index of its parent MeshTracker's mesh. Its world position, normal, UV, colour and PBR values are computed when read. |
 | `scene.Transform` | 28 | 4 | yes | yes | . | 10 | . | Where a thing is: a world-space CFrame, never relative to a parent. The component almost every system reads. |
@@ -453,6 +454,7 @@ state until v0.19.
 | `scene.VehicleIntent` | 40 | 8 | yes | yes | . | . | yes | The steering, throttle, brake and handbrake a vehicle acts on, and the driver lease that may write them. Not sent to clients and not in a place file. |
 | `scene.VehicleWheel` | 16 | 4 | yes | yes | . | . | . | On a `WheelConstraint`: how far it steers and how much of the vehicle's drive, brake and handbrake torque reaches it. |
 | `scene.ViewEye` | 40 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame used during presentation without changing the camera's authored transform. |
+| `scene.ViewportPoints` | 8 | 4 | yes | . | . | . | yes | Resource: the live camera's image in the logical pixels the interface and the pointer use, on a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |

@@ -728,6 +728,78 @@ TEST_CASE("a tween refuses a property with no midpoint, in both languages", "[sc
 	}
 }
 
+TEST_CASE("a script reads the screen's insets and picks which area a ScreenGui covers", "[scripting][guisurface]") {
+	for (const Language language : LANGUAGES) {
+		INFO((language == Language::Luau ? "luau" : "javascript"));
+		Interface world("guisurface.insets");
+		const Entity full = world.Make("ScreenGui", "Full", world.PlayerGui);
+		// A phone held sideways: a cutout each side and a home indicator.
+		world.Request.Display.Width = 844.0f;
+		world.Request.Display.Height = 390.0f;
+		world.Request.Display.SafeArea = {47.0f, 0.0f, 47.0f, 21.0f};
+		world.Compile();
+
+		const auto runtime = MakeRuntime(world.Data, language);
+		REQUIRE(runtime != nullptr);
+		const std::string source =
+			Note(language) +
+			(language == Language::Luau ? R"(
+			local service = game:GetService('GuiService')
+			local gui = game:GetService('Players').LocalPlayer.PlayerGui
+			local near, far = service:GetGuiInset()
+			local safe = service:GetInsetArea(Enum.ScreenInsets.CoreUISafeInsets)
+			local whole = service:GetInsetArea(Enum.ScreenInsets.None)
+			local bar = service.TopbarInset
+			assert(gui.ScreenGui.ScreenInsets == Enum.ScreenInsets.CoreUISafeInsets)
+			gui.Full.ScreenInsets = Enum.ScreenInsets.None
+			assert(gui.Full.IgnoreGuiInset)
+			gui.Full.IgnoreGuiInset = false
+			assert(gui.Full.ScreenInsets == Enum.ScreenInsets.CoreUISafeInsets)
+			gui.Full.IgnoreGuiInset = true
+			service:GetPropertyChangedSignal('TopbarInset'):Connect(function() note('turned') end)
+			note(near.X .. ' ' .. far.Y .. ' ' .. safe.Min.X .. ' ' .. safe.Max.X .. ' ' .. safe.Max.Y .. ' '
+				.. whole.Max.X .. ' ' .. bar.Max.Y)
+		)"
+									: R"(
+			const service = game.GetService('GuiService');
+			const gui = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui');
+			const [near, far] = service.GetGuiInset();
+			const safe = service.GetInsetArea(Enum.ScreenInsets.CoreUISafeInsets);
+			const whole = service.GetInsetArea(Enum.ScreenInsets.None);
+			const bar = service.TopbarInset;
+			const full = gui.FindFirstChild('Full');
+			const check = (ok) => { if (!ok) throw new Error('insets'); };
+			full.ScreenInsets = Enum.ScreenInsets.None;
+			check(full.IgnoreGuiInset);
+			full.IgnoreGuiInset = false;
+			check(full.ScreenInsets === Enum.ScreenInsets.CoreUISafeInsets);
+			full.IgnoreGuiInset = true;
+			service.GetPropertyChangedSignal('TopbarInset').Connect(() => note('turned'));
+			note([near.X, far.Y, safe.Min.X, safe.Max.X, safe.Max.Y, whole.Max.X, bar.Max.Y].join(' '));
+		)");
+		const bool ran = runtime->Run(source.c_str());
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		CHECK(world.Log() == "47 21 47 797 369 844 58");
+
+		world.Compile();
+		CHECK(world.Data.Get<engine::gui::Canvas>(world.Screen)->Area.Min == Vector2{47.0f, 0.0f});
+		CHECK(world.Data.Get<engine::gui::Canvas>(full)->Area.Max == Vector2{844.0f, 390.0f});
+
+		// Turned upright, the cutout moves to the top and the script hears it.
+		world.Request.Display.Width = 390.0f;
+		world.Request.Display.Height = 844.0f;
+		world.Request.Display.SafeArea = {0.0f, 47.0f, 0.0f, 34.0f};
+		world.Data.ClearChanges();
+		world.Compile();
+		world.Data.FlushSignals();
+		(void)runtime->Heartbeat(1.0f / 60.0f);
+		INFO(runtime->LastError());
+		CHECK(world.Log().find("turned") != std::string::npos);
+		CHECK(world.Data.Get<engine::gui::Canvas>(world.Screen)->Area.Min == Vector2{0.0f, 47.0f});
+	}
+}
+
 TEST_CASE("the collector and the service carry what an author sets", "[scripting][guisurface]") {
 	// **The audit half of this work, written as a check rather than a claim.**
 	// `ScreenGui` was said to have `ResetOnSpawn`, `DisplayOrder`, `Enabled` and

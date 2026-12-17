@@ -2890,6 +2890,7 @@ namespace client {
 				Input.SetTouchSurface(
 					engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
 				);
+			Input.Advance(SDL_GetTicksNS());
 		}
 
 		// Control requests arrive after the previous event pump. Feed them into
@@ -4070,6 +4071,7 @@ namespace client {
 		if (Window != nullptr) {
 			SDL_GetWindowSize(Window, &windowWidth, &windowHeight);
 		}
+		const engine::core::Vector2 points{static_cast<float>(windowWidth), static_cast<float>(windowHeight)};
 		const ActiveScene *displayedActiveScene = nullptr;
 		std::string displayedCameraTemporalId;
 		std::vector<engine::render::DataCaptureObjectLabel> drawnObjectLabels;
@@ -4147,9 +4149,9 @@ namespace client {
 				// A frozen factory snapshot is byte-compared at the capture barrier.
 				// Resizing it here would turn a read-only capture into a stale snapshot.
 				if (!(factoryPaused && id == Rendered)) {
-					Universe_->Enter(id, [pixelWidth, pixelHeight](engine::ecs::Store &store) {
+					Universe_->Enter(id, [pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
 						(void)engine::scene::SetViewportSize(
-							store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight)
+							store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight), points
 						);
 					});
 				}
@@ -4313,7 +4315,7 @@ namespace client {
 			// through it, so setting the eye afterwards would aim every mirror
 			// at where the client stood last frame.
 			if (ReportedJoin) {
-				Universe_->Enter(Replicated, [this, pixelWidth, pixelHeight](engine::ecs::Store &store) {
+				Universe_->Enter(Replicated, [this, pixelWidth, pixelHeight, points](engine::ecs::Store &store) {
 					// The source rig can retire before destination admission finishes.
 					// Keep its last eye in that gap instead of borrowing the local demo's.
 					if (!PortalNext || !PortalNext->Camera)
@@ -4326,7 +4328,7 @@ namespace client {
 					// the viewer, and `SetResource` replaces rather than merges.
 					// See `scene::SetViewportSize`.
 					(void)engine::scene::SetViewportSize(
-						store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight)
+						store, static_cast<uint32_t>(pixelWidth), static_cast<uint32_t>(pixelHeight), points
 					);
 				});
 
@@ -4999,7 +5001,11 @@ namespace client {
 				// window pixels, and a pointer that has left the window stops
 				// producing motion - what it does *not* do is end the hover,
 				// which is what this flag is for.
-				pointer.Inside = Input.State().Focused;
+				//
+				// After a touch the mouse is nowhere: its position is the first
+				// finger's, which has samples of its own.
+				pointer.Inside = Input.State().Focused &&
+								 Input.State().LastSource != engine::scene::InputSource::Touch;
 				pointer.ScreenOnly = true;
 
 				// **The wheel, in notches, straight from the translator.** How

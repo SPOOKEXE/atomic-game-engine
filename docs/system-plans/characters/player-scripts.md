@@ -81,7 +81,7 @@ Each frame it reads `workspace.CurrentCamera` (`CameraType`, `CameraSubject`,
 
 | `CameraType` | Behaviour |
 |---|---|
-| `Custom`, `Follow` | Orbit the subject's head (1.5 m above the root, times portal scale). Right-drag or a locked pointer turns it (`GetMouseDelta`, 0.0035 rad per pixel), a one-finger drag that lands on the right half of the screen turns it (0.006 rad per pixel), the right stick turns it, the wheel, held `I`/`O` and a pinch (distance at the pinch's start over `scale`) zoom between `Player.CameraMinZoomDistance` and `CameraMaxZoomDistance`. Pitch stops just short of straight up and down. The halves split at the middle of `PlayerGui.TouchGui`; with no `TouchGui` any finger not on the GUI turns |
+| `Custom`, `Follow` | Orbit the subject's head (1.5 m above the root, times portal scale). Right-drag or a locked pointer turns it (`GetMouseDelta`, 0.0035 rad per pixel), a one-finger drag that lands on no GUI and is not the thumbstick's turns it (0.006 rad per pixel), the right stick turns it, the wheel, held `I`/`O` and a pinch of two such fingers (the distance at its start over how far they spread) zoom between `Player.CameraMinZoomDistance` and `CameraMaxZoomDistance`. Pitch stops just short of straight up and down. |
 | `Scriptable`, `Fixed`, `Attach`, `Watch`, `Track` | Hands off: the pose is a script's. The module releases the pointer and the facing it set |
 
 Inside the orbit:
@@ -196,7 +196,7 @@ request and nothing places the camera.
 On a touch screen (`UserInputService.TouchEnabled`), or after the first
 `TouchStarted`, the module builds `PlayerGui.TouchGui`: a `ScreenGui` with
 `ThumbstickBase` and `ThumbstickKnob` frames and a `JumpButton` text button at
-the bottom right. They are plain instances; a game restyles them in place, or
+the bottom right, laid out inside the device's safe area. They are plain instances; a game restyles them in place, or
 puts its own `TouchGui` with those names in `PlayerGui` first and the module
 uses it. `LastInputTypeChanged` to `Touch` shows the controls and to the
 keyboard or mouse hides them.
@@ -215,25 +215,27 @@ keyboard or mouse hides them.
 | `Scriptable` | The keys do not walk or jump |
 
 Click-to-move casts a ray from `CurrentCamera` through the point (its
-`FieldOfView` and the `TouchGui` size) with `workspace:Raycast`, and walks in a
+`FieldOfView` and `ViewportSize`) with `workspace:Raycast`, and walks in a
 straight line to the hit with `Player:Move(direction, false)` until within 1 m
 along the ground. It finds no path around obstacles. Any key, stick or thumb
 input cancels it. `ControlModule:MoveTo(point)` sets the same target, and
-`GetTouchGui()` returns the `ScreenGui`.
+`GetTouchGui()` returns the `ScreenGui`. `OwnsTouch(input)` says whether a finger
+is the stick's or the jump button's, which is how `CameraController` knows the
+fingers that are its own: one of those turns and two zoom, so a thumb on the stick
+and a finger looking around are never a pinch.
 
 Touch is engine input, not mouse emulation: `input::Translator` drops SDL's
 `SDL_TOUCH_MOUSEID` mouse events and records each finger in
-`scene::TouchState`, a ring of `Started`, `Moved`, `Ended`, `Tap` and `Pinch`
-events that each script runtime reads up to its own count, so a tap between
-two ticks is not lost. The first finger also drives the 2D interface's primary
-pointer, so a tap presses a GUI button. `UserInputService` fires `TouchStarted`,
-`TouchMoved`, `TouchEnded` (one `InputObject` per finger in Luau, with
-`UserInputType.Touch`), `TouchTap(positions, processed)` and
-`TouchPinch(positions, scale, velocity, state, processed)`, and `InputBegan`,
-`InputChanged` and `InputEnded` for each finger. `gameProcessedEvent` is true
-when the finger landed on a `ScreenGui` element that takes input
-(`gui::ScreenTakesInputAt`). The client's `emulate_touch` control tool injects
-fingers through the same SDL path.
+`scene::TouchState`, a ring of finger events and gestures that each script
+runtime reads up to its own count, so a tap between two ticks is not lost. Each
+finger also presses the 2D interface on its own. `UserInputService` fires
+`TouchStarted`, `TouchMoved` and `TouchEnded` (one `InputObject` per finger, with
+`UserInputType.Touch`), `InputBegan`, `InputChanged` and `InputEnded` for each
+finger, and the gestures `TouchTap`, `TouchTapInWorld`, `TouchLongPress`,
+`TouchPan`, `TouchPinch`, `TouchRotate` and `TouchSwipe`. `gameProcessedEvent` is
+true when the finger landed on a `ScreenGui` element that takes input
+(`gui::ScreenTakesInputAt`). The `emulate_touch` control tool injects fingers
+through the same path, in the client and on a Studio panel's emulated device.
 
 ### `RunService:BindToRenderStep`
 

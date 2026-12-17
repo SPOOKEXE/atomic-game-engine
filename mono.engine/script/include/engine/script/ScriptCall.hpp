@@ -632,6 +632,10 @@ namespace engine::script {
 		// in Roblox. The pair that wanted it is `UserInputService`'s.
 		virtual void ReturnVector2(const core::Vector2 &value) = 0;
 
+		// Several `Vector2`s as separate results: a tuple in Luau, an array in
+		// JavaScript, as `ReturnTuple` is for strings.
+		virtual void ReturnVector2s(std::span<const core::Vector2> values) = 0;
+
 		// One `Ray`, which is what `Camera:ViewportPointToRay` answers with.
 		virtual void ReturnRay(const core::Ray &value) = 0;
 

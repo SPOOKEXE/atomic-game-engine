@@ -1159,6 +1159,9 @@ namespace engine::gui {
 		 true},
 		{"gui.PointerInteraction",
 		 "The element the local viewer's pointer is over and the one it holds, read by `GuiState`."},
+		{"gui.ScreenAreas",
+		 "The viewer's screen as the interface was last laid out on it, one rectangle per "
+		 "`Enum.ScreenInsets`, read by `GuiService:GetInsetArea`, `GetGuiInset` and `TopbarInset`."},
 		{"gui.PresentationState",
 		 "The local, derived override sample of an `AnimationPlayback`, rebuilt from the caller's explicit "
 		 "UI timeline and never saved or replicated.",
@@ -1526,6 +1529,9 @@ namespace engine::gui {
 		);
 		ecs::Components::Register<LayoutMemory>(
 			"gui.LayoutMemory", WriteTransientStates<LayoutMemory>, ReadTransientStates<LayoutMemory>
+		);
+		ecs::Components::Register<ScreenAreas>(
+			"gui.ScreenAreas", WriteTransientStates<ScreenAreas>, ReadTransientStates<ScreenAreas>
 		);
 	}
 }

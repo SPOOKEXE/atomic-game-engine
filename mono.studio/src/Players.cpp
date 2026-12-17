@@ -127,6 +127,7 @@ namespace studio {
 		}
 
 		bool drove = false;
+		bool touched = false;
 
 		Universe->Enter(world, [&](Store &store) {
 			// The device is the world's whether or not anybody is in it yet: a
@@ -157,18 +158,24 @@ namespace studio {
 				}
 
 				// A touch device's fingers are the translator's, which
-				// `EmulateTouch` fed this frame. The ring carries its own read
-				// counts, so a whole copy loses nothing a script has not read.
+				// `EmulateTouch` fed this frame. Only what happened while this panel
+				// was played is its world's, and a panel played no more hears the
+				// lifts of the fingers it held.
 				if (touch) {
-					if (driving) {
-						engine::scene::TouchState fingers = PlayedInput->Translator.Touches();
-						fingers.Enabled = true;
-						store.SetResource(fingers);
-					} else if (!store.HasResource<engine::scene::TouchState>()) {
-						engine::scene::TouchState idle;
-						idle.Enabled = true;
-						store.SetResource(idle);
+					engine::scene::TouchState fingers;
+					if (const auto *had = store.Resource<engine::scene::TouchState>()) fingers = *had;
+					const engine::scene::TouchState &heard = PlayedInput->Translator.Touches();
+					if (driving || fingers.Active > 0) {
+						for (uint64_t at = std::max(device->TouchesSeen, heard.Oldest()); at < heard.Written;
+							 at++) {
+							fingers.Push(heard.At(at));
+							touched = true;
+						}
 					}
+					device->TouchesSeen = heard.Written;
+					fingers.Active = driving ? heard.Active : 0;
+					fingers.Enabled = true;
+					store.SetResource(fingers);
 				} else if (auto *fingers = store.ResourceMutable<engine::scene::TouchState>();
 						   fingers != nullptr && fingers->Enabled) {
 					// The replica keeps its touch row; a device without touch
@@ -249,6 +256,12 @@ namespace studio {
 			typed.Down = input->Down;
 			if (!keyboard) input->Down = {};
 			if (input->Down.Any()) input->LastSource = engine::scene::InputSource::Keyboard;
+
+			// The first finger is the pointer scripts read, as in the client.
+			if (touched) {
+				input->LastSource = engine::scene::InputSource::Touch;
+				input->MousePosition = translated.MousePosition;
+			}
 
 			// All pointer motion is forwarded, as in the client: whether it turns
 			// the camera is the camera script's rule, and `InputChanged` hears
@@ -414,6 +427,9 @@ namespace studio {
 		}
 
 		view->World = replica;
+		// A client is played on the device its run was started from.
+		if (const DeviceEmulation &from = PanelPreview(splitFrom).Device; from.Active())
+			view->GuiPreview.Device.Follow(from);
 		view->CameraMemory.Place(replica, ViewportCameraPose{view->Frame, view->Yaw, view->Pitch});
 		view->SplitBeside = splitFrom + 1;
 		view->DockInto = 0;

@@ -302,7 +302,7 @@ namespace engine::scene {
 	// input is written. A reader more than this far behind loses the oldest.
 	//
 	// @since v0.26
-	inline constexpr size_t TOUCH_EVENT_CAPACITY = 64;
+	inline constexpr size_t TOUCH_EVENT_CAPACITY = 128;
 
 	// What one touch event reports.
 	//
@@ -318,9 +318,29 @@ namespace engine::scene {
 		Tap,
 		// Two fingers moved apart or together.
 		Pinch,
+		// Two fingers turned around each other.
+		Rotate,
+		// The held fingers dragged past a tap's travel.
+		Pan,
+		// The fingers dragged quickly in one direction and lifted.
+		Swipe,
+		// A finger stayed where it landed for half a second.
+		LongPress,
 	};
 
-	// Where a pinch is, as `Enum.UserInputState` spells it.
+	// Which way a swipe went, as `Enum.SwipeDirection` spells it.
+	//
+	// @since v0.27
+	enum class SwipeDirection : uint8_t {
+		Right,
+		Left,
+		Up,
+		Down,
+		None,
+		Count,
+	};
+
+	// Where a gesture is, as `Enum.UserInputState` spells it.
 	//
 	// @since v0.26
 	enum class TouchGesturePhase : uint8_t {
@@ -331,21 +351,27 @@ namespace engine::scene {
 
 	// One touch edge or gesture, in window pixels.
 	//
-	// Contact events (`Started`, `Moved`, `Ended`, `Tap`) describe one finger.
-	// A `Pinch` describes two: `Position` and `Other` are the two fingers.
+	// Contact events (`Started`, `Moved`, `Ended`, `Tap`, `LongPress`) describe one
+	// finger. A `Pinch` and a `Rotate` describe two: `Position` and `Other` are the
+	// two fingers. A `Pan` and a `Swipe` describe `Fingers` of them, of which the
+	// first two have a position.
 	//
 	// @since v0.26
 	struct TouchEvent {
 		// The finger's position, or the first pinching finger's.
 		core::Vector2 Position;
-		// Motion since this finger's previous event.
+		// Motion since this finger's previous event. A pan's or swipe's total
+		// translation since it began.
 		core::Vector2 Delta;
 		// Where the finger landed. Read by the script pump to decide whether
 		// the touch began on the 2D interface.
 		core::Vector2 StartPosition;
-		// The second pinching finger. Zero for a contact event.
+		// The second finger. Zero for a contact event.
 		core::Vector2 Other;
-		// A pinch's distance over its distance when it began.
+		// How fast a pan moves, in pixels per second.
+		core::Vector2 PanVelocity;
+		// A pinch's distance over its distance when it began, or a rotation's
+		// turn since it began, in radians and clockwise on the screen.
 		float Scale = 1.0f;
 		// How fast `Scale` changed, per second.
 		float Velocity = 0.0f;
@@ -353,8 +379,10 @@ namespace engine::scene {
 		uint32_t Contact = 0;
 		TouchEventKind Kind = TouchEventKind::Started;
 		TouchGesturePhase Phase = TouchGesturePhase::Begin;
-		// Explicit padding, so a save carries no unwritten bytes.
-		uint8_t Reserved[2] = {};
+		// How many fingers took part.
+		uint8_t Fingers = 1;
+		// Which way a `Swipe` went.
+		SwipeDirection Direction = SwipeDirection::None;
 	};
 
 	// The touch screen, as a world can see it.
@@ -400,8 +428,11 @@ namespace engine::scene {
 		}
 	};
 
-	// The `Enum.UserInputState` member a pinch phase reports as.
+	// The `Enum.UserInputState` member a gesture phase reports as.
 	const char *Describe(TouchGesturePhase phase);
+
+	// The `Enum.SwipeDirection` member a swipe reports as.
+	const char *Describe(SwipeDirection direction);
 
 	// What the player is doing this frame.
 	//

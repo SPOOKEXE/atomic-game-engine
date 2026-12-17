@@ -628,6 +628,24 @@ namespace engine::gui {
 		Sibling = 1,
 	};
 
+	// Which part of the screen a `ScreenGui` covers, Roblox's `Enum.ScreenInsets`.
+	//
+	// The engine draws no bar of its own, so `DeviceSafeInsets` and
+	// `CoreUISafeInsets` differ only where a host reserves one
+	// (`DisplayProfile::TopInset`) or an overlay such as a keyboard covers an edge.
+	//
+	// @since v0.27
+	enum class ScreenInsets : uint8_t {
+		// The whole screen, under cutouts and rounded corners.
+		None = 0,
+		// Clear of the device's own cutouts.
+		DeviceSafeInsets = 1,
+		// Clear of those and of everything the host covers. The default.
+		CoreUISafeInsets = 2,
+		// The strip along the safe area's top where a top bar sits.
+		TopbarSafeInsets = 3,
+	};
+
 	// How a collector's authored reference canvas reaches its presentation area.
 	// `Stretch` preserves the existing independent X and Y scaling; the other
 	// policies retain aspect ratio except `None`, which presents authored pixels
@@ -761,6 +779,7 @@ namespace engine::gui {
 	const char *Describe(OutlineMode value);
 	const char *Describe(TextFitMode value);
 	const char *Describe(ZIndexBehavior value);
+	const char *Describe(ScreenInsets value);
 	const char *Describe(CollectorScaleMode value);
 	const char *Describe(SurfaceSizingMode value);
 	const char *Describe(ViewportUpdateMode value);

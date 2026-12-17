@@ -43,6 +43,13 @@ TEST_CASE(
 	CHECK(ray.Direction.Z == Approx(-1.0f));
 	CHECK(ray.Origin.X == Approx(1.0f));
 
+	// On a dense display the answer is the pointer's own logical pixels.
+	REQUIRE(scene::SetViewportSize(store, 600, 300, core::Vector2{200, 100}));
+	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
+	CHECK(viewport.Size == core::Vector2{200, 100});
+	REQUIRE(scene::SetViewportSize(store, 200, 100));
+	CHECK_FALSE(store.HasResource<scene::ViewportPoints>());
+
 	// The top-right corner: x = aspect, y = 1 on the plane one metre out.
 	ray = scene::ViewportPointToRay(viewport, core::Vector2{200, 0});
 	const core::Vector3 expected = core::Vector3{2.0f, 1.0f, -1.0f}.Unit();

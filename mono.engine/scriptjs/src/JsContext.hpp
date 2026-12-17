@@ -334,6 +334,9 @@ namespace engine::script {
 		// same name.
 		std::unordered_map<uint32_t, JSValue> Prototypes;
 
+		// Each finger's `InputObject` by `InputReport::Contact`, owned.
+		std::unordered_map<uint32_t, JSValue> TouchObjects;
+
 		// Kept so the prototypes can be freed with the context.
 		std::vector<JSValue> Owned;
 

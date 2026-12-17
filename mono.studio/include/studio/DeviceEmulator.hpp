@@ -266,6 +266,9 @@ namespace studio {
 		uint32_t SeenRecenter = 0;
 		// The mouse standing in for fingers.
 		TouchDrag Touch;
+		// How many of the translator's touch events this panel's world has been
+		// given or passed over.
+		uint64_t TouchesSeen = 0;
 		// Draw a headset's two eyes side by side, as the headset shows them,
 		// rather than one eye as a desktop mirror does.
 		bool Stereo = true;
@@ -280,6 +283,9 @@ namespace studio {
 
 		// Selects a preset and takes its input kinds.
 		void Select(size_t preset);
+
+		// Emulates what another panel does, with nothing held.
+		void Follow(const DeviceEmulation &other);
 
 		// Whether this panel draws a headset's two eyes.
 		bool StereoActive() const;

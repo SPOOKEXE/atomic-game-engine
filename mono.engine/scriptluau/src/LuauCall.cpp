@@ -964,6 +964,11 @@ namespace engine::script {
 				Pushed++;
 			}
 
+			void ReturnVector2s(std::span<const core::Vector2> values) override {
+				for (const core::Vector2 &value : values)
+					ReturnVector2(value);
+			}
+
 			void ReturnRay(const core::Ray &value) override {
 				*PushRay(State) = value;
 				Pushed++;

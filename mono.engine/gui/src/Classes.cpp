@@ -119,6 +119,7 @@ namespace engine::gui {
 		GUI_ENUM_NAME(ItemLineAlignment, "ItemLineAlignment")
 		GUI_ENUM_NAME(FlexMode, "UIFlexMode")
 		GUI_ENUM_NAME(ZIndexBehavior, "ZIndexBehavior")
+		GUI_ENUM_NAME(ScreenInsets, "ScreenInsets")
 		GUI_ENUM_NAME(CollectorScaleMode, "CollectorScaleMode")
 		GUI_ENUM_NAME(SurfaceSizingMode, "SurfaceSizingMode")
 		GUI_ENUM_NAME(ViewportUpdateMode, "ViewportUpdateMode")
@@ -196,6 +197,7 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(ItemLineAlignment, 5)
 		GUI_ENUM_COUNT(FlexMode, 5)
 		GUI_ENUM_COUNT(ZIndexBehavior, 2)
+		GUI_ENUM_COUNT(ScreenInsets, 4)
 		GUI_ENUM_COUNT(CollectorScaleMode, 5)
 		GUI_ENUM_COUNT(SurfaceSizingMode, 2)
 		GUI_ENUM_COUNT(ViewportUpdateMode, 4)
@@ -1145,7 +1147,8 @@ namespace engine::gui {
 		};
 
 		constexpr ecs::PropertyDoc SCREEN_GUI_PROPERTY_DOCS[] = {
-			{"IgnoreGuiInset", "Covers the top bar's strip as well."},
+			{"IgnoreGuiInset", "Covers the whole screen; the same as ScreenInsets = None."},
+			{"ScreenInsets", "Which part of the screen it covers: all of it, or clear of cutouts and bars."},
 		};
 
 		constexpr ecs::PropertyDoc SURFACE_GUI_PROPERTY_DOCS[] = {
@@ -1406,6 +1409,7 @@ namespace engine::gui {
 			{"SelectedObject", "Element gamepad or keyboard selection is on; empty for none."},
 			{"MenuIsOpen", "Whether a platform menu covers the game; set by the host."},
 			{"AutoSelectGuiEnabled", "Lets moving the selection pick an element when nothing is selected."},
+			{"TopbarInset", "Strip along the top of the safe area where a top bar sits, in screen pixels."},
 		};
 
 		// The node canvas classes start dark, rounded and laid out, so one made
@@ -1520,6 +1524,7 @@ namespace engine::gui {
 			RegisterEnum<ItemLineAlignment>();
 			RegisterEnum<FlexMode>();
 			RegisterEnum<ZIndexBehavior>();
+			RegisterEnum<ScreenInsets>();
 			RegisterEnum<CollectorScaleMode>();
 			RegisterEnum<SurfaceSizingMode>();
 			RegisterEnum<ViewportUpdateMode>();
@@ -2177,6 +2182,29 @@ namespace engine::gui {
 			// On `ScreenGui` alone, because the inset is the *screen*'s top bar
 			// and a surface gui projected onto a wall has no such thing.
 			Classes::Property<&Layer::IgnoreGuiInset>(screenGui, "IgnoreGuiInset");
+			PropertyDescriptor screenInsets = EnumField<&Layer::SafeInsets>("ScreenInsets");
+			screenInsets.Kind = PropertyKind::Computed;
+			screenInsets.Get = [](const ecs::Store &store, ecs::Entity subject, void *out) {
+				const auto *layer = store.Get<Layer>(subject);
+				if (layer == nullptr) return false;
+				*static_cast<core::Name *>(out) = ecs::EnumTable::MemberAt(
+					EnumNameOf<ScreenInsets>(), static_cast<size_t>(layer->Insets())
+				);
+				return true;
+			};
+			screenInsets.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
+				size_t ordinal = 0;
+				if (!ecs::EnumTable::OrdinalOf(
+						EnumNameOf<ScreenInsets>(), *static_cast<const core::Name *>(value), ordinal
+					))
+					return false;
+				auto *layer = store.GetMutable<Layer>(subject);
+				if (layer == nullptr) return false;
+				layer->SafeInsets = static_cast<ScreenInsets>(ordinal);
+				layer->IgnoreGuiInset = layer->SafeInsets == ScreenInsets::None;
+				return true;
+			};
+			Classes::Computed(screenGui, screenInsets);
 
 			Classes::Property<&Surface::Adornee>(surfaceGui, "Adornee");
 			Classes::Property<&Surface::PixelsPerStud>(surfaceGui, "PixelsPerStud");
@@ -2349,6 +2377,21 @@ namespace engine::gui {
 			Classes::Property<&GuiServiceState::SelectedObject>(guiService, "SelectedObject");
 			Classes::Property<&GuiServiceState::MenuIsOpen>(guiService, "MenuIsOpen");
 			Classes::Property<&GuiServiceState::AutoSelectGuiEnabled>(guiService, "AutoSelectGuiEnabled");
+			PropertyDescriptor topbarInset;
+			topbarInset.Name = core::Name("TopbarInset");
+			topbarInset.Type = PropertyType::Rect;
+			topbarInset.Size = sizeof(core::Rect);
+			topbarInset.Kind = PropertyKind::Computed;
+			topbarInset.Writable = false;
+			topbarInset.Reads = &ComponentSet::Intern({Components::Of<ScreenAreas>()});
+			topbarInset.Writes = &ComponentSet::Intern({});
+			topbarInset.Get = [](const ecs::Store &store, ecs::Entity service, void *out) {
+				const auto *areas = store.Get<ScreenAreas>(service);
+				*static_cast<core::Rect *>(out) =
+					areas != nullptr ? areas->Of(ScreenInsets::TopbarSafeInsets) : core::Rect{};
+				return true;
+			};
+			Classes::Computed(guiService, topbarInset);
 
 			// Referenced so the compiler does not warn about ids the tree needs
 			// and no property hangs off. Each is a real class a script may
@@ -2507,6 +2550,7 @@ namespace engine::gui {
 				 {"Enabled", "DisplayOrder", "ResetOnSpawn", "ZIndexBehavior"})
 				TagProperty(layerCollector, property, "Behavior");
 			TagProperty(screenGui, "IgnoreGuiInset", "Layout");
+			TagProperty(screenGui, "ScreenInsets", "Layout");
 			TagProperty(uiMask, "CornerRadius", "Geometry");
 			TagProperty(uiMask, "Enabled", "Behavior");
 			TagProperty(uiStroke, "Enabled", "Behavior");

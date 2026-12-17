@@ -80,7 +80,25 @@ namespace engine::script {
 
 		// Where it came from.
 		scene::InputSource Source = scene::InputSource::Keyboard;
+
+		// The finger, as `scene::TouchEvent::Contact`, or zero. Reports of one
+		// finger reach a script as one `InputObject`, rewritten each time, which is
+		// the identity Roblox gives a touch: a script compares the object a button's
+		// `InputBegan` handed it with the one `UserInputService.InputEnded` does.
+		uint32_t Contact = 0;
 	};
+
+	// Rewrites a finger's report with a newer one. A report that says where the
+	// finger is but not how far it came keeps or works out `Delta`.
+	void FollowTouch(InputReport &held, const InputReport &now);
+
+	// How many lifted fingers' `InputObject`s a runtime keeps. The interface's
+	// events arrive after the input pump, so a lift is not the last report of a
+	// finger.
+	inline constexpr uint32_t LIFTED_TOUCHES_KEPT = 16;
+
+	// Whether a runtime may drop a finger's `InputObject` as `landed` lands.
+	bool TouchForgotten(const InputReport &held, uint32_t landed);
 
 	// --- the four reports a frame can produce ---------------------------------
 	//
@@ -134,11 +152,15 @@ namespace engine::script {
 	// `Enum.UserInputType.Touch` input in window pixels.
 	InputReport TouchReport(const scene::TouchEvent &event);
 
+	// The `UserInputService` signal one gesture fires. Not for a finger's own
+	// `Started`, `Moved` and `Ended`, which fire two each.
+	core::Name TouchSignalOf(scene::TouchEventKind kind);
+
 	// The `InputObject` a `GuiObject`'s `InputBegan`, `InputEnded` and
 	// `InputChanged` hand over for one router event, in canvas pixels.
 	//
-	// A press made by a finger reads as `Enum.UserInputType.Touch`, because the
-	// router has one pointer and only the input state knows what moved it.
+	// One made by a finger reads as `Enum.UserInputType.Touch` and carries the
+	// finger.
 	//
 	// @param event What the router said happened.
 	// @param input This world's input state, or null when nobody writes one.
@@ -147,7 +169,8 @@ namespace engine::script {
 	InputReport GuiReport(const gui::GuiEvent &event, const scene::InputState *input);
 
 	// Whether a touch event belongs to the 2D interface: the finger landed on
-	// an element that takes input, or, for a pinch, either finger is on one.
+	// an element that takes input, or, for a pinch or rotation, either finger is
+	// on one.
 	// What a touch's `gameProcessedEvent` is, decided by position rather than
 	// by the router's events because every finger needs its own answer.
 	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event);
@@ -241,6 +264,9 @@ namespace engine::script {
 		// arch-waiver ecs-copy: which source a binding listens for, which the script
 		// chose. No input's state is held here.
 		scene::InputSource Source = scene::InputSource::Count;
+
+		// The finger, for a held touch. Zero for a claim a script made.
+		uint32_t Contact = 0;
 
 		// Whether an input is one this claim is for.
 		bool Covers(const InputReport &report) const {

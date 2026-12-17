@@ -2677,30 +2677,8 @@ namespace engine::gui {
 				if (!ValidDisplay(screen)) {
 					return false;
 				}
-				const Screen logical = CollectorProfile(screen);
 				const Layer *layer = store.Get<Layer>(collector);
-				if (layer != nullptr && layer->IgnoreGuiInset) {
-					out = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
-				} else {
-					// A cutout and a keyboard can reserve the same edge. They do not
-					// stack: both describe the first usable pixel, so the larger one
-					// wins. The legacy top inset is one more top reservation while
-					// hosts move to `DisplayProfile::SafeArea`.
-					const float left = std::max(logical.SafeArea.Left, logical.Occluded.Left);
-					const float top =
-						std::max({logical.TopInset, logical.SafeArea.Top, logical.Occluded.Top});
-					const float right = std::max(logical.SafeArea.Right, logical.Occluded.Right);
-					const float bottom = std::max(logical.SafeArea.Bottom, logical.Occluded.Bottom);
-					out = Rect{
-						Vector2{std::clamp(left, 0.0f, logical.Width), std::clamp(top, 0.0f, logical.Height)},
-						Vector2{
-							std::clamp(logical.Width - std::max(right, 0.0f), 0.0f, logical.Width),
-							std::clamp(logical.Height - std::max(bottom, 0.0f), 0.0f, logical.Height),
-						},
-					};
-					out.Max.X = std::max(out.Min.X, out.Max.X);
-					out.Max.Y = std::max(out.Min.Y, out.Max.Y);
-				}
+				out = InsetArea(screen, layer != nullptr ? layer->Insets() : ScreenInsets::CoreUISafeInsets);
 
 				// **A screen gui always clips and has no property saying so**,
 				// which is Roblox's shape: the canvas *is* the display, so there
@@ -3047,6 +3025,56 @@ namespace engine::gui {
 		return false;
 	}
 
+	Rect InsetArea(const Screen &screen, ScreenInsets insets) {
+		if (!ValidDisplay(screen)) return {};
+		const Screen logical = CollectorProfile(screen);
+		if (insets == ScreenInsets::None)
+			return Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+
+		float left = logical.SafeArea.Left;
+		float top = logical.SafeArea.Top;
+		float right = logical.SafeArea.Right;
+		float bottom = logical.SafeArea.Bottom;
+		const float bar = logical.TopInset > 0.0f ? logical.TopInset : top + TOPBAR_HEIGHT;
+		if (insets != ScreenInsets::DeviceSafeInsets) {
+			left = std::max(left, logical.Occluded.Left);
+			right = std::max(right, logical.Occluded.Right);
+		}
+		if (insets == ScreenInsets::CoreUISafeInsets) {
+			// A cutout, a bar and a keyboard can reserve the same edge. They do not
+			// stack: each describes the first usable pixel, so the largest wins.
+			top = std::max({logical.TopInset, top, logical.Occluded.Top});
+			bottom = std::max(bottom, logical.Occluded.Bottom);
+		}
+
+		Rect area{
+			Vector2{std::clamp(left, 0.0f, logical.Width), std::clamp(top, 0.0f, logical.Height)},
+			Vector2{
+				std::clamp(logical.Width - right, 0.0f, logical.Width),
+				insets == ScreenInsets::TopbarSafeInsets
+					? std::clamp(bar, 0.0f, logical.Height)
+					: std::clamp(logical.Height - bottom, 0.0f, logical.Height),
+			},
+		};
+		area.Max.X = std::max(area.Min.X, area.Max.X);
+		area.Max.Y = std::max(area.Min.Y, area.Max.Y);
+		return area;
+	}
+
+	namespace {
+		// Tells scripts what screen the interface is on, through the `GuiService`.
+		void PublishScreen(Store &store, const Screen &screen) {
+			const Entity service = GuiServiceOf(store);
+			if (service == ecs::NULL_ENTITY) return;
+			ScreenAreas areas;
+			for (size_t index = 0; index < std::size(areas.Areas); index++)
+				areas.Areas[index] = InsetArea(screen, static_cast<ScreenInsets>(index));
+			const auto *told = store.Get<ScreenAreas>(service);
+			if (told == nullptr || !std::equal(std::begin(areas.Areas), std::end(areas.Areas), told->Areas))
+				store.Set(service, areas);
+		}
+	}
+
 	size_t Layout(
 		Store &store,
 		const Screen &screen,
@@ -3059,6 +3087,7 @@ namespace engine::gui {
 		// Forces the class table up before the first `IsA` below, which is
 		// what makes a store that has never seen this module still lay out.
 		LayoutClasses();
+		PublishScreen(store, screen);
 		// Node canvases place their `Rows` ports and widgets before anything
 		// resolves. A compile has already done so; a host laying out alone has not.
 		detail::ArrangeNodeCanvases(store);

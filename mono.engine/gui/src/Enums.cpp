@@ -644,6 +644,20 @@ namespace engine::gui {
 		return "Sibling";
 	}
 
+	const char *Describe(ScreenInsets value) {
+		switch (value) {
+		case ScreenInsets::None:
+			return "None";
+		case ScreenInsets::DeviceSafeInsets:
+			return "DeviceSafeInsets";
+		case ScreenInsets::CoreUISafeInsets:
+			return "CoreUISafeInsets";
+		case ScreenInsets::TopbarSafeInsets:
+			return "TopbarSafeInsets";
+		}
+		return "CoreUISafeInsets";
+	}
+
 	const char *Describe(CollectorScaleMode value) {
 		switch (value) {
 		case CollectorScaleMode::Stretch:

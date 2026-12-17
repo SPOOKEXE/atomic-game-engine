@@ -20,6 +20,14 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	// The live camera's image in the logical pixels the interface and the pointer
+	// use, on a display where those are not physical ones. `SetViewportSize`
+	// writes it. Never saved: it describes a host's screen, not the world.
+	struct ViewportPoints {
+		// Logical width and height.
+		core::Vector2 Size;
+	};
+
 	// The eye, lens and image a host last presented one camera through.
 	//
 	// A resource that stays between frames, unlike `ViewEye`, so a script

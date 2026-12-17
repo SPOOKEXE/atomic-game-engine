@@ -324,6 +324,102 @@ declare interface TouchPinchSignal {
 	): RBXScriptConnection;
 }
 
+// What `TouchPan` calls a handler with.
+declare interface TouchPanSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			totalTranslation: Vector2,
+			velocity: Vector2,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchSwipe` calls a handler with.
+declare interface TouchSwipeSignal {
+	Connect(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			swipeDirection: Enum.SwipeDirection,
+			numberOfTouches: number,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchLongPress` calls a handler with.
+declare interface TouchLongPressSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchTapInWorld` calls a handler with.
+declare interface TouchTapInWorldSignal {
+	Connect(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			position: Vector2,
+			processedByUI: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
+// What `TouchRotate` calls a handler with.
+declare interface TouchRotateSignal {
+	Connect(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+	Once(
+		handler: (
+			touchPositions: Vector2[],
+			rotation: number,
+			velocity: number,
+			state: Enum.UserInputState,
+			gameProcessedEvent: boolean
+		) => void
+	): RBXScriptConnection;
+}
+
 // What the gamepad connection signals call a handler with.
 declare interface GamepadConnectionSignal {
 	Connect(handler: (gamepad: Enum.UserInputType) => void): RBXScriptConnection;
@@ -346,6 +442,10 @@ declare interface UserInputService {
 
 	// True when the machine has a touch screen or a finger has landed.
 	readonly TouchEnabled: boolean;
+
+	// What to show prompts and controls for: the kind of device last used, among
+	// the ones this machine has.
+	readonly PreferredInput: Enum.PreferredInput;
 
 	// These devices are not implemented, so their capability flags stay false.
 	readonly VREnabled: boolean;
@@ -370,19 +470,40 @@ declare interface UserInputService {
 	readonly LastInputTypeChanged: LastInputTypeSignal;
 
 	// One finger landing, moving and lifting, as `UserInputType.Touch` in
-	// window pixels. Each event builds its own `InputObject` in this language.
+	// window pixels. The same `InputObject` is handed over from `TouchStarted` to
+	// `TouchEnded`, and by a `GuiObject`'s input signals.
 	// `gameProcessedEvent` is true when the finger landed on a GUI element that
 	// takes input.
 	readonly TouchStarted: InputSignal;
 	readonly TouchMoved: InputSignal;
 	readonly TouchEnded: InputSignal;
 
-	// A finger lifted soon after landing without travelling or pinching.
+	// A finger lifted soon after landing without travelling. `TouchTapInWorld`
+	// fires for the same tap with its one position.
 	readonly TouchTap: TouchTapSignal;
+	readonly TouchTapInWorld: TouchTapInWorldSignal;
+
+	// A finger held half a second where it landed, then each move until it lifts.
+	readonly TouchLongPress: TouchLongPressSignal;
 
 	// Two fingers' positions, their distance over the distance at the start,
 	// how fast that changes per second, and `Begin`, `Change` or `End`.
 	readonly TouchPinch: TouchPinchSignal;
+
+	// The same two fingers turning around each other: the turn since it began, in
+	// radians and clockwise, and how fast it turns per second.
+	readonly TouchRotate: TouchRotateSignal;
+
+	// The held fingers dragged: the first two's positions, how far they moved
+	// together since the first landed, and pixels per second.
+	readonly TouchPan: TouchPanSignal;
+
+	// A quick drag that lifted: which way, and how many fingers.
+	readonly TouchSwipe: TouchSwipeSignal;
+
+	// Fires with nothing when the property's answer changes: `TouchEnabled` and
+	// the other device flags, `PreferredInput`, or a property a script wrote.
+	GetPropertyChangedSignal(property: string): PropertyChangedSignal;
 
 	IsKeyDown(key: Enum.KeyCode): boolean;
 
@@ -413,9 +534,9 @@ declare interface UserInputService {
 }
 
 // What `UserInputService` deliberately does not have, and it is the half a
-// migrating author needs most: no touch surface, no cursor image in `render`,
-// and no keyboard-layout query below L12. The six touch signals, `MouseIcon`
-// and `GetStringForKeyCode` are absent rather than present and useless.
+// migrating author needs most: no cursor image in `render` and no
+// keyboard-layout query below L12. `MouseIcon` and `GetStringForKeyCode` are
+// absent rather than present and useless.
 // `TextBoxFocused` and its twin are absent for a different reason: the fact
 // exists and reaches a script as `textBox.Focused`, and a world-subject row
 // firing about an instance would put the two input pumps in each other's work.
@@ -901,10 +1022,12 @@ declare namespace Enum {
 	interface ParticleOrientation extends EnumItem { readonly __enum: "ParticleOrientation"; }
 	interface ParticleResponse extends EnumItem { readonly __enum: "ParticleResponse"; }
 	interface PassStage extends EnumItem { readonly __enum: "PassStage"; }
+	interface PreferredInput extends EnumItem { readonly __enum: "PreferredInput"; }
 	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
+	interface ScreenInsets extends EnumItem { readonly __enum: "ScreenInsets"; }
 	interface ScreenSpaceReflectionsQuality extends EnumItem { readonly __enum: "ScreenSpaceReflectionsQuality"; }
 	interface ScriptLanguage extends EnumItem { readonly __enum: "ScriptLanguage"; }
 	interface ScrollBarInset extends EnumItem { readonly __enum: "ScrollBarInset"; }
@@ -926,6 +1049,7 @@ declare namespace Enum {
 	interface StrokeSizingMode extends EnumItem { readonly __enum: "StrokeSizingMode"; }
 	interface SurfaceEffect extends EnumItem { readonly __enum: "SurfaceEffect"; }
 	interface SurfaceSizingMode extends EnumItem { readonly __enum: "SurfaceSizingMode"; }
+	interface SwipeDirection extends EnumItem { readonly __enum: "SwipeDirection"; }
 	interface TeleportRequestDecision extends EnumItem { readonly __enum: "TeleportRequestDecision"; }
 	interface TeleportResult extends EnumItem { readonly __enum: "TeleportResult"; }
 	interface TeleportState extends EnumItem { readonly __enum: "TeleportState"; }
@@ -1541,6 +1665,11 @@ declare namespace Enum {
 		readonly Lighting: PassStage;
 		readonly Transparent: PassStage;
 	};
+	const PreferredInput: {
+		readonly KeyboardAndMouse: PreferredInput;
+		readonly Gamepad: PreferredInput;
+		readonly Touch: PreferredInput;
+	};
 	const RenderPriority: {
 		readonly First: RenderPriority;
 		readonly Input: RenderPriority;
@@ -1570,6 +1699,12 @@ declare namespace Enum {
 		readonly Tile: ScaleType;
 		readonly Fit: ScaleType;
 		readonly Crop: ScaleType;
+	};
+	const ScreenInsets: {
+		readonly None: ScreenInsets;
+		readonly DeviceSafeInsets: ScreenInsets;
+		readonly CoreUISafeInsets: ScreenInsets;
+		readonly TopbarSafeInsets: ScreenInsets;
 	};
 	const ScreenSpaceReflectionsQuality: {
 		readonly Off: ScreenSpaceReflectionsQuality;
@@ -1685,6 +1820,13 @@ declare namespace Enum {
 	const SurfaceSizingMode: {
 		readonly FixedSize: SurfaceSizingMode;
 		readonly PixelsPerStud: SurfaceSizingMode;
+	};
+	const SwipeDirection: {
+		readonly Right: SwipeDirection;
+		readonly Left: SwipeDirection;
+		readonly Up: SwipeDirection;
+		readonly Down: SwipeDirection;
+		readonly None: SwipeDirection;
 	};
 	const TeleportRequestDecision: {
 		readonly NotProcessed: TeleportRequestDecision;
@@ -4166,6 +4308,10 @@ declare interface GuiService extends Instance {
 	AutoSelectGuiEnabled: boolean;
 	MenuIsOpen: boolean;
 	SelectedObject: Instance;
+	readonly TopbarInset: Rect;
+	GetGuiInset(): [Vector2, Vector2];
+	GetInsetArea(screenInsets: Enum.ScreenInsets): Rect;
+	IsTenFootInterface(): boolean;
 }
 
 declare interface GuiBase3d extends GuiBase {
@@ -4649,6 +4795,7 @@ declare interface LayerCollector extends GuiBase2d {
 
 declare interface ScreenGui extends LayerCollector {
 	IgnoreGuiInset: boolean;
+	ScreenInsets: Enum.ScreenInsets;
 }
 
 declare interface SurfaceGui extends LayerCollector {

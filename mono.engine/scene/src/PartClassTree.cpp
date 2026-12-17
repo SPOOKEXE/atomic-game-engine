@@ -487,6 +487,18 @@ namespace engine::scene {
 				"UserInputState", std::array<std::string_view, 3>{"Begin", "Change", "End"}
 			);
 
+			// What `TouchSwipe` reports and what `UserInputService.PreferredInput`
+			// answers, beside the state for the same reason.
+			std::array<std::string_view, static_cast<size_t>(SwipeDirection::Count)> swipes{};
+			for (size_t index = 0; index < swipes.size(); index++) {
+				swipes[index] = Describe(static_cast<SwipeDirection>(index));
+			}
+			ecs::EnumTable::Register("SwipeDirection", swipes);
+			ecs::EnumTable::Register(
+				"PreferredInput",
+				std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
+			);
+
 			ecs::EnumTable::Register(
 				"MouseBehavior",
 				std::array<std::string_view, 3>{"Default", "LockCenter", "LockCurrentPosition"}

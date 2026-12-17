@@ -41,8 +41,13 @@ decides what a key means.
 
 - `HandleEvent` drops SDL's synthetic mouse events (`SDL_TOUCH_MOUSEID`), and
   `HandleFinger` records fingers in `TouchState`.
-- The first finger moves `MousePosition` and drives `PrimaryHeld`, so a tap presses
-  a GUI button. It never sets a `Buttons` bit, or each click would fire twice.
+- The first finger moves `MousePosition`. A finger never sets a `Buttons` bit and
+  never drives `PrimaryHeld`, which are the mouse's, or each click would fire twice.
+- Every finger queues its own `PrimaryPointerSample`s, named by `Finger`, so each
+  presses its own GUI button. `Finger`, `TouchEvent::Contact` and the GUI router's
+  pointer id are one number; 0 is the mouse.
+- Gestures are read off all held fingers: tap, long press, pan, swipe, and pinch
+  with rotate. A long press needs `Advance` called with the host's clock each frame.
 - `TouchState` is a ring with a write count and needs no roll.
 - `ReleaseAll` and `CancelSyntheticInput` end fingers with `Ended`, or a held
   thumbstick sticks.

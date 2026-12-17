@@ -27,7 +27,39 @@ namespace studio {
 		// The touch device and finger ids emulated fingers report. Any id that
 		// is not SDL's mouse id works; these are far from a real screen's.
 		constexpr SDL_TouchID EMULATED_TOUCH_DEVICE = 0x5EED0001;
-		constexpr SDL_FingerID EMULATED_FINGER_BASE = 0x5EED0000;
+		constexpr SDL_FingerID MOUSE_FINGER_BASE = 0x5EED0000;
+		constexpr SDL_FingerID AUTOMATION_FINGER_BASE = 0x5EED1000;
+
+		// Sends one finger event to the translator. Positions are normalized
+		// against the device canvas, so the world's touches land in the same
+		// logical pixels its interface is laid out in.
+		void SendFinger(
+			engine::input::Translator &translator,
+			const EmulatedFinger &finger,
+			SDL_FingerID base,
+			glm::vec2 canvas
+		) {
+			SDL_Event event{};
+			switch (finger.Kind) {
+			case EmulatedFinger::Phase::Down:
+				event.type = SDL_EVENT_FINGER_DOWN;
+				break;
+			case EmulatedFinger::Phase::Move:
+				event.type = SDL_EVENT_FINGER_MOTION;
+				break;
+			case EmulatedFinger::Phase::Up:
+				event.type = SDL_EVENT_FINGER_UP;
+				break;
+			}
+			event.tfinger.timestamp = SDL_GetTicksNS();
+			event.tfinger.touchID = EMULATED_TOUCH_DEVICE;
+			event.tfinger.fingerID = base + finger.Id;
+			event.tfinger.x = finger.Position.x / canvas.x;
+			event.tfinger.y = finger.Position.y / canvas.y;
+			event.tfinger.pressure = finger.Kind == EmulatedFinger::Phase::Up ? 0.0f : 1.0f;
+			translator.SetTouchSurface(engine::core::Vector2{canvas.x, canvas.y});
+			(void)translator.HandleSyntheticEvent(event);
+		}
 
 		struct InputToggle {
 			DeviceInput Input;
@@ -185,10 +217,18 @@ namespace studio {
 		}
 	}
 
+	bool Editor::EmulatesTouch(size_t index) {
+		const DeviceEmulation &device = PanelPreview(index).Device;
+		return device.Active() && device.Offers(DeviceInput::Touch);
+	}
+
+	bool Editor::EmulatesTouchOnly(size_t index) {
+		return EmulatesTouch(index) && !PanelPreview(index).Device.Offers(DeviceInput::Mouse);
+	}
+
 	void Editor::EmulateTouch(size_t index, bool owns) {
 		DeviceEmulation &device = PanelPreview(index).Device;
-		const bool touch =
-			device.Active() && device.Offers(DeviceInput::Touch) && !device.Offers(DeviceInput::Mouse);
+		const bool touch = EmulatesTouchOnly(index);
 		const bool drawn = index < Overlays.size() && Overlays[index].Drawn && Overlays[index].Width > 0.0f;
 		if (!touch || !drawn) {
 			// Nothing to place a finger on: lift whatever is held.
@@ -214,31 +254,60 @@ namespace studio {
 			return;
 		}
 
-		// Positions are normalized against the device canvas, so the world's
-		// touches land in the same logical pixels its interface is laid out in.
-		engine::input::Translator &translator = PlayedInput->Translator;
-		translator.SetTouchSurface(engine::core::Vector2{canvas.x, canvas.y});
-		for (const EmulatedFinger &finger : fingers) {
-			SDL_Event event{};
-			switch (finger.Kind) {
-			case EmulatedFinger::Phase::Down:
-				event.type = SDL_EVENT_FINGER_DOWN;
-				break;
-			case EmulatedFinger::Phase::Move:
-				event.type = SDL_EVENT_FINGER_MOTION;
-				break;
-			case EmulatedFinger::Phase::Up:
-				event.type = SDL_EVENT_FINGER_UP;
-				break;
+		for (const EmulatedFinger &finger : fingers)
+			SendFinger(PlayedInput->Translator, finger, MOUSE_FINGER_BASE, canvas);
+	}
+
+	void Editor::PlayQueuedTouches(size_t index) {
+		std::vector<engine::control::TouchAutomationEvent> touches;
+		touches.swap(PlayedInput->PendingLifts);
+		touches.insert(
+			touches.end(), PlayedInput->PendingTouches.begin(), PlayedInput->PendingTouches.end()
+		);
+		PlayedInput->PendingTouches.clear();
+		if (EmulatesTouch(index)) {
+			const engine::core::Vector2 canvas = DeviceCanvas(index);
+			for (engine::control::TouchAutomationEvent touch : touches) {
+				using engine::control::TouchAutomationPhase;
+				const bool tap = touch.Phase == TouchAutomationPhase::Tap;
+				EmulatedFinger finger;
+				finger.Kind = touch.Phase == TouchAutomationPhase::Move ? EmulatedFinger::Phase::Move
+							  : touch.Phase == TouchAutomationPhase::Up ? EmulatedFinger::Phase::Up
+																		: EmulatedFinger::Phase::Down;
+				finger.Id = static_cast<uint8_t>(touch.Finger);
+				finger.Position = glm::vec2{touch.X, touch.Y};
+				SendFinger(
+					PlayedInput->Translator, finger, AUTOMATION_FINGER_BASE, glm::vec2{canvas.X, canvas.Y}
+				);
+				if (tap) {
+					touch.Phase = TouchAutomationPhase::Up;
+					PlayedInput->PendingLifts.push_back(touch);
+				}
 			}
-			event.tfinger.timestamp = SDL_GetTicksNS();
-			event.tfinger.touchID = EMULATED_TOUCH_DEVICE;
-			event.tfinger.fingerID = EMULATED_FINGER_BASE + finger.Id;
-			event.tfinger.x = finger.Position.x / canvas.x;
-			event.tfinger.y = finger.Position.y / canvas.y;
-			event.tfinger.pressure = finger.Kind == EmulatedFinger::Phase::Up ? 0.0f : 1.0f;
-			(void)translator.HandleSyntheticEvent(event);
 		}
+
+		// A panel that stopped drawing routes nothing.
+		constexpr size_t LIMIT = engine::input::PresentationInput::MAXIMUM_PRIMARY_SAMPLES;
+		if (PlayedInput->Fingers.size() > LIMIT) {
+			PlayedInput->Fingers.clear();
+			PlayedInput->Translator.CancelSyntheticInput();
+		}
+
+		// The frame's presentation input is dropped before the panel's interface is
+		// routed, so its fingers are kept beside it.
+		for (const auto &sample : PlayedInput->Translator.PendingPresentation().PrimarySamples) {
+			if (sample.Finger != 0) PlayedInput->Fingers.push_back(sample);
+		}
+	}
+
+	engine::core::Vector2 Editor::DeviceCanvas(size_t index) {
+		const bool drawn = index < Overlays.size() && Overlays[index].Width > 0.0f;
+		const EmulatedDisplay display = ResolveEmulatedDisplay(
+			PanelPreview(index).Device,
+			drawn ? Overlays[index].Width : 1.0f,
+			drawn ? Overlays[index].Height : 1.0f
+		);
+		return engine::core::Vector2{display.Screen.Width, display.Screen.Height};
 	}
 
 	void Editor::DrawEmulationMenu() {

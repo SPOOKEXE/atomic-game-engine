@@ -10,7 +10,8 @@
 -- Touch: on a touch screen, or after the first touch, it builds a ScreenGui
 -- named TouchGui in the player's PlayerGui. A thumb landing on the left half
 -- of the screen (outside any GUI button) walks; JumpButton holds jump while a
--- finger is on it. A game restyles them by editing the TouchGui instances.
+-- finger is on it. Both sit inside the device's safe area. A game restyles them
+-- by editing the TouchGui instances.
 --
 -- Movement modes, from the local player's settings:
 --   DevTouchMovementMode     UserChoice and DynamicThumbstick put the stick
@@ -157,9 +158,9 @@ end
 
 -- --- touch controls ------------------------------------------------------------
 
--- The screen's size in pixels, read from the touch GUI's layout.
 local function screenSize(): Vector2
-	return if touchGui ~= nil then touchGui.AbsoluteSize else Vector2.new()
+	local camera = workspace.CurrentCamera :: Camera?
+	return if camera ~= nil then camera.ViewportSize else Vector2.new()
 end
 
 local function inside(gui: GuiObject?, point: Vector2): boolean
@@ -171,18 +172,23 @@ local function inside(gui: GuiObject?, point: Vector2): boolean
 	return point.X >= low.X and point.Y >= low.Y and point.X <= high.X and point.Y <= high.Y
 end
 
--- Where a fixed thumbstick sits: its centre in pixels.
+-- Where a fixed thumbstick sits: its centre in screen pixels, at the bottom left
+-- of the safe area TouchGui is laid out in.
 local function fixedOrigin(): Vector2
-	local size = screenSize()
-	return Vector2.new(JUMP_MARGIN + THUMBSTICK_RADIUS * 1.5, size.Y - JUMP_MARGIN - THUMBSTICK_RADIUS * 1.5)
+	local low = if touchGui ~= nil then touchGui.AbsolutePosition else Vector2.new()
+	local size = if touchGui ~= nil then touchGui.AbsoluteSize else screenSize()
+	local gap = JUMP_MARGIN + THUMBSTICK_RADIUS * 1.5
+	return low + Vector2.new(gap, size.Y - gap)
 end
 
+-- Draws the stick at `origin` in screen pixels, with its knob pushed by `offset`.
 local function placeThumb(origin: Vector2, offset: Vector2)
+	local at = if touchGui ~= nil then origin - touchGui.AbsolutePosition else origin
 	if thumbBase ~= nil then
-		thumbBase.Position = UDim2.fromOffset(origin.X, origin.Y)
+		thumbBase.Position = UDim2.fromOffset(at.X, at.Y)
 	end
 	if thumbKnob ~= nil then
-		thumbKnob.Position = UDim2.fromOffset(origin.X + offset.X, origin.Y + offset.Y)
+		thumbKnob.Position = UDim2.fromOffset(at.X + offset.X, at.Y + offset.Y)
 	end
 end
 
@@ -225,7 +231,6 @@ local function buildTouchGui()
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "TouchGui"
 	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
 
 	local base = Instance.new("Frame")
 	base.Name = "ThumbstickBase"
@@ -320,17 +325,7 @@ end
 
 -- Sets the click-to-move target where the ray through `point` meets the world.
 local function clickTo(point: Vector2)
-	local size = screenSize()
-	if size.X <= 0 then
-		-- No touch GUI has been laid out; build one to learn the screen's size.
-		-- A mouse click keeps its jump button hidden until a touch shows it.
-		buildTouchGui()
-		if jumpButton ~= nil and UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch then
-			jumpButton.Visible = false
-		end
-		size = screenSize()
-	end
-	local origin, direction = screenRay(point, size)
+	local origin, direction = screenRay(point, screenSize())
 	if origin == nil or direction == nil then
 		return
 	end
@@ -576,6 +571,12 @@ end
 -- The ScreenGui holding the touch controls, once one has been built.
 function ControlModule:GetTouchGui(): ScreenGui?
 	return touchGui
+end
+
+-- Whether a finger is the thumbstick's or the jump button's. The camera leaves
+-- those alone.
+function ControlModule:OwnsTouch(input: InputObject): boolean
+	return input == thumbTouch or jumpTouches[input] == true
 end
 
 -- Walks in a straight line to `target`, as a click does in ClickToMove.

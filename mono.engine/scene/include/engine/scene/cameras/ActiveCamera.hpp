@@ -34,6 +34,7 @@
 // @tier L7 · shared
 
 #include <engine/core/types/CFrame.hpp>
+#include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -41,6 +42,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <cstdint>
+#include <optional>
 
 namespace engine::ecs {
 	class Store;
@@ -236,8 +238,13 @@ namespace engine::scene {
 	// @param store  The world being drawn.
 	// @param width  How many pixels across.
 	// @param height How many pixels down.
+	// @param points The same image in the logical pixels the interface and the
+	//               pointer use, which `Camera.ViewportSize` answers. Unset
+	//               where a logical pixel is a physical one.
 	// @return Whether it was recorded. False when the world has no `ActiveCamera`
 	//         to tell, and false for a degenerate size.
 	// @since v0.15
-	bool SetViewportSize(ecs::Store &store, uint32_t width, uint32_t height);
+	bool SetViewportSize(
+		ecs::Store &store, uint32_t width, uint32_t height, std::optional<core::Vector2> points = std::nullopt
+	);
 }

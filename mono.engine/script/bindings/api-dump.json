@@ -2281,8 +2281,12 @@
 			"tags": ["NotCreatable","NotBrowsable"],
 			"members": [
 				{"kind":"property","name":"AutoSelectGuiEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"GetGuiInset","parameters":[],"returns":"(Vector2, Vector2)"},
+				{"kind":"method","name":"GetInsetArea","parameters":[{"name":"screenInsets","type":"Enum.ScreenInsets"}],"returns":"Rect"},
+				{"kind":"method","name":"IsTenFootInterface","parameters":[],"returns":"boolean"},
 				{"kind":"property","name":"MenuIsOpen","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"property","name":"SelectedObject","type":"Instance","writable":true,"valueType":"Instance","storage":"field"}
+				{"kind":"property","name":"SelectedObject","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"TopbarInset","type":"Rect","writable":false,"valueType":"Rect","storage":"computed"}
 			]
 		},
 		{
@@ -2906,7 +2910,8 @@
 			"superclass": "LayerCollector",
 			"tags": [],
 			"members": [
-				{"kind":"property","name":"IgnoreGuiInset","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
+				{"kind":"property","name":"IgnoreGuiInset","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ScreenInsets","type":"Enum.ScreenInsets","writable":true,"valueType":"Enum.ScreenInsets","storage":"computed"}
 			]
 		},
 		{
@@ -4766,11 +4771,51 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "TouchLongPressSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "TouchPanSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, totalTranslation: Vector2, velocity: Vector2, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, totalTranslation: Vector2, velocity: Vector2, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "TouchPinchSignal",
 			"tags": ["Signal"],
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, scale: number, velocity: number, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, scale: number, velocity: number, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "TouchRotateSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, rotation: number, velocity: number, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(touchPositions: {Vector2}, rotation: number, velocity: number, state: Enum.UserInputState, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "TouchSwipeSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(swipeDirection: Enum.SwipeDirection, numberOfTouches: number, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(swipeDirection: Enum.SwipeDirection, numberOfTouches: number, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "TouchTapInWorldSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(position: Vector2, processedByUI: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(position: Vector2, processedByUI: boolean) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -4907,12 +4952,18 @@
 				{"kind":"property","name":"MouseDeltaSensitivity","type":"number","writable":true},
 				{"kind":"property","name":"MouseEnabled","type":"boolean","writable":false},
 				{"kind":"property","name":"MouseIconEnabled","type":"boolean","writable":true},
+				{"kind":"property","name":"PreferredInput","type":"Enum.PreferredInput","writable":false},
 				{"kind":"property","name":"TouchEnabled","type":"boolean","writable":false},
 				{"kind":"event","name":"TouchEnded","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchLongPress","type":"TouchLongPressSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"state","type":"Enum.UserInputState"},{"name":"gameProcessedEvent","type":"boolean"}]},
 				{"kind":"event","name":"TouchMoved","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchPan","type":"TouchPanSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"totalTranslation","type":"Vector2"},{"name":"velocity","type":"Vector2"},{"name":"state","type":"Enum.UserInputState"},{"name":"gameProcessedEvent","type":"boolean"}]},
 				{"kind":"event","name":"TouchPinch","type":"TouchPinchSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"scale","type":"number"},{"name":"velocity","type":"number"},{"name":"state","type":"Enum.UserInputState"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchRotate","type":"TouchRotateSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"rotation","type":"number"},{"name":"velocity","type":"number"},{"name":"state","type":"Enum.UserInputState"},{"name":"gameProcessedEvent","type":"boolean"}]},
 				{"kind":"event","name":"TouchStarted","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchSwipe","type":"TouchSwipeSignal","parameters":[{"name":"swipeDirection","type":"Enum.SwipeDirection"},{"name":"numberOfTouches","type":"number"},{"name":"gameProcessedEvent","type":"boolean"}]},
 				{"kind":"event","name":"TouchTap","type":"TouchTapSignal","parameters":[{"name":"touchPositions","type":"{Vector2}"},{"name":"gameProcessedEvent","type":"boolean"}]},
+				{"kind":"event","name":"TouchTapInWorld","type":"TouchTapInWorldSignal","parameters":[{"name":"position","type":"Vector2"},{"name":"processedByUI","type":"boolean"}]},
 				{"kind":"property","name":"VREnabled","type":"boolean","writable":false},
 				{"kind":"event","name":"WindowFocusReleased","type":"PropertyChangedSignal","parameters":[]},
 				{"kind":"event","name":"WindowFocused","type":"PropertyChangedSignal","parameters":[]}
@@ -5875,6 +5926,14 @@
 			]
 		},
 		{
+			"name": "PreferredInput",
+			"items": [
+				{"name":"KeyboardAndMouse","value":0},
+				{"name":"Gamepad","value":1},
+				{"name":"Touch","value":2}
+			]
+		},
+		{
 			"name": "RenderPriority",
 			"items": [
 				{"name":"First","value":0},
@@ -5914,6 +5973,15 @@
 				{"name":"Tile","value":2},
 				{"name":"Fit","value":3},
 				{"name":"Crop","value":4}
+			]
+		},
+		{
+			"name": "ScreenInsets",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"DeviceSafeInsets","value":1},
+				{"name":"CoreUISafeInsets","value":2},
+				{"name":"TopbarSafeInsets","value":3}
 			]
 		},
 		{
@@ -6092,6 +6160,16 @@
 			"items": [
 				{"name":"FixedSize","value":0},
 				{"name":"PixelsPerStud","value":1}
+			]
+		},
+		{
+			"name": "SwipeDirection",
+			"items": [
+				{"name":"Right","value":0},
+				{"name":"Left","value":1},
+				{"name":"Up","value":2},
+				{"name":"Down","value":3},
+				{"name":"None","value":4}
 			]
 		},
 		{

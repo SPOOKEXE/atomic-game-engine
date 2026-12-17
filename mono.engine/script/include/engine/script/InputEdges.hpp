@@ -1,10 +1,43 @@
 #pragma once
 
+#include <engine/core/Name.hpp>
+#include <engine/ecs/StoreFwd.hpp>
 #include <engine/scene/characters/Input.hpp>
 
+#include <cstddef>
 #include <cstdint>
+#include <string_view>
+#include <vector>
 
 namespace engine::script {
+
+	// Everything `UserInputService`'s properties answer, read in one place so a
+	// getter and its changed signal cannot disagree.
+	//
+	// @since v0.27
+	struct InputDevices {
+		bool Keyboard = false;
+		bool Mouse = false;
+		bool Touch = false;
+		bool Gamepad = false;
+		bool Headset = false;
+		bool MouseIcon = true;
+		scene::MouseBehavior Behaviour = scene::MouseBehavior::Default;
+		float MouseDeltaSensitivity = 1.0f;
+		// An `Enum.PreferredInput` member: the kind of device last used, among
+		// the ones this machine has.
+		std::string_view Preferred = "KeyboardAndMouse";
+
+		bool operator==(const InputDevices &) const = default;
+	};
+
+	// Reads a world's input devices. An emulated `scene::DeviceProfile` answers
+	// for the hardware.
+	InputDevices ReadInputDevices(const ecs::Store &store);
+
+	// The `SignalKind::Input` row `UserInputService:GetPropertyChangedSignal`
+	// connects to for one property.
+	core::Name InputPropertySignal(std::string_view property);
 
 	// The keys, mouse buttons and window focus a script runtime last reported.
 	//
@@ -55,6 +88,14 @@ namespace engine::script {
 		uint64_t TouchFrom(const scene::TouchState &touches) const {
 			return TouchRead > touches.Oldest() ? TouchRead : touches.Oldest();
 		}
+
+		// The input properties last reported, primed on the first pump.
+		InputDevices SeenDevices;
+		bool DevicesPrimed = false;
+
+		// The `InputPropertySignal` of each property that changed since the last
+		// call, and records them as reported.
+		std::vector<core::Name> TakeChangedProperties(const InputDevices &devices);
 
 		// Whether `input` holds a key, button or focus this runtime has not reported.
 		bool Pending(const scene::InputState &input) const {

@@ -48,7 +48,8 @@ Code: `mono.studio/include/studio/DeviceEmulator.hpp` (decisions),
 
 The Studio MCP tool `device_emulation` reads or sets one panel's device
 (`viewport`, `device`, `landscape`, `native`, `guides`, `stereo`, `inputs`) and answers
-its emulated canvas, safe area and every preset id.
+its emulated canvas, safe area and every preset id. `emulate_touch` puts up to ten
+fingers on the played panel's device, in that canvas's pixels.
 
 ## Script surface
 
@@ -65,7 +66,12 @@ a Ctrl left drag is a pinch about the press point. The pointer is mapped into
 the device canvas by `PanelToDevice` and injected into the editor's
 `input::Translator` as synthetic finger events, so the played world's
 `scene::TouchState`, `UserInputService` touch signals and the default
-`ControlModule` thumbstick see exactly what a phone would send.
+`ControlModule` thumbstick see exactly what a phone would send. The panel's
+interface takes the same fingers, each with its own press, and the author's mouse
+is hidden from it.
+
+A finger belongs to the panel it landed on: playing another panel lifts it. A Play
+client's panel takes the device of the panel its run was started from.
 
 ## Not emulated
 

@@ -304,7 +304,8 @@ namespace engine::replication {
 		// hypothetical: excluding it broke `studio.playlink`'s "a mirror arrives
 		// on the client whole", which is the case that exists to catch exactly
 		// this. An authored `Camera` instance is scene content like any other.
-		if (component == "scene.ActiveCamera" || component == "scene.LocalMoveIntent" ||
+		if (component == "scene.ActiveCamera" || component == "scene.ViewportPoints" ||
+			component == "scene.LocalMoveIntent" ||
 			component == "scene.RenderPose") {
 			return true;
 		}
@@ -539,7 +540,7 @@ namespace engine::replication {
 			component == "gui.ResolvedStyle" || component == "gui.PointerInteraction" ||
 			component == "gui.LoadedImages" || component == "gui.VideoPlayback" ||
 			component == "gui.VideoEvents" || component == "gui.LocalizationCache" ||
-			component == "gui.LayoutMemory") {
+			component == "gui.LayoutMemory" || component == "gui.ScreenAreas") {
 			return true;
 		}
 
