@@ -193,7 +193,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `replication.SnapshotBuffer` | 240 | 8 | yes | . | . | . | yes | Per-world singleton on a replicated world: a ring of received poses per entity plus the render clock, sampled at a fixed delay behind the newest tick. |
+| `replication.SnapshotBuffer` | 248 | 8 | yes | . | . | . | yes | Per-world singleton on a replicated world: a ring of received poses per entity plus the render clock, sampled at a fixed delay behind the newest tick. |
 
 ## `scene`
 
