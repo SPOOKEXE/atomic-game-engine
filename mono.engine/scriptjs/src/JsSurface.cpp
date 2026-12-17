@@ -1207,7 +1207,13 @@ namespace engine::script {
 	// --- the pumps ------------------------------------------------------------
 
 	std::string FireJsSignal(
-		JSContext *context, SignalKind kind, Entity subject, int count, JSValueConst *arguments, Name property
+		JSContext *context,
+		SignalKind kind,
+		Entity subject,
+		int count,
+		JSValueConst *arguments,
+		Name property,
+		Entity arriving
 	) {
 		JsContext &bound = JsOf(context);
 
@@ -1220,6 +1226,7 @@ namespace engine::script {
 			if (property.IsValid() && connection.Property != property) {
 				return;
 			}
+			if (arriving != ecs::NULL_ENTITY && !bound.World->Alive(arriving)) return;
 			// A script in a cell that rests hears nothing until it runs again,
 			// but for a move of the origin, which what it keeps has to follow.
 			if (const auto slot = static_cast<size_t>(connection.Callback);
@@ -1341,7 +1348,8 @@ namespace engine::script {
 		// leaking one per reparent is a leak per reparent.
 		const auto fire = [&](SignalKind kind, Entity subject, Entity argument) {
 			JSValue value = MakeJsInstance(context, argument);
-			note(FireJsSignal(context, kind, subject, 1, &value));
+			const Entity arriving = kind == SignalKind::ChildRemoved ? ecs::NULL_ENTITY : argument;
+			note(FireJsSignal(context, kind, subject, 1, &value, {}, arriving));
 			JS_FreeValue(context, value);
 		};
 

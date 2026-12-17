@@ -400,8 +400,9 @@ namespace engine::script {
 		lua_pop(state, 1);
 	}
 
-	std::string
-	FireSignal(lua_State *state, SignalKind kind, Entity subject, int arguments, core::Name property) {
+	std::string FireSignal(
+		lua_State *state, SignalKind kind, Entity subject, int arguments, core::Name property, Entity arriving
+	) {
 		LuauContext &context = ContextOf(state);
 		const int base = lua_gettop(state) - arguments;
 
@@ -414,6 +415,7 @@ namespace engine::script {
 			if (property.IsValid() && connection.Property != property) {
 				return;
 			}
+			if (arriving != ecs::NULL_ENTITY && !context.World->Alive(arriving)) return;
 
 			// A callback is the root function of its own coroutine. Calling it with
 			// `lua_pcall` makes every engine method below it a C-call boundary that

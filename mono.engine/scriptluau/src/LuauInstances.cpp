@@ -965,7 +965,7 @@ namespace engine::script {
 			if (change.To != ecs::NULL_ENTITY && ArrivalReachesScripts(*context.World, change.Instance)) {
 				if (listened(SignalKind::ChildAdded, change.To)) {
 					PushInstance(state, change.Instance);
-					note(FireSignal(state, SignalKind::ChildAdded, change.To, 1));
+					note(FireSignal(state, SignalKind::ChildAdded, change.To, 1, {}, change.Instance));
 				}
 
 				// **`PlayerAdded` is that same arrival, filtered.** Fired here
@@ -977,7 +977,7 @@ namespace engine::script {
 				if (listened(SignalKind::PlayerAdded, change.To) &&
 					IsPlayerOfService(*context.World, change.To, change.Instance)) {
 					PushInstance(state, change.Instance);
-					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1));
+					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1, {}, change.Instance));
 				}
 
 				// `DescendantAdded` is every ancestor's, not just the new
@@ -993,7 +993,7 @@ namespace engine::script {
 					}
 					if (!listened(SignalKind::DescendantAdded, above)) continue;
 					PushInstance(state, change.Instance);
-					note(FireSignal(state, SignalKind::DescendantAdded, above, 1));
+					note(FireSignal(state, SignalKind::DescendantAdded, above, 1, {}, change.Instance));
 				}
 			}
 

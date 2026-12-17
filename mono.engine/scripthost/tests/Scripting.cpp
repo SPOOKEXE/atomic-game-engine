@@ -4995,7 +4995,7 @@ TEST_CASE("javascript reaches the same tree signals", "[scripting][js]") {
 	CHECK(store.FindFirstChild(log, "ancestry-Mover-Workspace") != engine::ecs::NULL_ENTITY);
 }
 
-TEST_CASE("an instance destroyed before its arrival is delivered is not announced", "[scripting]") {
+TEST_CASE("a destroyed instance is not announced as an arrival", "[scripting]") {
 	RegisterClasses();
 	const auto [language, source] = GENERATE(
 		std::pair{
@@ -5009,7 +5009,9 @@ TEST_CASE("an instance destroyed before its arrival is delivered is not announce
 				home.Parent = workspace
 				home.ChildAdded:Connect(heard)
 				home.DescendantAdded:Connect(heard)
-				for _, name in {'Gone', 'Kept'} do
+				home.DescendantAdded:Connect(function(child) if child.Name == 'Brief' then child:Destroy() end end)
+				home.DescendantAdded:Connect(heard)
+				for _, name in {'Gone', 'Brief', 'Kept'} do
 					local part = Instance.new('Part')
 					part.Name = name
 					part.Parent = home
@@ -5028,7 +5030,9 @@ TEST_CASE("an instance destroyed before its arrival is delivered is not announce
 				home.Parent = workspace;
 				home.ChildAdded.Connect(heard);
 				home.DescendantAdded.Connect(heard);
-				for (const name of ['Gone', 'Kept']) {
+				home.DescendantAdded.Connect((child) => { if (child.Name === 'Brief') child.Destroy(); });
+				home.DescendantAdded.Connect(heard);
+				for (const name of ['Gone', 'Brief', 'Kept']) {
 					const part = Instance.new('Part');
 					part.Name = name;
 					part.Parent = home;
@@ -5043,7 +5047,7 @@ TEST_CASE("an instance destroyed before its arrival is delivered is not announce
 	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
 
 	const Entity workspace = engine::scene::WorkspaceOf(store);
-	CHECK(store.FindFirstChild(workspace, "Heard;Kept;Kept;") != engine::ecs::NULL_ENTITY);
+	CHECK(store.FindFirstChild(workspace, "Heard;Brief;Brief;Kept;Kept;Kept;") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("javascript announces a destroyed subtree once", "[scripting][js]") {

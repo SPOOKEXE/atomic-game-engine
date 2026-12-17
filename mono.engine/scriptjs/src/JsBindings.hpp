@@ -358,13 +358,16 @@ namespace engine::script {
 	// in front, and returns the text for the beat's first error.
 	std::string ReportJsFailure(JSContext *context, JSValueConst thrown, std::string_view prefix = {});
 
+	// `arriving` is the instance whose arrival this announces, if it does: once a
+	// handler destroys it, the handlers after it are not called.
 	std::string FireJsSignal(
 		JSContext *context,
 		SignalKind kind,
 		ecs::Entity subject,
 		int count,
 		JSValueConst *arguments,
-		core::Name property = {}
+		core::Name property = {},
+		ecs::Entity arriving = ecs::NULL_ENTITY
 	);
 
 	// A signal handle, and a connection handle.

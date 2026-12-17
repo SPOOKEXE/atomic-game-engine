@@ -854,9 +854,16 @@ namespace engine::script {
 	// @param arguments How many values on top of the stack to pass.
 	// @param property  Fire only connections carrying this name, or all of them
 	//        when it is invalid.
+	// @param arriving  The instance whose arrival this announces, if it does:
+	//        once a handler destroys it, the handlers after it are not called.
 	// @return An error message when a handler raised, or empty.
 	std::string FireSignal(
-		lua_State *state, SignalKind kind, ecs::Entity subject, int arguments, core::Name property = {}
+		lua_State *state,
+		SignalKind kind,
+		ecs::Entity subject,
+		int arguments,
+		core::Name property = {},
+		ecs::Entity arriving = ecs::NULL_ENTITY
 	);
 
 	// --- services -------------------------------------------------------------
