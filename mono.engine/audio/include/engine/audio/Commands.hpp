@@ -98,6 +98,10 @@ namespace engine::audio {
 
 		// Seek in source frames without changing whether the player is running.
 		Seek,
+
+		// Set how fast a player moves through its sound, from 0 to
+		// `Node::MAXIMUM_RATE`.
+		SetRate,
 	};
 
 	// One instruction, and the sample it takes effect on.
@@ -133,7 +137,7 @@ namespace engine::audio {
 		// What kind of node, for `AddNode`.
 		NodeKind Node = NodeKind::Bus;
 
-		// The value, for `SetGain` and `SetPan`.
+		// The value, for `SetGain`, `SetPan` and `SetRate`.
 		float Value = 0.0f;
 
 		// The flag, for `SetMuted` and `SetLooping`.
@@ -201,7 +205,7 @@ namespace engine::audio {
 		// which turns each of the three into a different permanent fault.
 		//
 		//  * **Coalescable** - `SetGain`, `SetPan`, `SetMuted`, `SetLooping`,
-		//    `SetPlacement`, `SetListener`. Each states a value rather than an
+		//    `SetRate`, `SetPlacement`, `SetListener`. Each states a value rather than an
 		//    edge, so a dropped one is repaired by the next pass that notices
 		//    the value still differs. The producer must therefore record what
 		//    it *posted*, never what it meant to post: a producer that updates

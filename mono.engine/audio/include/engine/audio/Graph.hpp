@@ -177,6 +177,13 @@ namespace engine::audio {
 		// `Player`: whether it returns to the start rather than stopping.
 		bool Looping = false;
 
+		// `Player`: the fastest `Rate`.
+		static constexpr float MAXIMUM_RATE = 20.0f;
+
+		// `Player`: how fast the cursor moves, times the sound's own rate. The
+		// pitch follows it. At 0 the player holds its place and is silent.
+		float Rate = 1.0f;
+
 		// `Emitter`: where it is.
 		EmitterPlacement Placement{};
 	};

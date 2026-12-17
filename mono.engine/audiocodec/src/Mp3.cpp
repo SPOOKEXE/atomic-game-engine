@@ -212,4 +212,39 @@ namespace engine::audio {
 		core::Metrics::Count("audio.mp3.samples", static_cast<double>(samples.size()));
 		return SampleBuffer(shape, samples);
 	}
+
+	std::optional<double> Mp3Seconds(std::span<const std::byte> bytes) {
+		if (bytes.size() > MAXIMUM_MP3_BYTES || !IsMp3(bytes)) return std::nullopt;
+
+		mp3dec_t decoder;
+		mp3dec_init(&decoder);
+		AudioFormat shape;
+		size_t frames = 0;
+		size_t at = Id3v2Bytes(bytes);
+		// `DecodeMp3`'s walk and its refusals, with nothing decoded.
+		while (at < bytes.size()) {
+			mp3dec_frame_info_t info{};
+			const int held = mp3dec_decode_frame(
+				&decoder,
+				reinterpret_cast<const uint8_t *>(bytes.data()) + at,
+				static_cast<int>(std::min<size_t>(bytes.size() - at, std::numeric_limits<int>::max())),
+				nullptr,
+				&info
+			);
+			if (info.frame_bytes <= 0) break;
+			at += static_cast<size_t>(info.frame_bytes);
+			if (held == 0) continue;
+
+			const AudioFormat found{
+				.SampleRate = static_cast<uint32_t>(info.hz), .Channels = static_cast<uint16_t>(info.channels)
+			};
+			if (frames == 0) shape = found;
+			if (!found.IsValid() || found.SampleRate != shape.SampleRate || found.Channels != shape.Channels)
+				return std::nullopt;
+			frames += static_cast<size_t>(held);
+			if (frames * shape.Channels > MAXIMUM_MP3_SAMPLES) return std::nullopt;
+		}
+		if (frames == 0) return std::nullopt;
+		return static_cast<double>(frames) / static_cast<double>(shape.SampleRate);
+	}
 }

@@ -69,6 +69,10 @@ namespace engine::audio {
 	// @since v0.9
 	std::optional<SampleBuffer> DecodeMp3(std::span<const std::byte> bytes);
 
+	// The length of an MPEG stream in seconds, from its frame headers alone.
+	// Refuses what `DecodeMp3` refuses. Callers want `AudioSeconds`.
+	std::optional<double> Mp3Seconds(std::span<const std::byte> bytes);
+
 	// The largest file this will look at.
 	//
 	// A backstop, and **not the check that matters** - see below. It catches a
