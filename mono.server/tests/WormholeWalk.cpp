@@ -9,6 +9,7 @@
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -229,6 +230,9 @@ mouth.Parent = workspace
 	proceed.Claim = offer.Claim;
 	auto &destination = connect(offer.Port, offer.Identity);
 	admitted(destination);
+	// A client speaks as soon as it is admitted; a silent one has its join held
+	// for the player it may be about to ask for.
+	REQUIRE(destination.Link->SendUser(game::EncodeViewerLocale("en"), now));
 	for (int tick = 0; tick < 300 && !destination.Link->Joined(); ++tick)
 		pump();
 	REQUIRE(destination.Link->Joined());
@@ -306,6 +310,7 @@ mouth.Parent = workspace
 	proceed.Claim = returnOffer.Claim;
 	auto &returned = connect(returnOffer.Port, returnOffer.Identity);
 	admitted(returned);
+	REQUIRE(returned.Link->SendUser(game::EncodeViewerLocale("en"), now));
 	for (int tick = 0; tick < 300 && !returned.Link->Joined(); ++tick)
 		pump();
 	REQUIRE(returned.Link->Joined());

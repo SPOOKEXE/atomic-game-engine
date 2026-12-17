@@ -1072,6 +1072,9 @@ namespace client {
 			float LastDistance = 0;
 			bool HasDistance = false;
 			bool Active = false;
+			// Whether the server has heard from this connection, which it would
+			// otherwise hold the join for.
+			bool Greeted = false;
 		};
 		std::unique_ptr<PortalApproachReplica> PortalApproach;
 		struct PortalObservation {

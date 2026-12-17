@@ -4,7 +4,9 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/game/ViewerLocale.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
+#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -723,6 +725,11 @@ namespace client {
 			);
 		});
 		approach.Connection->Advance(nowSeconds);
+		// A server holds a join back for the player its client may be about to ask
+		// for. This one asks for none, so it says something else at once.
+		if (!approach.Greeted && approach.Connection->Admitted())
+			approach.Greeted =
+				approach.Connection->SendUser(game::EncodeViewerLocale(scene::DEFAULT_LOCALE), nowSeconds);
 		// A connector may replace a failed wire during its initial handshake.
 		// Its deadline owns that provisional period; only an exhausted exchange is terminal here.
 		if (approach.Connection->Rejected()) DropPortalApproach();
