@@ -336,6 +336,7 @@ state until v0.19.
 | `scene.ObjectValue` | 8 | 8 | yes | yes | . | . | . | The entity reference stored by an `ObjectValue` instance. |
 | `scene.ObservationTrace` | 8 | 8 | yes | . | . | . | . | Optional caller-chosen id stamped on observation records about this body. It travels with the body through wormholes, so one id follows a player across worlds and processes. |
 | `scene.OutsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is not `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
+| `scene.ParkedMotion` | 64 | 8 | yes | . | . | . | yes | Resource: which moving bodies physics leaves out of the tick under way because their region is over its quota, so gravity does not speed them up either. Empty between ticks. |
 | `scene.ParticleCollisionLog` | 88 | 8 | . | . | . | . | yes | Recent `PhysicalParticleField` hits, appended by `particles.physical` and read by each script runtime past its own cursor as `OnParticleCollision`. Bounded, local to each machine, never saved or replicated. |
 | `scene.PhysicalParticleField` | 84 | 4 | yes | yes | . | . | . | An emitter of particles that collide with anchored parts and fire `OnParticleCollision`: spawn box, velocity, acceleration, rate, lifetime, radius, response (bounce, stick or die), caps and seed. Live particles are stepped on each machine and never cross the wire. |
 | `scene.PhysicalParticleSource` | 24 | 8 | yes | . | . | . | . | On a `PhysicalParticleField`: the `WeatherCompute` or `WeatherVortex` whose clock steps the particles and whose precipitation (rain, snow, hail or all) or debris scales the spawn rate, with a scale and how fast the particles take up its wind. |
@@ -550,4 +551,4 @@ state until v0.19.
 
 ---
 
-461 components registered by the engine, 0 without a description.
+462 components registered by the engine, 0 without a description.

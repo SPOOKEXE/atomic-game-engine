@@ -198,6 +198,16 @@ indexes, solver state, budget and joint anchors (`src/RootScope.hpp`).
   flush with it stops the body at the door.
 - A cross-world rider waits at the throat's edge. `script` transfers it.
 
+## Parked bodies
+
+A region over its quota moves some of its bodies and parks the rest for the tick
+(`PhysicsWorkBudget::WindowTurn`). Being parked costs a body time and nothing
+else: it takes no weight and no load (`scene::ParkedMotion` tells gravity), and a
+contact or a speculative pair reads it as standing still, whatever velocity it
+waits with. A parked body that goes on gaining speed, or pushes with the speed it
+waits at, pumps energy into the heap until blocks leave at thousands of metres a
+second.
+
 ## Not here
 
 Gravity is `scene::RegisterGravitySystem`, which a host registers. No query runs

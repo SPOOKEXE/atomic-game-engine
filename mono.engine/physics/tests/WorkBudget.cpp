@@ -25,6 +25,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -225,6 +226,63 @@ TEST_CASE("a crowded region rotates its moving window through every body", "[phy
 	ecs::Store restored("work.window");
 	Load(restored, Save(store));
 	CHECK(PhysicsWorkBudgetOf(restored)->WindowTurn == turn);
+}
+
+// Being parked costs a body time and gives it nothing: it lands at the speed of
+// the height it fell, and holds still against what touches it whatever velocity
+// it waits with.
+TEST_CASE("a parked body gains no speed and pushes nothing", "[physics][work-budget]") {
+	const auto crowd = [](ecs::Store &store, ecs::Scheduler &scheduler) {
+		PreparePhysicsWorld(store);
+		scene::PrepareGravity(store);
+		PhysicsWorkLimits limits;
+		limits.MovingBodies = 1;
+		SetPhysicsWorkLimits(store, limits);
+		RegisterPhysicsSystems(scheduler);
+		scene::RegisterGravitySystem(scheduler);
+		REQUIRE(scheduler.Validate().Status == ecs::SystemScheduleStatus::Ready);
+	};
+	const auto box = [](ecs::Store &store, core::Vector3 at, core::Vector3 velocity) {
+		const ecs::Entity body = store.Create();
+		store.Set(body, scene::Transform{core::CFrame{at}});
+		store.Set(body, scene::Motion{velocity, {}});
+		store.Set(body, scene::Collider{});
+		store.Set(body, scene::RigidBody{});
+		store.Set(body, scene::Simulated{});
+		return body;
+	};
+
+	SECTION("falling") {
+		ecs::Store store("work.parked-fall");
+		ecs::Scheduler scheduler;
+		crowd(store, scheduler);
+		const std::array bodies{box(store, {0, 30, 0}, {}), box(store, {5, 30, 0}, {})};
+		constexpr int TICKS = 80;
+		for (int tick = 0; tick < TICKS; tick++)
+			scheduler.Tick(store, TICK);
+		for (const ecs::Entity body : bodies) {
+			const float fell = 30.0f - store.Get<scene::Transform>(body)->Frame.Position.Y;
+			const float speed = -store.Get<scene::Motion>(body)->Linear.Y;
+			// Each moved half the ticks and was weighed on those alone.
+			CHECK(speed == Catch::Approx(9.81f * TICK * TICKS / 2));
+			CHECK(speed * speed == Catch::Approx(2.0f * 9.81f * fell).epsilon(0.05));
+		}
+	}
+
+	SECTION("touching") {
+		ecs::Store store("work.parked-touch");
+		ecs::Scheduler scheduler;
+		crowd(store, scheduler);
+		scene::Gravity none;
+		none.Acceleration = {};
+		store.SetResource(none);
+		// The lower id moves first, under one that waits with a fast fall.
+		const ecs::Entity below = box(store, {0, 0, 0}, {});
+		const ecs::Entity above = box(store, {0, 0.99f, 0}, {0, -20, 0});
+		scheduler.Tick(store, TICK);
+		CHECK(store.Get<scene::Motion>(below)->Linear.Magnitude() < 0.5f);
+		CHECK(store.Get<scene::Motion>(above)->Linear.Y == -20.0f);
+	}
 }
 
 TEST_CASE(

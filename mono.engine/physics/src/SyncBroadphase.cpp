@@ -146,6 +146,14 @@ namespace engine::physics {
 		// admits row by row and never takes the positional parallel fill.
 		const bool exactRows = scope.Primary;
 		const ColliderAdmission admitted{&store, &scope, localCounts.Total};
+		// A parked body keeps its velocity and does not move by it, so it closes
+		// on nothing this tick.
+		const PhysicsWorkBudget *window = scope.Budget;
+		const auto moves =
+			[window](ecs::Entity entity, const scene::Motion &motion) -> const scene::Motion & {
+			static constexpr scene::Motion STILL{};
+			return PhysicsBodyParked(window, entity) ? STILL : motion;
+		};
 
 		{
 			// Gathering has one deterministic stream. That keeps the records, tight
@@ -229,7 +237,7 @@ namespace engine::physics {
 											entities[row],
 											transforms[row],
 											colliders[row],
-											&motions[row],
+											&moves(entities[row], motions[row]),
 											deltaSeconds
 										);
 										dynamicBounds[at] = proxies[at].Bounds;
@@ -258,7 +266,7 @@ namespace engine::physics {
 								entity,
 								transform,
 								collider,
-								&motion,
+								&moves(entity, motion),
 								deltaSeconds
 							);
 							dynamicBounds[written] = proxies[written].Bounds;
@@ -301,7 +309,7 @@ namespace engine::physics {
 							entity,
 							transform,
 							collider,
-							&motion,
+							&moves(entity, motion),
 							deltaSeconds
 						);
 						dynamicBounds[written] = proxy.Bounds;

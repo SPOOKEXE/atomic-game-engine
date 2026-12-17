@@ -2709,6 +2709,10 @@ namespace engine::scene {
 		 "Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates "
 		 "them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default.",
 		 true},
+		{"scene.ParkedMotion",
+		 "Resource: which moving bodies physics leaves out of the tick under way because their region is "
+		 "over its quota, so gravity does not speed them up either. Empty between ticks.",
+		 true},
 		{"scene.FallHeight",
 		 "Resource: the height below which moving bodies are removed and characters die. Set through the "
 		 "`workspace.FallenPartsDestroyHeight` property.",
@@ -4268,6 +4272,9 @@ namespace engine::scene {
 		// Appended for the same reason: where sounds are in their clips.
 		RegisterSoundComponents();
 		ecs::Components::Register<RayValue>("scene.RayValue");
+		// Appended for the same reason: the bodies gravity passes over. Written
+		// at admission and cleared as the tick ends, so nothing is saved.
+		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
 	}
 
 	void RegisterSceneClasses() {

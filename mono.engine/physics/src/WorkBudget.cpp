@@ -20,6 +20,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 
 #include <algorithm>
@@ -415,6 +416,21 @@ namespace engine::physics {
 	}
 
 	namespace {
+		// Tells gravity which bodies sit the tick out.
+		void PublishParked(ecs::Store &store, const PhysicsWorkBudget &budget) {
+			auto *parked = store.ResourceMutable<scene::ParkedMotion>();
+			if (parked == nullptr) {
+				if (!budget.Windowed) return;
+				store.SetResource(scene::ParkedMotion{});
+				parked = store.ResourceMutable<scene::ParkedMotion>();
+			}
+			parked->Any = budget.Windowed;
+			parked->ActiveLow = budget.ActiveLow;
+			parked->ActiveBits = budget.ActiveBits;
+			parked->Active.clear();
+			if (budget.ActiveBits.empty()) parked->Active = budget.Active;
+		}
+
 		// Counts joint rows and records which are solved this tick in
 		// `scene::JointAdmission`. Over `limit`, the `limit` lowest entity ids
 		// are admitted and the rest sit out as if disabled; nothing latches,
@@ -489,6 +505,7 @@ namespace engine::physics {
 		budget->InProgress = true;
 		const auto &limits = budget->Limits;
 		ChargePhysicsWork(store, PhysicsWorkStage::Admission, AdmitMovingWindow(store, *budget));
+		PublishParked(store, *budget);
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
@@ -678,6 +695,7 @@ namespace engine::physics {
 			}
 			budget->InProgress = false;
 		}
+		if (auto *parked = store.ResourceMutable<scene::ParkedMotion>()) parked->Any = false;
 	}
 	size_t RemainingPhysicsGridEntries(const PhysicsScope &scope) {
 		const PhysicsWorkBudget *budget = scope.Budget;

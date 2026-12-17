@@ -909,6 +909,12 @@ namespace engine::physics {
 				// Asleep or parked is immovable for this tick, which is the whole
 				// benefit: the impulse arithmetic treats it exactly as a floor.
 				if (body.Asleep || body.Parked) body.Movable = false;
+				// And a floor that stands still. The velocity it waits with is not
+				// one it moves at, and a contact would be driven by it.
+				if (body.Parked) {
+					body.LinearVelocity = core::Vector3::Zero;
+					body.AngularVelocity = core::Vector3::Zero;
+				}
 			}
 		}
 		const std::vector<std::pair<uint32_t, uint32_t>> &located = PipelineInternals::ManifoldBodies(*world);
