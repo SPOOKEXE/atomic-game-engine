@@ -4511,6 +4511,59 @@ TEST_CASE("require evaluates each ModuleScript once and refuses what is not one"
 	CHECK(runtime->LastError().find("cycle") != std::string::npos);
 }
 
+TEST_CASE("a module that waits keeps every require waiting for its one value", "[scripting]") {
+	RegisterClasses();
+	Store store("script_test");
+	StageModule(store, "late.luau", "Late", R"(
+		workspace:SetAttribute('Runs', (workspace:GetAttribute('Runs') or 0) + 1)
+		return { Part = workspace:WaitForChild('Arrives', 60) }
+	)");
+	StageModule(store, "outer.luau", "Outer", "return { Inner = require(workspace.Late) }\n");
+	StageModule(store, "fails.luau", "Fails", "task.wait() error('went wrong')\n");
+	StageModule(store, "a.luau", "A", "task.wait() return require(workspace.B)\n");
+	StageModule(store, "b.luau", "B", "task.wait() return require(workspace.A)\n");
+	StageModule(store, "lost.luau", "Lost", "coroutine.yield() return 1\n");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+
+	MustRun(*runtime, R"(
+		local function ask(name)
+			task.spawn(function()
+				local ok, value = pcall(require, workspace[name])
+				workspace:SetAttribute(name .. 'Ok', ok)
+				if not ok then workspace:SetAttribute(name .. 'Error', value) end
+				if name == 'Outer' then
+					assert(value.Inner == require(workspace.Late) and value.Inner.Part.Name == 'Arrives')
+				end
+			end)
+		end
+		ask('Outer') ask('Late') ask('Fails') ask('A') ask('Lost')
+		assert(workspace:GetAttribute('OuterOk') == nil and workspace:GetAttribute('LateOk') == nil)
+		assert(workspace:GetAttribute('LostOk') == false)
+	)");
+	const auto beat = [&] {
+		for (int tick = 0; tick < 6; tick++) {
+			store.AdvanceTick(1.0f / 60.0f);
+			const bool ok = runtime->Heartbeat(1.0f / 60.0f);
+			INFO(runtime->LastError());
+			REQUIRE(ok);
+		}
+	};
+	beat();
+	MustRun(*runtime, R"(
+		assert(workspace:GetAttribute('LateOk') == nil, 'a require answered before its module had')
+		assert(workspace:GetAttribute('FailsOk') == false)
+		assert(string.find(workspace:GetAttribute('FailsError'), 'went wrong'))
+		assert(workspace:GetAttribute('AOk') == false)
+		assert(string.find(workspace:GetAttribute('AError'), 'cycle'), workspace:GetAttribute('AError'))
+		local part = Instance.new('Part') part.Name = 'Arrives' part.Parent = workspace
+	)");
+	beat();
+	MustRun(*runtime, R"(
+		assert(workspace:GetAttribute('OuterOk') and workspace:GetAttribute('LateOk'))
+		assert(workspace:GetAttribute('Runs') == 1, 'the module ran again')
+	)");
+}
+
 TEST_CASE("Players.LocalPlayer is whoever the host says, and nobody on a server", "[scripting]") {
 	// Who is in a game is the host's business, so a fresh world has no local
 	// player. A `Script` reaching for `LocalPlayer` gets nil rather than

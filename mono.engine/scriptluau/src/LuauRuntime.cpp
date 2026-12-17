@@ -1309,6 +1309,134 @@ namespace engine::script {
 			return module;
 		}
 
+		// The cached and the waiting modules of the side the caller runs on.
+		struct ModuleTables {
+			std::unordered_map<uint64_t, int> &Values;
+			std::unordered_map<uint64_t, LuauContext::WaitingModule> &Waiting;
+		};
+
+		ModuleTables ModulesFor(LuauContext &context, const HostRole &role) {
+			if (role.Client && !role.Server) return {context.ClientModules, context.WaitingClientModules};
+			return {context.Modules, context.WaitingModules};
+		}
+
+		// Caches the one value a finished module left above `false`/`true` on
+		// `thread`, and leaves `(ok, value or message)` there.
+		void SettleModule(lua_State *thread, ModuleTables tables, ecs::Entity module) {
+			LuauContext &context = ContextOf(thread);
+			if (lua_toboolean(thread, 1) == 0) {
+				if (lua_tostring(thread, 2) == nullptr) {
+					lua_settop(thread, 1);
+					lua_pushstring(thread, "the module raised");
+				}
+				return;
+			}
+			// Roblox requires exactly one value back. Nothing returned is the
+			// mistake an author makes once, and it reads as `nil` three files
+			// away unless it is refused here.
+			if (lua_gettop(thread) < 2) {
+				lua_settop(thread, 0);
+				lua_pushboolean(thread, false);
+				lua_pushfstring(
+					thread,
+					"'%s' returned nothing - a ModuleScript must return one value",
+					InstanceNameOf(*context.World, module).Text().data()
+				);
+				return;
+			}
+			lua_settop(thread, 2);
+			// Referenced before it is handed over, so the cache owns a value the
+			// collector cannot take while a script is still holding it.
+			tables.Values[module.Id] = lua_ref(thread, 2);
+		}
+
+		// The body of a module's thread: the chunk under a protected call, so
+		// one that waited still reaches its requirers when it ends. Its upvalue
+		// names the module, and its argument is the chunk.
+		int RunModule(lua_State *thread) {
+			return lua_pcallyieldable(thread, 0, LUA_MULTRET, 0);
+		}
+
+		int ModuleEnded(lua_State *thread, int status) {
+			// Everything on this frame is what the chunk returned, or its error.
+			if (status != LUA_OK) {
+				lua_insert(thread, 1);
+				lua_settop(thread, 1);
+			}
+			lua_pushboolean(thread, status == LUA_OK);
+			lua_insert(thread, 1);
+			LuauContext &context = ContextOf(thread);
+			const ecs::Entity module{
+				*static_cast<const uint64_t *>(lua_touserdata(thread, lua_upvalueindex(1)))
+			};
+			const ModuleTables tables = ModulesFor(context, ExecutionRole(thread));
+			SettleModule(thread, tables, module);
+
+			const auto waiting = tables.Waiting.find(module.Id);
+			if (waiting != tables.Waiting.end() && waiting->second.Thread == thread) {
+				const std::vector<CallbackRef> requirers = std::move(waiting->second.Requirers);
+				tables.Waiting.erase(waiting);
+				for (const CallbackRef requirer : requirers) {
+					if (!PushLuauValue(context.State, requirer)) {
+						lua_pop(context.State, 1);
+						continue;
+					}
+					lua_State *const blocked = lua_tothread(context.State, -1);
+					lua_pop(context.State, 1);
+					if (blocked == nullptr) continue;
+					lua_rawcheckstack(blocked, 2);
+					lua_pushvalue(thread, 1);
+					lua_pushvalue(thread, 2);
+					lua_xmove(thread, blocked, 2);
+					ResumeLuauThreadLater(context, requirer, 2);
+				}
+			}
+			return 2;
+		}
+
+		// Whether `thread` waiting for `module` would wait for itself, through
+		// modules that each wait for the next.
+		bool ModuleWaitCycles(
+			const LuauContext &context, ModuleTables tables, lua_State *thread, uint64_t module
+		) {
+			for (size_t step = 0; step <= tables.Waiting.size(); step++) {
+				const auto waiting = tables.Waiting.find(module);
+				if (waiting == tables.Waiting.end()) return false;
+				if (waiting->second.Thread == thread) return true;
+				const auto next = context.ModuleWaits.find(waiting->second.Thread);
+				if (next == context.ModuleWaits.end()) return false;
+				module = next->second;
+			}
+			return false;
+		}
+
+		// Suspends the caller of `require` until a waiting module ends;
+		// `RequireResumed` then answers it.
+		int AwaitModule(lua_State *state, LuauContext &context, ModuleTables tables, ecs::Entity module) {
+			if (ModuleWaitCycles(context, tables, state, module.Id)) {
+				luaL_errorL(
+					state, "require cycle: '%s' waits for this script", ModuleLabel(context, module).c_str()
+				);
+			}
+			if (lua_isyieldable(state) == 0) {
+				luaL_errorL(
+					state,
+					"'%s' is waiting and its caller cannot; require it from a place that may wait",
+					ModuleLabel(context, module).c_str()
+				);
+			}
+			tables.Waiting.at(module.Id).Requirers.push_back(RetainLuauThread(context, state));
+			context.ModuleWaits.insert_or_assign(state, module.Id);
+			return lua_yield(state, 0);
+		}
+
+		int RequireResumed(lua_State *state, int) {
+			ContextOf(state).ModuleWaits.erase(state);
+			// The answer is `(ok, value or message)`.
+			if (lua_toboolean(state, -2) == 0) lua_error(state);
+			return 1;
+		}
+
 		// `require(moduleScript)` or `require("./a")`. A path names an instance
 		// in the same tree, so both forms share one cached value per module.
 		int Require(lua_State *state) {
@@ -1340,10 +1468,17 @@ namespace engine::script {
 			// two scripts requiring one module must see one table, or a module
 			// used to share state silently shares nothing.
 			const HostRole callerRole = ExecutionRole(state);
-			auto &modules = callerRole.Client && !callerRole.Server ? context.ClientModules : context.Modules;
-			if (const auto found = modules.find(module.Id); found != modules.end()) {
+			const ModuleTables tables = ModulesFor(context, callerRole);
+			if (const auto found = tables.Values.find(module.Id); found != tables.Values.end()) {
 				lua_getref(state, found->second);
 				return 1;
+			}
+			if (const auto waiting = tables.Waiting.find(module.Id); waiting != tables.Waiting.end()) {
+				if (context.Threads.contains(waiting->second.Thread))
+					return AwaitModule(state, context, tables, module);
+				// What it waited for was dropped with the script that first
+				// required it, so it starts again.
+				tables.Waiting.erase(waiting);
 			}
 
 			// A cycle, named at both ends. Recursing instead would exhaust the C
@@ -1401,6 +1536,9 @@ namespace engine::script {
 				luaL_errorL(state, "%s", message != nullptr ? message : "could not load the module");
 			}
 			CompileNative(context, thread, debugging);
+			*static_cast<uint64_t *>(lua_newuserdata(thread, sizeof(uint64_t))) = module.Id;
+			lua_pushcclosurek(thread, RunModule, "module", 1, ModuleEnded);
+			lua_insert(thread, -2);
 
 			context.Loading.push_back(module);
 			if (context.Profiler != nullptr && context.Profiler->Enabled()) {
@@ -1409,41 +1547,27 @@ namespace engine::script {
 				BoundsOf(thread).ProfileThread = nullptr;
 				context.Profiler->Begin(thread, core::Clock::Nanoseconds(), state);
 			}
-			const int status = lua_resume(thread, nullptr, 0);
+			const int status = lua_resume(thread, nullptr, 1);
 			context.Loading.pop_back();
 
 			if (status == LUA_YIELD) {
-				// **A module may not yield**, and the reason is the one every
-				// yield here answers to: the value is cached the moment it is
-				// produced, so a module suspended half way would leave every
-				// later `require` waiting on a value that arrives at a tick
-				// nobody chose.
-				luaL_errorL(state, "a ModuleScript may not yield while it is being required");
+				// The body waits, so whoever requires it waits too, and every
+				// later `require` joins them until the one value exists.
+				if (!ThreadIsScheduled(context, thread)) {
+					luaL_errorL(
+						state, "'%s' yielded with nothing to resume it", ModuleLabel(context, module).c_str()
+					);
+				}
+				tables.Waiting[module.Id] = {thread, {}};
+				return AwaitModule(state, context, tables, module);
 			}
 			if (status != LUA_OK) {
 				const char *message = lua_tostring(thread, -1);
 				luaL_errorL(state, "%s", message != nullptr ? message : "the module raised");
 			}
-
-			// Roblox requires exactly one value back. Nothing returned is the
-			// mistake an author makes once, and it reads as `nil` three files
-			// away unless it is refused here.
-			if (lua_gettop(thread) < 1) {
-				luaL_errorL(
-					state,
-					"'%s' returned nothing - a ModuleScript must return one value",
-					InstanceNameOf(store, module).Text().data()
-				);
-			}
-
+			const bool ok = lua_toboolean(thread, -2) != 0;
 			lua_xmove(thread, state, 1);
-
-			// Referenced before it is handed over, so the cache owns a value the
-			// collector cannot take while a script is still holding it.
-			lua_pushvalue(state, -1);
-			modules[module.Id] = lua_ref(state, -1);
-			lua_pop(state, 1);
-
+			if (!ok) lua_error(state);
 			return 1;
 		}
 	}
@@ -1452,7 +1576,7 @@ namespace engine::script {
 		LuauContext &context = ContextOf(state);
 
 		lua_pushlightuserdata(state, &context);
-		lua_pushcclosure(state, Require, "require", 1);
+		PushProfiledClosure(state, Require, "require", 1, RequireResumed);
 		lua_setglobal(state, "require");
 	}
 

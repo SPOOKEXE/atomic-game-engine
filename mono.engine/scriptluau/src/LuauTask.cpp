@@ -179,6 +179,7 @@ namespace engine::script {
 				lua_State *thread = found->first;
 				context.WaitTicks.erase(thread);
 				context.PendingArguments.erase(thread);
+				context.ModuleWaits.erase(thread);
 				std::erase_if(context.AwaitedTickets, [thread](const auto &entry) {
 					return entry.second == thread;
 				});
@@ -202,6 +203,29 @@ namespace engine::script {
 		}
 	}
 
+	CallbackRef RetainLuauThread(LuauContext &context, lua_State *thread) {
+		lua_pushthread(thread);
+		const CallbackRef reference = RetainLuauValue(thread, -1);
+		lua_pop(thread, 1);
+
+		// `insert_or_assign` for the reason `LuauBus.cpp` gives: a thread
+		// that suspends twice must not leave the first reference behind.
+		context.Threads.insert_or_assign(thread, reference);
+		return reference;
+	}
+
+	void ResumeLuauThreadLater(LuauContext &context, CallbackRef reference, int arguments) {
+		lua_State *const thread = [&] {
+			PushLuauValue(context.State, reference);
+			lua_State *held = lua_isthread(context.State, -1) ? lua_tothread(context.State, -1) : nullptr;
+			lua_pop(context.State, 1);
+			return held;
+		}();
+		if (thread == nullptr) return;
+		context.Tasks.Defer(reference);
+		context.PendingArguments.insert_or_assign(thread, arguments);
+	}
+
 	namespace {
 		// Takes a ref to a thread and remembers which ref it is.
 		//
@@ -210,14 +234,7 @@ namespace engine::script {
 		// join the two. Keyed on the `lua_State *`, which is a thread's identity
 		// for as long as the ref keeps it alive.
 		CallbackRef RetainThread(LuauContext &context, lua_State *thread) {
-			lua_pushthread(thread);
-			const CallbackRef reference = RetainLuauValue(thread, -1);
-			lua_pop(thread, 1);
-
-			// `insert_or_assign` for the reason `LuauBus.cpp` gives: a thread
-			// that suspends twice must not leave the first reference behind.
-			context.Threads.insert_or_assign(thread, reference);
-			return reference;
+			return RetainLuauThread(context, thread);
 		}
 
 		void ReleaseThread(LuauContext &context, lua_State *thread, CallbackRef reference) {

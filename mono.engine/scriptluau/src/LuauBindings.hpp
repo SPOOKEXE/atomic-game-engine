@@ -218,6 +218,19 @@ namespace engine::script {
 		std::unordered_map<uint64_t, int> Modules;
 		std::unordered_map<uint64_t, int> ClientModules;
 
+		// A module whose body is waiting, and the threads waiting for its value
+		// in the order they asked.
+		struct WaitingModule {
+			lua_State *Thread = nullptr;
+			std::vector<CallbackRef> Requirers;
+		};
+		std::unordered_map<uint64_t, WaitingModule> WaitingModules;
+		std::unordered_map<uint64_t, WaitingModule> WaitingClientModules;
+
+		// The module a thread waits for inside `require`, which is what finds a
+		// cycle among modules that wait.
+		std::unordered_map<lua_State *, uint64_t> ModuleWaits;
+
 		// compiled source keeps ownership when callbacks run after their script returns.
 		struct SourceHash {
 			using is_transparent = void;
@@ -526,6 +539,14 @@ namespace engine::script {
 	// Releases every retained value whose source script is destroyed, or is
 	// `stopped`: connections, tasks, waiting threads and host callbacks.
 	void ReapLuauSources(lua_State *state, ecs::Entity stopped = ecs::NULL_ENTITY);
+
+	// Keeps a thread that is about to yield and remembers which reference holds
+	// it, so `task.cancel` and a resume can find it.
+	CallbackRef RetainLuauThread(LuauContext &context, lua_State *thread);
+
+	// Queues a kept thread to resume at the end of the beat with the values
+	// already pushed on its stack. A thread that was reaped is left alone.
+	void ResumeLuauThreadLater(LuauContext &context, CallbackRef reference, int arguments);
 	void TrackLuauThread(lua_State *parent, lua_State *thread);
 
 	// The context on a bound function's first upvalue.
@@ -573,9 +594,15 @@ namespace engine::script {
 	}
 
 	// Pushes a profiler wrapper around `function` while preserving its existing
-	// upvalues after the wrapper's record at index one.
-	inline void
-	PushProfiledClosure(lua_State *state, lua_CFunction function, const char *name, int upvalues) {
+	// upvalues after the wrapper's record at index one. `resumed` answers a
+	// binding that yielded, when resuming it takes more than its arguments.
+	inline void PushProfiledClosure(
+		lua_State *state,
+		lua_CFunction function,
+		const char *name,
+		int upvalues,
+		lua_Continuation resumed = nullptr
+	) {
 		LuauContext &context = ContextOf(state);
 		// The shared prefix keeps the bindings flame graph independent of a VM.
 		// JavaScript and C# adapters can use `binding.<language>.<member>` too.
@@ -599,7 +626,7 @@ namespace engine::script {
 		if (upvalues > 0) {
 			lua_insert(state, -upvalues - 1);
 		}
-		lua_pushcclosure(state, InvokeProfiledBinding, name, upvalues + 1);
+		lua_pushcclosurek(state, InvokeProfiledBinding, name, upvalues + 1, resumed);
 	}
 
 	// Pushes a profiler wrapper around a binding with no existing upvalues.
