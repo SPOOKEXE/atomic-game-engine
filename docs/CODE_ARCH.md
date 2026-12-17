@@ -388,8 +388,8 @@ this table is stale.
 
 The `loadtest` column uses `modules.loadtest.links`; `tests` uses the
 `programs.unified_tests` closure. The checked-in closure sizes are 43 for
-client, 37 for server, 49 for studio, 28 for launcher, 27 for cdn, 30 for
-loadtest and 47 for tests.
+client, 39 for server, 50 for studio, 28 for launcher, 27 for cdn, 31 for
+loadtest and 48 for tests.
 
 | module | L | tier | client | server | studio | launcher | cdn | loadtest | tests |
 |---|---|---|---|---|---|---|---|---|---|
@@ -409,7 +409,7 @@ loadtest and 47 for tests.
 | `gui` | 7 | shared | O | O | O | O | O | O | O |
 | `scene` | 7 | shared | O | O | O | O | O | O | O |
 | `assets` | 8 | shared | O | O | O | O | O | O | O |
-| `audiocodec` | 8 | shared | O | . | O | . | . | . | O |
+| `audiocodec` | 8 | shared | O | O | O | . | . | O | O |
 | `effects` | 8 | shared | O | O | O | O | O | O | O |
 | `imagecodec` | 8 | shared | O | O | O | O | O | O | O |
 | `physics` | 8 | shared | O | O | O | O | O | O | O |
@@ -435,7 +435,7 @@ loadtest and 47 for tests.
 | `game` | 12 | shared | O | O | O | . | . | O | O |
 | `input` | 12 | client | O | . | O | . | . | . | O |
 | `network` | 12 | shared | O | O | O | . | O | . | O |
-| `orchestration` | 12 | server | . | . | . | . | . | . | . |
+| `orchestration` | 12 | server | . | O | O | . | . | . | O |
 | `render` | 12 | client | O | . | O | O | . | . | O |
 | `replication` | 12 | shared | O | O | O | . | . | O | O |
 | `ui` | 12 | client | O | . | O | O | . | . | O |
