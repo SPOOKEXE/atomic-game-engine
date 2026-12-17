@@ -972,7 +972,7 @@ namespace engine::gui {
 
 		constexpr ecs::PropertyDoc GUI_BUTTON_PROPERTY_DOCS[] = {
 			{"AutoButtonColor", "Shifts the background colour on hover, and further on press."},
-			{"Modal", "Keeps pointer, focus and selection inside this button's subtree while it draws."},
+			{"Modal", "While the button shows, the mouse is not locked unless the right button is down."},
 			{"Selected", "Whether this button is GuiService.SelectedObject; writing it selects or clears."},
 		};
 

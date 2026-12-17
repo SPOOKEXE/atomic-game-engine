@@ -346,36 +346,27 @@ TEST_CASE("a modal scope blocks outside targets within its own collector", "[gui
 		CHECK(world.Data.Get<GuiServiceState>(GuiServiceOf(world.Data))->SelectedObject == outside);
 	}
 
-	SECTION("a button with Modal set routes as its own modal scope") {
+	SECTION("a button with Modal set frees the mouse and takes no input from the rest") {
+		// A full-screen click catcher behind a dialog, as games build them.
 		World world("gui_input.modal_button");
 		const Entity screen = world.Make("ScreenGui");
-		const Entity outside = world.Make("TextButton", screen);
-		const Entity dialog = world.Make("TextButton", screen);
-		world.Box(outside, 0.0f, 0.0f, 80.0f, 40.0f);
-		world.Box(dialog, 100.0f, 0.0f, 80.0f, 40.0f);
-		world.Data.GetMutable<Button>(dialog)->Modal = true;
+		const Entity backdrop = world.Make("TextButton", screen);
+		const Entity next = world.Make("TextButton", screen);
+		world.Box(backdrop, 0.0f, 0.0f, 200.0f, 100.0f);
+		world.Box(next, 100.0f, 0.0f, 80.0f, 40.0f);
+		world.Data.GetMutable<Button>(backdrop)->Modal = true;
 		world.Compile();
+		CHECK(engine::gui::FreesMouse(world.Data, world.List.Commands()));
 
 		Pointer down;
-		down.Position = Vector2{20.0f, 20.0f};
-		down.Down = true;
-		CHECK(world.Route.Update(world.Data, world.List.Commands(), down).empty());
-		CHECK(world.Route.Pressed() == NULL_ENTITY);
-		Pointer up = down;
-		up.Down = false;
-		world.Route.Update(world.Data, world.List.Commands(), up);
-
 		down.Position = Vector2{120.0f, 20.0f};
+		down.Down = true;
 		const auto began = world.Route.Update(world.Data, world.List.Commands(), down);
-		CHECK(world.Has(std::vector<GuiEvent>(began.begin(), began.end()), EventKind::InputBegan, dialog));
-		up.Position = down.Position;
-		world.Route.Update(world.Data, world.List.Commands(), up);
+		CHECK(world.Has(std::vector<GuiEvent>(began.begin(), began.end()), EventKind::InputBegan, next));
 
-		world.Data.GetMutable<Button>(dialog)->Modal = false;
+		world.Data.GetMutable<Element>(backdrop)->Visible = false;
 		world.Compile();
-		down.Position = Vector2{20.0f, 20.0f};
-		const auto freed = world.Route.Update(world.Data, world.List.Commands(), down);
-		CHECK(world.Has(std::vector<GuiEvent>(freed.begin(), freed.end()), EventKind::InputBegan, outside));
+		CHECK_FALSE(engine::gui::FreesMouse(world.Data, world.List.Commands()));
 	}
 
 	SECTION("a modal only constrains its own collector") {

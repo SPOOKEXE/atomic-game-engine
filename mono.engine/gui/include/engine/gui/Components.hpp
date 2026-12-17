@@ -475,9 +475,9 @@ namespace engine::gui {
 		// depend on where the mouse is, which is a script bug nobody could see.
 		bool AutoButtonColor = true;
 
-		// Makes the button its own modal scope root, exactly as an enabled
-		// `UIModalScope` child would: while it draws, pointer, focus and
-		// selection in its collector stay inside the button's subtree.
+		// Frees the mouse from `MouseBehavior`'s lock while the button draws,
+		// unless the right button is held. See `FreesMouse`. It routes no input:
+		// what keeps input inside a dialog is a `UIModalScope`.
 		bool Modal = false;
 
 		// Whether this button is `GuiService.SelectedObject`. The two are kept

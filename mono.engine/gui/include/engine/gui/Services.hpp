@@ -199,6 +199,13 @@ namespace engine::gui {
 	// @since v0.15
 	ecs::Entity FocusedTextBox(const ecs::Store &store);
 
+	// Whether a button with `Modal` set is drawn, so a dialog can be clicked while
+	// a first-person camera asks for a locked mouse.
+	//
+	// @param store The world.
+	// @param list  What it draws, from `Compile`.
+	bool FreesMouse(const ecs::Store &store, const DrawList &list);
+
 	// Points the keyboard at one `TextBox`, or releases it.
 	//
 	// **Refuses anything that is not a `TextBox`**, for the reason `Select`

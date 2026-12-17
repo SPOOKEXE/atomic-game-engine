@@ -3290,11 +3290,15 @@ namespace client {
 		if (Window != nullptr && Universe_ != nullptr) {
 			const engine::world::WorldId focus = InterfaceWorld();
 			if (focus.IsValid()) {
-				Universe_->Enter(focus, [&pointerMode, &pointerIcon, &focusName](engine::ecs::Store &store) {
+				Universe_->Enter(focus, [&](engine::ecs::Store &store) {
 					focusName = store.Name();
 					if (const auto *state = store.Resource<engine::scene::InputState>(); state != nullptr) {
 						pointerMode = state->Behaviour;
 						pointerIcon = state->MouseIconEnabled;
+						if (pointerMode != engine::scene::MouseBehavior::Default &&
+							!state->IsButtonDown(engine::scene::MouseButton::Right) &&
+							engine::gui::FreesMouse(store, InterfaceList.Commands()))
+							pointerMode = engine::scene::MouseBehavior::Default;
 					}
 				});
 			}

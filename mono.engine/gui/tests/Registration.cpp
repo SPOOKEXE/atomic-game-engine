@@ -419,8 +419,8 @@ TEST_CASE("the property surface exposes no controls without consumers", "[gui][r
 	// arrived to allow it. A property leaving this case is the only evidence
 	// that "absent because the thing behind it is" was a statement about the
 	// engine rather than a permanent excuse.
-	// **`Modal` and `Selected` left this list at v0.26**: the router reads
-	// `Modal` as a modal scope root and `SyncButtonSelection` keeps `Selected`
+	// **`Modal` and `Selected` left this list at v0.26**: the window reads
+	// `Modal` through `FreesMouse` and `SyncButtonSelection` keeps `Selected`
 	// equal to `GuiService.SelectedObject`.
 	CHECK(has("TextButton", "Modal"));
 	CHECK(has("TextButton", "Selected"));

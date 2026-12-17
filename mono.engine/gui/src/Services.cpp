@@ -257,6 +257,13 @@ namespace engine::gui {
 		return chosen != ecs::NULL_ENTITY && Select(store, chosen);
 	}
 
+	bool FreesMouse(const Store &store, const DrawList &list) {
+		return std::ranges::any_of(list.Commands, [&store](const DrawCommand &command) {
+			const Button *button = store.Get<Button>(command.Source);
+			return button != nullptr && button->Modal;
+		});
+	}
+
 	Entity FocusedTextBox(const Store &store) {
 		const Entity service = GuiServiceOf(store);
 		if (service == ecs::NULL_ENTITY) {
