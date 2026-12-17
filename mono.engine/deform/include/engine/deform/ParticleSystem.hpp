@@ -56,6 +56,7 @@ namespace engine::deform {
 		struct Descent;
 		struct FrameMath;
 		class NearLists;
+		struct StepProfile;
 	}
 
 	using core::CFrame;
@@ -297,6 +298,9 @@ namespace engine::deform {
 		// Per particle, whether colliders push it (and its links and faces) out;
 		// empty means every particle collides. Self collision ignores it.
 		std::vector<uint8_t> Collides;
+		// When set, each step adds where its time went and what it looked at
+		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.
+		detail::StepProfile *Profile = nullptr;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 

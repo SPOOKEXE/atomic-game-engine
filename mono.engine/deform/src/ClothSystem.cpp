@@ -6,6 +6,7 @@
 #include "OriginShift.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
+#include "StepCapture.hpp"
 #include "WorldLease.hpp"
 
 #include <engine/deform/ClothSystem.hpp>
@@ -1106,6 +1107,7 @@ namespace engine::deform {
 			const bool pushes = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
 				return c.Mass > 0.0f;
 			});
+			detail::OfferStep(store, group, state.System, settings, colliders, dt);
 			PendingStep &step = pending.emplace_back();
 			step.State = &state;
 			step.Solve = settings;

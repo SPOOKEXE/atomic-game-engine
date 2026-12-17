@@ -407,6 +407,8 @@ the backend submission call separately from engine submission bookkeeping.
 | `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
 | `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |
 | `cloth-solver-bench [samples]` | Measure cloth steps under XPBD and VBD. Default: `5`. |
+| `cloth-capture [directory] [ticks] [every]` | Play ClothBench and Cloth on a headless server and write what each solver step was given. Compare two captures with `diff -r` to check two builds simulate both demos to the bit. Defaults: `.cache/cloth-steps`, `600`, `100`. |
+| `cloth-replay-bench [demo] [repeats] [only] [solver] [directory]` | Run captured steps again: CPU time, stretch, depth and a hash of the answer for each cloth, then time and counts by solver phase. `only` keeps files whose name holds it; `solver` is `vbd` or `xpbd`. Defaults: `ClothBench`, `20`, empty, empty, `.cache/cloth-steps`. |
 | `device-cloth-bench [samples]` | Measure sheets of cloth solved on the CPU against the same ones on a headless device. Needs a GPU. Default: `1`. |
 | `demo-bench [label]` | Capture the fixed demo set in three separate fifteen-second processes each, on the `profile` preset. Default: `current`. |
 | `demo-impact [baseline] [document]` | Build this version and the baseline, run every demo on both, and write the comparison. Run once per version. See [RELEASING.md](docs/RELEASING.md). Defaults: `origin/v0.26.1`, `docs/VERSION_IMPACT.md`. |

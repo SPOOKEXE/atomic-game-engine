@@ -465,6 +465,11 @@ family = "test"
 name = "test.portal-acknowledgement-loss"
 boundary = "A source server loses the next portal lease acknowledgement"
 
+[[hook]]
+family = "test"
+name = "test.cloth-step-capture"
+boundary = "Before a cloth or soft body solver step, whose inputs are written to a directory"
+
 [[rule]]
 title = "Stable string names"
 body = "`<prefix><boundary>` is the identity in manifests, logs, MCP and benchmark output. Enum values and slot indices are process-local and never saved."

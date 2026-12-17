@@ -8,6 +8,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -173,6 +174,14 @@ int main(int argc, char **argv) {
 	);
 	arguments.Flag(
 		"test-portal-acknowledgement-loss", "Test hook: lose the next inbound portal lease acknowledgement"
+	);
+	arguments.Value(
+		"test-cloth-step-capture",
+		"DIRECTORY",
+		"Test hook: write what each cloth and soft body step is given, for just cloth-replay-bench"
+	);
+	arguments.Value(
+		"test-cloth-step-capture-every", "TICKS", "Ticks between captured cloth steps (default 100)"
 	);
 #endif
 	arguments.Value("processes", "N", "How many processes share this machine (default: worked out)");
@@ -461,6 +470,10 @@ int main(int argc, char **argv) {
 		server::test_support::PortalProducerRestart.Arm(engine::core::Name(*world).Id());
 	if (arguments.Has("test-portal-acknowledgement-loss"))
 		server::test_support::PortalAcknowledgementLoss.Arm();
+	if (auto directory = arguments.Get("test-cloth-step-capture"))
+		engine::deform::CaptureSteps(
+			*directory, static_cast<int>(arguments.GetNumber("test-cloth-step-capture-every", 100.0))
+		);
 #endif
 	if (auto directory = arguments.Get("observe-dir")) options.ObserveDirectory = *directory;
 	options.ObserveTrace =

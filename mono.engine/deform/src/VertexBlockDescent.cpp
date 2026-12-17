@@ -42,6 +42,7 @@
 #include "LinkSearch.hpp"
 #include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
+#include "StepProfile.hpp"
 
 #include <engine/core/math/Segments.hpp>
 #include <engine/core/math/Triangles.hpp>
@@ -51,7 +52,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <tuple>
+#include <utility>
 
 namespace engine::deform {
 
@@ -64,6 +67,8 @@ namespace engine::deform {
 		using detail::LinkEnd;
 		using detail::ParticleLength;
 		using detail::ParticleLerp;
+		using detail::PhaseTimer;
+		using detail::StepPhase;
 		using detail::Touch;
 		using detail::TouchKind;
 		namespace segments = core::math::segments;
@@ -392,6 +397,7 @@ namespace engine::deform {
 		float to,
 		const PlaneSource &planes
 	) {
+		std::optional<PhaseTimer> predicting(std::in_place, Profile, StepPhase::Predict);
 		if (!Descent) Descent = std::make_unique<detail::Descent>();
 		detail::Descent &state = *Descent;
 		const size_t n = Positions.size();
@@ -603,6 +609,7 @@ namespace engine::deform {
 		// keeps its multipliers.
 		const float radius = 2.0f * thickness;
 		auto search = [&](const std::vector<Vector3> &aim) {
+			std::optional<PhaseTimer> searching(std::in_place, Profile, StepPhase::Search);
 			state.Kept.swap(state.Touches);
 			state.Touches.clear();
 			std::sort(state.Kept.begin(), state.Kept.end(), [](const Touch &a, const Touch &b) {
@@ -961,8 +968,11 @@ namespace engine::deform {
 					state.Touches.push_back(touch);
 				}
 			}
-			if (selfContact)
+			if (selfContact) {
+				searching.emplace(Profile, StepPhase::Self);
 				detail::FindSelfContacts(*this, Weights, state, radius, radius * QUERY_RADII, mu);
+				searching.emplace(Profile, StepPhase::Search);
+			}
 
 			// Each touch's mass, its warm start, and each particle's touches.
 			for (Touch &touch : state.Touches) {
@@ -1019,6 +1029,7 @@ namespace engine::deform {
 		for (size_t i = 0; i < n; ++i)
 			free += Weights[i] != 0.0f ? 1 : 0;
 		const size_t tolerated = size_t(float(free) * RESEARCH_SHARE);
+		predicting.reset();
 		state.Clamped.assign(n, 0);
 		for (int walk = 0; walk < GUESS_SEARCHES; ++walk) {
 			search(guess);
@@ -1212,6 +1223,7 @@ namespace engine::deform {
 		// After an iteration: AVBD's dual step for every link, tether and
 		// contact, and each one's penalty grown by the error it has left.
 		auto update = [&]() {
+			const PhaseTimer timer(Profile, StepPhase::Duals);
 			auto step = [&](const Link &link, Dual &dual, bool tether) {
 				const float unit = dual.Unit;
 				const Vector3 d = Positions[link.B] - Positions[link.A];
@@ -1304,6 +1316,7 @@ namespace engine::deform {
 		// positions committed only once the whole colour is done.
 		state.Next.resize(n);
 		auto sweep = [&](float hold) {
+			const PhaseTimer timer(Profile, StepPhase::Solve);
 			for (size_t colour = 0; colour + 1 < state.ColourStart.size(); ++colour) {
 				const uint32_t first = state.ColourStart[colour];
 				const size_t count = state.ColourStart[colour + 1] - first;
@@ -1379,6 +1392,7 @@ namespace engine::deform {
 		// `ShoveAims`) and every contact pressing it, each the opposite of what
 		// it gives its particles.
 		auto pushShapes = [&](float hold) {
+			const PhaseTimer timer(Profile, StepPhase::Pushed);
 			for (size_t c = 0; c < colliders.size(); ++c) {
 				if (colliders[c].Mass <= 0.0f) continue;
 				const float inertia = colliders[c].Mass / h2;
@@ -1438,6 +1452,8 @@ namespace engine::deform {
 			Positions[anchor.Particle] = targetAt(anchor, to);
 			Previous[anchor.Particle] = targetAt(anchor, from);
 		}
+		if (Profile != nullptr) [[unlikely]]
+			Profile->Counts.Touches += state.Touches.size();
 		// What is pressing a shape or a plane is touching it.
 		for (const Touch &touch : state.Touches) {
 			if (touch.Kind != TouchKind::Shape && touch.Kind != TouchKind::Plane &&

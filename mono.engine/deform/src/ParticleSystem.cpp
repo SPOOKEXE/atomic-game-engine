@@ -4,6 +4,7 @@
 #include "LinkSearch.hpp"
 #include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
+#include "StepProfile.hpp"
 
 #include <engine/core/math/Segments.hpp>
 #include <engine/deform/ParticleSystem.hpp>
@@ -12,7 +13,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <queue>
+#include <utility>
 
 namespace engine::deform {
 
@@ -33,12 +36,14 @@ namespace engine::deform {
 		using detail::ParticleLength;
 		using detail::ParticleLerp;
 		using detail::PathClear;
+		using detail::PhaseTimer;
 		using detail::PrismTest;
 		using detail::SegmentBeyond;
 		using detail::ShapeReach;
 		using detail::ShapeWeightAt;
 		using detail::ShareContact;
 		using detail::SixVolume;
+		using detail::StepPhase;
 		using detail::TurnedSegmentBeyond;
 
 		// A box around every particle, for the link and face passes to skip a
@@ -287,6 +292,7 @@ namespace engine::deform {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
 		const int substeps = std::clamp(settings.Substeps, 1, 64);
 		const float h = dt / float(substeps);
+		std::optional<PhaseTimer> readying(std::in_place, Profile, StepPhase::Predict);
 
 		Touching.assign(Positions.size(), 0);
 		ColliderImpulses.assign(colliders.size(), Vector3());
@@ -296,6 +302,7 @@ namespace engine::deform {
 		Grounds.assign(Positions.size(), Vector3());
 		MarkWholeFaces();
 		if (!Near) Near = std::make_unique<detail::NearLists>();
+		const uint64_t listsBefore = Near->Builds;
 		Near->Reset(*this, colliders.size());
 
 		// A shape that jumped further than the sweep limit is where it landed
@@ -307,6 +314,7 @@ namespace engine::deform {
 			c.Turns = c.Turns && detail::InverseInertia(c).X > 0.0f;
 		}
 
+		readying.reset();
 		for (int s = 0; s < substeps; ++s) {
 			SubstepShoves = ColliderShoves;
 			SubstepTurns = ColliderTurns;
@@ -316,7 +324,14 @@ namespace engine::deform {
 			else
 				Substep(h, settings, moving, from, to);
 			if (settings.StretchLimit > 0.0f) HoldLimits(settings, moving, from, to);
-			if (after) after(h, from, to);
+			if (after) {
+				const PhaseTimer timer(Profile, StepPhase::After);
+				after(h, from, to);
+			}
+		}
+		if (Profile != nullptr) [[unlikely]] {
+			Profile->Counts.Substeps += uint64_t(substeps);
+			Profile->Counts.ListsMade += Near->Builds - listsBefore;
 		}
 
 		// What the contacts moved each pushable shape, as momentum over the step.
@@ -344,6 +359,7 @@ namespace engine::deform {
 	void ParticleSystem::Substep(
 		float h, const Settings &settings, std::span<const Collider> colliders, float from, float to
 	) {
+		std::optional<PhaseTimer> predicting(std::in_place, Profile, StepPhase::Predict);
 		const size_t n = Positions.size();
 		const float keep = std::pow(std::clamp(settings.Damping, 0.0f, 1.0f), h);
 		const float drag = 1.0f - std::exp(-std::max(0.0f, settings.WindDrag) * h);
@@ -388,7 +404,9 @@ namespace engine::deform {
 		const float h2 = h * h;
 		Pushes.assign(n * colliders.size(), 0.0f);
 		ResetMultipliers();
+		predicting.reset();
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
+			std::optional<PhaseTimer> pulling(std::in_place, Profile, StepPhase::Links);
 			for (size_t l = 0; l < Links.size(); ++l) {
 				const Link &link = Links[l];
 				if (link.Torn) continue;
@@ -412,6 +430,7 @@ namespace engine::deform {
 				Positions[link.A] = Positions[link.A] - correction * wa;
 				Positions[link.B] = Positions[link.B] + correction * wb;
 			}
+			pulling.emplace(Profile, StepPhase::Tethers);
 			for (size_t l = 0; l < Tethers.size(); ++l) {
 				const Link &tether = Tethers[l];
 				const float wa = Weights[tether.A], wb = Weights[tether.B];
@@ -429,6 +448,7 @@ namespace engine::deform {
 				Positions[tether.A] = Positions[tether.A] - correction * wa;
 				Positions[tether.B] = Positions[tether.B] + correction * wb;
 			}
+			pulling.reset();
 			ProjectShapes(h2);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
@@ -494,6 +514,7 @@ namespace engine::deform {
 	}
 
 	void ParticleSystem::LimitStretch(float limit) {
+		const PhaseTimer timer(Profile, StepPhase::Limit);
 		// Over-relaxed passes in link order, which carry a pull from a dent to
 		// the held edges of a sheet in about as many passes as it has rows.
 		// Each link's whole pull is kept and is never a push, so a pass gives
@@ -509,6 +530,8 @@ namespace engine::deform {
 				Limited.push_back({link.A, link.B, link.Rest * (1.0f + limit), 0.0f});
 		for (int pass = 0; pass < PASSES; ++pass) {
 			bool settled = true;
+			if (Profile != nullptr) [[unlikely]]
+				++Profile->Counts.LimitPasses;
 			for (LimitedLink &link : Limited) {
 				const Vector3 d = Positions[link.B] - Positions[link.A];
 				const float squared = d.MagnitudeSquared();
@@ -595,6 +618,7 @@ namespace engine::deform {
 	}
 
 	void ParticleSystem::ProjectShapes(float h2) {
+		const PhaseTimer timer(Profile, StepPhase::Shapes);
 		for (size_t v = 0; v < Volumes.size(); ++v) {
 			const Volume &volume = Volumes[v];
 			Vector3 *p[4];
@@ -723,6 +747,7 @@ namespace engine::deform {
 		// particle stays where its pin put it. A shape with a mass takes its
 		// share of each correction, and is met where that has moved it. Fixed
 		// shapes go first, so a pushable one knows what they hold.
+		const PhaseTimer timer(Profile, StepPhase::Particles);
 		const size_t n = Positions.size();
 		const float grow = settings.Thickness;
 		const float mu = std::max(0.0f, settings.Friction);
@@ -743,6 +768,8 @@ namespace engine::deform {
 			const std::span<const float> rubbed(&Pushes[ci * n], n);
 			const detail::NearLists::Place place{end, ColliderShoves[ci], start, SubstepShoves[ci]};
 			const std::vector<uint32_t> *near = &Near->Of(ci, collider, place, grow, rubbed).Particles;
+			if (Profile != nullptr) [[unlikely]]
+				Profile->Counts.ParticlesTried += near->size();
 			for (size_t at = 0; at < near->size(); ++at) {
 				const size_t i = (*near)[at];
 				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
@@ -819,6 +846,8 @@ namespace engine::deform {
 				// it (here or through a link or face) and this pass rubs.
 				float &pushes = Pushes[ci * n + i];
 				if (placed == b && (!last || pushes == 0.0f)) continue;
+				if (Profile != nullptr) [[unlikely]]
+					++Profile->Counts.ParticlesMet;
 				const Vector3 pushed = placed - b;
 				const float push = ParticleLength(pushed);
 				const Vector3 n0 = push > 1e-12f ? pushed / push : normal;
@@ -896,6 +925,7 @@ namespace engine::deform {
 		// pulled across the core is put back, not pushed on through.
 		// A shape as large as the cloth is met with every link, unless it is
 		// clear of the box round the particles.
+		const PhaseTimer timer(Profile, StepPhase::Edges);
 		ParticleBox box;
 		bool fitted = false;
 		Near->Follow(Positions, Previous);
@@ -907,6 +937,8 @@ namespace engine::deform {
 			const detail::NearLists::Place place{end, ColliderShoves[ci], start, SubstepShoves[ci]};
 			const std::vector<uint32_t> *near = &Near->Of(ci, collider, place, settings.Thickness, {}).Links;
 			if (near->empty()) continue;
+			if (Profile != nullptr) [[unlikely]]
+				Profile->Counts.LinksTried += near->size();
 			const bool every = near->size() == Links.size();
 			if (every && !fitted) {
 				box.Fit(Positions);
@@ -991,6 +1023,8 @@ namespace engine::deform {
 				const float chord = std::sqrt(std::max(reach * reach - half * half, 0.0f));
 				const float gap = chord - offset.Dot(normal);
 				if (gap <= 0.0f) continue;
+				if (Profile != nullptr) [[unlikely]]
+					++Profile->Counts.LinksMet;
 				const Vector3 push = normal * gap;
 				const Vector3 out = end.VectorToWorldSpace(normal);
 				const float w[2] = {
@@ -1105,6 +1139,8 @@ namespace engine::deform {
 				if (depth > 0.0f) ClosestLocal(collider.Shape, h, point, surface, normal, depth);
 				const float gap = reach - (point - surface).Dot(normal);
 				if (gap <= 0.0f) continue;
+				if (Profile != nullptr) [[unlikely]]
+					++Profile->Counts.LinksMet;
 				const Vector3 push = normal * gap;
 				const Vector3 out = end.VectorToWorldSpace(normal);
 				const float w[2] = {
@@ -1152,6 +1188,7 @@ namespace engine::deform {
 		// weights at the nearest point, so a shape smaller than a cell meets
 		// the cloth there instead of passing through the hole between links.
 		if (Faces.empty()) return;
+		const PhaseTimer timer(Profile, StepPhase::Faces);
 		const float reach = settings.Thickness;
 		// A shape's frame only turns and moves the cloth, so each face is
 		// measured once a pass in the world (its middle and its size, and how
@@ -1215,6 +1252,8 @@ namespace engine::deform {
 			const detail::NearLists::Place place{end, ColliderShoves[ci], start, SubstepShoves[ci]};
 			const std::vector<uint32_t> *nearby = &Near->Of(ci, collider, place, reach, {}).Faces;
 			if (nearby->empty()) continue;
+			if (Profile != nullptr) [[unlikely]]
+				Profile->Counts.FacesTried += nearby->size();
 			std::vector<std::pair<Vector3, float>> points;
 			const Vector3 &h = collider.Size;
 			float bound = 0.0f;
@@ -1384,6 +1423,8 @@ namespace engine::deform {
 						w, b, collider.Turns ? ShapeWeightAt(collider, end, point, out) : shoveWeight
 					);
 					if (split.Moves[0] + split.Moves[1] + split.Moves[2] + split.Shape <= 0.0f) continue;
+					if (Profile != nullptr) [[unlikely]]
+						++Profile->Counts.FacesMet;
 					const uint32_t ids[3] = {i, j, k};
 					++FaceMove;
 					for (int c = 0; c < 3; ++c) {
@@ -1416,6 +1457,7 @@ namespace engine::deform {
 	void ParticleSystem::CollideSelf(float thickness, float friction) {
 		const size_t n = Positions.size();
 		if (n < 2 || !(thickness > 0.0f)) return;
+		const PhaseTimer timer(Profile, StepPhase::Self);
 
 		// Linked neighbours never push each other; rebuilt when links change.
 		if (NeighbourLinks != Links.size()) {
@@ -1500,6 +1542,8 @@ namespace engine::deform {
 				std::memcpy(&Gathered[count], &BucketItems[first], std::max(size, 8u) * sizeof(uint32_t));
 				count += size;
 			}
+			if (Profile != nullptr) [[unlikely]]
+				Profile->Counts.PairsTried += count;
 			for (uint32_t c = 0; c < count; ++c) {
 				const uint32_t j = Gathered[c];
 				if (j <= i) continue;
@@ -1514,6 +1558,8 @@ namespace engine::deform {
 				if (wi + wj == 0.0f) continue;
 				const float distance = ParticleLength(d);
 				if (distance >= minimum || distance < 1e-9f) continue;
+				if (Profile != nullptr) [[unlikely]]
+					++Profile->Counts.PairsMet;
 				const Vector3 normal = d / distance;
 				const float overlap = minimum - distance;
 				const Vector3 correction = normal * (overlap / (wi + wj));

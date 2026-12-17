@@ -8,6 +8,7 @@
 #include "ParticleView.hpp"
 #include "Proxy.hpp"
 #include "TissueLattice.hpp"
+#include "StepCapture.hpp"
 #include "WorldLease.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -1676,6 +1677,7 @@ namespace engine::deform {
 			const bool pushes = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
 				return c.Mass > 0.0f;
 			});
+			detail::OfferStep(store, body, system, settings, colliders, dt);
 			if (bodySurface == nullptr && !limited) {
 				BodyStep &step = pending.emplace_back();
 				step.Work = &job;

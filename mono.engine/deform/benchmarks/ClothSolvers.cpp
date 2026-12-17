@@ -1,7 +1,6 @@
-// What a cloth step costs under each solver, against `cloth-contact.md`'s
-// estimate for VBD: about 1.5 to 3 ms for a 32 x 32 lattice and 6 to 12 ms for
-// 64 x 64 at 4 substeps of 3 iterations on one thread, offset self contact
-// about twice that again.
+// What a cloth step costs under each solver, at 4 substeps of 3 iterations.
+// `docs/system-plans/cloth-performance.md` holds what was measured, and
+// `ClothReplay.cpp` runs the cloths of the demos.
 //
 // Each case is a lattice hanging from its top edge over a ball it drapes on,
 // stepped at sixty hertz after a second of settling, so contact, tethers and

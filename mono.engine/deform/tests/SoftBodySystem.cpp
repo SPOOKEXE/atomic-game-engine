@@ -898,7 +898,7 @@ TEST_CASE("a MeshCloth outer layer stays off the one under it, and coupling pres
 	const float sagCoupled = Layered(4.0f, 1.0f, true).second;
 	// The hammock sags further under the weight it now carries. (A springy
 	// layer with nothing under it can still let an outer one through between
-	// substeps; offset contact, cloth-contact.md, is what closes that.)
+	// substeps; VBD's offset contact is what closes that.)
 	UNSCOPED_INFO("middle loose " << sagLoose << " coupled " << sagCoupled);
 	CHECK(sagCoupled < sagLoose - 0.05f);
 }

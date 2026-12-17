@@ -2913,6 +2913,35 @@ cloth-solver-bench samples="5":
     cmake --build --preset bench --target bench_deform
     ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-solvers --samples {{samples}}
 
+# What every cloth and soft body solver step of ClothBench and Cloth is
+# given, every hundredth tick for twenty seconds, as files for the replay below.
+# Two builds that simulate alike write the same files, so `cmp` of two captures
+# checks whole demos to the bit: bodies' surfaces, layers and pushed parts too.
+[group('bench')]
+[doc("Write the solver steps of both cloth demos for `cloth-replay-bench`.")]
+cloth-capture directory=".cache/cloth-steps" ticks="600" every="100":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target server
+    for demo in ClothBench Cloth; do
+        rm -f "{{directory}}/$demo/"*.step
+        mkdir -p "{{directory}}/$demo"
+        ./.cache/build/bench/server/server --game "mono.engine/examples/assets/scripts/$demo.luau" --ticks {{ticks}} --unpaced --wall-clock 0 \
+            --test-cloth-step-capture "{{directory}}/$demo" --test-cloth-step-capture-every {{every}} > "{{directory}}/$demo.log"
+        echo "$demo: $(ls "{{directory}}/$demo" | wc -l) steps"
+    done
+
+# The steps `cloth-capture` wrote, run again: time, stretch, depth and a hash of
+# the answer for each cloth, then time and counts by solver phase. Equal hashes
+# before and after a change mean the same cloth to the bit.
+[group('bench')]
+[doc("Run captured cloth steps again, with their cost by phase and a hash of the answer.")]
+cloth-replay-bench demo="ClothBench" repeats="20" only="" solver="" directory=".cache/cloth-steps":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_deform
+    MONO_CLOTH_REPLAY="{{directory}}/{{demo}}" MONO_CLOTH_REPLAY_REPEATS={{repeats}} MONO_CLOTH_REPLAY_ONLY="{{only}}" MONO_CLOTH_REPLAY_SOLVER="{{solver}}" MONO_CLOTH_REPLAY_PHASES=1 ./.cache/build/bench/bench/bench_deform --suite engine.deform.bench.cloth-replay --samples 1 --warmup-samples 0
+
 # What resting streaming cells, storing them and bringing them back cost a
 # server, over a town of 1,024 cells.
 [group('bench')]
