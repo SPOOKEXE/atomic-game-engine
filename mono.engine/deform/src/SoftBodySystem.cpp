@@ -48,6 +48,15 @@
 namespace engine::deform {
 
 	namespace {
+		// Where each particle was last found clear of a closed surface, and
+		// what `BodySurface::Travelled` may come to, less how far the particle
+		// has gone, before it could be nearer than that: particles well off the
+		// surface are passed over until then.
+		struct ClearOfSurface {
+			uint64_t Pose = 0;
+			std::vector<std::pair<Vector3, double>> Particles;
+		};
+
 		struct BodyState {
 			uint64_t Signature = 0;
 			ecs::Entity Mesh;
@@ -101,6 +110,7 @@ namespace engine::deform {
 			// under the skin), left there until they first come out.
 			std::vector<uint32_t> Hints;
 			std::vector<uint8_t> SewnUnder;
+			ClearOfSurface Clear;
 			bool SewnKnown = false;
 			// As a layer under others: whether its triangles face the body (so
 			// they are turned over to face away); unknown until it first has one.
@@ -850,9 +860,16 @@ namespace engine::deform {
 			float to,
 			bool backstop,
 			float reach = INFINITY,
-			const std::function<void(const BodySurface::Hit &, float)> &pushed = {}
+			const std::function<void(const BodySurface::Hit &, float)> &pushed = {},
+			ClearOfSurface *clear = nullptr
 		) {
 			const size_t n = system.Count();
+			if (clear != nullptr && !surface.Closed()) clear = nullptr;
+			if (clear != nullptr && (clear->Pose != surface.Pose() || clear->Particles.size() != n)) {
+				clear->Pose = surface.Pose();
+				clear->Particles.assign(n, {});
+			}
+			const double travelled = surface.Travelled(to);
 			hints.resize(n, UINT32_MAX);
 			sewn.resize(n, 0);
 			const float mu = std::max(0.0f, friction);
@@ -860,6 +877,15 @@ namespace engine::deform {
 				if (system.InverseMasses[p] == 0.0f || (p < retention.size() && retention[p] >= 1.0f))
 					continue;
 				Vector3 &x = system.Positions[p];
+				if (clear != nullptr) {
+					// Last found far enough outside that neither its own motion
+					// since nor the surface's could have brought it within reach.
+					const auto &[at, until] = clear->Particles[p];
+					const double left = until - travelled - double(Length(x - at));
+					// With room for what the floats round.
+					const double rounding = 1e-4 + 1e-5 * double(Length(x));
+					if (left > double(thickness) + rounding) continue;
+				}
 				if (!surface.Near(x, thickness)) {
 					sewn[p] = 0;
 					continue;
@@ -870,6 +896,10 @@ namespace engine::deform {
 				if (!hit) continue;
 				hints[p] = hit->Triangle;
 				if (hit->Distance >= 0.0f) sewn[p] = 0;
+				if (clear != nullptr)
+					clear->Particles[p] = {
+						x, hit->Distance >= thickness ? travelled + double(hit->Distance) : -INFINITY
+					};
 				if (hit->Distance >= (backstop ? 0.0f : thickness)) continue;
 				if (sewn[p]) continue;
 				// A cloth under this one (a finite reach) is always under it, the
@@ -1140,7 +1170,10 @@ namespace engine::deform {
 							row.Friction,
 							from,
 							to,
-							backstop
+							backstop,
+							INFINITY,
+							{},
+							&state.Clear
 						);
 					if (limited) limit(to);
 				},

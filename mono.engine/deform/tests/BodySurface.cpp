@@ -122,6 +122,45 @@ TEST_CASE("the walk from a hint finds the triangle the tree finds", "[deform]") 
 	CHECK(differ == 0);
 }
 
+TEST_CASE(
+	"a point outside a closed surface is no nearer than its travel and the surface's allow", "[deform]"
+) {
+	std::mt19937 random(9);
+	std::uniform_real_distribution<float> spread(-3.0f, 3.0f), little(-0.2f, 0.2f), time(0.0f, 1.0f);
+	std::vector<Vector3> posed;
+	std::vector<uint32_t> indices;
+	Sphere(1.0f, Vector3(), posed, indices);
+	BodySurface surface;
+	surface.Update(posed, indices, {});
+	REQUIRE(surface.Closed());
+	const uint64_t pose = surface.Pose();
+	int nearer = 0, outside = 0;
+	for (int step = 0; step < 200; ++step) {
+		const Vector3 from(spread(random), spread(random), spread(random));
+		const float start = time(random), end = time(random);
+		const auto first = surface.Nearest(from, start);
+		const double travelled = surface.Travelled(start);
+		const Vector3 by(little(random), little(random), little(random));
+		for (size_t v = 0; v < posed.size(); ++v)
+			posed[v] = posed[v] + by * (1.0f + 0.3f * posed[v].Y);
+		surface.Update(posed, indices, {});
+		const Vector3 to = from + Vector3(little(random), little(random), little(random));
+		const auto second = surface.Nearest(to, end);
+		REQUIRE(first);
+		REQUIRE(second);
+		const double left =
+			double(first->Distance) - (surface.Travelled(end) - travelled) - double((to - from).Magnitude());
+		if (left <= 0.0) continue;
+		++outside;
+		nearer += double(second->Distance) < left - 1e-4 ? 1 : 0;
+	}
+	CHECK(nearer == 0);
+	CHECK(outside > 50);
+	CHECK(surface.Pose() == pose);
+	surface.Translate(Vector3(1, 0, 0));
+	CHECK(surface.Pose() != pose);
+}
+
 TEST_CASE("a query can leave out a region and find the other side of a fold", "[deform]") {
 	// Two spheres overlapping 0.5, labelled 1 and 2, as one surface.
 	std::vector<Vector3> a, b;

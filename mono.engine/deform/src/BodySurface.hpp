@@ -27,9 +27,12 @@
 //
 // @tier L9 · shared
 
+#include <engine/core/math/Triangles.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -109,6 +112,25 @@ namespace engine::deform {
 		// in the step: a cheap test against the whole tree's box.
 		bool Near(const Vector3 &point, float margin) const;
 
+		// How far any of the surface has moved by `t` of the way through this
+		// step since `Pose` last changed: what was d from it is at least d less
+		// the difference now.
+		double Travelled(float t) const {
+			return Travel + double(Furthest) * double(std::clamp(t, 0.0f, 1.0f));
+		}
+
+		// A number no other surface has, new whenever this one is built again
+		// or moved without motion.
+		uint64_t Pose() const {
+			return PoseNumber;
+		}
+
+		// Whether it has no open edge and is all one region, so a point outside
+		// it stays outside until the surface reaches it.
+		bool Closed() const {
+			return Whole;
+		}
+
 		size_t TriangleCount() const {
 			return Triangles.size() / 3;
 		}
@@ -140,11 +162,21 @@ namespace engine::deform {
 		// Poses the corners and the tree's boxes at `t`, unless they are posed
 		// there.
 		void PoseAt(float t) const;
-		// Tests one triangle at `t` (posed in `Posed`), keeping it in `best`
-		// when nearer.
-		void Test(
-			const Vector3 &point, float t, uint32_t triangle, std::optional<Hit> &best, float &bestSquared
-		) const;
+		// The nearest triangle found so far.
+		struct Found {
+			bool Any = false;
+			uint32_t Triangle = 0;
+			core::math::triangles::Nearest Nearest;
+			Vector3 Point;
+			float Squared = INFINITY;
+		};
+		// Tests one triangle (posed in `Posed`), keeping it when nearer.
+		void Test(const Vector3 &point, uint32_t triangle, Found &best) const;
+		// What a query answers for the triangle it found.
+		Hit HitOf(const Vector3 &point, float t, const Found &best) const;
+
+		// Only ever compared for being the same.
+		static uint64_t NextPose();
 
 		int RegionChannel = -1;
 		// The mesh's index list and vertex count the welding was built for.
@@ -175,5 +207,11 @@ namespace engine::deform {
 		std::vector<Node> Nodes;
 		std::vector<uint32_t> Order;
 		bool Fresh = true;
+		bool Whole = false;
+		uint64_t PoseNumber = 0;
+		// See `Travelled`: what earlier steps moved, and the furthest any corner
+		// goes this one.
+		double Travel = 0.0;
+		float Furthest = 0.0f;
 	};
 }
