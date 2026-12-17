@@ -4,6 +4,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -739,6 +740,37 @@ TEST_CASE("adopt preserves restore state and future allocation in both regions",
 		}
 	}
 	CheckAdoptParity(actual, reference);
+}
+
+TEST_CASE("adopting a batch leaves what adopting each index leaves", "[ecs][allocation]") {
+	const bool split = GENERATE(false, true);
+	CAPTURE(split);
+	SparseSet actual;
+	SparseSet reference;
+	std::vector<SparseSet::Adoption> batch;
+	// Every third index is missing, in three regions once the directory is split.
+	const uint32_t block = SparseSet::BLOCK_INDICES;
+	for (const uint32_t base : {0u, split ? block : 4096u, SparseSet::PREDICTED_BASE}) {
+		for (uint32_t local = 0; local < SparseSet::FIRST_PAGE_SIZE + 40; ++local)
+			if (local % 3 != 1) batch.push_back({base + local, local % 5});
+	}
+	for (SparseSet *set : {&actual, &reference}) {
+		if (split) REQUIRE(set->Split(0));
+		// Live and freed slots the batch lands between.
+		for (int index = 0; index < 6; ++index)
+			set->Allocate();
+		set->Free(4);
+		set->Free(1);
+	}
+	for (const SparseSet::Adoption &each : batch)
+		reference.Adopt(each.Index, each.Generation);
+	actual.AdoptAll(batch);
+
+	CheckAdoptParity(actual, reference);
+	for (const SparseSet::Adoption &each : batch)
+		REQUIRE(actual.Generation(each.Index) == reference.Generation(each.Index));
+	for (uint32_t count = 0; count < SparseSet::FIRST_PAGE_SIZE; ++count)
+		REQUIRE(actual.Allocate() == reference.Allocate());
 }
 
 TEST_CASE("live indices are never handed out twice", "[ecs]") {

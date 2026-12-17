@@ -986,24 +986,21 @@ namespace engine::ecs {
 		}
 
 		// --- bring every incoming entity into line ---
-		// Indices nothing here holds are adopted first and in ascending order:
-		// the directory adopts the next index in one slot write, while an
-		// out-of-order adoption rebuilds its free lists, which made a join
-		// quadratic in its entity count. Only adoption order changes; every
-		// entity's component writes below keep their order.
+		// Indices nothing here holds are adopted first and together: the
+		// directory then rebuilds its free lists once, where one adoption per
+		// gap in the indices made a join quadratic in its entity count. Only
+		// adoption order changes; every entity's component writes below keep
+		// their order.
 		if (mode == ApplyMode::Authoritative) {
-			std::vector<Entity> fresh;
+			std::vector<SparseSet::Adoption> fresh;
 			for (const Entity entity : incoming) {
 				const EntityId key = EntityId::Of(entity);
-				if (!state.Directory.Live(key.Index)) fresh.push_back(entity);
+				if (!state.Directory.Live(key.Index)) fresh.push_back({key.Index, key.Generation});
 			}
-			std::sort(fresh.begin(), fresh.end(), [](Entity left, Entity right) {
-				return EntityId::Of(left).Index < EntityId::Of(right).Index;
+			std::sort(fresh.begin(), fresh.end(), [](const auto &left, const auto &right) {
+				return left.Index < right.Index;
 			});
-			for (const Entity entity : fresh) {
-				const EntityId key = EntityId::Of(entity);
-				state.Directory.Adopt(key.Index, key.Generation);
-			}
+			state.Directory.AdoptAll(fresh);
 		}
 		const ComponentId dirtyBits = Components::Of<DirtyBits>();
 		for (const Entity entity : incoming) {

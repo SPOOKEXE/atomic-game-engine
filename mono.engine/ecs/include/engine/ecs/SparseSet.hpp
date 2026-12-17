@@ -410,6 +410,21 @@ namespace engine::ecs {
 		// @param generation The generation it should answer at.
 		void Adopt(uint32_t index, uint32_t generation);
 
+		// An index to bring into being, and the generation it should answer at.
+		struct Adoption {
+			uint32_t Index = 0;
+			uint32_t Generation = 0;
+		};
+
+		// Adopts many indices and leaves what adopting them one at a time would.
+		//
+		// An index that leaves a gap makes `Adopt` walk its whole region, so a
+		// world joined with holes in its indices is quadratic one at a time.
+		// This walks each region once.
+		//
+		// @param batch The indices to adopt, ascending and each named once.
+		void AdoptAll(std::span<const Adoption> batch);
+
 		// One past the highest generation this directory has issued or reserved.
 		//
 		// Read over every resident slot and every page epoch, so it covers pages
@@ -581,7 +596,11 @@ namespace engine::ecs {
 		// when they surface. Purging the free list eagerly is the O(FreeList)
 		// pass inside `Free` that the whole directory exists to avoid.
 		void ReleaseEmptyTail(Region &region);
-		void ReserveRebuild(Region &region, size_t issued, uint32_t adopted = NO_INDEX);
+
+		// Makes room for the free list `RebuildFreeList` will build.
+		//
+		// @param adopted The region's dead or live slots about to be adopted.
+		void ReserveRebuild(Region &region, size_t issued, std::span<const Adoption> adopted);
 
 		// Emergency links live in the Location words of marked dead slots.
 		void PushEmergency(Region &region, uint32_t index) noexcept;

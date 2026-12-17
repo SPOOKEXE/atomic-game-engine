@@ -371,7 +371,7 @@ namespace engine::ecs {
 		return slots;
 	}
 
-	void SparseSet::ReserveRebuild(Region &region, size_t issued, uint32_t adopted) {
+	void SparseSet::ReserveRebuild(Region &region, size_t issued, std::span<const Adoption> adopted) {
 		const size_t reachable = std::min(issued, CoveredSlots(region));
 		// Count first so a failed reserve leaves the old emergency and normal
 		// lists intact without reserving storage for every live slot.
@@ -383,15 +383,14 @@ namespace engine::ecs {
 			for (size_t count : region.LiveInPage)
 				live += count;
 			freeCount = reachable - live;
-			if (adopted != NO_INDEX && RegionAt(adopted) == &region &&
-				static_cast<size_t>(adopted - region.Base) < reachable && !Peek(adopted)->Live) {
-				--freeCount;
-			}
 		} else {
 			for (size_t local = 0; local < reachable; ++local) {
-				const uint32_t index = region.Base + static_cast<uint32_t>(local);
-				if (index != adopted && !Peek(index)->Live) ++freeCount;
+				if (!Peek(region.Base + static_cast<uint32_t>(local))->Live) ++freeCount;
 			}
+		}
+		for (const Adoption &each : adopted) {
+			if (static_cast<size_t>(each.Index - region.Base) < reachable && !Peek(each.Index)->Live)
+				--freeCount;
 		}
 		region.FreeList.reserve(freeCount);
 	}
@@ -457,7 +456,7 @@ namespace engine::ecs {
 		const bool wasPending = RestorePending;
 		RestorePending = true;
 		try {
-			EachRegion([&](Region &region) { ReserveRebuild(region, markOf(region)); });
+			EachRegion([&](Region &region) { ReserveRebuild(region, markOf(region), {}); });
 		} catch (...) {
 			RestorePending = wasPending;
 			throw;
@@ -640,43 +639,80 @@ namespace engine::ecs {
 			return;
 		}
 
-		// Only the region the index landed in moves its high-water mark. Taking
-		// the maximum against the *other* region's count is the mistake this
-		// method exists to make unavailable: it would say a store had issued two
-		// billion authoritative indices the moment it adopted one predicted one.
-		const size_t reached = static_cast<size_t>(local) + 1;
-		const auto issuedOf = [&](const Region &candidate) {
-			return &candidate == &region ? std::max(region.Issued, reached) : candidate.Issued;
+		const Adoption one{index, generation};
+		AdoptAll({&one, 1});
+	}
+
+	void SparseSet::AdoptAll(std::span<const Adoption> batch) {
+		if (!batch.empty() && batch.back().Index == NO_INDEX) batch = batch.first(batch.size() - 1);
+		if (batch.empty()) return;
+
+		// One region to rebuild, with the part of the batch that lands in it.
+		// Only that part moves its high-water mark. Taking the maximum against
+		// *another* region's index would say a store had issued two billion
+		// authoritative indices the moment it adopted one predicted one.
+		struct Rebuilt {
+			Region *Target;
+			std::span<const Adoption> Batch;
+			size_t Issued;
+			size_t Pages;
+			size_t Epochs;
 		};
-		const auto eachRebuilt = [&](const auto &body) {
-			if (alone)
-				body(region);
-			else
-				EachRegion(body);
-		};
+		std::vector<Rebuilt> rebuilt;
+		for (size_t at = 0; at < batch.size();) {
+			if (RegionAt(batch[at].Index) == nullptr) ReachBlock(batch[at].Index >> BLOCK_BITS);
+			Region &region = RegionOf(batch[at].Index);
+			size_t end = at + 1;
+			while (end < batch.size() && RegionAt(batch[end].Index) == &region)
+				end++;
+			const size_t reached = static_cast<size_t>(batch[end - 1].Index - region.Base) + 1;
+			rebuilt.push_back(
+				{&region,
+				 batch.subspan(at, end - at),
+				 std::max(region.Issued, reached),
+				 region.Pages.size(),
+				 region.Epoch.size()}
+			);
+			at = end;
+		}
+		// A split directory rebuilds only the regions the batch is in. Its others
+		// may be large, and one client holds a block for each store it hears of.
+		const bool alone = IsSplit() && !RestorePending;
+		if (!alone) {
+			const size_t reached = rebuilt.size();
+			EachRegion([&](Region &region) {
+				const auto same = [&](const Rebuilt &each) { return each.Target == &region; };
+				if (std::none_of(rebuilt.begin(), rebuilt.begin() + static_cast<ptrdiff_t>(reached), same))
+					rebuilt.push_back({&region, {}, region.Issued, region.Pages.size(), region.Epoch.size()});
+			});
+		}
+
 		// Reaching a sparse index may add pages. Roll those back if reserving
-		// a rebuilt list fails before the adopted slot is published.
-		const size_t previousPages = region.Pages.size();
-		const size_t previousEpochs = region.Epoch.size();
+		// a rebuilt list fails before the adopted slots are published.
 		try {
-			(void)Reach(index);
-			eachRebuilt([&](Region &each) { ReserveRebuild(each, issuedOf(each), index); });
+			for (const Rebuilt &each : rebuilt)
+				if (!each.Batch.empty()) (void)Reach(each.Batch.back().Index);
+			for (const Rebuilt &each : rebuilt)
+				ReserveRebuild(*each.Target, each.Issued, each.Batch);
 		} catch (...) {
-			while (region.Pages.size() > previousPages) {
-				region.Pages.pop_back();
-				region.LiveInPage.pop_back();
+			for (const Rebuilt &each : rebuilt) {
+				while (each.Target->Pages.size() > each.Pages) {
+					each.Target->Pages.pop_back();
+					each.Target->LiveInPage.pop_back();
+				}
+				each.Target->Epoch.resize(each.Epochs);
 			}
-			region.Epoch.resize(previousEpochs);
 			throw;
 		}
-		Restore(index, generation, true);
+		for (const Adoption &each : batch)
+			Restore(each.Index, each.Generation, true);
 		size_t live = 0;
 		size_t before = 0;
-		eachRebuilt([&](Region &each) {
-			for (const uint32_t count : each.LiveInPage)
+		for (const Rebuilt &each : rebuilt) {
+			for (const uint32_t count : each.Target->LiveInPage)
 				before += count;
-			live += RebuildFreeList(each, issuedOf(each));
-		});
+			live += RebuildFreeList(*each.Target, each.Issued);
+		}
 		Live_ = alone ? Live_ - before + live : live;
 		RestorePending = false;
 	}
