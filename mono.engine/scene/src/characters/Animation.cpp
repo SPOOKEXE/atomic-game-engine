@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -595,6 +596,9 @@ namespace engine::scene {
 				commit(member.Entity, member.Track, next);
 			}
 		}
+		core::FrameGraph::Count(
+			"tracks advanced", core::ProfileCategory::Animation, static_cast<double>(changed)
+		);
 		return changed;
 	}
 
@@ -653,6 +657,7 @@ namespace engine::scene {
 			[](ecs::Store &store) { (void)AdvanceAnimationTracks(store); },
 			ecs::SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 		);
+		scheduler.SetCategory("advance-animation-tracks", core::ProfileCategory::Animation);
 	}
 
 	ecs::ClassId AnimatorClass() {

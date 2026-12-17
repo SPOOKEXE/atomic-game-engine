@@ -41,7 +41,7 @@ namespace engine::imagegraph {
 		Document &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph input resolution");
+		ENGINE_PROFILE_CAT("imagegraph input resolution", core::ProfileCategory::Images);
 		if (document.Nodes.size() > Limits::MaximumNodes ||
 			document.Outputs.size() > Limits::MaximumOutputs ||
 			document.Parameters.size() > Limits::MaximumParameters ||
@@ -138,7 +138,7 @@ namespace engine::imagegraph {
 		}
 	}
 	bool Compile(const Document &document, Plan &out, Diagnostic &diagnostic) {
-		ENGINE_PROFILE("imagegraph compile");
+		ENGINE_PROFILE_CAT("imagegraph compile", core::ProfileCategory::Images);
 		if (document.Parameters.empty() && document.Bindings.empty())
 			return detail::CompileResolved(document, out, diagnostic);
 		Document resolved;

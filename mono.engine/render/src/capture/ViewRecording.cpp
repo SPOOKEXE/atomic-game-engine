@@ -443,7 +443,7 @@ namespace engine::render {
 
 		// Before `AddBodies`, whose rows must stay last.
 		if (State->WormholeCount != 0) {
-			ENGINE_PROFILE_CAT("doorway twins", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("doorway twins", core::ProfileCategory::Portals);
 			State->DoorwayTwins.clear();
 			AppendDoorwayTwins(
 				Prepared.Instances,
@@ -581,7 +581,7 @@ namespace engine::render {
 				Result.SurfaceCapturePlanWrite = true;
 				SurfaceCaptureStatus captureStatus;
 				{
-					ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Render);
+					ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Portals);
 					captureStatus = PlanSurfaceCaptures(keyedCaptureRequest, bank.CapturePlan);
 				}
 				if (captureStatus == SurfaceCaptureStatus::Invalid) {
@@ -708,7 +708,7 @@ namespace engine::render {
 			);
 		}
 		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
-			ENGINE_PROFILE_CAT("eye body selection", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("eye body selection", core::ProfileCategory::Portals);
 			size_t kept = 0, opaqueKept = 0;
 			for (size_t index = 0; index < State->DrawOrder.size(); ++index) {
 				const uint32_t rowIndex = State->DrawOrder[index];
@@ -790,7 +790,7 @@ namespace engine::render {
 		// mirrors must come out of this exactly as it went in.
 		Prepared.SurfaceInCamera = 0;
 		if (Prepared.OpaqueCount > 0) {
-			ENGINE_PROFILE_CAT("partition surfaces", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("partition surfaces", core::ProfileCategory::Portals);
 
 			// **`scene::PartitionSurfaces`, not a fourth copy of it.** The
 			// comment forty lines down insists the mirror partition lives in
@@ -822,7 +822,7 @@ namespace engine::render {
 		// grouped by `OrderScene` using the same function, and two groupings
 		// that disagreed would put a pane's reflection on another pane's pass.
 		if (Prepared.SurfaceInCamera > 0) {
-			ENGINE_PROFILE_CAT("group surfaces", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("group surfaces", core::ProfileCategory::Portals);
 			scene::GroupSurfaces(
 				State->VisibleInstances,
 				std::span<uint32_t>(State->DrawOrder.data() + Prepared.PlainOpaque, Prepared.SurfaceInCamera),
@@ -845,7 +845,7 @@ namespace engine::render {
 		// is given up across the two.
 		Prepared.TransparentSurfaces = 0;
 		if (Prepared.TransparentCount > 0) {
-			ENGINE_PROFILE_CAT("partition blended surfaces", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("partition blended surfaces", core::ProfileCategory::Portals);
 
 			Prepared.TransparentSurfaces = static_cast<uint32_t>(scene::PartitionSurfaces(
 				State->VisibleInstances,
@@ -855,7 +855,7 @@ namespace engine::render {
 		Prepared.PlainTransparent = Prepared.TransparentCount - Prepared.TransparentSurfaces;
 
 		if (Prepared.TransparentSurfaces > 0) {
-			ENGINE_PROFILE_CAT("group blended surfaces", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("group blended surfaces", core::ProfileCategory::Portals);
 			scene::GroupSurfaces(
 				State->VisibleInstances,
 				std::span<uint32_t>(
@@ -893,7 +893,7 @@ namespace engine::render {
 								 !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
 								 State->EnsureCaptureClearPipeline();
 		{
-			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Portals);
 
 			for (size_t index = 0; CaptureSurfaces && index < Prepared.AcceptedCount; index++) {
 				const AcceptedView &view = Prepared.Accepted[index];
@@ -945,7 +945,7 @@ namespace engine::render {
 
 		Prepared.SurfaceSignature = 0;
 		if (wantSurface) {
-			ENGINE_PROFILE_CAT("surface signature", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("surface signature", core::ProfileCategory::Portals);
 
 			// Reuse the presentation boundary's complete view inputs, including
 			// lighting and fitted surface cameras, rather than signing rows alone.
@@ -1249,7 +1249,7 @@ namespace engine::render {
 			Input.VisibilityCameraFrame.Position
 		);
 		{
-			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
 			const bool effectsVisible = Recording.GraphEnabled(core::Name("transparent")) ||
 										Recording.GraphEnabled(core::Name("transparent-layer"));

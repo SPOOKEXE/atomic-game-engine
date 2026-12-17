@@ -136,7 +136,7 @@ namespace engine::weather {
 		return true;
 	}
 	size_t BuildLightningSegments(const StormEvent &event, std::span<LightningSegment> output) {
-		ENGINE_PROFILE("weather lightning branches");
+		ENGINE_PROFILE_CAT("weather lightning branches", core::ProfileCategory::Weather);
 		if (!ValidStormEvent(event) || event.Kind != StormEventKind::Lightning ||
 			output.size() < MAX_LIGHTNING_SEGMENTS)
 			return 0;

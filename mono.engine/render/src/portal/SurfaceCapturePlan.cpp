@@ -1,5 +1,6 @@
 #include "portal/SurfaceCapturePlan.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -209,7 +210,7 @@ namespace engine::render {
 	bool CaptureSlotBounds::Build(
 		std::span<const scene::DrawInstance> instances, std::span<const uint32_t> packed, uint32_t count
 	) {
-		ENGINE_PROFILE_CAT("bound capture slots", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("bound capture slots", core::ProfileCategory::Portals);
 		Clear();
 		if (count > packed.size()) {
 			return false;
@@ -262,7 +263,7 @@ namespace engine::render {
 	}
 
 	uint64_t SurfaceCaptureSignature(const SurfaceCaptureRequest &request) {
-		ENGINE_PROFILE_CAT("surface capture signature", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("surface capture signature", core::ProfileCategory::Portals);
 		uint64_t signature = 0;
 		signature = MixCaptureFrame(signature, request.Frame);
 		signature = MixCaptureMatrix(signature, request.Projection);
@@ -302,7 +303,7 @@ namespace engine::render {
 		const core::Vector3 &eye,
 		std::vector<CaptureBlendSlot> &output
 	) {
-		ENGINE_PROFILE("order capture transparency");
+		ENGINE_PROFILE_CAT("order capture transparency", core::ProfileCategory::Portals);
 		output.clear();
 		if (uint64_t(first) + count > packed.size()) {
 			return false;
@@ -334,7 +335,7 @@ namespace engine::render {
 	}
 
 	SurfaceCaptureStatus PlanSurfaceCaptures(const SurfaceCaptureRequest &request, SurfaceCapturePlan &plan) {
-		ENGINE_PROFILE("plan surface captures");
+		ENGINE_PROFILE_CAT("plan surface captures", core::ProfileCategory::Portals);
 		const auto refuse = [&plan](SurfaceCaptureStatus status) {
 			plan.Entries.clear();
 			plan.Postorder.clear();
@@ -455,6 +456,12 @@ namespace engine::render {
 				.Capture = index,
 			};
 		}
+		core::FrameGraph::Count(
+			"surface captures", core::ProfileCategory::Portals, static_cast<double>(plan.Entries.size())
+		);
+		core::FrameGraph::Count(
+			"surface capture pixels", core::ProfileCategory::Portals, static_cast<double>(plan.Pixels)
+		);
 		return SurfaceCaptureStatus::Ok;
 	}
 }

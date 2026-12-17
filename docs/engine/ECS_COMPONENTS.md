@@ -103,7 +103,7 @@ state until v0.19.
 | `gui.LabelPresentation` | 4 | 4 | yes | . | . | . | . | Optional text presentation metadata: a stable localization key and style class, plus the explicit choice to use the style text colour. |
 | `gui.LabelShaping` | 40 | 8 | yes | . | . | . | . | The paragraph direction and OpenType feature list a text is shaped with. |
 | `gui.Layer` | 20 | 4 | yes | yes | . | . | . | What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, whether it resets on spawn, and which part of the screen a `ScreenGui` covers. |
-| `gui.LayoutMemory` | 160 | 8 | yes | . | . | . | yes | Resource: the display, fonts and language the last layout used, so a script can read a size between two layouts. |
+| `gui.LayoutMemory` | 168 | 8 | yes | . | . | . | yes | Resource: the display, fonts and language the last layout used, so a script can read a size between two layouts. |
 | `gui.LineHandleShape` | 8 | 4 | yes | yes | . | . | . | The length and overlay thickness of a `LineHandleAdornment`. |
 | `gui.ListLayout` | 16 | 4 | yes | yes | . | . | . | `UIListLayout`: stacks the parent's children along one axis, with padding, alignment, sort order, flex behaviour and wrapping. |
 | `gui.LoadedImages` | 80 | 8 | yes | . | . | . | . | Which images named by this world's interface this machine can draw. |

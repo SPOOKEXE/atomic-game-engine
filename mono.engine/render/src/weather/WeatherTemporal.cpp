@@ -131,7 +131,7 @@ namespace engine::render {
 		const WeatherReconstructionUniforms &uniforms,
 		bool retainHistory
 	) {
-		ENGINE_PROFILE_CAT("weather temporal reconstruction", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather temporal reconstruction", core::ProfileCategory::Weather);
 		if (!command || !temporalPipeline || !reconstructPipeline || !source || !depth || !clouds ||
 			!cloudDepth || !resolved || !destination ||
 			(retainHistory && (!history.Clouds || !history.Depth)) || !sampler || !uniforms.Extents.x ||

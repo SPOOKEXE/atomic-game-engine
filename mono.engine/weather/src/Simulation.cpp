@@ -894,7 +894,7 @@ namespace engine::weather {
 		return StepSimulation(state, workspace);
 	}
 	SimulationStatus StepSimulation(SimulationState &state, SimulationWorkspace &workspace) {
-		ENGINE_PROFILE("weather solver tick");
+		ENGINE_PROFILE_CAT("weather solver tick", core::ProfileCategory::Weather);
 		if (&state == &workspace.Trial || !ValidateSimulation(state) ||
 			state.Tick == std::numeric_limits<uint64_t>::max())
 			return SimulationStatus::Invalid;
@@ -915,7 +915,7 @@ namespace engine::weather {
 		uint32_t maximumTicks,
 		SimulationState &destination
 	) {
-		ENGINE_PROFILE("weather checkpoint replay");
+		ENGINE_PROFILE_CAT("weather checkpoint replay", core::ProfileCategory::Weather);
 		if (!ValidateSimulation(checkpoint) || targetTick < checkpoint.Tick) return SimulationStatus::Invalid;
 		if (maximumTicks > 128 || targetTick - checkpoint.Tick > maximumTicks)
 			return SimulationStatus::BudgetExceeded;

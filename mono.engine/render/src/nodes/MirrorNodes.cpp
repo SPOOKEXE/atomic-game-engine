@@ -17,7 +17,7 @@ namespace engine::render {
 	bool ViewRecording::RecordNodeMirrorOverlay(const graph::RunContext &context) {
 		Impl::SurfaceBank &bank = *Prepared.Bank;
 
-		ENGINE_PROFILE_CAT("mirror overlay pass", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("mirror overlay pass", core::ProfileCategory::Portals);
 
 		if (!Live.Activity.MirrorOverlay) {
 			if (context.Reads.empty() || context.Writes.empty()) return false;

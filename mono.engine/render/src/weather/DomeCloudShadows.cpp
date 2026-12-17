@@ -96,7 +96,7 @@ namespace engine::render {
 		SDL_GPUTexture *destination,
 		const DomeCloudShadowPlan &plan
 	) {
-		ENGINE_PROFILE_CAT("painted cloud shadows", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("painted cloud shadows", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !destination || !plan.Map.Enabled) return false;
 		SDL_GPUStorageTextureReadWriteBinding output{};
 		output.texture = destination;

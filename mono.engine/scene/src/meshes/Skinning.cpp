@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -59,14 +60,14 @@ namespace engine::scene {
 		void Gather(const ecs::Store &store, ecs::Entity rig, std::vector<Joint> &joints) {
 			joints.clear();
 			{
-				ENGINE_PROFILE("scene skinning joint gather");
+				ENGINE_PROFILE_CAT("scene skinning joint gather", core::ProfileCategory::Bones);
 				store.EachDescendant(rig, [&](ecs::Entity descendant) {
 					if (const Bone *bone = store.Get<Bone>(descendant)) {
 						joints.push_back(Joint{descendant, bone->Joint, bone->ParentJoint});
 					}
 				});
 			}
-			ENGINE_PROFILE("scene skinning slot sort");
+			ENGINE_PROFILE_CAT("scene skinning slot sort", core::ProfileCategory::Bones);
 			std::stable_sort(joints.begin(), joints.end(), [](const Joint &left, const Joint &right) {
 				return left.Slot < right.Slot;
 			});
@@ -111,13 +112,13 @@ namespace engine::scene {
 		// cannot have two joint sevens, and taking the last one seen would make
 		// the palette depend on the order the tree happened to be built in.
 		void Compose(const ecs::Store &store, RigState &state, const AnimationPreview *preview = nullptr) {
-			ENGINE_PROFILE("scene skinning rig");
+			ENGINE_PROFILE_CAT("scene skinning rig", core::ProfileCategory::Bones);
 			const std::vector<Joint> &joints = state.Joints;
 			state.Stale = false;
 			state.Moved.assign(joints.size(), 0);
 			if (joints.empty()) return;
 			const core::CFrame base = RigFrame(store, state.Rig);
-			ENGINE_PROFILE("scene skinning pose compose");
+			ENGINE_PROFILE_CAT("scene skinning pose compose", core::ProfileCategory::Bones);
 			// Reset every used slot; the vectors keep their capacity between passes.
 			state.Resolved.assign(static_cast<size_t>(joints.back().Slot) + 1, base);
 			state.Filled.assign(state.Resolved.size(), 0);
@@ -169,7 +170,7 @@ namespace engine::scene {
 	}
 
 	size_t ResolveBones(ecs::Store &store) {
-		ENGINE_PROFILE("scene resolve bones");
+		ENGINE_PROFILE_CAT("scene resolve bones", core::ProfileCategory::Bones);
 		// One cache per thread: a store is ticked by one thread at a time, and
 		// a thread switching between stores just regathers.
 		thread_local RigCache cache;
@@ -177,7 +178,7 @@ namespace engine::scene {
 			// The rigs are gathered before any of them is composed, because
 			// `Gather` walks descendants and reads rows outside the query's own
 			// archetype. That is the shape `UpdateRespawns` uses for the same reason.
-			ENGINE_PROFILE("scene skinning rig gather");
+			ENGINE_PROFILE_CAT("scene skinning rig gather", core::ProfileCategory::Bones);
 			// A rig in storage (`Unpresented`: neither in Workspace nor in a
 			// ViewportFrame) is not shown, so it is not posed. Gaining or losing
 			// the marker moves the rig's archetype, which regathers.
@@ -234,6 +235,12 @@ namespace engine::scene {
 				if (previewed.Filled.size() > joint.Slot && previewed.Filled[joint.Slot])
 					preview->WorldFrames.insert_or_assign(joint.Instance, previewed.Resolved[joint.Slot]);
 		}
+		core::FrameGraph::Count(
+			"rigs resolved", core::ProfileCategory::Bones, static_cast<double>(cache.Rigs.size())
+		);
+		core::FrameGraph::Count(
+			"bones resolved", core::ProfileCategory::Bones, static_cast<double>(resolved)
+		);
 		// Writing `WorldFrame` is a value write, so the layout revision the
 		// cache keys on is unchanged by this pass.
 		return resolved;

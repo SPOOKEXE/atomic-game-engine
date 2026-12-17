@@ -99,7 +99,7 @@ namespace engine::render {
 					   uint64_t(request.Width) * request.Height * (request.OrderedLayers ? 4 : 1);
 		}
 		bool FinitePixels(std::span<const std::byte> pixels) {
-			ENGINE_PROFILE("portal image half samples");
+			ENGINE_PROFILE_CAT("portal image half samples", core::ProfileCategory::Portals);
 			// Four little-endian halves per word: a lane whose exponent bits
 			// are all set XORs to zero, and the zero-lane test finds any such lane.
 			constexpr uint64_t EXPONENTS = 0x7c007c007c007c00ull;
@@ -176,10 +176,10 @@ namespace engine::render {
 				if (normal.empty() || directional.size() != size_t(reply.Width) * reply.Height * 16)
 					return false;
 				{
-					ENGINE_PROFILE("portal image directional hash");
+					ENGINE_PROFILE_CAT("portal image directional hash", core::ProfileCategory::Portals);
 					if (!DigestOf(directional, reply.DirectionalResponseHash, digests)) return false;
 				}
-				ENGINE_PROFILE("portal image directional samples");
+				ENGINE_PROFILE_CAT("portal image directional samples", core::ProfileCategory::Portals);
 				if (!ValidPortalResponseSamples(directional)) return false;
 			}
 			if (normal.empty() && response.empty() && baseline.empty())
@@ -191,17 +191,17 @@ namespace engine::render {
 				baseline.size() != pixels * 16 || normal.empty())
 				return false;
 			{
-				ENGINE_PROFILE("portal image ambient hashes");
+				ENGINE_PROFILE_CAT("portal image ambient hashes", core::ProfileCategory::Portals);
 				if (!DigestOf(normal, reply.NormalHash, digests) ||
 					!DigestOf(response, reply.AmbientResponseHash, digests) ||
 					!DigestOf(baseline, reply.LightingBaselineHash, digests))
 					return false;
 			}
 			{
-				ENGINE_PROFILE("portal image baseline samples");
+				ENGINE_PROFILE_CAT("portal image baseline samples", core::ProfileCategory::Portals);
 				if (!ValidPortalBaselineSamples(baseline)) return false;
 			}
-			ENGINE_PROFILE("portal image response samples");
+			ENGINE_PROFILE_CAT("portal image response samples", core::ProfileCategory::Portals);
 			return ValidPortalResponseSamples(response);
 		}
 		bool ValidReply(
@@ -214,7 +214,7 @@ namespace engine::render {
 			std::span<const std::byte> directional,
 			Digests digests = Digests::Verify
 		) {
-			ENGINE_PROFILE("portal image validation");
+			ENGINE_PROFILE_CAT("portal image validation", core::ProfileCategory::Portals);
 			if (!ValidAmbient(reply, normal, response, baseline, directional, digests) ||
 				(!normal.empty() && depth.empty()) || !ValidKey(reply.Key) ||
 				reply.Scope > PortalImageScope::OpaqueLighting ||
@@ -239,14 +239,14 @@ namespace engine::render {
 			} else {
 				if (depth.size() != size_t(reply.Width) * reply.Height * 4) return false;
 				{
-					ENGINE_PROFILE("portal image depth samples");
+					ENGINE_PROFILE_CAT("portal image depth samples", core::ProfileCategory::Portals);
 					if (!ValidPortalDepthSamples(depth)) return false;
 				}
-				ENGINE_PROFILE("portal image depth hash");
+				ENGINE_PROFILE_CAT("portal image depth hash", core::ProfileCategory::Portals);
 				if (!DigestOf(depth, reply.DepthHash, digests)) return false;
 			}
 			if (!FinitePixels(pixels)) return false;
-			ENGINE_PROFILE("portal image colour hash");
+			ENGINE_PROFILE_CAT("portal image colour hash", core::ProfileCategory::Portals);
 			return DigestOf(pixels, reply.PixelHash, digests);
 		}
 		bool ValidReply(
@@ -730,7 +730,7 @@ namespace engine::render {
 
 	bool
 	EncodePortalImageReply(const PortalImageReply &reply, std::vector<std::byte> &out, std::string &error) {
-		ENGINE_PROFILE("portal image encode");
+		ENGINE_PROFILE_CAT("portal image encode", core::ProfileCategory::Portals);
 		if (!ValidReply(reply, reply.Pixels, reply.Depth, Digests::Trust)) {
 			return Refuse(error, "invalid portal image reply");
 		}
@@ -740,7 +740,7 @@ namespace engine::render {
 		std::span<const std::byte> payload = reply.Pixels;
 		uint16_t encoding = 0;
 		if (payload.size() >= 256) {
-			ENGINE_PROFILE("portal image colour compress");
+			ENGINE_PROFILE_CAT("portal image colour compress", core::ProfileCategory::Portals);
 			compressed.resize(payload.size());
 			const auto size =
 				ZSTD_compress(compressed.data(), compressed.size(), payload.data(), payload.size(), 1);
@@ -753,7 +753,7 @@ namespace engine::render {
 		std::span<const std::byte> depth = reply.Depth;
 		if (!depth.empty()) encoding |= 2;
 		if (depth.size() >= 256) {
-			ENGINE_PROFILE("portal image depth compress");
+			ENGINE_PROFILE_CAT("portal image depth compress", core::ProfileCategory::Portals);
 			compressedDepth.resize(depth.size());
 			const auto size =
 				ZSTD_compress(compressedDepth.data(), compressedDepth.size(), depth.data(), depth.size(), 1);
@@ -771,7 +771,7 @@ namespace engine::render {
 		if (!ambient[3].empty()) encoding |= 256;
 		for (size_t plane = 0; plane < ((encoding & 256) ? 4u : 3u); ++plane) {
 			if (ambient[plane].size() < 256) continue;
-			ENGINE_PROFILE("portal image auxiliary compress");
+			ENGINE_PROFILE_CAT("portal image auxiliary compress", core::ProfileCategory::Portals);
 			auto &scratch = ambientScratch[plane];
 			scratch.resize(ambient[plane].size());
 			const auto size = ZSTD_compress(
@@ -782,7 +782,7 @@ namespace engine::render {
 				encoding |= uint16_t(plane == 3 ? 512 : 32 << plane);
 			}
 		}
-		ENGINE_PROFILE("portal image encode framing");
+		ENGINE_PROFILE_CAT("portal image encode framing", core::ProfileCategory::Portals);
 		core::ByteWriter writer;
 		Header(writer, 2);
 		Key(writer, reply.Key);
@@ -840,7 +840,7 @@ namespace engine::render {
 	}
 
 	bool DecodePortalImageReply(std::span<const std::byte> bytes, PortalImageReply &out, std::string &error) {
-		ENGINE_PROFILE("portal image decode");
+		ENGINE_PROFILE_CAT("portal image decode", core::ProfileCategory::Portals);
 		if (bytes.size() > MAX_PORTAL_EXCHANGE_BYTES) {
 			return Refuse(error, "portal reply exceeds wire budget");
 		}
@@ -917,7 +917,7 @@ namespace engine::render {
 			}
 		}
 		if (encoding & 1) {
-			ENGINE_PROFILE("portal image colour decompress");
+			ENGINE_PROFILE_CAT("portal image colour decompress", core::ProfileCategory::Portals);
 			// Validate dimensions and the single frame's declared size before allocating.
 			// A compressed frame cannot select a larger output or concatenate extra frames.
 			if (reply.Status != PortalImageStatus::Ok || !Extent(reply.Width, reply.Height) ||
@@ -934,7 +934,7 @@ namespace engine::render {
 			pixels = reply.Pixels;
 		}
 		if (encoding & 4) {
-			ENGINE_PROFILE("portal image depth decompress");
+			ENGINE_PROFILE_CAT("portal image depth decompress", core::ProfileCategory::Portals);
 			const size_t expanded = size_t(reply.Width) * reply.Height * 4;
 			if (depth.size() >= expanded ||
 				ZSTD_getFrameContentSize(depth.data(), depth.size()) != expanded ||
@@ -951,7 +951,7 @@ namespace engine::render {
 			for (size_t plane = 0; plane < ((encoding & 256) ? 4u : 3u); ++plane) {
 				const size_t expanded = size_t(reply.Width) * reply.Height * (plane == 0 ? 4 : 16);
 				if (!(encoding & (plane == 3 ? 512 : 32 << plane))) continue;
-				ENGINE_PROFILE("portal image auxiliary decompress");
+				ENGINE_PROFILE_CAT("portal image auxiliary decompress", core::ProfileCategory::Portals);
 				const auto data = ambient[plane];
 				expandedAmbient[plane].resize(expanded);
 				const auto size =
@@ -963,7 +963,7 @@ namespace engine::render {
 		if (!ValidReply(reply, pixels, depth, ambient[0], ambient[1], ambient[2], ambient[3])) {
 			return Refuse(error, "invalid portal image reply");
 		}
-		ENGINE_PROFILE("portal image materialise");
+		ENGINE_PROFILE_CAT("portal image materialise", core::ProfileCategory::Portals);
 		// Raw input allocates only after validation; decompression is bounded by layout.
 		if (!(encoding & 1)) reply.Pixels.assign(pixels.begin(), pixels.end());
 		if (!(encoding & 4)) reply.Depth.assign(depth.begin(), depth.end());

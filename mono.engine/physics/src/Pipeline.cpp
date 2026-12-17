@@ -14,6 +14,7 @@
 #include "WorldResource.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -376,6 +377,7 @@ namespace engine::physics {
 		// Late in the tick, so one record covers the queries every system and
 		// script of the tick asked.
 		scheduler.Add("physics.query-record", ecs::Phase::Replication, RecordPhysicsQueries);
+		scheduler.SetCategory("physics.query-record", core::ProfileCategory::Physics);
 
 		// **A mesh a script built this tick has no collision shape until
 		// something bakes one**, and this is where that happens for every host
@@ -400,6 +402,7 @@ namespace engine::physics {
 			BeginPhysicsWorkTick(store);
 			SyncMeshCollision(store);
 		});
+		scheduler.SetCategory("physics.editable-mesh", core::ProfileCategory::Physics);
 
 		// One system per phase rather than one per step. `SyncBroadphase`
 		// reading what integration and the rigid assemblies wrote is a tight dependency, so
@@ -437,6 +440,7 @@ namespace engine::physics {
 			TakeRootStatics(store, *roots);
 			EachRoot(roots, [&](const PhysicsScope &scope) { StepIntegration(store, scope); });
 		});
+		scheduler.SetCategory("physics.simulation", core::ProfileCategory::Physics);
 
 		// The four `PostSimulation` steps are one system for the same reason,
 		// and here it is not a preference at all: the narrow phase reads the
@@ -488,6 +492,7 @@ namespace engine::physics {
 			FinishRootTicks(roots);
 			FinishPhysicsWorkTick(store);
 		});
+		scheduler.SetCategory("physics.contacts", core::ProfileCategory::Physics);
 
 		// Pieces come off once every step of the tick has been solved, and before
 		// `Phase::Replication` sends the tick.
@@ -497,5 +502,6 @@ namespace engine::physics {
 			ApplyDestruction,
 			ecs::SystemOrder{{}, {"physics.contacts"}}
 		);
+		scheduler.SetCategory("physics.destruction", core::ProfileCategory::Physics);
 	}
 }

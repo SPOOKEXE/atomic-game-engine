@@ -1340,13 +1340,13 @@ namespace engine::render {
 
 	void MeshDeformStage::Run(std::span<const View> views) {
 		State &state = *Held;
-		ENGINE_PROFILE_CAT("mesh deform", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("mesh deform", core::ProfileCategory::Cloth);
 		state.Frame++;
 		const double lastDevice = state.Statistics.DeviceMilliseconds;
 		state.Statistics = {};
 		state.Statistics.DeviceMilliseconds = lastDevice;
 		{
-			ENGINE_PROFILE_CAT("mesh deform poll", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("mesh deform poll", core::ProfileCategory::Cloth);
 			state.Poll();
 			state.Cloth.Poll();
 			state.PollTimings();

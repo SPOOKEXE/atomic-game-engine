@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
@@ -400,7 +401,7 @@ namespace engine::weather {
 			cache.DefinitionWrites < store.ComponentClearedChangeVersion<scene::WeatherCompute>() ||
 			names != cache.NameWrites || hierarchy != cache.HierarchyWrites || acceptedChanges;
 		if (full) {
-			ENGINE_PROFILE("weather definition membership");
+			ENGINE_PROFILE_CAT("weather definition membership", core::ProfileCategory::Weather);
 			std::erase_if(cache.Layers, [&](const auto &layer) {
 				return !store.Has<scene::WeatherCompute>(layer.Provider);
 			});
@@ -433,7 +434,7 @@ namespace engine::weather {
 			}
 
 		} else if (writes != cache.DefinitionWrites) {
-			ENGINE_PROFILE("weather changed definitions");
+			ENGINE_PROFILE_CAT("weather changed definitions", core::ProfileCategory::Weather);
 			store.EachChangedBatch<scene::WeatherCompute>([&](const ecs::Entity *providers,
 															  const auto *controls,
 															  size_t count) {
@@ -551,9 +552,12 @@ namespace engine::weather {
 		return true;
 	}
 	void UpdateWeatherRuntime(ecs::Store &store) {
-		ENGINE_PROFILE("weather storm runtime");
+		ENGINE_PROFILE_CAT("weather storm runtime", core::ProfileCategory::Weather);
 		PrepareWeatherRuntime(store);
 		const auto *cache = store.Resource<WeatherRuntimeCache>();
+		core::FrameGraph::Count(
+			"weather layers", core::ProfileCategory::Weather, static_cast<double>(cache->Layers.size())
+		);
 		for (const auto &layer : cache->Layers) {
 			const auto *controlsPointer = scene::WeatherControlsOf(store, layer.Provider);
 			const auto *clockPointer = store.Get<scene::WeatherClock>(layer.Provider);
@@ -771,8 +775,10 @@ namespace engine::weather {
 		scheduler.Add(
 			"weather.runtime", ecs::Phase::Animation, UpdateWeatherRuntime, {{}, {}, {}, {"weather.ground"}}
 		);
+		scheduler.SetCategory("weather.runtime", core::ProfileCategory::Weather);
 		scheduler.Add(
 			"weather.volumes", ecs::Phase::Animation, UpdateWeatherVolumes, {{}, {}, {}, {"weather.runtime"}}
 		);
+		scheduler.SetCategory("weather.volumes", core::ProfileCategory::Weather);
 	}
 }

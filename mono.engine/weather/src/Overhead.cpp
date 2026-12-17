@@ -95,7 +95,7 @@ namespace engine::weather {
 		const scene::WeatherCompute &controls,
 		core::Vector3 positionMetres
 	) {
-		ENGINE_PROFILE("weather overhead cloud");
+		ENGINE_PROFILE_CAT("weather overhead cloud", core::ProfileCategory::Weather);
 		if (!scene::ValidWeatherCompute(controls) || time.Revision != compiled.Definition.Revision)
 			return std::nullopt;
 		auto patch = PatchAround(controls, positionMetres);

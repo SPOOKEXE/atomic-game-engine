@@ -711,7 +711,7 @@ namespace client {
 
 	void
 	VideoStage::SyncAudio(const engine::ecs::Store &store, engine::audio::AudioMixer &mixer, double seconds) {
-		ENGINE_PROFILE_CAT("client::VideoStage::SyncAudio", engine::core::ProfileCategory::Engine);
+		ENGINE_PROFILE_CAT("client::VideoStage::SyncAudio", engine::core::ProfileCategory::Audio);
 
 		std::erase_if(Closing, [&](const Voice &voice) { return Close(mixer, voice); });
 

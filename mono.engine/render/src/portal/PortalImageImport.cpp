@@ -220,7 +220,7 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "QueuePortalImageLayerSet");
-		ENGINE_PROFILE("portal layer import prepare");
+		ENGINE_PROFILE_CAT("portal layer import prepare", core::ProfileCategory::Portals);
 		const size_t pairedCount = layers.Transparent.size() + 1;
 		const size_t count = pairedCount + layers.SpatialOverlay.has_value();
 		if (!State->Device || binding.Layer != 0 || handles.size() != count ||
@@ -624,7 +624,7 @@ namespace engine::render {
 
 	void
 	Renderer::Impl::RecordPortalImports(SDL_GPUCommandBuffer *command, const View &view, size_t viewSlot) {
-		ENGINE_PROFILE("portal image upload");
+		ENGINE_PROFILE_CAT("portal image upload", core::ProfileCategory::Portals);
 		for (auto &image : ImportedPortals) {
 			if (image.Pending.empty() || image.Recorded ||
 				(image.LayerSet == 0 &&

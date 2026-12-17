@@ -26,7 +26,7 @@ namespace engine::effects {
 	// --- trails ---------------------------------------------------------------
 
 	size_t RecordTrails(ecs::Store &store, float delta) {
-		ENGINE_PROFILE_CAT("record trails", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("record trails", core::ProfileCategory::Particles);
 
 		size_t recorded = 0;
 		// A trail in storage records nothing and keeps no points, so one taken
@@ -245,7 +245,7 @@ namespace engine::effects {
 	}
 
 	size_t BuildRibbons(ecs::Store &store, const Vector3 &eye, float elapsed, RibbonBuffer &output) {
-		ENGINE_PROFILE_CAT("build ribbons", core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("build ribbons", core::ProfileCategory::Particles);
 		auto *buffer = &output;
 		auto *beamCache = beam_geometry::PrepareBeamCache(store);
 		uint64_t uncachedRebuilt = 0;
@@ -394,7 +394,7 @@ namespace engine::effects {
 		const Vector3 &eye,
 		std::vector<RibbonVertex> &output
 	) {
-		ENGINE_PROFILE("face ribbon vertices");
+		ENGINE_PROFILE_CAT("face ribbon vertices", core::ProfileCategory::Particles);
 		for (const auto &run : runs) {
 			if (uint64_t(run.First) + run.Count > source.size() ||
 				(run.FaceCamera && (run.Count < 4 || run.Count % 2 != 0))) {

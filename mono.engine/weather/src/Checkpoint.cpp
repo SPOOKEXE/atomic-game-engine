@@ -237,7 +237,7 @@ namespace engine::weather {
 
 	std::optional<std::vector<std::byte>>
 	EncodeCheckpoint(const SimulationState &state, CheckpointLimits limits) {
-		ENGINE_PROFILE("weather checkpoint encode");
+		ENGINE_PROFILE_CAT("weather checkpoint encode", core::ProfileCategory::Weather);
 		if (!ValidateSimulation(state) || state.Cells.size() > limits.MaximumCells ||
 			state.ForcingHistory.size() > limits.MaximumForcingRecords ||
 			state.Definition.LayerName.find('\0') != std::string::npos)
@@ -288,7 +288,7 @@ namespace engine::weather {
 	bool DecodeCheckpoint(
 		std::span<const std::byte> bytes, SimulationState &destination, CheckpointLimits limits
 	) {
-		ENGINE_PROFILE("weather checkpoint decode");
+		ENGINE_PROFILE_CAT("weather checkpoint decode", core::ProfileCategory::Weather);
 		if (bytes.size() < 16 || bytes.size() > limits.MaximumBytes) return false;
 		Reader checksum{bytes.last(8)};
 		uint64_t expectedDigest = 0;

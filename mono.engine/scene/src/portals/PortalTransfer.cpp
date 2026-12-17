@@ -898,7 +898,7 @@ namespace engine::scene {
 			std::string &failure,
 			std::span<const ecs::ComponentId> localComponents = {}
 		) {
-			ENGINE_PROFILE("capture portal body");
+			ENGINE_PROFILE_CAT("capture portal body", core::ProfileCategory::Portals);
 			const bool object = kind == PortalBodyKind::Object;
 			if (store.AdoptOnly() || !store.Alive(subject) ||
 				(!object && !store.IsA(subject, PlayerClass())) ||
@@ -1333,7 +1333,7 @@ namespace engine::scene {
 	bool AdmitPortalBody(
 		ecs::Store &store, const PortalBodyCopy &body, PortalBodyArrival &out, std::string &failure
 	) {
-		ENGINE_PROFILE("admit portal body");
+		ENGINE_PROFILE_CAT("admit portal body", core::ProfileCategory::Portals);
 		if (store.AdoptOnly() || (body.Kind == PortalBodyKind::Player && PlayersOf(store) == NULL_ENTITY) ||
 			WorkspaceOf(store) == NULL_ENTITY || !ValidatePortalBody(body, failure)) {
 			failure = "destination cannot admit this portal body";

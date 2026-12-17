@@ -61,7 +61,7 @@ namespace engine::imagegraph {
 		std::vector<float> &out,
 		Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph mesh capsules rasterize");
+		ENGINE_PROFILE_CAT("imagegraph mesh capsules rasterize", core::ProfileCategory::Images);
 		const std::string failure = detail::Validate(node);
 		if (!failure.empty()) return RefuseCapsules(diagnostic, failure);
 		if (mesh.Indices.size() % 3 != 0)

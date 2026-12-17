@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Ray.hpp>
@@ -77,7 +78,7 @@ namespace engine::game {
 					return layer.Compiled && MayImpact(store, layer.Provider);
 				});
 			if (!queryNeeded) return;
-			ENGINE_PROFILE("weather ground index preparation");
+			ENGINE_PROFILE_CAT("weather ground index preparation", core::ProfileCategory::Weather);
 			InstallWeatherGround(store);
 			if (!store.HasResource<physics::PhysicsWorld>()) return;
 			// Contacts publish after the solver's earlier index build. Refresh once before const event
@@ -127,7 +128,7 @@ namespace engine::game {
 				needed |= *expected != physical->Simulation.Definition;
 			});
 			if (needed) {
-				ENGINE_PROFILE("weather terrain snapshot preparation");
+				ENGINE_PROFILE_CAT("weather terrain snapshot preparation", core::ProfileCategory::Weather);
 				InstallWeatherGround(store);
 				if (store.HasResource<physics::PhysicsWorld>()) {
 					core::Metrics::Count("weather.terrain.broadphase_syncs", 1);
@@ -158,6 +159,8 @@ namespace engine::game {
 			PrepareWeatherTerrain,
 			ecs::SystemOrder{{}, {}, {"weather.stateful"}, {"weather.clock"}}
 		);
+		scheduler.SetCategory("weather.terrain", core::ProfileCategory::Weather);
 		scheduler.Add("weather.ground", ecs::Phase::Animation, PrepareWeatherGround);
+		scheduler.SetCategory("weather.ground", core::ProfileCategory::Weather);
 	}
 }

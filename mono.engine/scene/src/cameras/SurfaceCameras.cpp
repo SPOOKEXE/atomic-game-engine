@@ -3,6 +3,7 @@
 
 #include "cameras/SurfaceCamerasInternal.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/ecs/Store.hpp>
@@ -133,7 +134,7 @@ namespace engine::scene {
 		// runs only when more panes hold a slot than this frame handed out, and
 		// that mismatch is a mirror having gone.
 		void ReleaseUnaimedSurfaces(Store &store, std::span<const Aim> aims) {
-			ENGINE_PROFILE("release unaimed surfaces");
+			ENGINE_PROFILE_CAT("release unaimed surfaces", core::ProfileCategory::Portals);
 
 			// **Deduplicated, because two cameras aiming at one part hand out
 			// two slots and leave one holder.** Counting the slots instead would
@@ -735,7 +736,7 @@ namespace engine::scene {
 	}
 
 	size_t GatherSurfacePanes(Store &store, std::vector<SurfacePane> &panes) {
-		ENGINE_PROFILE("gather surface panes");
+		ENGINE_PROFILE_CAT("gather surface panes", core::ProfileCategory::Portals);
 
 		panes.clear();
 
@@ -786,7 +787,7 @@ namespace engine::scene {
 	}
 
 	size_t GatherSurfaceSlots(Store &store, std::vector<SurfaceSlot> &slots) {
-		ENGINE_PROFILE("gather surface slots");
+		ENGINE_PROFILE_CAT("gather surface slots", core::ProfileCategory::Portals);
 		slots.clear();
 		// A surface camera in storage takes no slot, so templates never push a
 		// Workspace mirror past `MAX_SURFACES`. Every walk here skips the same
@@ -809,7 +810,7 @@ namespace engine::scene {
 	}
 
 	size_t AimSurfaceCameras(Store &store) {
-		ENGINE_PROFILE("aim surface cameras");
+		ENGINE_PROFILE_CAT("aim surface cameras", core::ProfileCategory::Portals);
 
 		std::vector<Aim> &pending = PendingAims();
 		pending.clear();
@@ -1022,13 +1023,17 @@ namespace engine::scene {
 		// has been visited and told to stop sampling, which is work - but the
 		// caller asks this to find out whether there is a reflection in the
 		// scene, and counting a blank one would answer yes.
-		return static_cast<size_t>(std::count_if(pending.begin(), pending.end(), [](const Aim &aim) {
-			return aim.Renders;
-		}));
+		const auto rendered = static_cast<size_t>(
+			std::count_if(pending.begin(), pending.end(), [](const Aim &aim) { return aim.Renders; })
+		);
+		core::FrameGraph::Count(
+			"surface cameras aimed", core::ProfileCategory::Portals, static_cast<double>(rendered)
+		);
+		return rendered;
 	}
 
 	size_t AppendSurfaceFaceMarkers(Store &store, std::vector<DrawInstance> &out) {
-		ENGINE_PROFILE("mark surface faces");
+		ENGINE_PROFILE_CAT("mark surface faces", core::ProfileCategory::Portals);
 
 		size_t appended = 0;
 

@@ -165,7 +165,7 @@ namespace engine::render {
 			if (budget == 0) return;
 			if (entry.Fence != nullptr) {
 				if (!SDL_QueryGPUFence(rain.Device, entry.Fence)) return;
-				ENGINE_PROFILE_CAT("surface wetness reduce", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("surface wetness reduce", core::ProfileCategory::Weather);
 				--budget;
 				SDL_ReleaseGPUFence(rain.Device, entry.Fence);
 				entry.Fence = nullptr;
@@ -316,7 +316,7 @@ namespace engine::render {
 						 (world.Direction - view.RainDirection).Magnitude() > 0.01f ||
 						 (eye - world.Centre).Magnitude() > extent * 0.125f;
 		if (!due) return true;
-		ENGINE_PROFILE_CAT("rain exposure map", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("rain exposure map", core::ProfileCategory::Weather);
 		if (world.Depth == nullptr) {
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -361,7 +361,7 @@ namespace engine::render {
 		if (rain == nullptr || rain->Wetness.empty() || State->SlotWetness.empty() || !State->Caps.HasCompute)
 			return true;
 		if (!EnsurePipelines(*State, *rain)) return true;
-		ENGINE_PROFILE_CAT("surface wetness", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("surface wetness", core::ProfileCategory::Weather);
 		RainWorld &world = rain->Worlds[Input.World];
 		const double seconds = State->AnimationSeconds;
 

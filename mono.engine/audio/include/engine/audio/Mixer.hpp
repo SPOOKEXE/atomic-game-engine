@@ -190,6 +190,16 @@ namespace engine::audio {
 			return PublishedRendered.load(std::memory_order_relaxed);
 		}
 
+		// Time spent in `Render` since the last call, in milliseconds. The device
+		// thread mixes outside every frame, so the frame that asks reports it.
+		// Counted only while the CPU frame graph is on.
+		// @since v0.27
+		float TakeMixMilliseconds() {
+			return static_cast<float>(
+				static_cast<double>(MixNanoseconds.exchange(0, std::memory_order_relaxed)) / 1'000'000.0
+			);
+		}
+
 		// Commands dispatched by the latest successful render, with outcomes.
 		//
 		// The span remains valid until the next call to `Render` or
@@ -288,6 +298,7 @@ namespace engine::audio {
 		uint64_t Rendered = 0;
 		// The callback owns Rendered; producers read only this completed-block publication.
 		std::atomic<uint64_t> PublishedRendered{0};
+		std::atomic<uint64_t> MixNanoseconds{0};
 
 		// Capacity for the maximum graph is reserved before the first callback;
 		// the size follows the node order, so idle rows are never touched.

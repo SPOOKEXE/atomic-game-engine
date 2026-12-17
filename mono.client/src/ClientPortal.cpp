@@ -54,7 +54,7 @@ namespace client {
 
 	void Client::PumpPortalObservation(double nowSeconds) {
 		if (!PortalPrevious) return;
-		ENGINE_PROFILE("client portal observation");
+		ENGINE_PROFILE_CAT("client portal observation", engine::core::ProfileCategory::Portals);
 		auto &observation = *PortalPrevious;
 		Universe_->Enter(observation.World, [&](engine::ecs::Store &store) {
 			observation.Connection->Poll(store, nowSeconds);
@@ -251,7 +251,7 @@ namespace client {
 		bool primaryPresented
 	) {
 		using namespace engine;
-		ENGINE_PROFILE("client portal eye");
+		ENGINE_PROFILE_CAT("client portal eye", engine::core::ProfileCategory::Portals);
 		bool retainedCharacter = false;
 		Universe_->Enter(inputWorld, [&](ecs::Store &store) {
 			render::SelectFirstPersonBody(store, view);
@@ -403,7 +403,7 @@ namespace client {
 
 	bool Client::PortalSuccessorDrawable() {
 		using namespace engine;
-		ENGINE_PROFILE("client portal drawable");
+		ENGINE_PROFILE_CAT("client portal drawable", engine::core::ProfileCategory::Portals);
 		if (!PortalNext || !PortalNext->Camera || !PortalImages) return false;
 		auto &next = *PortalNext;
 		next.ProceedEyeSource = Universe_->NameOf(next.World).Text();
@@ -886,7 +886,7 @@ namespace client {
 	void Client::PumpPortalSuccessor(double nowSeconds, bool presentationReady) {
 		using namespace engine;
 		if (!PortalNext) return;
-		ENGINE_PROFILE("client portal successor");
+		ENGINE_PROFILE_CAT("client portal successor", engine::core::ProfileCategory::Portals);
 		auto &next = *PortalNext;
 		next.PromotionBlocker = nullptr;
 		next.ProceedBlocker = nullptr;

@@ -430,7 +430,7 @@ namespace engine::render {
 		uint64_t frameSequence,
 		double presentationSeconds
 	) {
-		ENGINE_PROFILE_CAT("weather sparse residency plan", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather sparse residency plan", core::ProfileCategory::Weather);
 		if (!scene::ValidWeatherCompute(controls) || controls.Mode != scene::WeatherMode::Procedural ||
 			time.Revision != compiled.Definition.Revision || views.size() > weather::MAXIMUM_RESIDENCY_VIEWS)
 			return std::nullopt;

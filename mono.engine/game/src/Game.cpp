@@ -5,6 +5,7 @@
 #include <engine/bakegraph/Document.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Chars.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -2141,6 +2142,7 @@ namespace engine::game {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("script-heartbeat", core::ProfileCategory::Script);
 		// A client world's frame: `BindToRenderStep` functions and
 		// `RunService.RenderStepped` with the frame's wall seconds. The camera
 		// script places the eye here, so everything aimed from or drawn through
@@ -2153,6 +2155,7 @@ namespace engine::game {
 				ScriptRenderSteppedOrder(),
 				ecs::SystemLifetime::WorldBound
 			);
+		scheduler.SetCategory("script-render-stepped", core::ProfileCategory::Script);
 
 		if (ran > 0) {
 			ENGINE_INFO("world '{}': {} script(s) started", store.Name(), ran);

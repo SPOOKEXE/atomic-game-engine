@@ -306,7 +306,7 @@ namespace engine::render {
 			}
 			return true;
 		}
-		ENGINE_PROFILE_CAT("interface pass", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("interface pass", core::ProfileCategory::Interface);
 		Live.SnapshotScreenStatus = Input.GameInterfaceHook->RecordChecked(Live.Command, pass);
 		Live.SnapshotNodePerformed = Live.SnapshotScreenStatus == OverlayRecordStatus::Complete;
 		Live.SnapshotNodeOutput = target.Texture;

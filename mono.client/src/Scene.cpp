@@ -2,6 +2,7 @@
 #include "EffectsPresentation.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -478,7 +479,7 @@ namespace client {
 		PortalImageWorldSelection selection,
 		std::vector<engine::render::WormholeImportedFace> *wormholeFaces
 	) {
-		ENGINE_PROFILE("product.portal images");
+		ENGINE_PROFILE_CAT("product.portal images", engine::core::ProfileCategory::Portals);
 		std::vector<engine::scene::WormholeRoute> wormholes;
 		if (wormholeFaces != nullptr) {
 			universe.Enter(world, [&](engine::ecs::Store &store) {
@@ -639,9 +640,11 @@ namespace client {
 					{}, {"resolve-attachments-after-scripts", "step-particles"}, {}, {"script-heartbeat"}
 				}
 			);
+			scheduler.SetCategory("refresh-emitters-after-scripts", engine::core::ProfileCategory::Particles);
 			scheduler.Add("step-particles", Phase::Simulation, [](Store &world) {
 				(void)engine::effects::StepParticles(world, static_cast<float>(world.Time().Delta));
 			});
+			scheduler.SetCategory("step-particles", engine::core::ProfileCategory::Particles);
 			scheduler.Add(
 				"record-trails",
 				Phase::Simulation,
@@ -650,6 +653,7 @@ namespace client {
 				},
 				SystemOrder{{}, {"step-particles"}}
 			);
+			scheduler.SetCategory("record-trails", engine::core::ProfileCategory::Particles);
 			// The `PreRender` half of the pair above. `build-ribbons` depends on
 			// it, so everything the host reads after `Present` -
 			// `render::CollectLights`, `CollectParticleBatches` - see a frame
@@ -671,6 +675,7 @@ namespace client {
 				},
 				SystemOrder{{}, {"resolve-attachments"}}
 			);
+			scheduler.SetCategory("build-ribbons", engine::core::ProfileCategory::Particles);
 		}
 
 		// The two resources a script writes `UserInputService` through.
@@ -928,6 +933,7 @@ namespace client {
 		scheduler.Add(
 			"aim-surface-cameras", Phase::PreRender, AimSurfaces, SystemOrder{{}, {"sync-rendered"}}
 		);
+		scheduler.SetCategory("aim-surface-cameras", engine::core::ProfileCategory::Portals);
 
 		// **Before the collection, and it was not.** Everything these two
 		// install in `PreRender` produces what the draw list is built *from*:
@@ -1189,6 +1195,7 @@ namespace client {
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)engine::scene::SnapPortalTransit(world);
 		});
+		scheduler.SetCategory("snap-portal-transit", engine::core::ProfileCategory::Portals);
 
 		// **Who a teleport brings in, and it must not depend on scripts.** A
 		// destination is chosen by a script in *another* world, so a world can be
@@ -1242,6 +1249,7 @@ namespace client {
 		scheduler.Add(
 			"aim-surface-cameras", Phase::PreRender, AimSurfaces, SystemOrder{{}, {"sync-rendered"}}
 		);
+		scheduler.SetCategory("aim-surface-cameras", engine::core::ProfileCategory::Portals);
 
 		// **The same three systems `BuildScriptedWorld` installs, from the same
 		// place.** This is the argument `aim-surface-cameras` already makes one

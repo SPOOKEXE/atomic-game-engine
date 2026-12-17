@@ -453,7 +453,7 @@ namespace engine::render {
 			if (slot.Phase != ResourceImagePhase::Queued || request.Pipeline != pipeline ||
 				request.Node != node || request.ViewSlot != viewSlot)
 				continue;
-			ENGINE_PROFILE("resource image download");
+			ENGINE_PROFILE_CAT("resource image download", core::ProfileCategory::Images);
 			if (!request.ExpectedSnapshotId.empty() &&
 				request.ExpectedSnapshotId != captureSource.SnapshotId) {
 				slot.Image.Status = ResourceImageStatus::Failed;
@@ -732,7 +732,7 @@ namespace engine::render {
 			slot.Phase = ResourceImagePhase::Free;
 			return;
 		}
-		ENGINE_PROFILE("resource image collect");
+		ENGINE_PROFILE_CAT("resource image collect", core::ProfileCategory::Images);
 		slot.Phase = ResourceImagePhase::Ready;
 		if (slot.Image.Request.Delivery == ResourceImageDelivery::Resident) {
 			return;

@@ -7,6 +7,8 @@
 #include "ParticleView.hpp"
 #include "WorldLease.hpp"
 
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
@@ -558,7 +560,7 @@ namespace engine::deform {
 		if (!(dt > 0.0f)) return 0;
 
 		const std::optional<Vector3> eye = present ? EyeOf(store) : std::nullopt;
-		size_t stepped = 0;
+		size_t stepped = 0, strandCount = 0, particles = 0;
 		for (auto &[id, entry] : byParent) {
 			auto &[parent, strands] = entry;
 			std::sort(strands.begin(), strands.end(), [](ecs::Entity a, ecs::Entity b) {
@@ -569,13 +571,26 @@ namespace engine::deform {
 			StrandSet &set = world.Sets[id];
 			const uint64_t signature = StrandSignature(store, parent, strands);
 			if (signature != set.Signature) {
+				ENGINE_PROFILE_CAT("strand build", core::ProfileCategory::Cloth);
 				BuildStrands(store, set, strands, *parentFrame);
 				set.Signature = signature;
 			}
-			StepSet(store, set, parent, strands, *parentFrame, dt);
+			{
+				ENGINE_PROFILE_CAT("strand solve", core::ProfileCategory::Cloth);
+				StepSet(store, set, parent, strands, *parentFrame, dt);
+			}
 			++stepped;
-			if (present) PublishStrands(store, set, eye);
+			strandCount += strands.size();
+			particles += set.System.Count();
+			if (present) {
+				ENGINE_PROFILE_CAT("strand publish", core::ProfileCategory::Cloth);
+				PublishStrands(store, set, eye);
+			}
 		}
+		core::FrameGraph::Count("strands", core::ProfileCategory::Cloth, static_cast<double>(strandCount));
+		core::FrameGraph::Count(
+			"strand particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
+		);
 		return stepped;
 	}
 
@@ -592,6 +607,7 @@ namespace engine::deform {
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
+		scheduler.SetCategory("deform.strands", core::ProfileCategory::Cloth);
 	}
 
 	std::optional<std::span<const core::Vector3>>

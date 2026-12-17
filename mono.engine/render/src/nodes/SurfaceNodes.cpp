@@ -19,7 +19,7 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordNodeSurfaceCapture(const graph::RunContext &context) {
-		ENGINE_PROFILE("capture surfaces");
+		ENGINE_PROFILE_CAT("capture surfaces", core::ProfileCategory::Portals);
 		EnterNamedPass(context.Name);
 		ReadLocalShadows(context);
 		auto &bank = *Prepared.Bank;
@@ -34,7 +34,7 @@ namespace engine::render {
 		uint64_t surfaceLookupProbes = 0;
 		std::array<const SurfaceView *, scene::MAX_SURFACES> surfaceOf{};
 		{
-			ENGINE_PROFILE_CAT("index capture surfaces", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("index capture surfaces", core::ProfileCategory::Portals);
 			for (const auto &surface : Input.Surfaces) {
 				if (surface.Index >= 0 && size_t(surface.Index) < surfaceOf.size() &&
 					surfaceOf[surface.Index] == nullptr) {
@@ -330,7 +330,7 @@ namespace engine::render {
 				);
 			};
 			{
-				ENGINE_PROFILE_CAT("compose capture opaque panes", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("compose capture opaque panes", core::ProfileCategory::Portals);
 				for (size_t block = 0; block < paneBounds.Blocks.size(); ++block) {
 					if (!frustum.Intersects(paneBounds.Blocks[block])) {
 						continue;

@@ -457,7 +457,7 @@ namespace engine::render {
 		}
 
 		{
-			ENGINE_PROFILE_CAT("slot wetness", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("slot wetness", core::ProfileCategory::Weather);
 			const RainResources *rain = State->Rain.get();
 			if (rain == nullptr || rain->Wetness.empty()) {
 				State->SlotWetness.clear();
@@ -673,7 +673,7 @@ namespace engine::render {
 		}
 
 		{
-			ENGINE_PROFILE_CAT("prepare skin palettes", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("prepare skin palettes", core::ProfileCategory::Bones);
 			target.SkinOffsets.assign(std::max<uint32_t>(residency.SlotCount(), 1), UINT32_MAX);
 			const auto assignSkin = [&](uint32_t drawSlot, const scene::DrawInstance &instance) {
 				const uint32_t residentSlot = target.InstanceIndices[drawSlot];
@@ -799,7 +799,7 @@ namespace engine::render {
 			}
 
 			{
-				ENGINE_PROFILE_CAT("stage skin palettes", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("stage skin palettes", core::ProfileCategory::Bones);
 				if (target.SkinOffsetsDirty) {
 					void *skinMapped =
 						SDL_MapGPUTransferBuffer(State->Device, target.SkinOffsetTransfer, true);

@@ -130,7 +130,7 @@ namespace engine::render {
 		const core::CFrame &frame,
 		core::Vector3 halfExtentMetres
 	) {
-		ENGINE_PROFILE_CAT("precipitation map plan", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("precipitation map plan", core::ProfileCategory::Weather);
 		// Roofs and the ground end a particle's path on their own, so the map has no floor.
 		const auto uniforms = PrecipitationUniformsOf(environment, -1.0e9f);
 		if (!uniforms) return std::nullopt;

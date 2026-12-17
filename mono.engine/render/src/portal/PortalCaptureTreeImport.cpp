@@ -41,7 +41,7 @@ namespace engine::render {
 	QueuePortalCaptureTree(Renderer &renderer, const PortalImageBinding &root, PortalCaptureTree &&tree) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "QueuePortalCaptureTree");
-		ENGINE_PROFILE("portal capture tree import");
+		ENGINE_PROFILE_CAT("portal capture tree import", core::ProfileCategory::Portals);
 		if (!State->Device || !ValidPortalCaptureTree(tree) || root.Layer != 0 ||
 			root.Expected != tree.Nodes.front().Layers.Opaque.Key ||
 			root.Portal.Text() != root.Expected.PortalKey ||

@@ -309,7 +309,7 @@ namespace engine::render {
 		effects::RibbonBuffer &ribbons,
 		std::vector<SceneLight> &lights
 	) {
-		ENGINE_PROFILE_CAT("weather consumers collect", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather consumers collect", core::ProfileCategory::Weather);
 		const auto &environment = view.Lighting.EnvironmentState;
 		if (!environment.HasWeatherCompute || !environment.Weather.Enabled) {
 			frame.Precipitation.reset();

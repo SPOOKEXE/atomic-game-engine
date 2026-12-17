@@ -63,7 +63,7 @@ namespace engine::gui {
 	}
 
 	TypeResult Type(ecs::Store &store, const Typing &typing) {
-		ENGINE_PROFILE_CAT("gui type", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui type", engine::core::ProfileCategory::Interface);
 
 		TypeResult result;
 		result.Instance = FocusedTextBox(store);

@@ -1,5 +1,6 @@
 #include "HeldCharacters.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -63,6 +64,7 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{{"character.seats"}, {"character.link"}, {"character.step"}}
 		);
+		scheduler.SetCategory("character.ragdolls", core::ProfileCategory::Bones);
 		scheduler.Add(
 			"character.ragdolls.carry",
 			ecs::Phase::PostSimulation,
@@ -71,6 +73,7 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
 		);
+		scheduler.SetCategory("character.ragdolls.carry", core::ProfileCategory::Bones);
 		scheduler.Add(
 			"character.seats",
 			ecs::Phase::PreSimulation,
@@ -129,5 +132,6 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
 		);
+		scheduler.SetCategory("character.pose", core::ProfileCategory::Bones);
 	}
 }

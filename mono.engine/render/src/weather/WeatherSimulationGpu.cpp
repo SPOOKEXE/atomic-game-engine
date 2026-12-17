@@ -219,7 +219,7 @@ namespace engine::render {
 		const weather::SimulationDefinition *expectedDefinition,
 		bool boundReplayTarget
 	) {
-		ENGINE_PROFILE_CAT("weather resident evolution", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather resident evolution", core::ProfileCategory::Weather);
 		state.LastSubmittedDispatches = 0;
 		state.RecordedDispatches = 0;
 		if (!device || !pipeline || state.Fence || !ValidProfile(profile)) return false;

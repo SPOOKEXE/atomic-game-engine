@@ -918,7 +918,7 @@ namespace engine::render {
 			return {true, 0};
 		}
 
-		ENGINE_PROFILE_CAT("particles.step", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("particles.step", core::ProfileCategory::Particles);
 		static const core::Name PARTICLE_STEP_NAME("particle-step");
 		const uint32_t openedMark = timingSlot < VulkanTimestamps::SLOTS && PassMarksWanted()
 										? Timestamps.Mark(command)
@@ -1368,7 +1368,7 @@ namespace engine::render {
 			// to the number of *particles*, and a scene can move a long way in one
 			// without moving in the other.
 			{
-				ENGINE_PROFILE_CAT("particles.sort", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("particles.sort", core::ProfileCategory::Particles);
 				std::stable_sort(
 					ParticleOrder.begin(), ParticleOrder.end(), [batches](uint32_t left, uint32_t right) {
 						const render::ParticleBatch &a = batches[left];
@@ -1737,7 +1737,7 @@ namespace engine::render {
 														  )
 														: 0;
 		}
-		ENGINE_PROFILE_CAT("draw particles", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("draw particles", core::ProfileCategory::Particles);
 		const auto &ParticleGroups = ActiveParticleWorld->PreparedGroups;
 		const auto &ParticleSpans = ActiveParticleWorld->PreparedSpans;
 		const std::span<const render::ParticleBatch> batches = ActiveParticleWorld->PreparedBatches;
@@ -1776,7 +1776,7 @@ namespace engine::render {
 				particleWorld.PreparedResidentRevision,
 				particleWorld.Pool.SimulatedSeconds
 			)) {
-			ENGINE_PROFILE_CAT("particles.draw plan", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("particles.draw plan", core::ProfileCategory::Particles);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
 			const double simulatedSeconds = particleWorld.Pool.SimulatedSeconds;
 			double rebuildAfter = std::numeric_limits<double>::infinity();
@@ -2112,7 +2112,7 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		uint32_t timingSlot
 	) {
-		ENGINE_PROFILE_CAT("gpu particle field", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("gpu particle field", core::ProfileCategory::Particles);
 		ActiveGpuParticleFieldWorld = nullptr;
 		if (!source.Field.Enabled || source.Field.SpawnSamples.empty() || command == nullptr ||
 			GpuParticleFieldStep == nullptr)

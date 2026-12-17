@@ -69,7 +69,7 @@ namespace engine::render {
 		WeatherGpuClock &clock,
 		const WeatherGpuClockSample &sample
 	) {
-		ENGINE_PROFILE_CAT("weather GPU clock", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather GPU clock", core::ProfileCategory::Weather);
 		if (!device || !pipeline) return false;
 		const auto plan = PlanWeatherGpuClock(clock, sample, command);
 		if (!plan) return false;

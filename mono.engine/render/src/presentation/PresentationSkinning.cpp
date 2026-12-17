@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -10,7 +11,7 @@
 
 namespace engine::render {
 	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList) {
-		ENGINE_PROFILE_CAT("build skin palettes", engine::core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("build skin palettes", engine::core::ProfileCategory::Bones);
 		drawList.JointFrames.clear();
 		// An editor's previewed bones are skinned from the preview's frames.
 		const auto *preview = store.Resource<scene::AnimationPreview>();
@@ -52,6 +53,9 @@ namespace engine::render {
 				}
 			});
 		}
+		core::FrameGraph::Count(
+			"skin joints", core::ProfileCategory::Bones, static_cast<double>(drawList.JointFrames.size())
+		);
 	}
 
 	void RebaseSkinPalettes(

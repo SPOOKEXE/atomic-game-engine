@@ -164,7 +164,7 @@ namespace engine::weather {
 		core::Vector3 positionMetres,
 		float groundHeightMetres
 	) {
-		ENGINE_PROFILE("weather consumers");
+		ENGINE_PROFILE_CAT("weather consumers", core::ProfileCategory::Weather);
 		if (!scene::ValidWeatherCompute(controls) || !std::isfinite(groundHeightMetres) ||
 			time.Revision != compiled.Definition.Revision)
 			return std::nullopt;

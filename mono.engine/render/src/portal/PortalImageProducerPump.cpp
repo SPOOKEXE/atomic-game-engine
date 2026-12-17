@@ -7,7 +7,7 @@
 namespace engine::render {
 	PortalProducerProgress
 	PortalImageProducer::Pump(float frameSeconds, float alpha, Time now, bool destinationPresented) {
-		ENGINE_PROFILE_CAT("portal image producer", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("portal image producer", core::ProfileCategory::Portals);
 		auto &state = *State;
 		PortalProducerProgress progress;
 		if (!Clock(state.LastTime, now) || !std::isfinite(frameSeconds) || frameSeconds < 0 ||

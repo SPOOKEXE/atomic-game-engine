@@ -1,5 +1,6 @@
 // See `engine/physics/Wormholes.hpp`.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
@@ -1649,6 +1650,7 @@ namespace engine::physics {
 		scheduler.Add("wormhole.frames", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			(void)PlaceWormholeFrames(store);
 		});
+		scheduler.SetCategory("wormhole.frames", core::ProfileCategory::Portals);
 		// After the solver, so the tick segment is final.
 		scheduler.Add(
 			"wormhole.ride",
@@ -1659,6 +1661,7 @@ namespace engine::physics {
 			},
 			ecs::SystemOrder{}
 		);
+		scheduler.SetCategory("wormhole.ride", core::ProfileCategory::Portals);
 		RegisterWormholeCameraSystem(scheduler);
 	}
 
@@ -1677,5 +1680,6 @@ namespace engine::physics {
 				{"script-render-stepped", "character.pose", "pose-characters"}
 			}
 		);
+		scheduler.SetCategory("wormhole.camera", core::ProfileCategory::Portals);
 	}
 }

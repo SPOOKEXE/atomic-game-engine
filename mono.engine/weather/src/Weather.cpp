@@ -540,7 +540,7 @@ namespace engine::weather {
 		std::span<const CellCoordinate> coordinates,
 		std::span<EncodedCell> output
 	) {
-		ENGINE_PROFILE("weather.evaluate");
+		ENGINE_PROFILE_CAT("weather.evaluate", core::ProfileCategory::Weather);
 		if (coordinates.size() != output.size()) {
 			return false;
 		}

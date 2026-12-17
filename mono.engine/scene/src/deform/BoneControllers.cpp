@@ -8,6 +8,8 @@
 #include "EnumField.hpp"
 #include "SpringBones.hpp"
 
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/core/math/Kinematics.hpp>
 #include <engine/core/math/Segments.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -530,6 +532,7 @@ namespace engine::scene {
 	}
 
 	size_t StepSpringBones(ecs::Store &store, float dt) {
+		ENGINE_PROFILE_CAT("step spring bones", core::ProfileCategory::Bones);
 		std::vector<ecs::Entity> controllers;
 		std::map<uint64_t, bool> present;
 		store.Query<const SpringBoneChain>().Each([&](ecs::Entity e, const SpringBoneChain &row) {
@@ -773,6 +776,7 @@ namespace engine::scene {
 	}
 
 	size_t SolveBoneControllers(ecs::Store &store) {
+		ENGINE_PROFILE_CAT("solve IK", core::ProfileCategory::Bones);
 		std::vector<ecs::Entity> controllers;
 		store.Query<const IKBoneController>().Each([&](ecs::Entity e, const IKBoneController &settings) {
 			if (settings.AutoTick && settings.Enabled) controllers.push_back(e);
@@ -783,6 +787,9 @@ namespace engine::scene {
 		size_t solved = 0;
 		for (const ecs::Entity controller : controllers)
 			solved += SolveBoneController(store, controller) ? 1 : 0;
+		core::FrameGraph::Count(
+			"IK chains solved", core::ProfileCategory::Bones, static_cast<double>(solved)
+		);
 		return solved;
 	}
 
@@ -797,6 +804,7 @@ namespace engine::scene {
 			},
 			ecs::SystemOrder{{}, {}, {"resolve-bones"}, {"evaluate-animations"}}
 		);
+		scheduler.SetCategory("scene.ik", core::ProfileCategory::Bones);
 	}
 
 	std::vector<BoneInterpolation> BoneInterpolations(const ecs::Store &store, ecs::Entity controller) {

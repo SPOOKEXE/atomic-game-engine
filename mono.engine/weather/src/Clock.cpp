@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -186,7 +187,7 @@ namespace engine::weather {
 	}
 
 	void UpdateWeatherClocks(ecs::Store &store) {
-		ENGINE_PROFILE("weather authority clocks");
+		ENGINE_PROFILE_CAT("weather authority clocks", core::ProfileCategory::Weather);
 		if (store.AdoptOnly()) return;
 		const auto time = store.Time();
 		const auto *worldPause = store.Resource<scene::WeatherWorldPause>();
@@ -318,6 +319,7 @@ namespace engine::weather {
 
 	void RegisterWeatherClockSystem(ecs::Scheduler &scheduler) {
 		scheduler.Add("weather.clock", ecs::Phase::PreSimulation, UpdateWeatherClocks);
+		scheduler.SetCategory("weather.clock", core::ProfileCategory::Weather);
 		RegisterStatefulWeatherSystem(scheduler);
 		RegisterWeatherRuntimeSystem(scheduler);
 	}

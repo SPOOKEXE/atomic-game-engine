@@ -1,5 +1,7 @@
 #include <engine/audio/Mixer.hpp>
 #include <engine/audio/Spatial.hpp>
+#include <engine/core/Clock.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
@@ -424,7 +426,17 @@ namespace engine::audio {
 	}
 
 	MixReport AudioMixer::Render(SampleBuffer &out) {
-		ENGINE_PROFILE("audio::AudioMixer::Render");
+		ENGINE_PROFILE_PRODUCER_DYNAMIC_STABLE(
+			"audio::AudioMixer::Render", std::string_view("audio::AudioMixer::Render")
+		);
+		struct MixTime {
+			std::atomic<uint64_t> &Total;
+			uint64_t Started = core::FrameGraph::IsEnabled() ? core::Clock::Nanoseconds() : 0;
+			~MixTime() {
+				if (Started != 0)
+					Total.fetch_add(core::Clock::Nanoseconds() - Started, std::memory_order_relaxed);
+			}
+		} const mixTime{MixNanoseconds};
 
 		MixReport report;
 		++CurrentObservationSerial;

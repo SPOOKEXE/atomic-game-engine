@@ -216,7 +216,7 @@ namespace engine::render {
 		float appearanceDensity,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather cloud shadows", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather cloud shadows", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !pages || !destination || !plan.Enabled) return false;
 		// A horizon layer casts around the receivers rather than around the extent.
 		const core::Vector3 casters = plan.Casters.Centre();

@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Enums.hpp>
@@ -399,6 +400,7 @@ namespace engine::examples {
 		scheduler.Add("snap-portal-transit", Phase::PreRender, [](Store &world) {
 			(void)scene::SnapPortalTransit(world);
 		});
+		scheduler.SetCategory("snap-portal-transit", engine::core::ProfileCategory::Portals);
 
 		// Characters move by `StarterPlayer.CharacterController`, as
 		// `game::StartWorldScripts` installs it. A JavaScript scene binds it in
@@ -440,6 +442,7 @@ namespace engine::examples {
 			{},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("script-heartbeat", engine::core::ProfileCategory::Script);
 		if (runtime->Role().Client)
 			scheduler.Add(
 				"script-render-stepped",
@@ -462,6 +465,7 @@ namespace engine::examples {
 				},
 				ecs::SystemLifetime::WorldBound
 			);
+		scheduler.SetCategory("script-render-stepped", engine::core::ProfileCategory::Script);
 
 		// **Handed back only on success**, so a caller cannot be given a VM for
 		// a world this function has just emptied.

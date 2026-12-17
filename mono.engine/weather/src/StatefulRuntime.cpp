@@ -1,6 +1,7 @@
 #include "StormSimulation.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -1024,7 +1025,7 @@ namespace engine::weather {
 	}
 
 	void UpdateStatefulWeather(ecs::Store &store) {
-		ENGINE_PROFILE("weather authoritative stateful runtime");
+		ENGINE_PROFILE_CAT("weather authoritative stateful runtime", core::ProfileCategory::Weather);
 		if (store.AdoptOnly()) return;
 		store.Observe<StatefulWeatherCheckpoint>();
 		const uint64_t acceptedWrites = store.ComponentChangeVersion<scene::WeatherAcceptedDefinition>();
@@ -1239,5 +1240,6 @@ namespace engine::weather {
 
 	void RegisterStatefulWeatherSystem(ecs::Scheduler &scheduler) {
 		scheduler.Add("weather.stateful", ecs::Phase::PreSimulation, UpdateStatefulWeather);
+		scheduler.SetCategory("weather.stateful", core::ProfileCategory::Weather);
 	}
 }

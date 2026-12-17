@@ -319,7 +319,7 @@ namespace engine::gui {
 		Entity PickWhere(
 			const Store &store, const DrawList &list, const Vector2 &point, Entity collector, bool screenOnly
 		) {
-			ENGINE_PROFILE_CAT("gui pick", engine::core::ProfileCategory::ECS);
+			ENGINE_PROFILE_CAT("gui pick", engine::core::ProfileCategory::Interface);
 			Pointer pointer;
 			pointer.Position = point;
 			pointer.Collector = collector;
@@ -351,7 +351,7 @@ namespace engine::gui {
 	}
 
 	Entity PickVisibleScreen(const DrawList &list, const Vector2 &point) {
-		ENGINE_PROFILE_CAT("gui visible screen pick", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui visible screen pick", engine::core::ProfileCategory::Interface);
 
 		// The compiled list is the canonical paint and clip order. The editor
 		// must not repeat the hierarchy walk merely because it selects inactive
@@ -372,7 +372,7 @@ namespace engine::gui {
 	}
 
 	size_t ElementsAt(const Store &store, Entity root, const Vector2 &point, std::vector<Entity> &found) {
-		ENGINE_PROFILE_CAT("gui elements at", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui elements at", engine::core::ProfileCategory::Interface);
 
 		found.clear();
 		if (root == NULL_ENTITY) {
@@ -2087,7 +2087,7 @@ namespace engine::gui {
 	}
 
 	void Router::Route(Store &store, const DrawList &list, const Pointer &pointer) {
-		ENGINE_PROFILE_CAT("gui route", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui route", engine::core::ProfileCategory::Interface);
 
 		SyncModals(store, list);
 

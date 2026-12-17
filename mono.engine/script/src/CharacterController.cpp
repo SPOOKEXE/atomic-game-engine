@@ -1,5 +1,6 @@
 // See `CharacterController.hpp`.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -628,6 +629,7 @@ namespace engine::script {
 			},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("character.step", core::ProfileCategory::Script);
 		scheduler.Add(
 			"character.animate",
 			ecs::Phase::PreSimulation,
@@ -638,6 +640,7 @@ namespace engine::script {
 			ecs::SystemOrder{{}, {}, {}, {"character.step"}},
 			ecs::SystemLifetime::WorldBound
 		);
+		scheduler.SetCategory("character.animate", core::ProfileCategory::Animation);
 	}
 
 	bool PredictCharacter(

@@ -1,5 +1,6 @@
 #include <engine/audio/Mp3.hpp>
 #include <engine/audio/Wav.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -602,7 +603,7 @@ namespace client {
 		const engine::core::Vector3 &listener,
 		uint32_t sampleRate
 	) {
-		ENGINE_PROFILE_CAT("client::SoundStage::Sync", engine::core::ProfileCategory::Engine);
+		ENGINE_PROFILE_CAT("client::SoundStage::Sync", engine::core::ProfileCategory::Audio);
 
 		Seen.clear();
 		auto &queue = mixer.Commands();
@@ -848,5 +849,11 @@ namespace client {
 				Closing.size()
 			);
 		}
+		engine::core::FrameGraph::Report(
+			"audio mix (device thread)", engine::core::ProfileCategory::Audio, mixer.TakeMixMilliseconds()
+		);
+		engine::core::FrameGraph::Count(
+			"voices", engine::core::ProfileCategory::Audio, static_cast<double>(Voices.size())
+		);
 	}
 }

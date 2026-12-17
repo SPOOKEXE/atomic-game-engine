@@ -2,6 +2,7 @@
 #include "EffectsPresentation.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -979,6 +980,7 @@ namespace client {
 			[](Store &store) { (void)engine::scene::PoseCharacters(store); },
 			SystemOrder{{}, {}, {}, {"evaluate-animations", "scene.ik"}}
 		);
+		scheduler.SetCategory("pose-characters", engine::core::ProfileCategory::Bones);
 
 		// A sword a client script welds to a hand rides the hand drawn this frame.
 		engine::scene::RegisterLocalWeldSystems(scheduler);
@@ -996,6 +998,7 @@ namespace client {
 			AimReplicatedSurfaces,
 			SystemOrder{{}, {"replica-camera"}}
 		);
+		scheduler.SetCategory("aim-surface-cameras", engine::core::ProfileCategory::Portals);
 		// Material children arrive as authored references. Resolve their maps and
 		// shader names before collecting the replica's presentation rows.
 		scheduler.Add("resolve-materials", Phase::PreRender, [](Store &world) {
@@ -1040,6 +1043,7 @@ namespace client {
 					world, local->Instance, engine::scene::CharacterOf(world, local->Instance)
 				);
 		});
+		scheduler.SetCategory("replica-gui-services", engine::core::ProfileCategory::Interface);
 
 		// **A client's VM, over a world it does not own.** The role is what
 		// decides which scripts it may run at all - a `Script` is the server's -
@@ -1462,7 +1466,7 @@ namespace client {
 			return false;
 		if (const auto *history = store.Resource<PortalInputHistory>(); history && history->Claim == claim)
 			return true;
-		ENGINE_PROFILE("portal input history begin");
+		ENGINE_PROFILE_CAT("portal input history begin", engine::core::ProfileCategory::Portals);
 		PortalInputHistory history;
 		history.Claim = claim;
 		history.Through = through;
@@ -1537,7 +1541,7 @@ namespace client {
 			return false;
 		const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
 		if (!humanoid) return false;
-		ENGINE_PROFILE("portal prediction adopt");
+		ENGINE_PROFILE_CAT("portal prediction adopt", engine::core::ProfileCategory::Portals);
 		LocalPlayerPrediction prediction;
 		prediction.Player = player;
 		prediction.Root = rig->Root;
@@ -1763,7 +1767,7 @@ namespace client {
 			motion.DestinationTick <= history->AppliedDestinationTick ||
 			motion.InputTick < history->CoveredThrough || motion.InputTick > history->LastRecordedTick)
 			return false;
-		ENGINE_PROFILE("portal input replay");
+		ENGINE_PROFILE_CAT("portal input replay", engine::core::ProfileCategory::Portals);
 		auto replayed = *prediction;
 		replayed.Frame = motion.Frame;
 		replayed.AuthorityTick = motion.DestinationTick;

@@ -2,6 +2,7 @@
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -2889,6 +2890,7 @@ namespace engine::script {
 				PumpPortalTransfers(store);
 				PumpNativeMoves(store);
 			});
+		scheduler.SetCategory("portal.transfer.pump", core::ProfileCategory::Portals);
 		// After the rider step, so the rider's authority state is this tick's.
 		if (!scheduler.HasSystem("wormhole.transfer", ecs::Phase::PostSimulation))
 			scheduler.Add(
@@ -2897,6 +2899,7 @@ namespace engine::script {
 				[](ecs::Store &store) { PumpWormholeTransfers(store); },
 				ecs::SystemOrder{{}, {}, {}, {"wormhole.ride"}}
 			);
+		scheduler.SetCategory("wormhole.transfer", core::ProfileCategory::Portals);
 		if (!scheduler.HasSystem("portal.transfer.motion", ecs::Phase::Replication))
 			scheduler.Add("portal.transfer.motion", ecs::Phase::Replication, [](ecs::Store &store) {
 				auto *state = State(store);
@@ -2931,6 +2934,7 @@ namespace engine::script {
 					core::Metrics::Count("world.portal.motion.samples", 1);
 				}
 			});
+		scheduler.SetCategory("portal.transfer.motion", core::ProfileCategory::Portals);
 	}
 	std::vector<PortalTransferReceipt> PortalTransferReceipts(const ecs::Store &store) {
 		std::vector<PortalTransferReceipt> receipts;

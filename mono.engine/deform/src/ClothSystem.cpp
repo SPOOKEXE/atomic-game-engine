@@ -9,6 +9,8 @@
 #include "StepCapture.hpp"
 #include "WorldLease.hpp"
 
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -962,15 +964,20 @@ namespace engine::deform {
 		size_t finished = 0;
 		auto flush = [&] {
 			const size_t first = finished;
-			parallel::Jobs::For(
-				pending.size() - first,
-				1,
-				[&](size_t begin, size_t end) {
-					for (size_t k = begin; k < end; ++k)
-						Solve(pending[first + k], dt);
-				},
-				2
-			);
+			if (first == pending.size()) return;
+			{
+				ENGINE_PROFILE_CAT("cloth solve", core::ProfileCategory::Cloth);
+				parallel::Jobs::For(
+					pending.size() - first,
+					1,
+					[&](size_t begin, size_t end) {
+						for (size_t k = begin; k < end; ++k)
+							Solve(pending[first + k], dt);
+					},
+					2
+				);
+			}
+			ENGINE_PROFILE_CAT("cloth finish", core::ProfileCategory::Cloth);
 			for (; finished < pending.size(); ++finished)
 				Finish(store, pending[finished], present);
 		};
@@ -981,6 +988,7 @@ namespace engine::deform {
 			GroupState &state = world.Groups[group.Id];
 			const uint64_t signature = SignatureOf(store, group, lattices, seams, anchors);
 			if (signature != state.Signature) {
+				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
 				Build(store, state, lattices, seams, anchors);
 				state.Signature = signature;
 			}
@@ -1052,7 +1060,8 @@ namespace engine::deform {
 
 			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;
-			if (settingsRow.CollideWithParts)
+			if (settingsRow.CollideWithParts) {
+				ENGINE_PROFILE_CAT("cloth colliders", core::ProfileCategory::Cloth);
 				Collect(
 					store,
 					state,
@@ -1063,7 +1072,7 @@ namespace engine::deform {
 					colliderParts,
 					dt
 				);
-			else
+			} else
 				colliders.clear();
 			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(group);
 			detail::AppendDeformColliders(
@@ -1121,6 +1130,21 @@ namespace engine::deform {
 		flush();
 		world.Solvable = solvable;
 		scene::SetDeviceCloth(store, std::move(deviceParts));
+		size_t particles = 0, links = 0;
+		for (const PendingStep &step : pending) {
+			particles += step.State->System.Count();
+			links += step.State->System.Links.size();
+		}
+		core::FrameGraph::Count(
+			"cloth groups", core::ProfileCategory::Cloth, static_cast<double>(pending.size())
+		);
+		core::FrameGraph::Count(
+			"cloth groups on device", core::ProfileCategory::Cloth, static_cast<double>(sent)
+		);
+		core::FrameGraph::Count(
+			"cloth particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
+		);
+		core::FrameGraph::Count("cloth links", core::ProfileCategory::Cloth, static_cast<double>(links));
 		return pending.size() + sent;
 	}
 
@@ -1138,6 +1162,7 @@ namespace engine::deform {
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
+		scheduler.SetCategory("deform.cloth", core::ProfileCategory::Cloth);
 	}
 
 	std::optional<LatticeParticles> ParticlesOf(const ecs::Store &store, ecs::Entity lattice) {

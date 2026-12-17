@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -72,6 +73,7 @@ namespace engine::scene {
 			},
 			ecs::SystemOrder{{}, {}, {}, {"character.step", "physics.editable-mesh"}}
 		);
+		scheduler.SetCategory("scene.gravity", core::ProfileCategory::Physics);
 	}
 
 	void PrepareGravity(ecs::Store &store) {

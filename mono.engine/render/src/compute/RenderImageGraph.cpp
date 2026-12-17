@@ -690,7 +690,7 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "SetImageGraph");
-		ENGINE_PROFILE_CAT("imagegraph install", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("imagegraph install", core::ProfileCategory::Images);
 		using namespace imagegraph_gpu_detail;
 		if (!State || !State->Device || !name.IsValid())
 			return Refuse(diagnostic, {}, "renderer or graph name unavailable");
@@ -802,7 +802,7 @@ namespace engine::render {
 		imagegraph::Diagnostic &diagnostic
 	) {
 		using namespace imagegraph_gpu_detail;
-		ENGINE_PROFILE_CAT("imagegraph job slice", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("imagegraph job slice", core::ProfileCategory::Images);
 		auto &state = ImageGraphs;
 		auto &graph = request.Graph;
 		auto &job = state.Job;
@@ -1057,7 +1057,7 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "EvaluateImageGraph");
-		ENGINE_PROFILE_CAT("imagegraph evaluation", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("imagegraph evaluation", core::ProfileCategory::Images);
 		using namespace imagegraph_gpu_detail;
 		const auto refuse = [&](std::string_view node, std::string_view message) {
 			Refuse(diagnostic, node, message);

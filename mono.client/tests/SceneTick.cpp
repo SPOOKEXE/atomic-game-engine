@@ -1229,8 +1229,8 @@ TEST_CASE("a tick reports itself to the frame graph and the metrics sink", "[dem
 	REQUIRE(named("collect-instances"));
 
 	// A span per phase between the scheduler and its systems, so "which part of
-	// the tick" is answerable before "which system" - and every one of them is
-	// ECS time, because every engine and game system runs through the ECS.
+	// the tick" is answerable before "which system". A system is ECS time
+	// unless it was registered under a category of its own.
 	REQUIRE(named("simulation"));
 	REQUIRE(named("physics"));
 	REQUIRE(named("animation"));
@@ -1238,13 +1238,13 @@ TEST_CASE("a tick reports itself to the frame graph and the metrics sink", "[dem
 	REQUIRE(named("render preparation"));
 	REQUIRE(named("render"));
 
-	const auto categorised = [&spans](std::string_view name) {
+	const auto categorised = [&spans](std::string_view name, engine::core::ProfileCategory category) {
 		const auto found =
 			std::find_if(spans.begin(), spans.end(), [name](const auto &span) { return span.Name == name; });
-		return found != spans.end() && found->Category == engine::core::ProfileCategory::ECS;
+		return found != spans.end() && found->Category == category;
 	};
-	REQUIRE(categorised("script-heartbeat"));
-	REQUIRE(categorised("collect-instances"));
+	REQUIRE(categorised("script-heartbeat", engine::core::ProfileCategory::Script));
+	REQUIRE(categorised("collect-instances", engine::core::ProfileCategory::ECS));
 
 	const auto counters = Metrics::Drain();
 	const auto instances = std::find_if(counters.begin(), counters.end(), [](const auto &counter) {

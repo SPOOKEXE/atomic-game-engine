@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/core/types/Ray.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -494,7 +495,7 @@ namespace engine::game {
 	void StepPhysicalParticles(ecs::Store &store) {
 		const bool anyField = store.CountMatching<scene::PhysicalParticleField>() > 0;
 		if (!anyField && !store.HasResource<scene::PhysicalParticleWorld>()) return;
-		ENGINE_PROFILE("physical particles");
+		ENGINE_PROFILE_CAT("physical particles", core::ProfileCategory::Particles);
 		if (!store.HasResource<scene::PhysicalParticleWorld>())
 			store.SetResource(scene::PhysicalParticleWorld{});
 
@@ -552,5 +553,6 @@ namespace engine::game {
 			StepPhysicalParticles,
 			ecs::SystemOrder{{}, {}, {}, {"weather.runtime", "weather.ground"}}
 		);
+		scheduler.SetCategory("particles.physical", core::ProfileCategory::Particles);
 	}
 }

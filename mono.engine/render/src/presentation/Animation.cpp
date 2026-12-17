@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Components.hpp>
@@ -264,7 +265,7 @@ namespace engine::render {
 	}
 
 	size_t EvaluateAnimations(ecs::Store &store) {
-		size_t written = 0;
+		size_t written = 0, sampled = 0;
 		uint64_t evaluated = 0;
 		auto *history = store.ResourceMutable<scene::PoseCadenceHistory>();
 		if (history != nullptr) {
@@ -404,6 +405,7 @@ namespace engine::render {
 			if (missingClip && cadenceState != nullptr) history->Unavailable++;
 			if (missingClip && tracks.empty()) return;
 
+			sampled += tracks.size();
 			const float rootMotion =
 				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
 			store.EachDescendant(rig, [&](ecs::Entity entity) {
@@ -445,6 +447,15 @@ namespace engine::render {
 			}
 		});
 		if (history != nullptr) history->Evaluated = evaluated;
+		core::FrameGraph::Count(
+			"animators posed", core::ProfileCategory::Animation, static_cast<double>(evaluated)
+		);
+		core::FrameGraph::Count(
+			"tracks sampled", core::ProfileCategory::Animation, static_cast<double>(sampled)
+		);
+		core::FrameGraph::Count(
+			"bones written", core::ProfileCategory::Animation, static_cast<double>(written)
+		);
 		return written;
 	}
 }

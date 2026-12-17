@@ -254,7 +254,7 @@ namespace engine::render {
 		const std::function<void()> &beginWork,
 		bool weatherIntegrationEnabled
 	) {
-		ENGINE_PROFILE_CAT("cloud environment compute", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("cloud environment compute", core::ProfileCategory::Weather);
 		if (EnvironmentCloudCompute == nullptr || command == nullptr || source == nullptr ||
 			destinationTexture == nullptr || width == 0 || height == 0) {
 			ENGINE_ERROR(

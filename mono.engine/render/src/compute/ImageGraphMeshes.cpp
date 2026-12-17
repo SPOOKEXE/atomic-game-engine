@@ -126,7 +126,7 @@ namespace engine::render {
 		std::vector<ImageGraphSourceBinding> &bindings,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph mesh attribute lowering");
+		ENGINE_PROFILE_CAT("imagegraph mesh attribute lowering", core::ProfileCategory::Images);
 		const bool wide = resolved.Storage == imagegraph::Precision::Wide;
 		// Names are content keys, so forgetting old ones costs a re-lower at worst.
 		if (Named.size() > 4096) Named.clear();
@@ -221,7 +221,7 @@ namespace engine::render {
 		core::Name tile,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		ENGINE_PROFILE("imagegraph mesh tile");
+		ENGINE_PROFILE_CAT("imagegraph mesh tile", core::ProfileCategory::Images);
 		Work.Poll();
 		if (renderer.TextureHandle(tile, owner) != nullptr) return true;
 		diagnostic = {};

@@ -62,7 +62,7 @@ namespace client {
 		}
 
 		engine::audio::SoundRef BuildThunder(engine::audio::AudioFormat format) {
-			ENGINE_PROFILE("weather thunder waveform");
+			ENGINE_PROFILE_CAT("weather thunder waveform", engine::core::ProfileCategory::Audio);
 			auto samples = std::make_shared<engine::audio::SampleBuffer>(
 				format, static_cast<size_t>(std::ceil(THUNDER_SECONDS * format.SampleRate))
 			);
@@ -149,7 +149,7 @@ namespace client {
 		engine::core::Vector3 listenerPosition,
 		SoundCatalogue &catalogue
 	) {
-		ENGINE_PROFILE("weather thunder sync");
+		ENGINE_PROFILE_CAT("weather thunder sync", engine::core::ProfileCategory::Audio);
 		(void)WeatherThunderDueSoon(store, listenerPosition);
 		auto &listener = *store.ResourceMutable<engine::weather::WeatherListener>();
 		const uint64_t sampleClock = mixer.Clock();

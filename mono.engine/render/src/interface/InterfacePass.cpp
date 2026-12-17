@@ -153,7 +153,7 @@ namespace engine::render {
 	}
 
 	bool InterfacePass::Initialise(void *device, uint32_t swapchainFormat, float pixelSize) {
-		ENGINE_PROFILE_CAT("renderer.interface initialise", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("renderer.interface initialise", core::ProfileCategory::Interface);
 		Shutdown();
 		Device = device;
 		SwapchainFormat = swapchainFormat;
@@ -1504,7 +1504,7 @@ namespace engine::render {
 	}
 
 	bool InterfacePass::PrepareGroups(void *commandBuffer) {
-		ENGINE_PROFILE_CAT("interface groups", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("interface groups", core::ProfileCategory::Interface);
 		constexpr size_t maximumGroups = 8;
 		constexpr uint64_t maximumBytes = 64ull * 1024 * 1024;
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);

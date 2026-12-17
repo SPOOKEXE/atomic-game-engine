@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -297,5 +298,6 @@ namespace engine::scene {
 	void RegisterMotorRigSystems(ecs::Scheduler &scheduler, ecs::Phase phase) {
 		if (scheduler.HasSystem("character.motor-rigs", phase)) return;
 		scheduler.Add("character.motor-rigs", phase, [](ecs::Store &store) { (void)BindMotorRigs(store); });
+		scheduler.SetCategory("character.motor-rigs", core::ProfileCategory::Bones);
 	}
 }

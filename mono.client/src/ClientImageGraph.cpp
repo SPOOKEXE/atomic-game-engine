@@ -30,7 +30,7 @@ namespace client {
 	}
 
 	void Client::RefreshImageGraphs(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
-		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Images);
 		using namespace engine;
 		struct Demand {
 			core::Name Owner;

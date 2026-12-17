@@ -3,6 +3,7 @@
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -340,6 +341,7 @@ namespace engine::game {
 				[](ecs::Store &store) { (void)RefreshClipTimelines(store); },
 				ecs::SystemOrder{{}, {}, {"animation.root-motion"}, {}}
 			);
+			scheduler.SetCategory("animation.clip-timelines", core::ProfileCategory::Animation);
 		}
 		if (scheduler.HasSystem("animation.root-motion", ecs::Phase::PreSimulation)) return;
 		scheduler.Add(
@@ -351,5 +353,6 @@ namespace engine::game {
 			},
 			ecs::SystemOrder{{}, {}, {"character.step"}, {"character.link"}}
 		);
+		scheduler.SetCategory("animation.root-motion", core::ProfileCategory::Animation);
 	}
 }

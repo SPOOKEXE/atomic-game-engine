@@ -441,7 +441,7 @@ namespace engine::render {
 
 	void ClothStage::Run(std::span<const ClothSheetView> sheets) {
 		State &state = *Held;
-		ENGINE_PROFILE_CAT("device cloth", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("device cloth", core::ProfileCategory::Cloth);
 		++state.Frame;
 		state.Dispatches = 0;
 		if ((sheets.empty() && state.Slots.empty()) || !state.Ready()) return;

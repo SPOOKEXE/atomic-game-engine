@@ -1,6 +1,7 @@
 #include "PropertyTags.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -749,6 +750,8 @@ namespace engine::scene {
 			if (disposable && found.Row.Waiting && AnchorAge(store, found) > DISPOSABLE_WAIT_SECONDS)
 				store.DestroyInstance(entity);
 		}
+		core::FrameGraph::Count("sounds", core::ProfileCategory::Audio, static_cast<double>(sounds.size()));
+		core::FrameGraph::Count("sounds playing", core::ProfileCategory::Audio, static_cast<double>(playing));
 		return playing;
 	}
 
@@ -760,6 +763,7 @@ namespace engine::scene {
 			[](Store &store) { (void)AdvanceSounds(store); },
 			ecs::SystemOrder{{}, {}, {}, {"script-heartbeat"}}
 		);
+		scheduler.SetCategory("advance-sounds", core::ProfileCategory::Audio);
 	}
 
 	std::vector<SoundEvent> TakeSoundEvents(const Store &store, uint64_t &cursor) {

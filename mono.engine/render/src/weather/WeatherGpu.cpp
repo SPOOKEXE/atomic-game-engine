@@ -358,7 +358,7 @@ namespace engine::render {
 		SDL_GPUBuffer *pages,
 		std::span<const glm::ivec4> keys
 	) {
-		ENGINE_PROFILE_CAT("weather residency upload", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather residency upload", core::ProfileCategory::Weather);
 		if (!device || !command || !pages || keys.empty() || keys.size() > WEATHER_MAX_BRICKS) return false;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -388,7 +388,7 @@ namespace engine::render {
 	}
 
 	bool RecordWeatherEmptyField(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, SDL_GPUBuffer *cells) {
-		ENGINE_PROFILE_CAT("weather empty binding initialization", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather empty binding initialization", core::ProfileCategory::Weather);
 		if (!device || !command || !cells) return false;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -426,7 +426,7 @@ namespace engine::render {
 		uint64_t physicalBytes,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather field generation", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather field generation", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !pages || uniforms.Grid.w == 0) return false;
 		SDL_GPUStorageBufferReadWriteBinding output{};
 		output.buffer = cells;
@@ -462,7 +462,7 @@ namespace engine::render {
 		const WeatherGpuUniforms &uniforms,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather brick summary", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather brick summary", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !pages || !summaries || uniforms.Bricks.w == 0) return false;
 		SDL_GPUStorageBufferReadWriteBinding output{};
 		output.buffer = summaries;
@@ -506,7 +506,7 @@ namespace engine::render {
 		std::span<SDL_GPUTexture *const> detail,
 		const WeatherLocalLights &local
 	) {
-		ENGINE_PROFILE_CAT("weather volume rays", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather volume rays", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !depth ||
 			!destination || !cloudDepth || !sampler || !baked || !width || !height || depth == destination ||
 			depth == cloudDepth || destination == cloudDepth)
@@ -677,7 +677,7 @@ namespace engine::render {
 		const WeatherRayUniforms &uniforms,
 		size_t level
 	) {
-		ENGINE_PROFILE_CAT("weather detail bake", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather detail bake", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !baked || !detail || !sampler || level >= WeatherBake::DETAIL_LEVELS ||
 			uniforms.BakeVoxels.w == 0.0f || uniforms.DetailVoxels[level].w == 0.0f)
 			return false;
@@ -737,7 +737,7 @@ namespace engine::render {
 		const WeatherRayUniforms &uniforms,
 		SDL_GPUBuffer *clock
 	) {
-		ENGINE_PROFILE_CAT("weather density bake", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("weather density bake", core::ProfileCategory::Weather);
 		if (!command || !pipeline || !cells || !summaries || !pages || !previousPages || !baked ||
 			uniforms.BakeVoxels.w == 0.0f)
 			return false;

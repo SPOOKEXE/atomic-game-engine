@@ -97,7 +97,7 @@ namespace engine::render {
 	void ResolveEyeBody(ecs::Store &store, View &view) {
 		view.EyeRig = 0;
 		if (!view.EyePlayer) return;
-		ENGINE_PROFILE_CAT("eye body resolve", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("eye body resolve", core::ProfileCategory::Portals);
 		const auto *held = store.Resource<scene::CameraCharacterHold>();
 		bool ambiguous = false;
 		store.Each<const scene::PlayerIdentity, const scene::PlayerCharacters>(
@@ -1563,7 +1563,7 @@ namespace engine::render {
 
 	size_t
 	CollectParticleBatches(ecs::Store &store, ParticleFrame &frame, const ParticleBatchSelection &selection) {
-		ENGINE_PROFILE_CAT("collect particle batches", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("collect particle batches", core::ProfileCategory::Particles);
 		auto *system = store.ResourceMutable<effects::ParticleSystem>();
 		const core::Name sourceWorld(store.Name());
 		const uint64_t sourceRevision = system == nullptr ? 0 : system->PresentationRevision;
@@ -1576,7 +1576,7 @@ namespace engine::render {
 			frame.SourceLayoutRevision == sourceLayoutRevision &&
 			frame.SourceResidentRevision == sourceResidentRevision &&
 			frame.SourceSelection == selection.Name && frame.SourceSelectionRevision == selection.Revision) {
-			ENGINE_PROFILE_CAT("collect effects.reuse", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("collect effects.reuse", core::ProfileCategory::Particles);
 			return frame.Batches.size();
 		}
 
@@ -1616,7 +1616,7 @@ namespace engine::render {
 		frame.BlockCount = static_cast<uint32_t>(system->Blocks.size());
 
 		if (!rebuildLayout && refreshResident) {
-			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("collect effects.resident", core::ProfileCategory::Particles);
 			for (size_t at = 0; at < frame.Batches.size(); at++) {
 				ParticleBatch &batch = frame.Batches[at];
 				assert(batch.Index < system->Blocks.size());
@@ -1644,7 +1644,7 @@ namespace engine::render {
 		// metadata while changed block values refresh around it. The emitter
 		// fields copied below are the ones `BatchKeyOf` in `ParticleSystem.cpp` folds; keep the
 		// two lists the same.
-		ENGINE_PROFILE_CAT("collect effects.layout", core::ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("collect effects.layout", core::ProfileCategory::Particles);
 		store.Each<const effects::ParticleEmitter, const effects::EmitterSlot>(
 			[&](ecs::Entity entity,
 				const effects::ParticleEmitter &emitter,

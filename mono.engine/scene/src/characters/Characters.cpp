@@ -1,6 +1,7 @@
 #include "CharacterDressing.hpp"
 #include "IntentLease.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -1265,7 +1266,9 @@ namespace engine::scene {
 			LIMB_POSE_GRAIN
 		);
 
-		return placed.load(std::memory_order_relaxed);
+		const size_t limbs = placed.load(std::memory_order_relaxed);
+		core::FrameGraph::Count("limbs posed", core::ProfileCategory::Bones, static_cast<double>(limbs));
+		return limbs;
 	}
 
 	ecs::ClassId ModelClass() {

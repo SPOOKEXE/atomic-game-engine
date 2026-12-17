@@ -572,7 +572,7 @@ namespace client {
 		// one that draws a world with no interface over it, and the log says
 		// which happened.
 		{
-			ENGINE_PROFILE_CAT("client.interface", engine::core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("client.interface", engine::core::ProfileCategory::Interface);
 			const engine::render::BackendHandles backend = Renderer.Backend();
 			if (!Interface.Initialise(backend.Device, backend.ColourFormat)) {
 				ENGINE_WARN("no interface pass; a ScreenGui will not be drawn");

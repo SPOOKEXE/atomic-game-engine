@@ -3369,7 +3369,7 @@ namespace engine::gui {
 	}
 
 	bool Compiled::Rebuild(Store &store, const CompileRequest &request) {
-		ENGINE_PROFILE_CAT("gui compile", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui compile", engine::core::ProfileCategory::Interface);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;
 			std::vector<DamageRegion> regions;
@@ -3634,6 +3634,7 @@ namespace engine::gui {
 				const auto before = std::ranges::find(last, collector, &PaintedCollector::Collector);
 				if (before != last.end() && before->Painted &&
 					std::ranges::find(dirty, collector) == dirty.end()) {
+					core::FrameGraph::Count("screens kept", core::ProfileCategory::Interface, 1.0);
 					record->Elements = before->Elements;
 					record->Commands = before->Commands;
 					record->Operations = before->Operations;
@@ -3793,6 +3794,12 @@ namespace engine::gui {
 		// rate on a scene that is not changing.
 		core::Metrics::Count("gui.compile.commands", static_cast<double>(List.Commands.size()));
 		core::Metrics::Count("gui.compile.elements", static_cast<double>(List.Elements));
+		core::FrameGraph::Count(
+			"gui elements compiled", core::ProfileCategory::Interface, static_cast<double>(List.Elements)
+		);
+		core::FrameGraph::Count(
+			"gui draw commands", core::ProfileCategory::Interface, static_cast<double>(List.Commands.size())
+		);
 		ENGINE_DEBUG_EVERY(
 			5.0,
 			"{} elements into {} draw commands ({} of {} calls rebuilt)",
@@ -3808,7 +3815,7 @@ namespace engine::gui {
 	}
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
-		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::ECS);
+		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::Interface);
 		// `List` is this collector's alone now, whatever `Rebuild` left in it.
 		Painted.clear();
 		detail::ArrangeNodeCanvases(store);
@@ -3942,6 +3949,12 @@ namespace engine::gui {
 		}
 		core::Metrics::Count("gui.compile.commands", static_cast<double>(List.Commands.size()));
 		core::Metrics::Count("gui.compile.elements", static_cast<double>(List.Elements));
+		core::FrameGraph::Count(
+			"gui elements compiled", core::ProfileCategory::Interface, static_cast<double>(List.Elements)
+		);
+		core::FrameGraph::Count(
+			"gui draw commands", core::ProfileCategory::Interface, static_cast<double>(List.Commands.size())
+		);
 		return true;
 	}
 

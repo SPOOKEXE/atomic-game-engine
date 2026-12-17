@@ -12,6 +12,8 @@
 #include "WorldLease.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -1143,6 +1145,7 @@ namespace engine::deform {
 			for (const auto &[id, named_] : named) {
 				BodySurface &surface = world.Surfaces[id];
 				surface.SetRegionSource(named_.second);
+				ENGINE_PROFILE_CAT("cloth body surface", core::ProfileCategory::Cloth);
 				if (!surface.Update(store, named_.first)) world.Surfaces.erase(id);
 			}
 		}
@@ -1177,18 +1180,23 @@ namespace engine::deform {
 		size_t solved = 0, finished = 0;
 		auto flush = [&] {
 			const size_t first = solved;
-			parallel::Jobs::For(
-				pending.size() - first,
-				1,
-				[&](size_t begin, size_t end) {
-					for (size_t k = begin; k < end; ++k) {
-						BodyStep &step = pending[first + k];
-						step.Torn = step.State->System.Step(dt, step.Solve, step.Colliders);
-					}
-				},
-				2
-			);
+			if (first < pending.size()) {
+				ENGINE_PROFILE_CAT("soft body solve", core::ProfileCategory::Cloth);
+				parallel::Jobs::For(
+					pending.size() - first,
+					1,
+					[&](size_t begin, size_t end) {
+						for (size_t k = begin; k < end; ++k) {
+							BodyStep &step = pending[first + k];
+							step.Torn = step.State->System.Step(dt, step.Solve, step.Colliders);
+						}
+					},
+					2
+				);
+			}
 			solved = pending.size();
+			if (finished == pending.size()) return;
+			ENGINE_PROFILE_CAT("soft body finish", core::ProfileCategory::Cloth);
 			for (; finished < pending.size(); ++finished) {
 				GiveBack(store, pending[finished]);
 				if (present) Draw(store, pending[finished]);
@@ -1799,6 +1807,13 @@ namespace engine::deform {
 			if (present) Draw(store, step);
 		}
 		flush();
+		size_t particles = 0;
+		for (const auto &[id, state] : world.Bodies)
+			particles += state.System.Count();
+		core::FrameGraph::Count("soft bodies", core::ProfileCategory::Cloth, static_cast<double>(stepped));
+		core::FrameGraph::Count(
+			"soft body particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
+		);
 		return stepped;
 	}
 
@@ -1849,6 +1864,7 @@ namespace engine::deform {
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
+		scheduler.SetCategory("deform.softbody", core::ProfileCategory::Cloth);
 	}
 
 	std::optional<std::vector<Vector3>> DeformedVertices(const ecs::Store &store, ecs::Entity body) {

@@ -1,3 +1,4 @@
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
@@ -262,7 +263,7 @@ namespace engine::scene {
 
 	TerrainChunkMesh
 	BuildTerrainChunk(const Terrain &terrain, TerrainHeightFunction height, int32_t x, int32_t z) {
-		ENGINE_PROFILE_CAT("BuildTerrainChunk", core::ProfileCategory::Engine);
+		ENGINE_PROFILE_CAT("BuildTerrainChunk", core::ProfileCategory::Terrain);
 		TerrainChunkMesh out;
 		const uint32_t resolution = std::max<uint32_t>(terrain.ChunkResolution, 1);
 		const uint32_t side = resolution + 1;
@@ -358,7 +359,7 @@ namespace engine::scene {
 	}
 
 	size_t StreamTerrain(ecs::Store &store, size_t maxBuilds) {
-		ENGINE_PROFILE_CAT("StreamTerrain", core::ProfileCategory::Engine);
+		ENGINE_PROFILE_CAT("StreamTerrain", core::ProfileCategory::Terrain);
 		const Terrain recipe = TerrainSettings(store);
 		const TerrainHeightFunction height =
 			GeneratesGround(recipe) ? FindTerrainGenerator(recipe.Generator) : nullptr;
@@ -410,6 +411,12 @@ namespace engine::scene {
 			present.insert(want.Key);
 			++built;
 		}
+		core::FrameGraph::Count(
+			"terrain chunks", core::ProfileCategory::Terrain, static_cast<double>(present.size())
+		);
+		core::FrameGraph::Count(
+			"terrain chunks built", core::ProfileCategory::Terrain, static_cast<double>(built)
+		);
 		return changed + built;
 	}
 
@@ -420,5 +427,6 @@ namespace engine::scene {
 			[](ecs::Store &store) { (void)StreamTerrain(store); },
 			ecs::SystemOrder{{}, {}, {"physics.editable-mesh"}}
 		);
+		scheduler.SetCategory("scene.terrain", core::ProfileCategory::Terrain);
 	}
 }

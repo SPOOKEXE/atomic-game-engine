@@ -143,7 +143,7 @@ namespace engine::render {
 								store.ComponentClearedChangeVersion<weather::StatefulWeatherCheckpoint>());
 			if (replaced || frame.WeatherCheckpoint.empty() ||
 				(selectedChanged && frame.WeatherCheckpoint != checkpoint->Bytes)) {
-				ENGINE_PROFILE_CAT("weather checkpoint collect", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("weather checkpoint collect", core::ProfileCategory::Weather);
 				frame.WeatherCheckpoint = checkpoint->Bytes;
 				frame.WeatherCheckpointSource = environment.CloudProvider;
 				frame.WeatherCheckpointTick = checkpoint->Tick;
