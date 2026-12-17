@@ -1015,10 +1015,11 @@ namespace engine::render {
 			MeshDirty = true;
 		}
 
-		const bool snaps = TargetPixels.X <= 0.0f || TargetPixels.Y <= 0.0f ||
-						   (TargetPixels.X == Canvas.X && TargetPixels.Y == Canvas.Y);
-		if (snaps != MeshSnaps) {
-			MeshSnaps = snaps;
+		const bool sized = TargetPixels.X > 0.0f && TargetPixels.Y > 0.0f && Canvas.X > 0.0f && Canvas.Y > 0.0f;
+		const float density =
+			sized ? std::min(TargetPixels.X / Canvas.X, TargetPixels.Y / Canvas.Y) : 1.0f;
+		if (density != MeshDensity) {
+			MeshDensity = density;
 			MeshDirty = true;
 		}
 
@@ -1067,7 +1068,7 @@ namespace engine::render {
 			ShapedGlyphs ? &*ShapedGlyphs : nullptr,
 			Fonts ? &*Fonts : nullptr,
 			++ShapedUse,
-			MeshSnaps
+			MeshDensity
 		);
 		if (!UploadShapedAtlas(commandBuffer)) {
 			return false;

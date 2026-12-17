@@ -260,8 +260,9 @@ namespace engine::render {
 		// @param shapedAtlas Optional atlas used to resolve shaped glyphs.
 		// @param fonts       Font package used to rasterise shaped glyphs.
 		// @param shapedUse   Use marker passed to the shaped atlas for cache aging.
-		// @param snaps       Whether a canvas pixel is a pixel of the target, so
-		//        rounded shapes go onto whole ones as the square ones beside them do.
+		// @param density     Target pixels per canvas pixel. Text is rasterised at
+		//        the target's own pixels. At one, rounded shapes go onto whole
+		//        pixels as the square ones beside them do.
 		void Build(
 			const gui::DrawList &list,
 			const GlyphAtlas &atlas,
@@ -270,7 +271,7 @@ namespace engine::render {
 			ShapedGlyphAtlas *shapedAtlas = nullptr,
 			const gui::FontPackage *fonts = nullptr,
 			uint64_t shapedUse = 0,
-			bool snaps = true
+			float density = 1.0f
 		);
 
 		// The vertices, valid until the next `Build`.

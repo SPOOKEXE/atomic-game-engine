@@ -129,7 +129,8 @@ namespace engine::render {
 		const gui::FontPackage &package,
 		std::span<const gui::ShapedGlyph> glyphs,
 		uint64_t use,
-		float pixelSize
+		float pixelSize,
+		float density
 	) {
 		std::vector<ShapedAtlasGlyph> resolved;
 		resolved.reserve(glyphs.size());
@@ -143,7 +144,11 @@ namespace engine::render {
 				resolved.push_back({});
 				continue;
 			}
-			const uint16_t rasterSize = static_cast<uint16_t>(std::lround(glyphSize));
+			const float dense =
+				glyphSize > 0.0f && std::isfinite(density)
+					? std::max(std::min(density, MAXIMUM_DENSE_SIZE / glyphSize), 1.0f)
+					: 1.0f;
+			const uint16_t rasterSize = static_cast<uint16_t>(std::lround(glyphSize * dense));
 			if (rasterSize == 0) {
 				resolved.push_back({});
 				continue;
@@ -152,6 +157,7 @@ namespace engine::render {
 			if (const auto found = Entries.find(key); found != Entries.end()) {
 				Pages[found->second.Page].LastUse = use;
 				resolved.push_back(found->second.Glyph);
+				resolved.back().Density = dense;
 				continue;
 			}
 			if (Blanks.contains(key)) {
@@ -218,6 +224,7 @@ namespace engine::render {
 			page->Keys.push_back(key);
 			Entries.emplace(key, Entry{glyph, pageIndex});
 			resolved.push_back(glyph);
+			resolved.back().Density = dense;
 		}
 		return resolved;
 	}

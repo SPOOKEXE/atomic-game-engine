@@ -504,9 +504,8 @@ namespace engine::render {
 		bool SignatureValid = false;
 		bool MeshDirty = true;
 
-		// Whether the last mesh put rounded shapes onto whole canvas pixels, which
-		// it does while those are the target's own.
-		bool MeshSnaps = true;
+		// Target pixels per canvas pixel the last mesh was built for.
+		float MeshDensity = 1.0f;
 
 		// The attachment's real size in device pixels. See `Submit`.
 		core::Vector2 TargetPixels;

@@ -3,6 +3,7 @@
 #include <engine/render/interface/ShapedGlyphAtlas.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
@@ -72,6 +73,25 @@ TEST_CASE("shaped glyph atlas resolves shape identities and drops coverage on cl
 	CHECK(atlas.Revision(0) > revision);
 }
 
+TEST_CASE("text on a dense screen is rasterised at the screen's own pixels", "[render][text]") {
+	const StagedAssets assets;
+	auto package = Package();
+	engine::render::ShapedGlyphAtlas atlas(16.0f);
+	const auto shaped = engine::gui::ShapeText(package, {.Text = "W", .PixelSize = 16.0f});
+	REQUIRE(shaped.Glyphs.size() == 1);
+	const auto plain = atlas.Resolve(package, shaped.Glyphs, 1, 16.0f).front();
+	const auto dense = atlas.Resolve(package, shaped.Glyphs, 1, 16.0f, 3.0f).front();
+	CHECK(plain.Density == 1.0f);
+	CHECK(dense.Density == 3.0f);
+	CHECK(dense.Width > plain.Width * 2);
+	// It covers the same part of the canvas, to within the plain one's rounding.
+	CHECK(dense.Width / dense.Density == Catch::Approx(plain.Width).margin(2.0f));
+
+	// A title is enlarged past the bound instead of filling the atlas.
+	const auto title = engine::gui::ShapeText(package, {.Text = "W", .PixelSize = 128.0f});
+	CHECK(atlas.Resolve(package, title.Glyphs, 1, 128.0f, 3.0f).front().Density == 1.5f);
+}
+
 TEST_CASE(
 	"shaped atlas pages are capped, keep the current draw list, and pack after eviction", "[render][text]"
 ) {
@@ -99,20 +119,20 @@ TEST_CASE(
 	}
 	{
 		// A new draw list evicts a page, and the next packing goes into that page.
-		const auto wide = engine::gui::ShapeText(package, {.Text = "W", .PixelSize = 480.0f});
+		const auto wide = engine::gui::ShapeText(package, {.Text = "W", .PixelSize = 960.0f});
 		const auto narrow = engine::gui::ShapeText(package, {.Text = "i", .PixelSize = 100.0f});
 		REQUIRE(wide.Status == engine::gui::TextShapeStatus::Ok);
 		REQUIRE(narrow.Status == engine::gui::TextShapeStatus::Ok);
 		REQUIRE(wide.Glyphs.size() == 1);
 		REQUIRE(narrow.Glyphs.size() == 1);
-		engine::render::ShapedGlyphAtlas atlas(480.0f);
-		for (int size = 480; size < 484; size++) {
+		engine::render::ShapedGlyphAtlas atlas(960.0f);
+		for (int size = 960; size < 964; size++) {
 			const auto resolved = atlas.Resolve(package, wide.Glyphs, 1, static_cast<float>(size));
 			REQUIRE(resolved.size() == 1);
 			REQUIRE(resolved.front().Present);
 		}
 		REQUIRE(atlas.PageCount() == engine::render::ShapedGlyphAtlas::MAXIMUM_PAGES);
-		const auto replacement = atlas.Resolve(package, wide.Glyphs, 2, 484.0f);
+		const auto replacement = atlas.Resolve(package, wide.Glyphs, 2, 964.0f);
 		REQUIRE(replacement.size() == 1);
 		REQUIRE(replacement.front().Present);
 		REQUIRE(replacement.front().Page == 0);

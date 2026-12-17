@@ -493,7 +493,7 @@ namespace engine::render {
 		ShapedGlyphAtlas *shapedAtlas,
 		const gui::FontPackage *fonts,
 		uint64_t shapedUse,
-		bool snaps
+		float density
 	) {
 		VertexData.clear();
 		IndexData.clear();
@@ -508,12 +508,12 @@ namespace engine::render {
 			}
 			return noRange;
 		};
-		// Whether a collector's canvas pixel is a pixel of the target.
-		const auto unscaled = [&](ecs::Entity collector) {
+		// How far a collector's own canvas is stretched into the presentation one.
+		const auto scaleOf = [&](ecs::Entity collector) {
 			for (const gui::CollectorTransform &transform : list.Transforms) {
-				if (transform.Collector == collector) return transform.Scale == Vector2{1.0f, 1.0f};
+				if (transform.Collector == collector) return transform.Scale;
 			}
-			return true;
+			return Vector2{1.0f, 1.0f};
 		};
 		struct ActiveMask {
 			ecs::Entity Source;
@@ -611,7 +611,7 @@ namespace engine::render {
 				.Radius = command.CornerRadius,
 				.Underlap = command.Underlap,
 				.Turned = command.Rotation != 0.0f,
-				.Snap = snaps && !command.Spatial && unscaled(command.Collector),
+				.Snap = density == 1.0f && !command.Spatial && scaleOf(command.Collector) == Vector2{1.0f, 1.0f},
 			};
 
 			switch (command.Kind) {
@@ -769,8 +769,13 @@ namespace engine::render {
 				// a renderer font atlas to measure or break text a second time.
 				if (shapedAtlas != nullptr && fonts != nullptr &&
 					command.Shaping.Status == gui::TextShapeStatus::Ok && command.TextSize > 0) {
+					const Vector2 stretch = scaleOf(command.Collector);
 					const std::vector<ShapedAtlasGlyph> glyphs = shapedAtlas->Resolve(
-						*fonts, command.Shaping.Glyphs, shapedUse, static_cast<float>(command.TextSize)
+						*fonts,
+						command.Shaping.Glyphs,
+						shapedUse,
+						static_cast<float>(command.TextSize),
+						density * std::max(stretch.X, stretch.Y)
 					);
 					std::vector<gui::ShapedLine> lines = command.Shaping.Lines;
 					if (lines.empty()) {
@@ -817,11 +822,14 @@ namespace engine::render {
 							const float baseline = top + line.Baseline + line.Ascent;
 							// Coverage was rasterised on whole pixels. A quad between two
 							// of them blurs and loses its last row and column.
-							const float left = std::round(originX + placed.X + glyph.OffsetX) + offsetX;
-							const float top = std::round(baseline + placed.Y + glyph.OffsetY) + offsetY;
+							const float fine = glyph.Density;
+							const float left =
+								std::round((originX + placed.X) * fine + glyph.OffsetX) / fine + offsetX;
+							const float top =
+								std::round((baseline + placed.Y) * fine + glyph.OffsetY) / fine + offsetY;
 							const float extent = static_cast<float>(ShapedGlyphAtlas::PAGE_EXTENT);
 							Push(
-								Rect{{left, top}, {left + glyph.Width, top + glyph.Height}},
+								Rect{{left, top}, {left + glyph.Width / fine, top + glyph.Height / fine}},
 								Rect{
 									{glyph.X / extent, glyph.Y / extent},
 									{static_cast<float>(glyph.X + glyph.Width) / extent,
