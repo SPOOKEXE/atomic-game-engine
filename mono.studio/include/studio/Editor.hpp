@@ -6431,6 +6431,13 @@ namespace studio {
 		// panel chrome, so the scene capture never contains it.
 		std::optional<size_t> ScreenshotViewport;
 		uint64_t ScreenshotToken = 0;
+		// The panel that will show the screenshot's image, and whether it does yet.
+		// A shown image is a few frames older than the render that asked for it.
+		// The panel's interface is laid out by `ScreenshotPriorImage`, the pixel
+		// size shown before it, until its own shape is back.
+		std::optional<size_t> ScreenshotImageViewport;
+		glm::uvec2 ScreenshotPriorImage{0u};
+		bool ScreenshotImageShown = false;
 		size_t ScreenshotToastViewport = 0;
 		double ScreenshotToastUntil = -1.0;
 

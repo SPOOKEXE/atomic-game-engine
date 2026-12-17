@@ -1432,10 +1432,27 @@ namespace studio {
 			if (index < Overlays.size()) {
 				OverlaySlot &slot = Overlays[index];
 				slot.List = ImGui::GetWindowDrawList();
-				slot.X = origin.x + imageRect.Min.x;
-				slot.Y = origin.y + imageRect.Min.y;
-				slot.Width = imageRect.Size.x;
-				slot.Height = imageRect.Size.y;
+				// A screenshot's image has its own shape. The game's interface is
+				// laid out as if the panel still showed its own, or every script
+				// would hear its screen resized and back.
+				ViewportImageRect interfaceRect = imageRect;
+				if (ScreenshotImageViewport == index) {
+					const bool showing = extent.DrawnWidth == client::SCREENSHOT_WIDTH &&
+										 extent.DrawnHeight == client::SCREENSHOT_HEIGHT;
+					if (showing)
+						interfaceRect = FitViewportImage(
+							glm::vec2{stereo ? size.x * 0.5f : size.x, size.y},
+							ScreenshotPriorImage.x,
+							ScreenshotPriorImage.y
+						);
+					else if (ScreenshotImageShown)
+						ScreenshotImageViewport.reset();
+					ScreenshotImageShown = showing;
+				}
+				slot.X = origin.x + interfaceRect.Min.x;
+				slot.Y = origin.y + interfaceRect.Min.y;
+				slot.Width = interfaceRect.Size.x;
+				slot.Height = interfaceRect.Size.y;
 				slot.RenderWidth = extent.DrawnWidth > 0 ? extent.DrawnWidth : target.Width;
 				slot.RenderHeight = extent.DrawnHeight > 0 ? extent.DrawnHeight : target.Height;
 				slot.Drawn = true;

@@ -36,6 +36,7 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Animation.hpp>
@@ -2890,8 +2891,9 @@ namespace studio {
 			ENGINE_PROFILE_CAT("present views", engine::core::ProfileCategory::ECS);
 			// A client's scripts read the size of the panel they are shown in, as
 			// they read a window's. Written on the replica's own camera, which the
-			// per-frame eye below never replaces for longer than this block.
-			if (IsReplicaWorld(shown)) {
+			// per-frame eye below never replaces for longer than this block. A
+			// screenshot's size is not the panel's, so no script hears of it.
+			if (IsReplicaWorld(shown) && !screenshotFrame) {
 				Universe->Enter(shown, [&](Store &store) {
 					(void)engine::scene::SetViewportSize(store, targetSize.Width, targetSize.Height);
 				});
@@ -3934,6 +3936,14 @@ namespace studio {
 			ENGINE_PROFILE_CAT("render frame", engine::core::ProfileCategory::Render);
 			if (screenshotFrame) {
 				ScreenshotViewport.reset();
+				// A panel already at this size has no other shape to keep.
+				const engine::render::SceneExtent image = engine::render::SceneTextureExtent(Renderer, viewport);
+				if (image.DrawnWidth > 0 && image.DrawnHeight > 0 &&
+					(image.DrawnWidth != target.Width || image.DrawnHeight != target.Height)) {
+					ScreenshotImageViewport = viewport;
+					ScreenshotPriorImage = glm::uvec2{image.DrawnWidth, image.DrawnHeight};
+					ScreenshotImageShown = false;
+				}
 				ScreenshotToken = engine::render::RequestSceneCapture(
 					Renderer, engine::render::SceneCaptureRequest{.ViewSlot = view.Slot}
 				);
