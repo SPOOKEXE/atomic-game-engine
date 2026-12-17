@@ -778,7 +778,7 @@ TEST_CASE(
 		for (const char *channel : {"General", "System"})
 			REQUIRE(
 				engine::scene::AddChatMember(
-					replica.World, engine::scene::AddChatChannel(replica.World, channel), replica.Local
+					replica.World, engine::scene::FindChatChannel(replica.World, channel), replica.Local
 				) != NULL_ENTITY
 			);
 		replica.Tick();
