@@ -782,9 +782,19 @@ namespace engine::deform {
 			positions.resize(topology.Positions.size());
 			std::vector<uint32_t> indices;
 			const size_t torn = Untorn(state, indices);
-			// Particle spheres move every vertex, so drawing them rebuilds.
-			if (!state.MeshBuilt || torn != state.DrawnTorn || particles ||
-				state.DrewParticles != particles) {
+			std::vector<Vector3> centres;
+			std::vector<detail::ParticleLook> looks;
+			if (particles) ParticleLooks(state, centres, looks);
+			const bool moved =
+				state.MeshBuilt && torn == state.DrawnTorn && state.DrewParticles == particles &&
+				(particles ? detail::MoveParticleSpheres(store, body, positions, centres, looks, thickness)
+						   : scene::SetEditableVertexStream(
+								 store,
+								 body,
+								 scene::EditableVertexStream::Position,
+								 std::as_bytes(std::span(positions))
+							 ));
+			if (!moved) {
 				state.DrawnTorn = torn;
 				state.DrewParticles = particles;
 				scene::EditableMeshGeometry geometry;
@@ -795,20 +805,12 @@ namespace engine::deform {
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
 				geometry.Alphas.assign(positions.size(), 0.0f);
 				geometry.Indices = std::move(indices);
-				if (particles) {
-					std::vector<Vector3> centres;
-					std::vector<detail::ParticleLook> looks;
-					ParticleLooks(state, centres, looks);
-					detail::AppendParticleSpheres(geometry, centres, looks, thickness);
-				}
+				if (particles) detail::AppendParticleSpheres(geometry, centres, looks, thickness);
 				state.MeshBuilt = scene::ReplaceEditableMesh(store, body, std::move(geometry)) !=
 								  scene::EditableMeshCommit::Invalid;
-			} else {
-				(void)scene::SetEditableVertexStream(
-					store, body, scene::EditableVertexStream::Position, std::as_bytes(std::span(positions))
-				);
 			}
-			(void)scene::RecalculateEditableMeshNormals(store, body);
+			// The spheres keep the normals they were made with.
+			(void)scene::RecalculateEditableMeshNormals(store, body, 0, uint32_t(positions.size()));
 
 			Vector3 low = positions.empty() ? Vector3() : positions[0], high = low;
 			for (const Vector3 &p : positions) {

@@ -41,6 +41,19 @@ namespace engine::deform::detail {
 		float radius
 	);
 
+	// Moves a mesh drawn earlier as `sheet` with the spheres of as many
+	// `centres` after it, and recolours those whose look changed: the same
+	// triangles, so nothing is built or compared again. False, with nothing
+	// done, for a mesh of another size.
+	bool MoveParticleSpheres(
+		ecs::Store &store,
+		ecs::Entity entity,
+		std::span<const Vector3> sheet,
+		std::span<const Vector3> centres,
+		std::span<const ParticleLook> looks,
+		float radius
+	);
+
 	// Draws only the spheres as `entity`'s own EditableMesh, placed and
 	// bounded like a cloth lattice, for a body deformed in place that draws
 	// nothing of its own.

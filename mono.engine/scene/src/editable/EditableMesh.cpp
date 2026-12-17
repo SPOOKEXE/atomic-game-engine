@@ -1678,9 +1678,15 @@ namespace engine::scene {
 
 		const bool welded = held->Welds.size() == vertices;
 		const auto point = [&](uint32_t vertex) { return welded ? held->Welds[vertex] : vertex; };
+		// Triangles at the end that touch none of the range add nothing to it.
+		size_t used = held->Indices.size();
+		const auto outside = [&](uint32_t vertex) { return vertex < first || vertex >= first + written; };
+		while (!welded && used >= 3 && outside(held->Indices[used - 1]) && outside(held->Indices[used - 2]) &&
+			   outside(held->Indices[used - 3]))
+			used -= 3;
 		const std::vector<core::Vector3> sums = core::math::mesh::NormalSums(
 			held->Positions,
-			held->Indices,
+			std::span(held->Indices).first(used),
 			welded ? std::span<const uint32_t>(held->Welds) : std::span<const uint32_t>{}
 		);
 

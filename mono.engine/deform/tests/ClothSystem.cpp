@@ -99,6 +99,49 @@ TEST_CASE("only a presenting step writes the lattice's mesh and bounds", "[defor
 	CHECK(world.Store.Get<scene::Transform>(world.Lattice)->Frame.Position.Y < 11.0f);
 }
 
+TEST_CASE("a lattice drawn with its particles moves them as a mesh made afresh would", "[deform]") {
+	Scene scene;
+	scene.Store.GetMutable<scene::ClothGroup>(scene.Group)->ShowParticles = true;
+	scene.Run(1, true);
+	const std::vector<uint32_t> triangles = scene.Store.Get<scene::EditableMesh>(scene.Lattice)->Indices;
+	scene.Run(30, true);
+	// A pin recolours its particle.
+	REQUIRE(deform::Pin(scene.Store, scene.Lattice, 2, 3, true));
+	scene.Run(1, true);
+	const scene::EditableMesh moved = *scene.Store.Get<scene::EditableMesh>(scene.Lattice);
+	CHECK(moved.Indices == triangles);
+	CHECK(moved.Positions.size() == 36 * 2 + 36 * 12);
+
+	// Off and on again makes it from nothing.
+	auto *group = scene.Store.GetMutable<scene::ClothGroup>(scene.Group);
+	const std::vector<core::Vector3> where = [&] {
+		const auto particles = deform::ParticlesOf(scene.Store, scene.Lattice);
+		return std::vector<core::Vector3>(particles->Positions.begin(), particles->Positions.end());
+	}();
+	group->Gravity = core::Vector3();
+	group->ShowParticles = false;
+	for (int c = 0; c < 6; ++c)
+		for (int r = 0; r < 6; ++r)
+			REQUIRE(deform::Pin(scene.Store, scene.Lattice, uint32_t(c), uint32_t(r), true));
+	scene.Run(1, true);
+	scene.Store.GetMutable<scene::ClothGroup>(scene.Group)->ShowParticles = true;
+	scene.Run(1, true);
+	const auto held = deform::ParticlesOf(scene.Store, scene.Lattice);
+	REQUIRE(std::equal(where.begin(), where.end(), held->Positions.begin()));
+	const scene::EditableMesh made = *scene.Store.Get<scene::EditableMesh>(scene.Lattice);
+	CHECK(made.Positions == moved.Positions);
+	CHECK(made.Indices == moved.Indices);
+	CHECK(made.Alphas == moved.Alphas);
+	float furthest = 0.0f;
+	for (size_t v = 0; v < made.Normals.size(); ++v)
+		furthest = std::max(furthest, (made.Normals[v] - moved.Normals[v]).Magnitude());
+	CHECK(furthest < 1e-2f);
+	// The pinned one was red before the rest were.
+	const uint32_t pinned = uint32_t(deform::ParticlesOf(scene.Store, scene.Lattice)->Columns) * 3 + 2;
+	CHECK(moved.Colours[36 * 2 + pinned * 12] == made.Colours[36 * 2 + pinned * 12]);
+	CHECK(moved.Colours[36 * 2 + pinned * 12] != core::Color3(1, 1, 1));
+}
+
 TEST_CASE("changing an authored row rebuilds the lattice", "[deform]") {
 	Scene world;
 	world.Run(1, false);

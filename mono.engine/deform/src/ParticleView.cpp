@@ -84,6 +84,55 @@ namespace engine::deform::detail {
 		}
 	}
 
+	bool MoveParticleSpheres(
+		ecs::Store &store,
+		ecs::Entity entity,
+		std::span<const Vector3> sheet,
+		std::span<const Vector3> centres,
+		std::span<const ParticleLook> looks,
+		float radius
+	) {
+		const Icosahedron &shape = Shape();
+		constexpr size_t CORNERS = 12;
+		const size_t count = sheet.size() + centres.size() * CORNERS;
+		const scene::EditableMesh *mesh = store.Get<scene::EditableMesh>(entity);
+		if (mesh == nullptr || mesh->Positions.size() != count) return false;
+		const float r = std::max(radius, 1e-3f);
+		std::vector<Vector3> positions(count);
+		std::copy(sheet.begin(), sheet.end(), positions.begin());
+		bool recoloured = false;
+		for (size_t p = 0; p < centres.size(); ++p) {
+			const size_t first = sheet.size() + p * CORNERS;
+			for (size_t corner = 0; corner < CORNERS; ++corner)
+				positions[first + corner] = centres[p] + shape.Corners[corner] * r;
+			recoloured = recoloured ||
+						 mesh->Colours[first] != Colour(p < looks.size() ? looks[p] : ParticleLook::Free);
+		}
+		if (recoloured) {
+			std::vector<scene::EditableAttribute> colours(centres.size() * CORNERS);
+			for (size_t p = 0; p < centres.size(); ++p) {
+				const core::Color3 colour = Colour(p < looks.size() ? looks[p] : ParticleLook::Free);
+				std::fill_n(
+					colours.begin() + long(p * CORNERS),
+					CORNERS,
+					scene::EditableAttribute{
+						colour.R, colour.G, colour.B, mesh->Alphas[sheet.size() + p * CORNERS]
+					}
+				);
+			}
+			(void)scene::SetEditableVertexStream(
+				store,
+				entity,
+				scene::EditableVertexStream::Colour,
+				std::as_bytes(std::span(colours)),
+				uint32_t(sheet.size())
+			);
+		}
+		return scene::SetEditableVertexStream(
+			store, entity, scene::EditableVertexStream::Position, std::as_bytes(std::span(positions))
+		);
+	}
+
 	void PublishParticleSpheres(
 		ecs::Store &store,
 		ecs::Entity entity,

@@ -648,9 +648,8 @@ namespace engine::deform {
 				const uint32_t count = grid.Columns * grid.Rows;
 				const Vector3 *positions = state.System.Positions.data() + grid.First;
 
-				// Drop triangles that lost an edge to a tear. Particle spheres
-				// move every vertex, so drawing them rebuilds the mesh.
-				bool indicesChanged = !slot.MeshBuilt || particles || slot.DrewParticles != particles;
+				// Drop triangles that lost an edge to a tear.
+				bool indicesChanged = !slot.MeshBuilt || slot.DrewParticles != particles;
 				slot.DrewParticles = particles;
 				if (state.Torn != slot.TornSeen) {
 					slot.TornSeen = state.Torn;
@@ -721,21 +720,35 @@ namespace engine::deform {
 					(void)scene::ReplaceEditableMesh(store, slot.Entity, std::move(geometry));
 					slot.MeshBuilt = true;
 				} else {
-					(void)scene::SetEditableVertexStream(
-						store,
-						slot.Entity,
-						scene::EditableVertexStream::Position,
-						std::as_bytes(std::span(doubled.data(), doubled.size()))
-					);
+					// A mesh someone else cut is made again at the next draw.
+					if (particles)
+						slot.MeshBuilt = detail::MoveParticleSpheres(
+							store,
+							slot.Entity,
+							doubled,
+							std::span(positions, count),
+							std::span(looks.data() + grid.First, count),
+							thickness
+						);
+					else
+						(void)scene::SetEditableVertexStream(
+							store,
+							slot.Entity,
+							scene::EditableVertexStream::Position,
+							std::as_bytes(std::span(doubled.data(), doubled.size()))
+						);
 					if (writeUVs)
 						(void)scene::SetEditableVertexStream(
 							store,
 							slot.Entity,
 							scene::EditableVertexStream::UV,
-							std::as_bytes(std::span(uvs.data(), uvs.size()))
+							std::as_bytes(std::span(uvs.data(), uvs.size())),
+							0,
+							uint32_t(uvs.size())
 						);
 				}
-				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity);
+				// The spheres keep the normals they were made with.
+				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity, 0, count * 2);
 
 				PlaceDrawable(store, slot, positions, particles ? thickness : 0.0f);
 				if (auto *visual = store.GetMutable<scene::Visual>(slot.Entity)) {
