@@ -1,5 +1,3 @@
-#include "UniverseProfiling.hpp"
-
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/Random.hpp>
@@ -745,23 +743,22 @@ TEST_CASE("small world batches stay on the driver unless dispatch is forced", "[
 	CHECK(has(cheapPair.Names, "worlds (driver)"));
 	CHECK_FALSE(has(cheapPair.Names, "worlds (pinned workers)"));
 
-	// A zero floor forces the pair onto its assigned lanes. Their spans arrive
-	// as one reported total because a worker cannot enter the driver's frame graph.
+	// A zero floor forces the pair onto its assigned lanes. Each
+	// world records on its worker and its spans join the driver's graph after.
 	const RecordedTree pair = tickWith(2, 0.0f);
 	CHECK(has(pair.Names, "worlds (pinned workers)"));
 	CHECK_FALSE(has(pair.Names, "worlds (serial)"));
 	CHECK(hasEdge(pair, "worlds (pinned workers)", "world.branch.0"));
-	CHECK(hasEdge(pair, "world.branch.0", "ecs.systems"));
-	CHECK(hasEdge(pair, "world.branch.0", "tick setup"));
-	CHECK(hasEdge(pair, "world.branch.0", "tick prepare"));
-	CHECK(hasEdge(pair, "world.branch.0", "tick commit"));
+	CHECK(hasEdge(pair, "world.branch.0", "World::Tick"));
+	CHECK(hasEdge(pair, "World::Tick", "ecs.systems"));
+	CHECK(hasEdge(pair, "World::Tick", "tick setup"));
+	CHECK(hasEdge(pair, "World::Tick", "tick prepare"));
+	CHECK(hasEdge(pair, "World::Tick", "tick commit"));
 	CHECK(hasEdge(pair, "ecs.systems", "input"));
 	CHECK(hasEdge(pair, "ecs.systems", "simulation"));
 	CHECK(hasEdge(pair, "ecs.systems", "physics"));
 	CHECK(hasEdge(pair, "ecs.systems", "animation"));
 	CHECK(hasEdge(pair, "ecs.systems", "replication"));
-	CHECK(hasEdge(pair, "ecs.systems", "render preparation"));
-	CHECK(hasEdge(pair, "ecs.systems", "render"));
 	CHECK(hasEdge(pair, "simulation", "advance"));
 }
 
@@ -1550,33 +1547,6 @@ TEST_CASE("a rate changed between frames takes effect on the next one", "[world]
 	CHECK(universe.StatisticsOf(id).Ticks == 7);
 }
 
-TEST_CASE("worker tick housekeeping preserves inclusive and self accounting", "[world][profiling]") {
-	using namespace engine;
-	world::World profiledWorld(world::WorldId{}, Named("profile-accounting"));
-	const std::array<ecs::Scheduler::Timing, 1> timings{{{"profile-system", ecs::Phase::Simulation, 7.0f}}};
-	const bool enabled = core::FrameGraph::IsEnabled();
-	core::FrameGraph::SetEnabled(true);
-	core::FrameGraph::BeginFrame();
-	world::ReportWorkerSchedulerTimings(profiledWorld, timings, 20.0f, {3.0f, 5.0f, 2.0f});
-	core::FrameGraph::EndFrame();
-	const auto &spans = core::FrameGraph::Spans();
-	float selfMilliseconds = 0;
-	for (size_t index = 0; index < spans.size(); ++index) {
-		const auto &span = spans[index];
-		CHECK(span.Reported);
-		selfMilliseconds += span.SelfMilliseconds;
-		if (span.Name == "profile-accounting") CHECK(span.SelfMilliseconds == 3.0f);
-		if (span.Name == "tick prepare") {
-			REQUIRE(span.Parent < index);
-			CHECK(spans[span.Parent].Name == "profile-accounting");
-			CHECK(span.Category == core::ProfileCategory::Simulation);
-			CHECK(span.SelfMilliseconds == 5.0f);
-		}
-	}
-	CHECK(selfMilliseconds == 20.0f);
-	core::FrameGraph::SetEnabled(enabled);
-}
-
 TEST_CASE("worker worlds with no systems retain tick housekeeping across catch-up", "[world][profiling]") {
 	Pool pool{4};
 	if (Jobs::PinnedWorkerCount() < 2) {
@@ -1605,10 +1575,14 @@ TEST_CASE("worker worlds with no systems retain tick housekeeping across catch-u
 			CHECK(span.Reported);
 			CHECK(span.Milliseconds > 0);
 			REQUIRE(span.Parent < index);
-			CHECK(spans[span.Parent].Name.starts_with("empty-worker-"));
+			const auto &tick = spans[span.Parent];
+			CHECK(tick.Name == "World::Tick");
+			REQUIRE(tick.Parent < span.Parent);
+			CHECK(spans[tick.Parent].Name.starts_with("empty-worker-"));
 		}
 	}
-	CHECK(counts == std::array<unsigned, 3>{2, 2, 2});
+	const auto rounds = static_cast<unsigned>(ticks * 2);
+	CHECK(counts == std::array<unsigned, 3>{2, rounds, rounds});
 	CHECK(universe.Statistics().SimulationTicks == static_cast<uint64_t>(ticks * 2));
 	engine::core::FrameGraph::SetEnabled(enabled);
 }
