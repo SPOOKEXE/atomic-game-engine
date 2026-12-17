@@ -226,16 +226,21 @@ namespace engine::script {
 		std::vector<ecs::Store::Connection> Subscriptions;
 		std::unordered_set<uint32_t> Subscribed;
 
-		// Attributes a script listens to, with the revision last seen.
+		// Attributes a script listens to, with the revision last seen. By
+		// instance, because a destroy forgets one instance among thousands.
 		struct WatchedAttribute {
 			ecs::Entity Instance;
 			ecs::Entity Source;
 			core::Name Name;
 			uint64_t Revision = 0;
 		};
-		std::unordered_map<uint64_t, WatchedAttribute> Attributes;
+		std::unordered_map<uint64_t, std::vector<WatchedAttribute>> Attributes;
+		// `AttributeTable::NextRevision` at the last poll. The same number now
+		// means that no attribute in the world was written since.
+		uint64_t AttributesPolled = 0;
 
 		// Read-only properties a script listens to, with the value last seen.
+		// By instance.
 		struct WatchedValue {
 			// Wide enough for a `CFrame`; a wider type is left to its components.
 			static constexpr size_t BYTES = 64;
@@ -248,6 +253,9 @@ namespace engine::script {
 			// The value now, all zero when the instance cannot answer.
 			std::array<std::byte, BYTES> Read(const ecs::Store &store) const;
 		};
-		std::unordered_map<uint64_t, WatchedValue> Values;
+		std::unordered_map<uint64_t, std::vector<WatchedValue>> Values;
+
+		// Whether `property` of `instance` is one `Poll` compares.
+		bool Compared(ecs::Entity instance, core::Name property) const;
 	};
 }

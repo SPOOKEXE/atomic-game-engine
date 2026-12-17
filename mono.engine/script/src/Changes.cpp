@@ -80,9 +80,10 @@ namespace engine::script {
 				if (!property.Writable && property.Get != nullptr && plain &&
 					property.Size <= WatchedValue::BYTES) {
 					const auto reading = property.Settled != nullptr ? property.Settled : property.Get;
+					if (Compared(instance, listened)) break;
 					WatchedValue value{instance, property.Name, reading, {}};
 					value.Last = value.Read(store);
-					Values.try_emplace(KeyOf(instance, listened), value);
+					Values[instance.Id].push_back(value);
 				}
 				break;
 			}
@@ -118,31 +119,44 @@ namespace engine::script {
 	}
 
 	void ChangeQueue::WatchAttribute(const Store &store, Entity instance, Entity source, core::Name name) {
-		Attributes.try_emplace(
-			KeyOf(instance, name),
-			WatchedAttribute{instance, source, name, ecs::AttributeRevision(store, source, name)}
-		);
+		std::vector<WatchedAttribute> &held = Attributes[instance.Id];
+		if (std::ranges::find(held, name, &WatchedAttribute::Name) != held.end()) return;
+		held.push_back({instance, source, name, ecs::AttributeRevision(store, source, name)});
+	}
+
+	bool ChangeQueue::Compared(Entity instance, core::Name property) const {
+		const auto held = Values.find(instance.Id);
+		return held != Values.end() &&
+			   std::ranges::find(held->second, property, &WatchedValue::Property) != held->second.end();
 	}
 
 	void ChangeQueue::Poll(const Store &store) {
-		for (auto &[key, watched] : Values) {
-			const auto now = watched.Read(store);
-			if (now == watched.Last) continue;
-			watched.Last = now;
-			Record(watched.Instance, watched.Property);
+		for (auto &[instance, held] : Values) {
+			for (WatchedValue &watched : held) {
+				const auto now = watched.Read(store);
+				if (now == watched.Last) continue;
+				watched.Last = now;
+				Record(watched.Instance, watched.Property);
+			}
 		}
-		for (auto &[key, watched] : Attributes) {
-			const uint64_t revision = ecs::AttributeRevision(store, watched.Source, watched.Name);
-			if (revision == watched.Revision) continue;
-			watched.Revision = revision;
-			Record(watched.Instance, watched.Name);
+		const auto *table = store.Resource<ecs::AttributeTable>();
+		const uint64_t written = table == nullptr ? 0 : table->NextRevision;
+		if (written == AttributesPolled && table != nullptr) return;
+		AttributesPolled = written;
+		for (auto &[instance, held] : Attributes) {
+			for (WatchedAttribute &watched : held) {
+				const uint64_t revision = ecs::AttributeRevision(store, watched.Source, watched.Name);
+				if (revision == watched.Revision) continue;
+				watched.Revision = revision;
+				Record(watched.Instance, watched.Name);
+			}
 		}
 	}
 
 	void ChangeQueue::Unwatch(Entity instance) {
 		Watched.erase(instance.Id);
-		std::erase_if(Attributes, [&](const auto &entry) { return entry.second.Instance == instance; });
-		std::erase_if(Values, [&](const auto &entry) { return entry.second.Instance == instance; });
+		Attributes.erase(instance.Id);
+		Values.erase(instance.Id);
 
 		// Anything already queued for it is dropped too. A script that
 		// disconnected its last listener and then received the call it had just
@@ -168,8 +182,7 @@ namespace engine::script {
 			// `Position` as well. A spurious call a script can ignore beats a
 			// missed one it can never recover from.
 			// One compared by value is reported by `Poll`, and only when it moved.
-			const uint64_t key = KeyOf(instance, property.Name);
-			if (!Values.contains(key) && Queued.Insert(key)) {
+			if (!Compared(instance, property.Name) && Queued.Insert(KeyOf(instance, property.Name))) {
 				Pending.push_back(Change{instance, property.Name});
 			}
 		}
@@ -215,6 +228,7 @@ namespace engine::script {
 		Subscribed.clear();
 		Watched.clear();
 		Values.clear();
+		Attributes.clear();
 		Queued.Clear();
 		Pending.clear();
 	}

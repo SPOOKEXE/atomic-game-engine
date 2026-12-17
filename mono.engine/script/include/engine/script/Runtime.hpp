@@ -268,8 +268,10 @@ namespace engine::script {
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an
-		// ordinary script error rather than as a bad_alloc in the host.
-		size_t MemoryBytes = 64u * 1024u * 1024u;
+		// ordinary script error rather than as a bad_alloc in the host. A
+		// ceiling and not a reservation: a game that keeps a table for each of
+		// fifty thousand tagged parts holds well over 64 MiB.
+		size_t MemoryBytes = 256u * 1024u * 1024u;
 
 		// How many interpreter safepoints one call may pass before it is cut
 		// off. Loop back-edges and calls are safepoints, so this bounds
