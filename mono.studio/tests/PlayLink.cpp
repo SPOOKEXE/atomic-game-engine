@@ -1374,6 +1374,19 @@ TEST_CASE(
 		CHECK(editor.DrivePlayer(replica, true, false, true, &phone));
 		CHECK(heard() == after);
 
+		// Fingers injected while the server's panel has the focus, as it has when
+		// Play starts, go to the panel that shows the client.
+		editor.Active = authority;
+		editor.FocusedIsViewport = true;
+		editor.FocusedViewport = 0;
+		const size_t panel = editor.AddExtraViewport();
+		editor.ExtraAt(panel)->World = replica;
+		CHECK(editor.TouchViewport() == 0);
+		editor.PanelPreview(panel).Device.Select(*studio::FindDevicePreset("phone-island"));
+		CHECK(editor.TouchViewport() == panel);
+		editor.ExtraAt(panel)->Open = false;
+		CHECK(editor.TouchViewport() == 0);
+
 		editor.Runs.clear();
 		editor.Universe.reset();
 		engine::parallel::Jobs::Stop();

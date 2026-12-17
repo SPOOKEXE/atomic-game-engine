@@ -226,6 +226,15 @@ namespace studio {
 		return EmulatesTouch(index) && !PanelPreview(index).Device.Offers(DeviceInput::Mouse);
 	}
 
+	size_t Editor::TouchViewport() {
+		const size_t focused = FocusedIsViewport ? FocusedViewport : 0;
+		if (IsReplicaWorld(ViewportWorld(focused)) && ViewportOpen(focused)) return focused;
+		for (size_t index = 0; index <= Extras.size(); index++) {
+			if (ViewportOpen(index) && IsReplicaWorld(ViewportWorld(index)) && EmulatesTouch(index)) return index;
+		}
+		return focused;
+	}
+
 	void Editor::EmulateTouch(size_t index, bool owns) {
 		DeviceEmulation &device = PanelPreview(index).Device;
 		const bool touch = EmulatesTouchOnly(index);

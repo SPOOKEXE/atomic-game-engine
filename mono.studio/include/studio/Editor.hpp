@@ -1738,6 +1738,11 @@ namespace studio {
 		// @param index Which viewport panel; zero is the main one.
 		GuiPreviewSettings &PanelPreview(size_t index);
 
+		// The panel `emulate_touch` plays: the focused one when it shows a joined
+		// client, else the first open panel that shows a client on a touch device.
+		// With neither it is the focused panel.
+		size_t TouchViewport();
+
 	  private:
 		// Releases every played world's transient input while a modal owns the
 		// editor.

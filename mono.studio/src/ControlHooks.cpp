@@ -17,6 +17,7 @@
 #include <array>
 #include <client/RenderObservation.hpp>
 #include <functional>
+#include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <studio/Editor.hpp>
@@ -319,7 +320,7 @@ namespace studio {
 						const engine::control::TouchAutomationEvent &event, std::string &failure
 					) -> json {
 						Editor &host = inputContext.Host;
-						const size_t viewport = host.FocusedIsViewport ? host.FocusedViewport : 0;
+						const size_t viewport = host.TouchViewport();
 						if (!host.EmulatesTouch(viewport)) {
 							failure = "viewport " + std::to_string(viewport) +
 									  " emulates no touch device; choose one with device_emulation";
@@ -335,6 +336,13 @@ namespace studio {
 									  std::to_string(static_cast<int>(canvas.X)) + " by " +
 									  std::to_string(static_cast<int>(canvas.Y)) + " canvas";
 							return nullptr;
+						}
+						// Only the focused panel takes input, so a finger focuses its
+						// panel as a click on it does.
+						if (!host.FocusedIsViewport || host.FocusedViewport != viewport) {
+							ImGui::SetWindowFocus(host.ViewportIdentity(viewport));
+							host.EditThroughViewport(viewport);
+							host.FocusedIsViewport = true;
 						}
 						host.PlayedInput->PendingTouches.push_back(event);
 						return json{{"queued", true}, {"viewport", viewport}};
