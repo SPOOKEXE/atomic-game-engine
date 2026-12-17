@@ -134,7 +134,7 @@ namespace engine::scene {
 			// change all produce a different one.
 			b = MixSignature(b, Pair(instance.Texture.Id(), static_cast<uint32_t>(instance.TagMask)));
 			d = MixSignature(d, Pair(instance.ObjectLabel, instance.SemanticLabel));
-			d = MixSignature(d, Pair(instance.PartLabel, 0u));
+			d = MixSignature(d, Pair(instance.PartLabel, static_cast<uint32_t>(instance.TagMask >> 32u)));
 			c = MixSignature(
 				c,
 				Pair(

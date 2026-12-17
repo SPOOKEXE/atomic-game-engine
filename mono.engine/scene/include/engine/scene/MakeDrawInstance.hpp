@@ -124,7 +124,7 @@ namespace engine::scene {
 			instance.Effect = appearance->Effect;
 		}
 
-		instance.TagMask = tags != nullptr ? tags->Mask : 0u;
+		instance.TagMask = tags != nullptr ? tags->Mask : 0;
 
 		// Copied rather than resolved. Which pass an instance lands in is the
 		// renderer's decision, because it depends on where the camera is - and a

@@ -2194,7 +2194,7 @@ namespace engine::scene {
 				for (uint32_t at = 0; at < names && !reader.Failed(); at++) {
 					if (tables[index].Names.size() >= TagTable::MAXIMUM) {
 						// A file claiming more tags than a mask has bits. Dropped
-						// rather than read, because a bit past thirty-two cannot be
+						// rather than read, because a bit past the mask cannot be
 						// referenced by any mask anyway.
 						break;
 					}
@@ -3107,7 +3107,7 @@ namespace engine::scene {
 		 "time the authority's arrives.",
 		 true},
 		{"scene.TagTable",
-		 "Resource: the registered tag names, at most thirty-two, whose index is the bit `Tags::Mask` "
+		 "Resource: the registered tag names, at most sixty-four, whose index is the bit `Tags::Mask` "
 		 "sets. A mask means nothing without the table beside it.",
 		 true},
 		{"scene.Tags",

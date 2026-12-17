@@ -107,12 +107,12 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// bytes after `Surface` - the struct grew - while `Face` is a byte-wide enum
 	// and took one of them for nothing. Two are left.
 	//
-	// **`TagFilter` widened it again, by four**, and it could not have been
-	// paid for out of those two: a `uint32_t` needs four-byte alignment and the
+	// **`TagFilter` widened it again, by eight**, and it could not have been
+	// paid for out of those two: a `TagBits` needs eight-byte alignment and the
 	// remaining padding is a tail after a pair of bytes. That is a real cost on
 	// a component every mirror in a world carries, and it is worth it because
 	// the alternative - a name resolved per instance per pass - is a lookup in
-	// the draw loop rather than four bytes in a row that is already sixteen.
+	// the draw loop rather than eight bytes in a row.
 	//
 	// **`Effect` widened nothing**, and that is the point of a named reserve: a
 	// byte-wide addition to a component every mirror carries came out of the two
@@ -126,12 +126,12 @@ TEST_CASE("no component carries unnamed padding", "[scene][components]") {
 	// `tests/Registration.cpp` is what proves that rather than this line, and it
 	// is what fails if a byte-wide field is appended without paying for it.
 	//
-	// `DoubleSided` paid for its byte with a named three-byte reserve, so the
-	// row is a whole word longer and still has no hole.
+	// `DoubleSided` paid for its byte with a named seven-byte reserve, so the
+	// row is a multiple of eight and still has no hole.
 	CHECK(
-		sizeof(SurfaceCamera) == 2 * sizeof(uint16_t) + 2 * sizeof(float) + sizeof(uint32_t) +
+		sizeof(SurfaceCamera) == 2 * sizeof(uint16_t) + 2 * sizeof(float) + sizeof(engine::scene::TagBits) +
 									 sizeof(int16_t) + sizeof(NormalId) + sizeof(SurfaceEffect) +
-									 sizeof(bool) + 3 * sizeof(uint8_t)
+									 sizeof(bool) + 7 * sizeof(uint8_t)
 	);
 
 	// **Ten floats, and not one byte more.** A fitted frustum is four extents,

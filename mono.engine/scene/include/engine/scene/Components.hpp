@@ -856,6 +856,11 @@ namespace engine::scene {
 		uint32_t Revision = 0;
 	};
 
+	// One bit per tag a world has registered.
+	//
+	// @since v0.27
+	using TagBits = uint64_t;
+
 	// Which tags an entity carries, as a bitmask.
 	//
 	// **A mask and not a list of names, and the names live in a `TagTable`
@@ -868,14 +873,14 @@ namespace engine::scene {
 	// heap allocation on a component that has to survive being memcpy'd across
 	// a process boundary - rule 3 forbids it outright.
 	//
-	// Thirty-two tags per world is the ceiling, and it is a real one:
-	// `Tagging.hpp` says what happens at thirty-three.
+	// Sixty-four tags per world is the ceiling, and it is a real one:
+	// `Tagging.hpp` says what happens past it.
 	//
 	// @since v0.9
 	struct Tags {
 		// One bit per registered tag. Zero is untagged, which is every entity
 		// nobody has said anything about.
-		uint32_t Mask = 0;
+		TagBits Mask = 0;
 	};
 
 	// How a camera's pose is driven, as `Camera.CameraType` names it. Stored by
@@ -1085,7 +1090,7 @@ namespace engine::scene {
 		// against every instance in the view, and a name would be a lookup per
 		// instance per pass. `TagTable::Register` is what turns one into the
 		// other, once, wherever the camera is authored.
-		uint32_t TagFilter = 0;
+		TagBits TagFilter = 0;
 
 		// How many times a second this surface may redraw.
 		//
@@ -1173,7 +1178,7 @@ namespace engine::scene {
 		bool DoubleSided = true;
 
 		// Pads the row to a whole word, so a raw writer has no hole to leak.
-		uint8_t Reserved[3] = {};
+		uint8_t Reserved[7] = {};
 	};
 
 	// The frustum a surface camera renders through, fitted to its pane.

@@ -7,7 +7,7 @@
 
 namespace engine::scene {
 
-	uint32_t TagTable::Find(const core::Name &name) const {
+	TagBits TagTable::Find(const core::Name &name) const {
 		if (!name.IsValid()) {
 			return 0;
 		}
@@ -16,17 +16,17 @@ namespace engine::scene {
 			return 0;
 		}
 
-		// A linear scan over at most thirty-two interned names, which is
-		// thirty-two integer compares. A map would be a hash and a pointer
-		// chase to beat that.
-		return 1u << static_cast<uint32_t>(found - Names.begin());
+		// A linear scan over at most sixty-four interned names, which is as
+		// many integer compares. A map would be a hash and a pointer chase to
+		// beat that.
+		return TagBits{1} << static_cast<uint32_t>(found - Names.begin());
 	}
 
-	uint32_t TagTable::Register(const core::Name &name) {
+	TagBits TagTable::Register(const core::Name &name) {
 		if (!name.IsValid()) {
 			return 0;
 		}
-		if (const uint32_t existing = Find(name)) {
+		if (const TagBits existing = Find(name)) {
 			return existing;
 		}
 
@@ -36,7 +36,7 @@ namespace engine::scene {
 			std::find_if(Names.begin(), Names.end(), [](const core::Name &slot) { return !slot.IsValid(); });
 		if (released != Names.end()) {
 			*released = name;
-			return 1u << static_cast<uint32_t>(released - Names.begin());
+			return TagBits{1} << static_cast<uint32_t>(released - Names.begin());
 		}
 
 		if (Names.size() >= MAXIMUM) {
@@ -47,7 +47,7 @@ namespace engine::scene {
 		}
 
 		Names.push_back(name);
-		return 1u << static_cast<uint32_t>(Names.size() - 1);
+		return TagBits{1} << static_cast<uint32_t>(Names.size() - 1);
 	}
 
 	void TagTable::Record(TagChangeKind kind, ecs::Entity instance, const core::Name &tag) {
@@ -61,10 +61,10 @@ namespace engine::scene {
 		Changes.push_back(TagChange{NextChange++, kind, instance, tag});
 	}
 
-	std::vector<core::Name> TagTable::Describe(uint32_t mask) const {
+	std::vector<core::Name> TagTable::Describe(TagBits mask) const {
 		std::vector<core::Name> named;
 		for (size_t index = 0; index < Names.size(); index++) {
-			if ((mask & (1u << index)) != 0 && Names[index].IsValid()) {
+			if ((mask & (TagBits{1} << index)) != 0 && Names[index].IsValid()) {
 				named.push_back(Names[index]);
 			}
 		}
@@ -91,8 +91,8 @@ namespace engine::scene {
 	namespace {
 		// Every bit a stored mask holds: the rows' tags and the surface
 		// cameras' filters. A bit outside this set means nothing anywhere.
-		uint32_t BitsInUse(ecs::Store &store) {
-			uint32_t used = 0;
+		TagBits BitsInUse(ecs::Store &store) {
+			TagBits used = 0;
 			store.Each<const Tags>([&used](ecs::Entity, const Tags &tags) { used |= tags.Mask; });
 			store.Each<const SurfaceCamera>([&used](ecs::Entity, const SurfaceCamera &camera) {
 				used |= camera.TagFilter;
@@ -119,8 +119,8 @@ namespace engine::scene {
 		for (size_t bit = 0; bit < local.Names.size(); bit++) {
 			const core::Name name = local.Names[bit];
 			if (!name.IsValid()) continue;
-			const uint32_t own = 1u << bit;
-			const uint32_t adoptedBit = table.Find(name);
+			const TagBits own = TagBits{1} << bit;
+			const TagBits adoptedBit = table.Find(name);
 			if (adoptedBit == own) continue;
 			if (adoptedBit == 0 && !table.Names[bit].IsValid()) {
 				table.Names[bit] = name;
@@ -137,13 +137,13 @@ namespace engine::scene {
 		store.SetResource(local);
 	}
 
-	uint32_t RegisterTag(ecs::Store &store, const core::Name &name, uint32_t holding) {
+	TagBits RegisterTag(ecs::Store &store, const core::Name &name, TagBits holding) {
 		if (!name.IsValid()) {
 			return 0;
 		}
 		KeepLocalTags(store);
 		TagTable &table = TagsOf(store);
-		if (const uint32_t existing = table.Find(name)) {
+		if (const TagBits existing = table.Find(name)) {
 			return existing;
 		}
 
@@ -161,7 +161,7 @@ namespace engine::scene {
 			local.Names.resize(TagTable::MAXIMUM);
 			local.Names[bit] = name;
 			store.SetResource(local);
-			return 1u << bit;
+			return TagBits{1} << bit;
 		}
 
 		if (table.Names.size() >= TagTable::MAXIMUM &&
@@ -170,16 +170,16 @@ namespace engine::scene {
 			})) {
 			// Full: give back every name whose bit nothing holds. Walked only
 			// here, so a world under the ceiling never pays for it.
-			const uint32_t used = BitsInUse(store) | holding;
+			const TagBits used = BitsInUse(store) | holding;
 			for (size_t index = 0; index < table.Names.size(); index++) {
-				if ((used & (1u << index)) == 0) {
+				if ((used & (TagBits{1} << index)) == 0) {
 					table.Record(TagChangeKind::TagReleased, ecs::NULL_ENTITY, table.Names[index]);
 					table.Names[index] = core::Name();
 				}
 			}
 		}
 
-		const uint32_t bit = table.Register(name);
+		const TagBits bit = table.Register(name);
 		if (bit != 0) {
 			table.Record(TagChangeKind::TagRegistered, ecs::NULL_ENTITY, name);
 		}
@@ -193,7 +193,7 @@ namespace engine::scene {
 
 		// The bit is taken before the write, so a full table fails without
 		// having touched the row.
-		const uint32_t bit = RegisterTag(store, name);
+		const TagBits bit = RegisterTag(store, name);
 		if (bit == 0) {
 			return false;
 		}
@@ -224,7 +224,7 @@ namespace engine::scene {
 
 		// `Find` rather than `Register`: removing a tag a world has never heard
 		// of should not put it in the table.
-		const uint32_t bit = table->Find(name);
+		const TagBits bit = table->Find(name);
 		if ((tags->Mask & bit) == 0) {
 			return true;
 		}
@@ -240,19 +240,41 @@ namespace engine::scene {
 			return false;
 		}
 
-		const uint32_t bit = table->Find(name);
+		const TagBits bit = table->Find(name);
 		return bit != 0 && (tags->Mask & bit) != 0;
 	}
 
 	bool IsCollected(const ecs::Store &store, ecs::Entity entity) {
-		const ecs::Entity workspace = WorkspaceOf(store);
-		if (workspace == ecs::NULL_ENTITY) return true;
-		for (ecs::Entity parent = store.ParentOf(entity); parent != ecs::NULL_ENTITY;
-			 parent = store.ParentOf(entity)) {
-			entity = parent;
-		}
+		return CollectedWalk(store)(entity);
+	}
+
+	CollectedWalk::CollectedWalk(const ecs::Store &store) : Store(store), Workspace(WorkspaceOf(store)) {}
+
+	bool CollectedWalk::operator()(ecs::Entity entity) {
+		if (Workspace == ecs::NULL_ENTITY) return true;
+		const ecs::Entity parent = Store.ParentOf(entity);
 		// Workspace is a `WorldRoot`, not a `Service`.
-		return entity == workspace || store.IsA(entity, ServiceClass());
+		if (parent == ecs::NULL_ENTITY) return entity == Workspace || Store.IsA(entity, ServiceClass());
+
+		size_t climbed = 0;
+		bool collected = false;
+		ecs::Entity at = parent;
+		for (;; climbed++) {
+			if (const auto known = Known.find(at.Id); known != Known.end()) {
+				collected = known->second;
+				break;
+			}
+			const ecs::Entity above = Store.ParentOf(at);
+			if (above == ecs::NULL_ENTITY) {
+				collected = at == Workspace || Store.IsA(at, ServiceClass());
+				climbed++;
+				break;
+			}
+			at = above;
+		}
+		for (at = parent; climbed > 0; climbed--, at = Store.ParentOf(at))
+			Known.emplace(at.Id, collected);
+		return collected;
 	}
 
 	namespace {
@@ -271,19 +293,19 @@ namespace engine::scene {
 				cursor.TreeVersion == treeVersion && cursor.TreeMembership == treeMembership)
 				return;
 
-			const auto nameOf = [](const std::vector<core::Name> &names, uint32_t mask, size_t bit) {
-				return bit < names.size() && (mask & (1u << bit)) != 0 ? names[bit] : core::Name();
+			const auto nameOf = [](const std::vector<core::Name> &names, TagBits mask, size_t bit) {
+				return bit < names.size() && (mask & (TagBits{1} << bit)) != 0 ? names[bit] : core::Name();
 			};
 			if (renamed) {
 				for (size_t bit = 0; bit < std::max(cursor.Names.size(), table->Names.size()); bit++) {
-					const core::Name before = nameOf(cursor.Names, ~0u, bit);
-					const core::Name after = nameOf(table->Names, ~0u, bit);
+					const core::Name before = nameOf(cursor.Names, ~TagBits{0}, bit);
+					const core::Name after = nameOf(table->Names, ~TagBits{0}, bit);
 					if (before == after) continue;
 					if (before.IsValid()) report(TagChangeKind::TagReleased, ecs::NULL_ENTITY, before);
 					if (after.IsValid()) report(TagChangeKind::TagRegistered, ecs::NULL_ENTITY, after);
 				}
 			}
-			const auto compare = [&](ecs::Entity instance, uint32_t before, uint32_t after) {
+			const auto compare = [&](ecs::Entity instance, TagBits before, TagBits after) {
 				for (size_t bit = 0; bit < TagTable::MAXIMUM; bit++) {
 					const core::Name was = nameOf(cursor.Names, before, bit);
 					const core::Name now = nameOf(table->Names, after, bit);
@@ -293,9 +315,10 @@ namespace engine::scene {
 				}
 			};
 
-			std::map<uint64_t, uint32_t> held;
+			std::map<uint64_t, TagBits> held;
+			CollectedWalk collected(store);
 			store.Each<const Tags>([&](ecs::Entity instance, const Tags &tags) {
-				if (tags.Mask == 0 || !IsCollected(store, instance)) return;
+				if (tags.Mask == 0 || !collected(instance)) return;
 				held.emplace(instance.Id, tags.Mask);
 				const auto before = cursor.Held.find(instance.Id);
 				compare(instance, before == cursor.Held.end() ? 0 : before->second, tags.Mask);
@@ -343,7 +366,7 @@ namespace engine::scene {
 				out.push_back(change);
 				continue;
 			}
-			const uint32_t bit = table->Find(change.Tag);
+			const TagBits bit = table->Find(change.Tag);
 			const auto held = cursor.Held.find(change.Instance.Id);
 			const bool known = held != cursor.Held.end() && (held->second & bit) != 0;
 			if (change.Kind == TagChangeKind::InstanceAdded) {

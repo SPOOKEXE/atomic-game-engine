@@ -119,7 +119,7 @@ namespace engine::render {
 		// order is shared by every view and a filter is per view: partitioning
 		// it for one surface would be partitioning it for all of them, and the
 		// screen pass would then draw the group instead of the world.
-		uint32_t TagFilter = 0;
+		uint64_t TagFilter = 0;
 
 		// From `scene::SurfaceCamera::DoubleSided`. False skips the capture for
 		// any viewer behind the pane, at every level of the recursion.

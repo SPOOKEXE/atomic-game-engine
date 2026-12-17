@@ -86,7 +86,7 @@ namespace engine::script {
 		// spells it from cannot change what happens.
 		//
 		// Answers `false` for an instance with no `Tags` component and for a
-		// world whose thirty-two tags are spoken for, rather than raising -
+		// world whose tags are all spoken for, rather than raising -
 		// `ScriptMethods.cpp` argues that one out: a full tag table is a scene
 		// mistake and not a script one. Roblox returns nothing here; a boolean
 		// is a superset, and a script that ignores it reads identically.
@@ -146,15 +146,16 @@ namespace engine::script {
 			// use: asking what carries a tag is not a reason to give a world a
 			// tag table it had no use for.
 			const scene::TagTable *table = store.Resource<scene::TagTable>();
-			const uint32_t bit = table != nullptr ? table->Find(tag) : 0;
+			const scene::TagBits bit = table != nullptr ? table->Find(tag) : 0;
 			if (bit == 0) {
 				call.ReturnInstances({});
 				return;
 			}
 
 			std::vector<ecs::Entity> tagged;
+			scene::CollectedWalk collected(store);
 			store.Each<const scene::Tags>([&](ecs::Entity entity, const scene::Tags &tags) {
-				if ((tags.Mask & bit) != 0 && scene::IsCollected(store, entity)) {
+				if ((tags.Mask & bit) != 0 && collected(entity)) {
 					tagged.push_back(entity);
 				}
 			});

@@ -213,7 +213,7 @@ namespace engine::scene::part_detail {
 	// a draw loop can `and` against. The registration happens here, once,
 	// where the name is written - so the hot path never sees a string.
 	//
-	// **Several tags, comma-separated**, because a mask holds thirty-two and
+	// **Several tags, comma-separated**, because a mask holds many and
 	// a property holds one value. `"Imported, Reflective"` is the whole
 	// syntax: a list in a string, which is what a property type of `Name`
 	// can carry without inventing a list type in `ecs::PropertyType` that
@@ -289,7 +289,7 @@ namespace engine::scene::part_detail {
 			// behind when the table filled part way through - a redirected
 			// pass drawing some of its group, which is harder to notice than
 			// one drawing none of it.
-			uint32_t mask = 0;
+			TagBits mask = 0;
 			const std::string_view text = name.Text();
 
 			for (size_t start = 0; start <= text.size();) {
@@ -307,7 +307,7 @@ namespace engine::scene::part_detail {
 					continue;
 				}
 
-				const uint32_t bit = RegisterTag(store, core::Name(entry), mask);
+				const TagBits bit = RegisterTag(store, core::Name(entry), mask);
 				if (bit == 0) {
 					// The table is full. Refused rather than left partly
 					// applied: a filter that silently became "everything" is

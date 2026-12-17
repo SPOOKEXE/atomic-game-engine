@@ -756,7 +756,7 @@ namespace engine::scene {
 				PortalComponentCopy copy;
 				copy.Type = std::string(descriptor.Name.Text());
 				if (id == ecs::Components::Assigned<Tags>()) {
-					const uint32_t mask = store.Get<Tags>(entity)->Mask;
+					const TagBits mask = store.Get<Tags>(entity)->Mask;
 					const auto *table = store.Resource<TagTable>();
 					const std::vector<core::Name> names =
 						table == nullptr ? std::vector<core::Name>{} : table->Describe(mask);

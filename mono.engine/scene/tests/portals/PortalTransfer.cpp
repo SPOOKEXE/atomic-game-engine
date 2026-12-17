@@ -587,7 +587,7 @@ TEST_CASE(
 	// A world with no room for another tag refuses the body and keeps none of it.
 	const auto tagged = full.CreateInstance(engine::ecs::Classes::Find(Name("Part")), "tagged");
 	REQUIRE(full.SetParent(tagged, WorkspaceOf(full)));
-	for (int tag = 0; tag < 32; tag++)
+	for (size_t tag = 0; tag < engine::scene::TagTable::MAXIMUM; tag++)
 		REQUIRE(AddTag(full, tagged, Name("t" + std::to_string(tag))));
 	CHECK_FALSE(AdmitPortalBody(full, decoded, arrival, failure));
 	CHECK(full.FindFirstChild(WorkspaceOf(full), "crate") == engine::ecs::NULL_ENTITY);

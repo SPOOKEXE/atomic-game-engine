@@ -219,7 +219,7 @@ namespace engine::render {
 				)) {
 				return false;
 			}
-			const uint32_t filter = Input.Surfaces[entry.Source].TagFilter;
+			const uint64_t filter = Input.Surfaces[entry.Source].TagFilter;
 			const FrameUniforms frame{
 				entry.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
 			};

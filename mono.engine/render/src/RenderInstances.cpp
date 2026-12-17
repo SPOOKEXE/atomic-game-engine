@@ -103,7 +103,7 @@ namespace engine::render {
 		SDL_GPUSampler *shadowSampler,
 		SDL_GPUTexture *surface,
 		SDL_GPUSampler *surfaceSampler,
-		uint32_t tagFilter,
+		uint64_t tagFilter,
 		uint64_t &triangles,
 		const IndirectPhase *indirect,
 		SlotSelection selection,

@@ -68,18 +68,18 @@ TEST_CASE("a tag table hands each name one bit, never aliases, and names a mask 
 	CHECK(named[0] == Name("tagging_test.Mirror"));
 	CHECK(named[1] == Name("tagging_test.Water"));
 	CHECK(table.Describe(0).empty());
-	CHECK(table.Describe(0xFFFFFFFF).size() == 3);
+	CHECK(table.Describe(~engine::scene::TagBits{0}).size() == 3);
 
-	// The thirty-third tag is refused rather than sharing another's bit, which
+	// One tag too many is refused rather than sharing another's bit, which
 	// would put one group's objects in another group's pass. The last real one
-	// still works, so the ceiling is thirty-two.
+	// still works.
 	TagTable full;
 	for (size_t index = 0; index < TagTable::MAXIMUM; index++) {
 		REQUIRE(full.Register(Name("tagging_test.Full" + std::to_string(index))) != 0);
 	}
 	CHECK(full.Register(Name("tagging_test.OneTooMany")) == 0);
 	CHECK(full.Names.size() == TagTable::MAXIMUM);
-	CHECK(full.Find(Name("tagging_test.Full31")) == (1u << 31));
+	CHECK(full.Find(Name("tagging_test.Full63")) == (engine::scene::TagBits{1} << 63));
 }
 
 TEST_CASE("any instance can carry several tags, and each edge is logged once", "[scene][tagging]") {
@@ -160,7 +160,7 @@ TEST_CASE("a full table reclaims only names nothing holds", "[scene][tagging]") 
 	REQUIRE(RemoveTag(store, part, Name("tagging_test.Slot7")));
 
 	auto cursor = engine::scene::FirstTagChange(store);
-	const uint32_t bit = engine::scene::RegisterTag(store, Name("tagging_test.Late"));
+	const engine::scene::TagBits bit = engine::scene::RegisterTag(store, Name("tagging_test.Late"));
 
 	// The freed slot is reused, and nothing that still carried a bit lost it.
 	CHECK(bit == (1u << 7));
@@ -235,7 +235,7 @@ TEST_CASE("a surface camera's filter is authored as names and stored as bits", "
 	REQUIRE(store.GetProperty(camera, Name("TagFilter"), &read, sizeof(Name)));
 	CHECK(read == reflective);
 
-	// A list in a string is the whole syntax: a mask holds thirty-two and a
+	// A list in a string is the whole syntax: a mask holds many and a
 	// property holds one value. It round-trips in bit order.
 	const Name several("tag_filter_test.Reflective, tag_filter_test.Imported");
 	REQUIRE(store.SetProperty(camera, Name("TagFilter"), &several, sizeof(Name)));
@@ -314,7 +314,7 @@ TEST_CASE("a replica's own tags keep clear of the authority's names", "[scene][t
 	const Entity lamp = store.CreatePredictedInstance(folder, "Lamp");
 	REQUIRE(AddTag(store, tree, Name("Tree")));
 	REQUIRE(AddTag(store, lamp, Name("Lamp")));
-	CHECK(store.Get<Tags>(tree)->Mask == 1u << 31);
+	CHECK(store.Get<Tags>(tree)->Mask == engine::scene::TagBits{1} << 63);
 
 	// The authority's table arrives whole, and has come to know `Tree` too.
 	TagTable arrived;

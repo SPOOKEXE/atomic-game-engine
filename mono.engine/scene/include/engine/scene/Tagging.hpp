@@ -7,11 +7,11 @@
 // `SurfaceTable`'s shape almost exactly: the world holds a table mapping names
 // to rows, a component holds the row, and the hot path never sees a string.
 //
-// **Thirty-two tags per world, and the ceiling is deliberate.** A mask on a
+// **Sixty-four tags per world, and the ceiling is deliberate.** A mask on a
 // draw instance is what makes "does this surface draw this thing" an `and`
 // rather than a set lookup per instance per view, and a wider mask is bytes on
 // every drawable row. Roblox's `CollectionService` has no such limit and pays
-// for it with a hash lookup. Registering a thirty-third fails rather than
+// for it with a hash lookup. Registering one more fails rather than
 // silently aliasing onto an existing bit - an alias would mean one tag's
 // objects appearing in another's pass, which is invisible until somebody
 // notices the wrong thing reflected.
@@ -38,6 +38,7 @@
 
 #include <cstdint>
 #include <map>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -76,7 +77,7 @@ namespace engine::scene {
 	// @since v0.9
 	struct TagTable {
 		// How many tags one world may have.
-		static constexpr size_t MAXIMUM = 32;
+		static constexpr size_t MAXIMUM = 64;
 
 		// Changes kept for runtimes to read; older ones are dropped.
 		static constexpr size_t CHANGE_CAPACITY = 4096;
@@ -106,7 +107,7 @@ namespace engine::scene {
 		// @param name The tag.
 		// @return The mask with that one bit set, or zero when the table is
 		//         full or the name is invalid.
-		uint32_t Register(const core::Name &name);
+		TagBits Register(const core::Name &name);
 
 		// Appends one change to `Changes`, dropping the oldest past capacity.
 		//
@@ -119,7 +120,7 @@ namespace engine::scene {
 		//
 		// @param name The tag.
 		// @return The mask, or zero when the name is not in the table.
-		uint32_t Find(const core::Name &name) const;
+		TagBits Find(const core::Name &name) const;
 
 		// Every registered name whose bit is set in a mask.
 		//
@@ -128,7 +129,7 @@ namespace engine::scene {
 		//
 		// @param mask The mask.
 		// @return The names, in bit order.
-		std::vector<core::Name> Describe(uint32_t mask) const;
+		std::vector<core::Name> Describe(TagBits mask) const;
 
 		// Every name that holds a slot, in bit order.
 		//
@@ -175,7 +176,7 @@ namespace engine::scene {
 	//                filter being assembled name by name.
 	// @return The mask with that one bit set, or zero when every slot is in
 	//         use or the name is invalid.
-	uint32_t RegisterTag(ecs::Store &store, const core::Name &name, uint32_t holding = 0);
+	TagBits RegisterTag(ecs::Store &store, const core::Name &name, TagBits holding = 0);
 
 	// Adds a tag to an instance, registering the name if the world has not
 	// seen it.
@@ -220,6 +221,21 @@ namespace engine::scene {
 	// @return `true` when the instance is in the tree.
 	bool IsCollected(const ecs::Store &store, ecs::Entity entity);
 
+	// `IsCollected` for many instances of a world whose tree does not change
+	// while this lives. Each ancestor is looked at once, so a forest under one
+	// folder costs one step per tree.
+	class CollectedWalk {
+	  public:
+		explicit CollectedWalk(const ecs::Store &store);
+
+		bool operator()(ecs::Entity entity);
+
+	  private:
+		const ecs::Store &Store;
+		ecs::Entity Workspace;
+		std::unordered_map<uint64_t, bool> Known;
+	};
+
 	// One reader's place in the tag edges.
 	//
 	// An edge is an instance in the tree coming to carry a tag or ceasing to: by
@@ -243,7 +259,7 @@ namespace engine::scene {
 		std::vector<core::Name> Names;
 
 		// The mask of every collected instance when last compared, by entity id.
-		std::map<uint64_t, uint32_t> Held;
+		std::map<uint64_t, TagBits> Held;
 	};
 
 	// Where a new reader should start, so it hears only what happens after it
@@ -272,7 +288,7 @@ namespace engine::scene {
 	// @param tags   The instance's mask.
 	// @param filter The filter's mask.
 	// @return `true` when the filter is empty or the two share a bit.
-	constexpr bool MatchesTags(uint32_t tags, uint32_t filter) {
+	constexpr bool MatchesTags(TagBits tags, TagBits filter) {
 		return filter == 0 || (tags & filter) != 0;
 	}
 }

@@ -1897,7 +1897,7 @@ namespace engine::render {
 		}
 
 		// Each slot's tag mask, for the surface passes that filter by one.
-		std::vector<uint32_t> SlotTags;
+		std::vector<uint64_t> SlotTags;
 
 		std::vector<InstanceKey> SlotInstanceKey;
 		std::vector<uint8_t> SlotInstanceCurrent;
@@ -3835,7 +3835,7 @@ namespace engine::render {
 			SDL_GPUSampler *shadowSampler,
 			SDL_GPUTexture *surface,
 			SDL_GPUSampler *surfaceSampler,
-			uint32_t tagFilter,
+			uint64_t tagFilter,
 			uint64_t &triangles,
 			const IndirectPhase *indirect = nullptr,
 			SlotSelection selection = SlotSelection::All,

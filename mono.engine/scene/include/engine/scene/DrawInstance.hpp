@@ -146,7 +146,7 @@ namespace engine::scene {
 		// `MatchesTags`. It is on the instance rather than looked up per view
 		// because a view is drawn several times a frame and the world is walked
 		// once.
-		uint32_t TagMask = 0;
+		uint64_t TagMask = 0;
 
 		// How much of what is behind shows through, 0 to 1.
 		//

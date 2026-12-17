@@ -206,7 +206,7 @@ namespace engine::scene {
 		// the pane it is descending into - so a filter authored on the camera
 		// would be silently dropped for exactly the mirrors the recursion is
 		// there to draw.
-		uint32_t TagFilter = 0;
+		TagBits TagFilter = 0;
 
 		// The lens the author gave the camera. `ReflectCamera` measures its
 		// extents at `NearPlane` and hands both back untouched.
