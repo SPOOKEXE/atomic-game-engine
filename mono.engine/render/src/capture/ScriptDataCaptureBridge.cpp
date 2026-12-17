@@ -1929,6 +1929,17 @@ namespace engine::render {
 			RendererRef.Hooks().DiscardViewMutation(mutation);
 	}
 
+	bool ScriptDataCaptureBridge::WantsFrame() const {
+		std::lock_guard lock(Mutex);
+		const bool captures = std::any_of(Entries.begin(), Entries.end(), [this](const auto &entry) {
+			return !entry.second.Terminal && !(Hooks && Hooks->Batches.contains(entry.first));
+		});
+		return captures || std::any_of(Mutations.begin(), Mutations.end(), [](const auto &entry) {
+				   return entry.second.Status == ViewMutationStatus::Pending ||
+						  entry.second.Status == ViewMutationStatus::AppliedAwaitingRestore;
+			   });
+	}
+
 	bool ScriptDataCaptureBridge::HasPending() const {
 		std::lock_guard lock(Mutex);
 		const bool captures = std::any_of(Entries.begin(), Entries.end(), [](const auto &entry) {

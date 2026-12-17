@@ -248,7 +248,7 @@ namespace engine::control {
 		return State->Count;
 	}
 
-	void Server::Pump(const Handler &handler) {
+	void Server::Pump(const Handler &handler, std::chrono::nanoseconds patience) {
 		if (!State->Running) {
 			return;
 		}
@@ -256,9 +256,12 @@ namespace engine::control {
 		// **`poll`, never `run`.** `run` would block this thread until the work
 		// ran out, which for a listening socket is never. `poll` runs what is
 		// ready and returns, so the editor gives the socket one slice a frame
-		// and keeps drawing.
+		// and keeps drawing. `run_one_for` is bounded by the caller's patience.
 		State->Answering = &handler;
-		State->Context.poll();
+		if (State->Context.poll() == 0 && patience.count() > 0) {
+			State->Context.run_one_for(patience);
+			State->Context.poll();
+		}
 		State->Answering = nullptr;
 	}
 }

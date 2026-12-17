@@ -3670,6 +3670,24 @@ namespace client {
 		return Universe_->AlphaOf(world);
 	}
 
+	void Client::PumpControl(std::chrono::nanoseconds patience) {
+		ControlServer.Pump(
+			[this](const std::string &line) {
+				if (!Settings.DataFactory || !DataFactory || !Rendered.IsValid())
+					return ControlSurface.Answer(line);
+				const std::string answer = AnswerDataFactoryControlLine(
+					*DataFactory,
+					Universe_->NameOf(Rendered).Text(),
+					[this, &line] { return ControlSurface.Answer(line); },
+					[this](const engine::world::DataFactoryReply &) { PumpSounds(); }
+				);
+				(void)ReconcileDataFactoryWorlds();
+				return answer;
+			},
+			patience
+		);
+	}
+
 	void Client::Step() {
 		if (InterfaceDeliveryDepth != 0) return;
 		if (InterfaceShutdownPending) {
@@ -3744,18 +3762,7 @@ namespace client {
 		}
 
 		if (ControlServer.IsRunning()) {
-			ControlServer.Pump([this](const std::string &line) {
-				if (!Settings.DataFactory || !DataFactory || !Rendered.IsValid())
-					return ControlSurface.Answer(line);
-				const std::string answer = AnswerDataFactoryControlLine(
-					*DataFactory,
-					Universe_->NameOf(Rendered).Text(),
-					[this, &line] { return ControlSurface.Answer(line); },
-					[this](const engine::world::DataFactoryReply &) { PumpSounds(); }
-				);
-				(void)ReconcileDataFactoryWorlds();
-				return answer;
-			});
+			PumpControl({});
 			if (ControlHookClient.Follow(ControlServer.IsConnected(), *Universe_))
 				engine::render::AskRenderHooks(Renderer, engine::core::HookConsumer::Control, {});
 		}
@@ -3767,6 +3774,8 @@ namespace client {
 		bool factoryPaused = allSystemsPaused();
 		const bool renderOnlyPending = DataFactoryRenderOnly.Pending();
 		const bool capturePending = DataCapture != nullptr && DataCapture->HasPending();
+		// Somebody waits for this frame, so it does not wait for the cadence.
+		const bool frameWanted = renderOnlyPending || (capturePending && DataCapture->WantsFrame());
 		ControlSurface.PumpHooks();
 		auto failRenderOnly = [this](std::string detail) {
 			const auto *request = DataFactoryRenderOnly.Request();
@@ -4060,10 +4069,10 @@ namespace client {
 		// while PreRender and every GPU allocation below remain demand driven.
 		// Headless rendering still returns true so captures and bounded runs keep
 		// their existing behaviour.
-		if (!renderingActive || (!presentationDue && !renderOnlyPending)) {
+		if (!renderingActive || (!presentationDue && !frameWanted)) {
 			if (!renderingActive && renderOnlyPending)
 				failRenderOnly("renderer did not provide a presentation frame");
-			if (renderingActive && !presentationDue && !renderOnlyPending &&
+			if (renderingActive && !presentationDue && !frameWanted &&
 				(Settings.Uncapped || PresentationLink || (Settings.DataFactory && Settings.Headless)) &&
 				Presentations.Rate() > 0) {
 				// Keep simulation and services independent from a lower presentation
@@ -4076,7 +4085,13 @@ namespace client {
 					Presentations.Remaining(engine::render::PresentationSchedule::Clock::now());
 				if (remaining > engine::render::PresentationSchedule::Clock::duration{}) {
 					ENGINE_PROFILE_CAT("wait for presentation", engine::core::ProfileCategory::Idle);
-					std::this_thread::sleep_for(std::min(remaining, MAXIMUM_PRESENTATION_IDLE));
+					const auto idle = std::min(remaining, MAXIMUM_PRESENTATION_IDLE);
+					// A request ends the sleep, or each one would cost its caller
+					// up to a whole idle period.
+					if (ControlServer.IsConnected())
+						PumpControl(idle);
+					else
+						std::this_thread::sleep_for(idle);
 				}
 			}
 			FrameGraph::EndFrame();

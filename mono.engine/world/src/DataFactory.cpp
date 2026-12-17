@@ -1390,12 +1390,11 @@ namespace engine::world {
 	}
 
 	void DataFactorySession::StoreRenderOnlyTerminal(DataFactoryRenderOnlyReply reply) {
-		// The control ledger retains 256 idempotency keys. Keep terminal results for
-		// the same window so a retained retry can always refresh its pending reply.
-		constexpr size_t LIMIT = 256;
+		// The control ledger retains this many idempotency keys. Keep terminal results
+		// for the same window so a retained retry can always refresh its pending reply.
 		RenderOnlyTerminalOrder.push_back(reply.OperationId);
 		RenderOnlyTerminals.emplace(reply.OperationId, std::move(reply));
-		while (RenderOnlyTerminalOrder.size() > LIMIT) {
+		while (RenderOnlyTerminalOrder.size() > MAXIMUM_DATA_FACTORY_OPERATIONS) {
 			RenderOnlyTerminals.erase(RenderOnlyTerminalOrder.front());
 			RenderOnlyTerminalOrder.pop_front();
 		}

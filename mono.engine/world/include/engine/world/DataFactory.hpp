@@ -28,6 +28,10 @@ namespace engine::world {
 	// Upper bound on actions accepted at one fixed-tick boundary.
 	inline constexpr size_t MAXIMUM_DATA_FACTORY_ACTIONS = 32;
 
+	// Operations one host remembers for its lifetime, so a retry is answered and
+	// never repeated.
+	inline constexpr size_t MAXIMUM_DATA_FACTORY_OPERATIONS = 16384;
+
 	// Outcomes returned by data-factory lifecycle operations.
 	enum class DataFactoryStatus : uint8_t {
 		Ok,

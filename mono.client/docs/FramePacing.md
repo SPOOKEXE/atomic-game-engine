@@ -18,4 +18,7 @@ An unchanged image submits no presentation.
 
 Headless data-factory and inherited presentation hosts keep a 60 FPS service
 cadence unless `--max-fps` supplies a nonzero rate. This does not change their
-fixed simulation rate.
+fixed simulation rate. A data-factory host draws a requested capture at once,
+whatever the cadence, and answers its control port between frames without
+waiting for the next one. A low `--max-fps` therefore costs a caller nothing
+and leaves the GPU to other programs.

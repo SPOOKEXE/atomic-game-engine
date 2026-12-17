@@ -226,7 +226,11 @@ namespace engine::control {
 				return json{
 					{"type", "object"},
 					{"additionalProperties", false},
-					{"properties", {{"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 256}}}}}
+					{"properties",
+					 {{"limit",
+					   {{"type", "integer"},
+						{"minimum", 1},
+						{"maximum", DataFactoryOperationLedger::MAXIMUM_AUDIT_ROWS}}}}}
 				};
 			},
 			[ledger](const json &values, std::string &failure) -> json {
@@ -238,7 +242,7 @@ namespace engine::control {
 				if (const auto found = values.find("limit"); found != values.end()) {
 					uint64_t requested = 0;
 					if (!UInt(*found, "limit", requested, failure) || requested == 0 ||
-						requested > DataFactoryOperationLedger::MAXIMUM_ENTRIES) {
+						requested > DataFactoryOperationLedger::MAXIMUM_AUDIT_ROWS) {
 						if (failure.empty())
 							failure = Error("validation_failed", "limit must be between 1 and 256");
 						return nullptr;

@@ -96,8 +96,10 @@ namespace {
 		std::atomic<bool> pumping{true};
 		std::thread pump([&] {
 			while (pumping.load()) {
-				listener.Pump([&surface](const std::string &line) { return surface.Answer(line); });
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				listener.Pump(
+					[&surface](const std::string &line) { return surface.Answer(line); },
+					std::chrono::milliseconds(50)
+				);
 			}
 		});
 

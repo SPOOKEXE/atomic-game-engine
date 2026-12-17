@@ -1,6 +1,7 @@
 #include "DisplayedSceneView.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <algorithm>
@@ -144,6 +145,9 @@ namespace client {
 		if (frozen) {
 			for (const ActiveScene &scene : Collected)
 				(void)universe.Enter(scene.World, [&](engine::ecs::Store &store) {
+					// No PreRender has run since the last step, so the retained
+					// draw list may still hold an earlier tick.
+					engine::render::CollectInstances(store, engine::render::DrawCollectionTime::CurrentTick);
 					collect(scene.World, store);
 				});
 		} else {

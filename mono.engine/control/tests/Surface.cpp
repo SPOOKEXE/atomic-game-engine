@@ -2718,7 +2718,7 @@ TEST_CASE(
 	CHECK(conflict["error"].get<std::string>().starts_with("operation_id_conflict:"));
 
 	const json audit = Called(surface, "data_factory_operation_audit", json{{"limit", 1u}});
-	CHECK(audit["maximum_entries"] == 256);
+	CHECK(audit["maximum_entries"] == engine::control::DataFactoryOperationLedger::MAXIMUM_ENTRIES);
 	REQUIRE(audit["entries"].size() == 1);
 	CHECK(audit["entries"][0]["tool"] == "pause");
 	CHECK(audit["entries"][0]["operation_id"] == "shared-id");

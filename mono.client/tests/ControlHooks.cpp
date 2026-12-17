@@ -404,6 +404,7 @@ TEST_CASE("client capture hook cancels pending tickets before release", "[client
 	uint64_t mutationTicket = 0;
 	REQUIRE(bridge->QueueViewCameraMutation("data-world", mutationRequest, mutationTicket, failure));
 	REQUIRE(bridge->HasPending());
+	CHECK(bridge->WantsFrame());
 
 	// Closing a dependency first must leave it draining until capture closes.
 	lifecycle.Close();
@@ -419,6 +420,7 @@ TEST_CASE("client capture hook cancels pending tickets before release", "[client
 	captureHook.Close();
 	surface.PumpHooks();
 	CHECK_FALSE(bridge->HasPending());
+	CHECK_FALSE(bridge->WantsFrame());
 	CHECK(bridge->HasOutstanding());
 	CHECK(surface.Hooks().Active().size() == 2);
 	CHECK_FALSE(Listed(surface, "capture"));

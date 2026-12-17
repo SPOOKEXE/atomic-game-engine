@@ -17,6 +17,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
+#include <client/ActiveScenes.hpp>
 #include <client/Compositor.hpp>
 #include <client/Scene.hpp>
 
@@ -110,4 +112,39 @@ TEST_CASE(
 	REQUIRE(views.Views().size() == 1);
 	CHECK(views.Views().front().Header.SourceTick == paused->Tick);
 	CHECK(views.Views().front().Header.Alpha == 1.0f);
+}
+
+TEST_CASE("a frozen collect draws the tick a paused world was stepped to", "[client][data-factory]") {
+	using namespace engine;
+	scene::EnsureClassTree();
+	render::RegisterPresentationComponents();
+	world::Universe worlds;
+	const world::WorldId world = worlds.Create({.Name = core::Name("paused-step")});
+	ecs::Entity part = ecs::NULL_ENTITY;
+	worlds.Enter(world, [&](ecs::Store &store) {
+		store.SetResource(render::DrawList{});
+		const ecs::Entity workspace = scene::InstallServices(store);
+		part = scene::MakePart(store, {});
+		REQUIRE(store.SetParent(part, workspace));
+		REQUIRE(scene::SyncRendered(store) == 1);
+		const ecs::Entity eye = store.CreateInstance(scene::CameraClass(), "Eye");
+		store.Set(eye, scene::Transform{});
+		store.Set(eye, scene::Camera{});
+		store.SetResource(scene::ActiveCamera{eye});
+		render::CollectInstances(store);
+
+		// The step: the part moves and no presentation phase follows.
+		store.Set(part, scene::PreviousTransform{core::CFrame(core::Vector3{1, 2, 3})});
+		store.Set(part, scene::Transform{core::CFrame(core::Vector3{7, 8, 9})});
+		store.AdvanceTick(1.0f / 60.0f);
+	});
+
+	client::ActiveSceneCollector collector;
+	const std::array demands{
+		client::ActiveSceneDemand{world::Presentation{world, 0.0f, 0.25f}, core::Name("Default PBR")}
+	};
+	REQUIRE(collector.Collect(worlds, demands, {64.0f, 64.0f}, true) == 1);
+	const auto &instances = collector.Scenes()[0].Frame->Instances;
+	REQUIRE(instances.size() == 1);
+	CHECK(instances[0].Frame.Position == core::Vector3{7, 8, 9});
 }

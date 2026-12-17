@@ -192,7 +192,9 @@ scene operations reject stale input with `version_conflict`. A reset or restore
 can create a fresh epoch, so an earlier revision is invalid after it. A snapshot
 is immutable, but does not replace the revision fence on later calls.
 
-Factory lifecycle mutations use a bounded replay ledger. Assign one stable
+Factory lifecycle mutations use a replay ledger bounded to 16384 operations and
+256 MiB of requests for each host. A full ledger refuses every new operation
+with `operation_id_capacity`; start another host then. Assign one stable
 `operation_id` to each intended mutation. On a timeout after a request may have
 reached the host, retry the same tool with the exact same wire arguments and
 operation ID. The host returns the recorded outcome. The same ID with different

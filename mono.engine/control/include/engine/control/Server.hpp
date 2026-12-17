@@ -7,6 +7,7 @@
 //
 // @tier shared
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -98,7 +99,10 @@ namespace engine::control {
 		//
 		// @param handler What answers a request. Borrowed for the duration of
 		//        the call and not retained.
-		void Pump(const Handler &handler);
+		// @param patience How long to sleep when nothing has arrived. It ends at
+		//        the first request, so an idle host answers at once and burns
+		//        no processor.
+		void Pump(const Handler &handler, std::chrono::nanoseconds patience = {});
 
 		// How many requests have been answered since the server started.
 		size_t Served() const;

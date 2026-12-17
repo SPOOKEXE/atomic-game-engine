@@ -227,6 +227,8 @@ namespace client {
 		bool EmulateDevice(std::string_view id, bool landscape, std::string &failure);
 		void CaptureFrame(const engine::render::View &view, engine::world::WorldId inputWorld);
 		float PresentationAlpha(engine::world::WorldId world) const;
+		// Answers what has arrived on the control port, sleeping up to `patience` for it.
+		void PumpControl(std::chrono::nanoseconds patience);
 		void StampCameraTemporalSamples(std::span<engine::render::View> views);
 
 		// Removes a world's installed render pipeline and its bookkeeping row.

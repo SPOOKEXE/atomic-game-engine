@@ -5,6 +5,10 @@
 
 namespace engine::control {
 
+	bool DataFactoryOperationLedger::Full() const {
+		return Entries.size() >= MAXIMUM_ENTRIES || ArgumentBytes >= MAXIMUM_ARGUMENT_BYTES;
+	}
+
 	DataFactoryOperationReplay DataFactoryOperationLedger::Replay(
 		std::string_view tool,
 		std::string_view operationId,
@@ -14,7 +18,7 @@ namespace engine::control {
 	) const {
 		const auto found = Entries.find(std::string(operationId));
 		if (found == Entries.end()) {
-			if (Entries.size() >= MAXIMUM_ENTRIES) {
+			if (Full()) {
 				failure = "operation_id_capacity: operation ledger is full; retry an existing operation_id";
 				return DataFactoryOperationReplay::Conflict;
 			}
@@ -36,7 +40,8 @@ namespace engine::control {
 		nlohmann::json result,
 		std::string failure
 	) {
-		if (Entries.contains(operationId) || Entries.size() >= MAXIMUM_ENTRIES) return;
+		if (Entries.contains(operationId) || Full()) return;
+		ArgumentBytes += arguments.size();
 		Order.push_back(operationId);
 		Entries.emplace(
 			std::move(operationId),

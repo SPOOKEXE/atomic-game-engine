@@ -93,6 +93,10 @@ namespace engine::render {
 		void CancelPending();
 		// Reports whether tickets still need renderer or session work.
 		bool HasPending() const;
+		// Reports whether a ticket waits for a frame to be drawn. A capture whose
+		// frame was submitted only waits for its readback, which Pump completes.
+		// Called by the renderer owner.
+		bool WantsFrame() const;
 		// Reports whether any capture or mutation ticket still belongs to a caller.
 		bool HasOutstanding() const;
 		// Drops terminal tickets and their retained bytes during host shutdown.

@@ -65,7 +65,7 @@ namespace client {
 		// @param universe The worlds and their presentation lanes.
 		// @param requests The product views to collect.
 		// @param extent Pixel extent used by camera-dependent spatial layers.
-		// @param frozen Copies current rows without PreRender. Only an immutable
+		// @param frozen Collects the current tick's rows without PreRender. Only an immutable
 		// data-factory capture uses this path after its snapshot barrier.
 		// @return The number of active camera packets collected.
 		size_t Collect(
