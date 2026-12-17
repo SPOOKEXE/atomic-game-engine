@@ -211,6 +211,7 @@ namespace engine::deform::detail {
 		std::vector<float> NearestEdge;
 		std::vector<uint32_t> CellStart;
 		std::vector<uint32_t> CellItems;
+		std::vector<float> CellBoxes;
 		std::vector<uint32_t> CellKeys;
 		std::vector<uint32_t> Seen;
 	};

@@ -24,12 +24,14 @@
 // on every run.
 
 #include "Descent.hpp"
+#include "Four.hpp"
 #include "ParticleGeometry.hpp"
 
 #include <engine/core/math/Segments.hpp>
 #include <engine/core/math/Triangles.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,17 +85,35 @@ namespace engine::deform::detail {
 			Vector3 Low, High;
 		};
 
+		OffsetBox BoxOf(std::initializer_list<Vector3> points) {
+			OffsetBox box{*points.begin(), *points.begin()};
+			for (const Vector3 &p : points) {
+				box.Low =
+					Vector3(std::min(box.Low.X, p.X), std::min(box.Low.Y, p.Y), std::min(box.Low.Z, p.Z));
+				box.High =
+					Vector3(std::max(box.High.X, p.X), std::max(box.High.Y, p.Y), std::max(box.High.Z, p.Z));
+			}
+			return box;
+		}
+
 		// A grid of points (each face's or edge's centre) by cell of `Cell`,
 		// hashed into buckets: bucket b holds Items[Start[b]] up to
-		// Items[Start[b + 1]], in index order.
+		// Items[Start[b + 1]], in index order. `Boxes` holds their boxes in the
+		// same order, each side of them a run of its own, to test four at once.
 		struct OffsetGrid {
 			float Cell = 1.0f;
 			uint32_t Buckets = 64;
 			std::vector<uint32_t> *Start = nullptr;
 			std::vector<uint32_t> *Items = nullptr;
+			std::vector<float> *Boxes = nullptr;
+			size_t Run = 0;
 
 			int64_t CellOf(float value) const {
-				return int64_t(std::floor(value / Cell));
+				// Rounded down by hand: `std::floor` is a call on targets
+				// without an instruction for it.
+				const float at = value / Cell;
+				const int64_t toward = int64_t(at);
+				return toward - (float(toward) > at ? 1 : 0);
 			}
 
 			uint32_t BucketOf(int64_t x, int64_t y, int64_t z) const {
@@ -106,16 +126,43 @@ namespace engine::deform::detail {
 				return BucketOf(CellOf(p.X), CellOf(p.Y), CellOf(p.Z));
 			}
 
-			// Each bucket of a cell within `reach` of `p` (a bucket may come
-			// twice when two cells share it).
-			template <typename Visit> void EachNear(const Vector3 &p, float reach, Visit &&visit) const {
+			// Each item whose box meets `box`, out of the cells within `reach`
+			// of `p` (one may come twice when two cells share a bucket).
+			template <typename Visit>
+			void EachMeeting(const OffsetBox &box, const Vector3 &p, float reach, Visit &&visit) const {
+				const Four lowX = Four::Of(box.Low.X), lowY = Four::Of(box.Low.Y), lowZ = Four::Of(box.Low.Z);
+				const Four highX = Four::Of(box.High.X), highY = Four::Of(box.High.Y),
+						   highZ = Four::Of(box.High.Z);
+				const float *sides = Boxes->data();
+				auto walk = [&](uint32_t bucket) {
+					const uint32_t end = (*Start)[bucket + 1];
+					for (uint32_t k = (*Start)[bucket]; k < end; k += 4) {
+						const float *at = sides + k;
+						uint32_t meets = Four::MaskUpTo(Four::Load(at), highX) &
+										 Four::MaskUpTo(lowX, Four::Load(at + Run * 3)) &
+										 Four::MaskUpTo(Four::Load(at + Run), highY) &
+										 Four::MaskUpTo(lowY, Four::Load(at + Run * 4)) &
+										 Four::MaskUpTo(Four::Load(at + Run * 2), highZ) &
+										 Four::MaskUpTo(lowZ, Four::Load(at + Run * 5));
+						if (end - k < 4) meets &= (1u << (end - k)) - 1u;
+						for (; meets != 0; meets &= meets - 1)
+							visit((*Items)[k + uint32_t(std::countr_zero(meets))]);
+					}
+				};
 				for (int64_t x = CellOf(p.X - reach); x <= CellOf(p.X + reach); ++x)
 					for (int64_t y = CellOf(p.Y - reach); y <= CellOf(p.Y + reach); ++y)
 						for (int64_t z = CellOf(p.Z - reach); z <= CellOf(p.Z + reach); ++z)
-							visit(BucketOf(x, y, z));
+							walk(BucketOf(x, y, z));
 			}
 
-			void Fill(const std::vector<Vector3> &centres, const std::vector<uint8_t> &alive) {
+			// Each box is kept `below` lower and `above` higher than it is.
+			void Fill(
+				const std::vector<Vector3> &centres,
+				const std::vector<OffsetBox> &boxes,
+				const std::vector<uint8_t> &alive,
+				float below,
+				float above
+			) {
 				size_t entries = 0;
 				for (size_t i = 0; i < centres.size(); ++i)
 					entries += alive[i] ? 1 : 0;
@@ -131,19 +178,18 @@ namespace engine::deform::detail {
 				std::vector<uint32_t> fill(Start->begin(), Start->end() - 1);
 				for (uint32_t i = 0; i < centres.size(); ++i)
 					if (alive[i]) (*Items)[fill[BucketAt(centres[i])]++] = i;
+				// Three more places, so the last four may be read whole.
+				Run = entries + 3;
+				Boxes->assign(Run * 6, 0.0f);
+				for (size_t k = 0; k < entries; ++k) {
+					const OffsetBox &box = boxes[(*Items)[k]];
+					float *at = Boxes->data() + k;
+					at[0] = box.Low.X - below, at[Run] = box.Low.Y - below, at[Run * 2] = box.Low.Z - below;
+					at[Run * 3] = box.High.X + above, at[Run * 4] = box.High.Y + above,
+							 at[Run * 5] = box.High.Z + above;
+				}
 			}
 		};
-
-		OffsetBox BoxOf(std::initializer_list<Vector3> points) {
-			OffsetBox box{*points.begin(), *points.begin()};
-			for (const Vector3 &p : points) {
-				box.Low =
-					Vector3(std::min(box.Low.X, p.X), std::min(box.Low.Y, p.Y), std::min(box.Low.Z, p.Z));
-				box.High =
-					Vector3(std::max(box.High.X, p.X), std::max(box.High.Y, p.Y), std::max(box.High.Z, p.Z));
-			}
-			return box;
-		}
 
 		// A particle's candidate feature before duplicates are dropped.
 		struct OffsetCandidate {
@@ -218,6 +264,7 @@ namespace engine::deform::detail {
 		const auto &positions = system.Positions;
 		const auto &faces = system.Faces;
 		const auto &edges = state.Edges;
+		const auto &rests = system.RestPositions;
 		state.NearestParticle.assign(n, query);
 		state.NearestFace.assign(faces.size(), query);
 		state.NearestEdge.assign(edges.size(), query);
@@ -250,85 +297,76 @@ namespace engine::deform::detail {
 		OffsetGrid grid;
 		grid.Start = &state.CellStart;
 		grid.Items = &state.CellItems;
+		grid.Boxes = &state.CellBoxes;
 
 		// Particle against face, edge and corner.
 		grid.Cell = query + faceReach;
-		grid.Fill(faceCentres, state.FaceAlive);
+		grid.Fill(faceCentres, faceBoxes, state.FaceAlive, query, query);
 		state.Seen.assign(faces.size(), 0);
 		std::vector<OffsetCandidate> candidates;
 		auto holds = [&](uint32_t p) { return weights[p] > 0.0f; };
 		for (uint32_t v = 0; v < n; ++v) {
 			const Vector3 &x = positions[v];
 			candidates.clear();
-			grid.EachNear(x, query + faceReach, [&](uint32_t bucket) {
-				for (uint32_t k = state.CellStart[bucket]; k < state.CellStart[bucket + 1]; ++k) {
-					const uint32_t f = state.CellItems[k];
-					if (state.Seen[f] == v + 1) continue;
-					state.Seen[f] = v + 1;
-					const auto &face = faces[f];
-					if (face[0] == v || face[1] == v || face[2] == v) continue;
-					const OffsetBox &box = faceBoxes[f];
-					if (x.X < box.Low.X - query || x.X > box.High.X + query || x.Y < box.Low.Y - query ||
-						x.Y > box.High.Y + query || x.Z < box.Low.Z - query || x.Z > box.High.Z + query)
-						continue;
-					const core::math::Triangle corners{
-						positions[face[0]], positions[face[1]], positions[face[2]]
-					};
-					const triangles::Nearest nearest = triangles::Closest(x, corners);
-					const Vector3 on = triangles::Evaluate(corners, nearest.Weights);
-					const float distance = ParticleLength(x - on);
-					if (distance >= query) continue;
-					// Built within the radius of each other: the surface's own
-					// neighbours, which its links keep apart, not a contact.
-					const auto &rests = system.RestPositions;
-					const Vector3 &rest = rests[v];
-					if (ParticleLength(
-							rest -
-							triangles::ClosestPoint(rest, {rests[face[0]], rests[face[1]], rests[face[2]]})
-						) < radius)
-						continue;
-					state.NearestParticle[v] = std::min(state.NearestParticle[v], distance);
-					state.NearestFace[f] = std::min(state.NearestFace[f], distance);
-					if (distance >= radius) continue;
-					OffsetCandidate candidate;
-					uint32_t taken[3];
-					int count = 0;
-					const float w[3] = {nearest.Weights.A, nearest.Weights.B, nearest.Weights.C};
-					for (int k = 0; k < 3; ++k)
-						if (w[k] > 0.0f) taken[count++] = face[size_t(k)];
-					if (nearest.On == triangles::Feature::Face) {
-						candidate.Key = FEATURE_FACE | f;
-						candidate.Count = 3;
-						std::copy(face.begin(), face.end(), candidate.Corners);
-					} else if (count == 2) {
-						const uint32_t a = std::min(taken[0], taken[1]), b = std::max(taken[0], taken[1]);
-						uint32_t edge = UINT32_MAX;
-						for (uint32_t e = state.EdgeStart[a]; e < state.EdgeStart[a + 1]; ++e)
-							if (edges[state.EdgeItems[e]][1] == b || edges[state.EdgeItems[e]][0] == b)
-								edge = state.EdgeItems[e];
-						candidate.Key = FEATURE_EDGE | edge;
-						candidate.Count = 2;
-						candidate.Corners[0] = a;
-						candidate.Corners[1] = b;
-					} else {
-						candidate.Key = FEATURE_CORNER | taken[0];
-						candidate.Count = 1;
-						candidate.Corners[0] = taken[0];
-					}
-					bool moves = holds(v);
-					for (int k = 0; k < candidate.Count; ++k)
-						moves = moves || holds(candidate.Corners[k]);
-					if (!moves) continue;
-					const Vector3 across = (positions[face[1]] - positions[face[0]])
-											   .Cross(positions[face[2]] - positions[face[0]]);
-					const Vector3 out = x - on;
-					if (distance > 1e-7f)
-						candidate.Normal = out / distance;
-					else
-						candidate.Normal =
-							across.MagnitudeSquared() > 1e-18f ? across.Unit() : Vector3(0, 1, 0);
-					candidates.push_back(candidate);
+			grid.EachMeeting({x, x}, x, query + faceReach, [&](uint32_t f) {
+				if (state.Seen[f] == v + 1) return;
+				state.Seen[f] = v + 1;
+				const auto &face = faces[f];
+				if (face[0] == v || face[1] == v || face[2] == v) return;
+				const core::math::Triangle corners{
+					positions[face[0]], positions[face[1]], positions[face[2]]
+				};
+				const triangles::Nearest nearest = triangles::Closest(x, corners);
+				const Vector3 on = triangles::Evaluate(corners, nearest.Weights);
+				const float distance = ParticleLength(x - on);
+				if (distance >= query) return;
+				// Built within the radius of each other: the surface's own
+				// neighbours, which its links keep apart, not a contact.
+				const Vector3 &rest = rests[v];
+				if (ParticleLength(
+						rest - triangles::ClosestPoint(rest, {rests[face[0]], rests[face[1]], rests[face[2]]})
+					) < radius)
+					return;
+				state.NearestParticle[v] = std::min(state.NearestParticle[v], distance);
+				state.NearestFace[f] = std::min(state.NearestFace[f], distance);
+				if (distance >= radius) return;
+				OffsetCandidate candidate;
+				uint32_t taken[3];
+				int count = 0;
+				const float w[3] = {nearest.Weights.A, nearest.Weights.B, nearest.Weights.C};
+				for (int k = 0; k < 3; ++k)
+					if (w[k] > 0.0f) taken[count++] = face[size_t(k)];
+				if (nearest.On == triangles::Feature::Face) {
+					candidate.Key = FEATURE_FACE | f;
+					candidate.Count = 3;
+					std::copy(face.begin(), face.end(), candidate.Corners);
+				} else if (count == 2) {
+					const uint32_t a = std::min(taken[0], taken[1]), b = std::max(taken[0], taken[1]);
+					uint32_t edge = UINT32_MAX;
+					for (uint32_t e = state.EdgeStart[a]; e < state.EdgeStart[a + 1]; ++e)
+						if (edges[state.EdgeItems[e]][1] == b || edges[state.EdgeItems[e]][0] == b)
+							edge = state.EdgeItems[e];
+					candidate.Key = FEATURE_EDGE | edge;
+					candidate.Count = 2;
+					candidate.Corners[0] = a;
+					candidate.Corners[1] = b;
+				} else {
+					candidate.Key = FEATURE_CORNER | taken[0];
+					candidate.Count = 1;
+					candidate.Corners[0] = taken[0];
 				}
+				bool moves = holds(v);
+				for (int k = 0; k < candidate.Count; ++k)
+					moves = moves || holds(candidate.Corners[k]);
+				if (!moves) return;
+				const Vector3 across =
+					(positions[face[1]] - positions[face[0]]).Cross(positions[face[2]] - positions[face[0]]);
+				const Vector3 out = x - on;
+				if (distance > 1e-7f)
+					candidate.Normal = out / distance;
+				else
+					candidate.Normal = across.MagnitudeSquared() > 1e-18f ? across.Unit() : Vector3(0, 1, 0);
+				candidates.push_back(candidate);
 			});
 			if (candidates.empty()) continue;
 			// One contact per feature, and none with an edge or corner of a face
@@ -376,65 +414,55 @@ namespace engine::deform::detail {
 
 		// Edge against edge, round each edge's centre.
 		grid.Cell = query + 2.0f * edgeReach;
-		grid.Fill(edgeCentres, state.EdgeAlive);
+		grid.Fill(edgeCentres, edgeBoxes, state.EdgeAlive, query, 0.0f);
 		state.Seen.assign(edges.size(), 0);
 		for (uint32_t e = 0; e < edges.size(); ++e) {
 			if (!state.EdgeAlive[e]) continue;
 			const auto &[a0, a1] = edges[e];
-			grid.EachNear(edgeCentres[e], query + 2.0f * edgeReach, [&](uint32_t bucket) {
-				for (uint32_t k = state.CellStart[bucket]; k < state.CellStart[bucket + 1]; ++k) {
-					const uint32_t other = state.CellItems[k];
-					if (other <= e || state.Seen[other] == e + 1) continue;
-					state.Seen[other] = e + 1;
-					const auto &[b0, b1] = edges[other];
-					if (a0 == b0 || a0 == b1 || a1 == b0 || a1 == b1) continue;
-					const OffsetBox &mine = edgeBoxes[e], &theirs = edgeBoxes[other];
-					if (mine.Low.X - query > theirs.High.X || theirs.Low.X - query > mine.High.X ||
-						mine.Low.Y - query > theirs.High.Y || theirs.Low.Y - query > mine.High.Y ||
-						mine.Low.Z - query > theirs.High.Z || theirs.Low.Z - query > mine.High.Z)
-						continue;
-					const auto [s, t] = segments::ClosestBetween(
-						{positions[a0], positions[a1]}, {positions[b0], positions[b1]}
-					);
-					const Vector3 offset = ParticleLerp(positions[a0], positions[a1], s) -
-										   ParticleLerp(positions[b0], positions[b1], t);
-					const float distance = ParticleLength(offset);
-					if (distance >= query) continue;
-					{
-						const auto &rest = system.RestPositions;
-						const auto [rs, rt] =
-							segments::ClosestBetween({rest[a0], rest[a1]}, {rest[b0], rest[b1]});
-						if (ParticleLength(
-								ParticleLerp(rest[a0], rest[a1], rs) - ParticleLerp(rest[b0], rest[b1], rt)
-							) < radius)
-							continue;
-					}
-					state.NearestEdge[e] = std::min(state.NearestEdge[e], distance);
-					state.NearestEdge[other] = std::min(state.NearestEdge[other], distance);
-					// Where either nearest point is an end, the particle's own
-					// contact with the other edge covers it.
-					if (distance >= radius || s <= 1e-4f || s >= 1.0f - 1e-4f || t <= 1e-4f ||
-						t >= 1.0f - 1e-4f)
-						continue;
-					if (!holds(a0) && !holds(a1) && !holds(b0) && !holds(b1)) continue;
-					Touch touch;
-					touch.Kind = TouchKind::Edges;
-					touch.Count = 4;
-					touch.Particles[0] = a0;
-					touch.Particles[1] = a1;
-					touch.Particles[2] = b0;
-					touch.Particles[3] = b1;
-					touch.KeyA = e;
-					touch.KeyB = other;
-					const Vector3 across =
-						(positions[a1] - positions[a0]).Cross(positions[b1] - positions[b0]);
-					touch.Normal = distance > 1e-7f ? offset / distance
-													: (across.MagnitudeSquared() > 1e-18f ? across.Unit()
-																						  : Vector3(0, 1, 0));
-					touch.Offset = radius;
-					touch.Friction = friction;
-					state.Touches.push_back(touch);
+			const Vector3 &low = edgeBoxes[e].Low;
+			const OffsetBox mine{Vector3(low.X - query, low.Y - query, low.Z - query), edgeBoxes[e].High};
+			grid.EachMeeting(mine, edgeCentres[e], query + 2.0f * edgeReach, [&](uint32_t other) {
+				if (other <= e || state.Seen[other] == e + 1) return;
+				state.Seen[other] = e + 1;
+				const auto &[b0, b1] = edges[other];
+				if (a0 == b0 || a0 == b1 || a1 == b0 || a1 == b1) return;
+				const auto [s, t] =
+					segments::ClosestBetween({positions[a0], positions[a1]}, {positions[b0], positions[b1]});
+				const Vector3 offset = ParticleLerp(positions[a0], positions[a1], s) -
+									   ParticleLerp(positions[b0], positions[b1], t);
+				const float distance = ParticleLength(offset);
+				if (distance >= query) return;
+				{
+					const auto [rs, rt] =
+						segments::ClosestBetween({rests[a0], rests[a1]}, {rests[b0], rests[b1]});
+					if (ParticleLength(
+							ParticleLerp(rests[a0], rests[a1], rs) - ParticleLerp(rests[b0], rests[b1], rt)
+						) < radius)
+						return;
 				}
+				state.NearestEdge[e] = std::min(state.NearestEdge[e], distance);
+				state.NearestEdge[other] = std::min(state.NearestEdge[other], distance);
+				// Where either nearest point is an end, the particle's own
+				// contact with the other edge covers it.
+				if (distance >= radius || s <= 1e-4f || s >= 1.0f - 1e-4f || t <= 1e-4f || t >= 1.0f - 1e-4f)
+					return;
+				if (!holds(a0) && !holds(a1) && !holds(b0) && !holds(b1)) return;
+				Touch touch;
+				touch.Kind = TouchKind::Edges;
+				touch.Count = 4;
+				touch.Particles[0] = a0;
+				touch.Particles[1] = a1;
+				touch.Particles[2] = b0;
+				touch.Particles[3] = b1;
+				touch.KeyA = e;
+				touch.KeyB = other;
+				const Vector3 across = (positions[a1] - positions[a0]).Cross(positions[b1] - positions[b0]);
+				touch.Normal = distance > 1e-7f
+								   ? offset / distance
+								   : (across.MagnitudeSquared() > 1e-18f ? across.Unit() : Vector3(0, 1, 0));
+				touch.Offset = radius;
+				touch.Friction = friction;
+				state.Touches.push_back(touch);
 			});
 		}
 
