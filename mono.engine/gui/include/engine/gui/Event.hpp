@@ -178,6 +178,11 @@ namespace engine::gui {
 		//
 		// @since v0.27
 		bool Passive = false;
+
+		// The finger that did it, as `Pointer::Finger`, or zero for the mouse.
+		//
+		// @since v0.27
+		uint32_t Finger = 0;
 	};
 
 }

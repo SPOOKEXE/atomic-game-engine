@@ -825,7 +825,7 @@ namespace engine::render {
 		if (!MakeSpatialPickRay(screen, pointer, projection, pickRay)) return false;
 
 		SpatialPickSelection selection;
-		const Entity capturedCollector = router.CapturedCollector(store);
+		const Entity capturedCollector = router.CapturedCollector(store, pointer.Finger);
 
 		store.Each<const gui::SpatialCanvas>([&](Entity collector, const gui::SpatialCanvas &spatial) {
 			SpatialPickCandidate projected;
@@ -888,6 +888,16 @@ namespace engine::render {
 	void RouteHeldTool(
 		Store &store, const gui::DrawList &list, const gui::Router &router, const gui::Pointer &routed
 	) {
+		if (routed.Finger != 0) {
+			// A finger uses the tool by tapping, so one that steers the thumbstick
+			// or turns the camera does not swing it.
+			if (routed.Tapped && router.CapturedCollector(store, routed.Finger) == ecs::NULL_ENTITY &&
+				!router.WantsPointer(store, list, routed)) {
+				scene::PressTool(store);
+				scene::ReleaseTool(store);
+			}
+			return;
+		}
 		if (router.PrimaryHeld()) {
 			if (!routed.Down || routed.Cancelled) scene::ReleaseTool(store);
 			return;
@@ -909,7 +919,7 @@ namespace engine::render {
 	) {
 		pointer.Collector = ecs::NULL_ENTITY;
 		pointer.ScreenOnly = true;
-		const Entity captured = router.CapturedCollector(store);
+		const Entity captured = router.CapturedCollector(store, pointer.Finger);
 		const bool spatialCapture =
 			captured != ecs::NULL_ENTITY && (store.Get<gui::SpatialCanvas>(captured) != nullptr ||
 											 store.IsA(captured, gui::GuiClass("SurfaceGui")) ||
@@ -922,7 +932,7 @@ namespace engine::render {
 		if (ResolveSpatialPointer(
 				store, list, screen, pointer, router, spatial, camera, frame, projectionAspect, geometryFrame
 			)) {
-			const bool begins = pointer.Down && !pointer.Cancelled && !router.PrimaryHeld();
+			const bool begins = pointer.Down && !pointer.Cancelled && !router.PrimaryHeld(pointer.Finger);
 			if (begins && HeldToolTakesPress(store, spatial.Collector)) return pointer;
 			pointer.Position = spatial.Position;
 			pointer.Collector = spatial.Collector;

@@ -92,7 +92,13 @@ replicates it.
 - Focus lives in `GuiServiceState::FocusedTextBox`, because the script layer cannot
   reach a router. Hover and press are copied into `PointerInteraction`, and each
   router clears only what it wrote.
-- Only a press moves focus, and a press on nothing releases it. The handle is
+- Every pointer has its own `PointerGesture`: the mouse, and each finger by
+  `Pointer::Finger` until it lifts. Lifting one ends only what it held, and then it
+  is over nothing. A field a press needs goes in the gesture, not on the router.
+- A finger that travels from a press along an axis an ancestor `ScrollingFrame`
+  scrolls takes that frame, and the press ends without `Activated`.
+- Only a press moves focus, and a press on nothing releases it. A finger moves it on
+  the lift of a tap instead, so a scroll never raises a keyboard. The handle is
   checked when read, so a destroyed box reads as null. Reparenting keeps focus.
 - A host calls `InstallGuiServices`, since `scene::InstallServices` cannot. Without
   it focus and selection silently answer no. A replica calls it every tick: it

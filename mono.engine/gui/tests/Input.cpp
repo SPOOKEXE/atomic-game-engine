@@ -201,6 +201,84 @@ TEST_CASE("a cancel ends capture without a press or activation", "[gui][input][t
 	}
 }
 
+TEST_CASE("each finger holds its own press and scrolls what it pressed", "[gui][input][touch]") {
+	World world("gui_input.fingers");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity attack = world.Make("TextButton", screen);
+	world.Box(attack, 300.0f, 0.0f, 80.0f, 80.0f);
+	const Entity box = world.Make("TextBox", screen);
+	world.Box(box, 300.0f, 100.0f, 80.0f, 40.0f);
+	const Entity frame = world.Make("ScrollingFrame", screen);
+	world.Box(frame, 0.0f, 0.0f, 200.0f, 100.0f);
+	Scrolling scrolling;
+	scrolling.Direction = ScrollingDirection::Y;
+	scrolling.CanvasSize = UDim2{0.0f, 600.0f, 0.0f, 400.0f};
+	world.Data.Set(frame, scrolling);
+	const Entity row = world.Make("TextButton", frame);
+	world.Box(row, 0.0f, 0.0f, 180.0f, 90.0f);
+	world.Compile();
+
+	const auto finger = [&](uint32_t id, float x, float y, bool down) {
+		Pointer pointer;
+		pointer.Finger = id;
+		pointer.Position = Vector2{x, y};
+		pointer.Down = down;
+		const auto events = world.Route.Update(world.Data, world.List.Commands(), pointer);
+		for (const GuiEvent &event : events)
+			CHECK(event.Finger == id);
+		return std::vector<GuiEvent>(events.begin(), events.end());
+	};
+	const auto scrolledTo = [&] { return world.Data.Get<Scrolling>(frame)->CanvasPosition; };
+
+	SECTION("two fingers press two buttons, and lifting one ends only its own") {
+		CHECK(world.Has(finger(1, 340.0f, 40.0f, true), EventKind::InputBegan, attack));
+		CHECK(world.Has(finger(2, 40.0f, 40.0f, true), EventKind::InputBegan, row));
+		const auto lifted = finger(2, 40.0f, 40.0f, false);
+		CHECK(world.Has(lifted, EventKind::Activated, row));
+		CHECK(world.Has(lifted, EventKind::MouseLeave, row));
+		CHECK_FALSE(world.Has(lifted, EventKind::InputEnded, attack));
+		CHECK(world.Route.Pressed() == attack);
+		CHECK(world.Has(finger(1, 340.0f, 40.0f, false), EventKind::Activated, attack));
+		CHECK(world.Route.Pressed() == NULL_ENTITY);
+		CHECK(world.Route.Hovered() == NULL_ENTITY);
+	}
+
+	SECTION("a finger that travels from a row scrolls the list and clicks nothing") {
+		finger(1, 340.0f, 40.0f, true);
+		finger(2, 40.0f, 80.0f, true);
+		CHECK_FALSE(world.Has(finger(2, 40.0f, 75.0f, true), EventKind::InputEnded, row));
+		const auto taken = finger(2, 40.0f, 60.0f, true);
+		CHECK(world.Has(taken, EventKind::InputEnded, row));
+		finger(2, 20.0f, 20.0f, true);
+		CHECK(scrolledTo().Y == Approx(40.0f));
+		CHECK(scrolledTo().X == 0.0f);
+		CHECK_FALSE(world.Has(finger(2, 20.0f, 20.0f, false), EventKind::Activated, row));
+		CHECK(world.Route.Pressed() == attack);
+	}
+
+	SECTION("a finger moving across the scroll axis keeps its press") {
+		finger(1, 40.0f, 40.0f, true);
+		finger(1, 90.0f, 42.0f, true);
+		CHECK(world.Route.Pressed() == row);
+		CHECK(scrolledTo().Y == 0.0f);
+	}
+
+	SECTION("a tap focuses a text box when it lifts, and a tap elsewhere releases it") {
+		CHECK_FALSE(world.Has(finger(1, 340.0f, 120.0f, true), EventKind::Focused, box));
+		CHECK(world.Has(finger(1, 340.0f, 120.0f, false), EventKind::Focused, box));
+		CHECK(FocusedTextBox(world.Data) == box);
+		finger(1, 500.0f, 300.0f, true);
+		CHECK(world.Has(finger(1, 500.0f, 300.0f, false), EventKind::FocusReleased, box));
+	}
+
+	SECTION("a mouse that travels from a row keeps its press") {
+		world.Move(40.0f, 80.0f, true);
+		world.Move(40.0f, 20.0f, true);
+		CHECK(world.Route.Pressed() == row);
+		CHECK(scrolledTo().Y == 0.0f);
+	}
+}
+
 TEST_CASE("GuiState follows the pointer of the viewer that routes it", "[gui][input]") {
 	World world("gui_input.gui_state");
 	const Entity screen = world.Make("ScreenGui");
