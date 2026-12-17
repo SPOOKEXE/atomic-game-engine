@@ -237,7 +237,7 @@ namespace engine::script {
 
 		// The message a failed protected call left on the stack, popped.
 		std::string PopError(lua_State *state) {
-			const char *message = lua_tostring(state, -1);
+			const char *message = ErrorText(state, -1);
 			std::string error = message != nullptr ? message : "the controller raised";
 			lua_pop(state, 1);
 			return error;

@@ -820,7 +820,7 @@ return setmetatable({
 
 		const int results = 1;
 		if (CallLuauValue(state, static_cast<int>(arguments.size()), results, 0) != LUA_OK) {
-			const char *message = lua_tostring(state, -1);
+			const char *message = ErrorText(state, -1);
 			ENGINE_ERROR("host callback failed: {}", message != nullptr ? message : "unknown");
 			lua_pop(state, 1);
 			return false;

@@ -1223,6 +1223,18 @@ set(BUILD_SHARED_LIBS    OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${MONO_VENDOR}/quickjs" EXCLUDE_FROM_ALL)
 
+# `quickjs.c` and the frame accessors as one unit, because the accessors need the
+# types it keeps private. See `QuickJsFrames.c`.
+set(MONO_QUICKJS_FRAMES "${CMAKE_SOURCE_DIR}/mono.build/quickjs")
+get_target_property(qjs_sources qjs SOURCES)
+if(NOT "quickjs.c" IN_LIST qjs_sources)
+	message(FATAL_ERROR "mono.vendor/quickjs no longer builds quickjs.c. See mono.build/quickjs.")
+endif()
+list(REMOVE_ITEM qjs_sources quickjs.c)
+list(APPEND qjs_sources "${MONO_QUICKJS_FRAMES}/QuickJsFrames.c")
+set_property(TARGET qjs PROPERTY SOURCES "${qjs_sources}")
+target_include_directories(qjs PUBLIC "${MONO_QUICKJS_FRAMES}")
+
 # Same reason as Crypto++, BLAKE3, Zstd and Luau.
 mono_vendor_system(qjs)
 

@@ -19,9 +19,9 @@ namespace engine::script {
 
 	std::string ReportFailedThread(lua_State *thread, std::string_view fallback) {
 		LuauContext &context = ContextOf(thread);
-		const char *message = lua_tostring(thread, -1);
+		const char *message = ErrorText(thread, -1);
 		std::string failure = message != nullptr ? message : std::string(fallback);
-		if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
+		if (const std::string trace = ThreadTrace(thread); !trace.empty()) {
 			failure += "\n";
 			failure += trace;
 		}
@@ -41,6 +41,7 @@ namespace engine::script {
 		if (parent == nullptr) {
 			context.ThreadSources.erase(thread);
 			context.InvocationSources.erase(thread);
+			context.Labels.Drop(thread);
 		} else {
 			context.ThreadSources.insert_or_assign(thread, ExecutionSource(parent));
 		}

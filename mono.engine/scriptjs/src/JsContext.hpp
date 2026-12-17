@@ -40,6 +40,7 @@
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
+#include <engine/script/Traceback.hpp>
 #include <engine/script/Tweens.hpp>
 
 #include <cstdint>
@@ -296,6 +297,13 @@ namespace engine::script {
 		JSClassID RaycastParamsClass = 0;
 		// `DateTime`, an `int64_t` of Unix milliseconds.
 		JSClassID DateTimeClass = 0;
+		// What `debug.traceback` returns, with the bytes the live ones hold. The
+		// runtime frees the last of them after this is gone, so the count is
+		// shared.
+		JSClassID TracebackClass = 0;
+		std::shared_ptr<size_t> TracebackBytes = std::make_shared<size_t>(0);
+		// `debug.addlabel`'s, by frame.
+		FrameLabels Labels{UINT32_MAX - 1};
 
 		// What `TweenService.Create` hands back. A class of its own rather than
 		// an instance object, for the reason `TAG_TWEEN` gives on the Luau side:

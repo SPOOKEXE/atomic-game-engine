@@ -1182,12 +1182,12 @@ namespace engine::script {
 		}
 
 		if (status != LUA_OK && status != LUA_BREAK) {
-			const char *message = lua_tostring(thread, -1);
+			const char *message = ErrorText(thread, -1);
 			Error = message != nullptr ? message : "the script failed";
 
 			// The traceback is what makes a script error actionable, and it has
 			// to be read off the thread that failed before it is discarded.
-			if (const char *trace = lua_debugtrace(thread); trace != nullptr) {
+			if (const std::string trace = ThreadTrace(thread); !trace.empty()) {
 				Error += "\n";
 				Error += trace;
 			}
@@ -1533,7 +1533,7 @@ namespace engine::script {
 			std::free(bytecode);
 
 			if (loaded != 0) {
-				const char *message = lua_tostring(thread, -1);
+				const char *message = ErrorText(thread, -1);
 				luaL_errorL(state, "%s", message != nullptr ? message : "could not load the module");
 			}
 			CompileNative(context, thread, debugging);
@@ -1563,7 +1563,7 @@ namespace engine::script {
 				return AwaitModule(state, context, tables, module);
 			}
 			if (status != LUA_OK) {
-				const char *message = lua_tostring(thread, -1);
+				const char *message = ErrorText(thread, -1);
 				luaL_errorL(state, "%s", message != nullptr ? message : "the module raised");
 			}
 			const bool ok = lua_toboolean(thread, -2) != 0;

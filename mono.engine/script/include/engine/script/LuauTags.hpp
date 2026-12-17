@@ -149,5 +149,9 @@ namespace engine::script {
 		// `VRService`, a userdata for `TAG_INPUT_SERVICE`'s reason: `VREnabled`
 		// changes when a headset is emulated or connected. No payload.
 		TAG_VR_SERVICE = 32,
+
+		// What `debug.traceback` returns, a `Traceback` held inline. Has a
+		// destructor.
+		TAG_TRACEBACK = 33,
 	};
 }

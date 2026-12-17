@@ -26,6 +26,9 @@ here too.
 - **`BigInt` is left out.** `JS_AddIntrinsicBigInt` on a raw context leaves an
   object alive and `JS_FreeRuntime` asserts on teardown. Check the teardown again
   before you add it. `JavaScriptRuntime.cpp` lists the other intrinsics and why.
+- **`mono.build/quickjs/QuickJsFrames.c` is what builds `quickjs.c`**, to read call
+  frames. It keeps a mark in the high half of a frame's function tag, so check it
+  when you bump QuickJS.
 - **QuickJS reports an error by returning.** A `ScriptCall` reader throws a C++
   type that the trampoline catches, and nothing may escape that frame: its caller
   is C.

@@ -486,6 +486,7 @@ namespace engine::script {
 			// zero in a string a script built survives instead of truncating the
 			// value at it.
 			if (property->Type == PropertyType::String) {
+				(void)ReplaceTraceback(state, 3);
 				size_t length = 0;
 				const char *text = luaL_checklstring(state, 3, &length);
 				const std::string value(text, length);

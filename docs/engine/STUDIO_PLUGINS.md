@@ -134,7 +134,8 @@ view of the world.
 
 `debug.profilebegin(label)` and `debug.profileend()` open and close a span in
 the frame graph (Script category). A span still open when the current callback
-returns or yields is closed there.
+returns or yields is closed there. `debug.traceback` and `debug.addlabel` are in
+[SCRIPT_TRACEBACKS.md](SCRIPT_TRACEBACKS.md).
 
 An `AnimationTrack` with `IsPlaying` set plays in a world that is not running,
 as a preview: Studio advances playing tracks by the frame time and the

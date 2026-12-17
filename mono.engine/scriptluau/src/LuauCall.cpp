@@ -77,6 +77,7 @@ namespace engine::script {
 		void ReadLuauAttribute(lua_State *state, int index, AttributeValue &value) {
 			value.Type = ecs::PropertyType::Opaque;
 
+			(void)ReplaceTraceback(state, index);
 			switch (lua_type(state, index)) {
 			case LUA_TBOOLEAN:
 				value.Type = ecs::PropertyType::Bool;
@@ -397,7 +398,7 @@ namespace engine::script {
 					Context.ReadOnlyDepth--;
 				}
 				if (status != LUA_OK) {
-					const char *message = lua_tostring(State, -1);
+					const char *message = ErrorText(State, -1);
 					error = message != nullptr ? message : "the callback raised";
 					lua_pop(State, 1);
 					return false;
@@ -443,6 +444,7 @@ namespace engine::script {
 			}
 
 			std::string AsString(size_t index) override {
+				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
 				const char *text = luaL_checklstring(State, Slot(index), &length);
 
@@ -453,6 +455,7 @@ namespace engine::script {
 			}
 
 			Name AsName(size_t index) override {
+				(void)ReplaceTraceback(State, Slot(index));
 				size_t length = 0;
 				const char *text = luaL_checklstring(State, Slot(index), &length);
 				return NameOfLuauString(text, length);

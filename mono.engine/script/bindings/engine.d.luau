@@ -7310,15 +7310,75 @@ declare DockWidgetPluginGuiInfo: {
 -- typed as the module it names.
 declare require: (module: Instance | string) -> any
 
--- Roblox's `debug`. `info` takes any of the options "slnaf" and answers in their
--- order; neither reaches a local, an upvalue or an environment. A label opens a
+-- One line of a `Traceback`. `Kind` is "Frame" for a function that was running,
+-- "Label" for a `debug.addlabel` mark in the frame above it, "Start" and "Stop"
+-- around what `insert` put in, and "Gap" for lines left out of a deep one.
+-- `Line` is 0 where it is not known, and `Depth` counts the blocks around it.
+export type TracebackStep = {
+	read Kind: "Frame" | "Label" | "Start" | "Stop" | "Gap",
+	read Source: string,
+	read Line: number,
+	read Name: string,
+	read Thread: string,
+	read Depth: number,
+}
+
+-- What `debug.traceback` returns: a message and the steps under it, innermost
+-- first. `tostring`, `..`, `print`, `#` and every string method read it as the
+-- text Roblox's returns; `type`, `==` and `table.concat` need `tostring` first.
+-- `Steps` is a copy, and `for index, step in trace do` walks one too.
+declare extern type Traceback with
+	read Message: string?
+	read Steps: { TracebackStep }
+	-- Copies `other` in below the calling function's own frame, or at the end when
+	-- this holds no such frame. `at` names a label or a step number to put it below
+	-- instead. `start` and `stop` copy only what lies between those two labels of
+	-- `other`. Returns the same traceback.
+	function insert(self, other: Traceback, at: (string | number)?, start: string?, stop: string?): Traceback
+	function byte(self, i: number?, j: number?): ...number
+	function find(self, pattern: string, init: number?, plain: boolean?): (number?, number?, ...string)
+	function format(self, ...: any): string
+	function gmatch(self, pattern: string): () -> ...string
+	function gsub(self, pattern: string, replace: any, most: number?): (string, number)
+	function len(self): number
+	function lower(self): string
+	function match(self, pattern: string, init: number?): ...string
+	function rep(self, count: number): string
+	function reverse(self): string
+	function split(self, separator: string?): { string }
+	function sub(self, i: number, j: number?): string
+	function upper(self): string
+	function __concat(self, other: string | number | Traceback): string
+	function __len(self): number
+	function __iter(self): ((any, number?) -> (number?, TracebackStep), { TracebackStep }, number)
+end
+
+-- Joins tracebacks: `traceback.insert(target, other)` is `target:insert(other)`.
+declare traceback: {
+	insert: (
+		target: Traceback,
+		other: Traceback,
+		at: (string | number)?,
+		start: string?,
+		stop: string?
+	) -> Traceback,
+}
+
+-- Roblox's `debug`, whose `traceback` returns a `Traceback`. `addlabel` marks the
+-- current line of the calling function in every later traceback of its thread,
+-- until that call returns; the same name moves the mark. `traceback` takes
+-- `(message: string?, level: number?)`, with a thread before them or not. Its
+-- type names neither form, or the checker refuses `xpcall(f, debug.traceback)`.
+--
+-- `info` takes any of the options "slnaf" and answers in their order. Nothing
+-- here reaches a local, an upvalue or an environment. A profile label opens a
 -- span in the frame graph, and the end of the callback closes any left open.
 declare debug: {
 	info: ((thread: thread, level: number, options: string) -> ...any)
 		& ((level: number, options: string) -> ...any)
 		& ((func: (...any) -> ...any, options: string) -> ...any),
-	traceback: ((message: string?, level: number?) -> string)
-		& ((thread: thread, message: string?, level: number?) -> string),
+	traceback: (...any) -> Traceback,
+	addlabel: (name: string) -> (),
 	profilebegin: (label: string) -> (),
 	profileend: () -> (),
 }

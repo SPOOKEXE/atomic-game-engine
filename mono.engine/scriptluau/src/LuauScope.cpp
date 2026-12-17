@@ -36,7 +36,7 @@ namespace engine::script {
 				if (CallLuauValue(state, 1, 0, 0) == LUA_OK) {
 					return;
 				}
-				const char *handlerError = lua_tostring(state, -1);
+				const char *handlerError = ErrorText(state, -1);
 				ENGINE_WARN(
 					"[script] Scope error handler failed while handling {}: {}",
 					operation,
@@ -50,7 +50,7 @@ namespace engine::script {
 		void RunCallback(lua_State *state, ScopePayload &scope, CallbackRef reference) {
 			PushLuauValue(state, reference);
 			if (CallLuauValue(state, 0, 0, 0) != LUA_OK) {
-				const char *message = lua_tostring(state, -1);
+				const char *message = ErrorText(state, -1);
 				ReportFailure(
 					state, scope, "callback cleanup", message != nullptr ? message : "non-string error"
 				);
@@ -89,7 +89,7 @@ namespace engine::script {
 				}
 				lua_pushvalue(state, -2);
 				if (CallLuauValue(state, 1, 0, 0) != LUA_OK) {
-					const char *message = lua_tostring(state, -1);
+					const char *message = ErrorText(state, -1);
 					ReportFailure(state, scope, method, message != nullptr ? message : "non-string error");
 					lua_pop(state, 1);
 				}

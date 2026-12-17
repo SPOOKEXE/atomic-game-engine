@@ -4827,6 +4827,32 @@
 			]
 		},
 		{
+			"name": "Traceback",
+			"members": [
+				{"kind":"property","name":"Message","type":"string?","writable":false},
+				{"kind":"property","name":"Steps","type":"{TracebackStep}","writable":false},
+				{"kind":"method","name":"byte","parameters":[{"name":"i","type":"number?"},{"name":"j","type":"number?"}],"returns":"(...number)"},
+				{"kind":"method","name":"find","parameters":[{"name":"pattern","type":"string"},{"name":"init","type":"number?"},{"name":"plain","type":"boolean?"}],"returns":"(number?, number?, ...string)"},
+				{"kind":"method","name":"format","parameters":[{"name":"...","type":"any"}],"returns":"string"},
+				{"kind":"method","name":"gmatch","parameters":[{"name":"pattern","type":"string"}],"returns":"() -> (...string)"},
+				{"kind":"method","name":"gsub","parameters":[{"name":"pattern","type":"string"},{"name":"replace","type":"any"},{"name":"most","type":"number?"}],"returns":"(string, number)"},
+				{"kind":"method","name":"insert","parameters":[{"name":"other","type":"Traceback"},{"name":"at","type":"(number | string)?"},{"name":"start","type":"string?"},{"name":"stop","type":"string?"}],"returns":"Traceback"},
+				{"kind":"method","name":"len","parameters":[],"returns":"number"},
+				{"kind":"method","name":"lower","parameters":[],"returns":"string"},
+				{"kind":"method","name":"match","parameters":[{"name":"pattern","type":"string"},{"name":"init","type":"number?"}],"returns":"(...string)"},
+				{"kind":"method","name":"rep","parameters":[{"name":"count","type":"number"}],"returns":"string"},
+				{"kind":"method","name":"reverse","parameters":[],"returns":"string"},
+				{"kind":"method","name":"split","parameters":[{"name":"separator","type":"string?"}],"returns":"{string}"},
+				{"kind":"method","name":"sub","parameters":[{"name":"i","type":"number"},{"name":"j","type":"number?"}],"returns":"string"},
+				{"kind":"method","name":"upper","parameters":[],"returns":"string"}
+			],
+			"operators": [
+				{"name":"__concat","parameters":[{"name":"other","type":"Traceback | number | string"}],"returns":"string"},
+				{"name":"__iter","parameters":[],"returns":"((any, number?) -> (number?, TracebackStep), {TracebackStep}, number)"},
+				{"name":"__len","parameters":[],"returns":"number"}
+			]
+		},
+		{
 			"name": "Tween",
 			"members": [
 				{"kind":"method","name":"Cancel","parameters":[],"returns":"boolean"},
@@ -7023,13 +7049,13 @@
 			"name": "debug",
 			"kind": "library",
 			"functions": [
+				{"name":"addlabel","parameters":[{"name":"name","type":"string"}],"returns":"()"},
 				{"name":"info","parameters":[{"name":"thread","type":"thread"},{"name":"level","type":"number"},{"name":"options","type":"string"}],"returns":"(...any)"},
 				{"name":"info","parameters":[{"name":"level","type":"number"},{"name":"options","type":"string"}],"returns":"(...any)"},
 				{"name":"info","parameters":[{"name":"func","type":"(...any) -> (...any)"},{"name":"options","type":"string"}],"returns":"(...any)"},
 				{"name":"profilebegin","parameters":[{"name":"label","type":"string"}],"returns":"()"},
 				{"name":"profileend","parameters":[],"returns":"()"},
-				{"name":"traceback","parameters":[{"name":"message","type":"string?"},{"name":"level","type":"number?"}],"returns":"string"},
-				{"name":"traceback","parameters":[{"name":"thread","type":"thread"},{"name":"message","type":"string?"},{"name":"level","type":"number?"}],"returns":"string"}
+				{"name":"traceback","parameters":[{"name":"...","type":"any"}],"returns":"Traceback"}
 			],
 			"values": []
 		},
@@ -7165,6 +7191,14 @@
 			"overloads": [
 				{"parameters":[],"returns":"number"}
 			]
+		},
+		{
+			"name": "traceback",
+			"kind": "library",
+			"functions": [
+				{"name":"insert","parameters":[{"name":"target","type":"Traceback"},{"name":"other","type":"Traceback"},{"name":"at","type":"(number | string)?"},{"name":"start","type":"string?"},{"name":"stop","type":"string?"}],"returns":"Traceback"}
+			],
+			"values": []
 		},
 		{
 			"name": "wait",
@@ -8254,6 +8288,17 @@
 				{"name":"RollingResistancePriority","type":"number?"},
 				{"name":"StaticFriction","type":"number?"},
 				{"name":"SurfaceVelocity","type":"Vector3?"}
+			]
+		},
+		{
+			"name": "TracebackStep",
+			"fields": [
+				{"name":"Depth","type":"number"},
+				{"name":"Kind","type":"\"Frame\" | \"Gap\" | \"Label\" | \"Start\" | \"Stop\""},
+				{"name":"Line","type":"number"},
+				{"name":"Name","type":"string"},
+				{"name":"Source","type":"string"},
+				{"name":"Thread","type":"string"}
 			]
 		},
 		{

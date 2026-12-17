@@ -74,6 +74,13 @@ namespace engine::script {
 	// Rewrites the compiled chunk names `RegisterJsSource` made, and the lines a
 	// source map covers, into script paths an author can open.
 	std::string NameJsSources(JSContext *context, std::string text);
+
+	// `debug.traceback` and `debug.addlabel` on the `debug` table, and the
+	// `traceback` library. See `JsTraceback.cpp`.
+	void InstallJsTraceback(JSContext *context, JSValueConst global, JSValueConst debug);
+
+	// Whether a value is a `Traceback`, which `JS_ToString` turns into its text.
+	bool IsJsTraceback(JSContext *context, JSValueConst value);
 	JSValue MakeJsInstanceConstructor(JSContext *, bool clientExecution);
 	// Releases every callback whose source script is destroyed, or is `stopped`.
 	void ReapJsScripts(JSContext *, ecs::Entity stopped = ecs::NULL_ENTITY);

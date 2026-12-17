@@ -45,6 +45,8 @@ reads. A second name there needs its own argument.
   `SetHost` is the exception and unfreezes them for one assignment.
 - A C function is guaranteed only `LUA_MINSTACK` slots. Grow the stack before a
   recursive table walk, or a nested table ends in an illegal instruction.
+- `LuauTraceback.cpp` alone includes the VM's private headers. It keeps a frame's
+  mark in the high bits of `CallInfo::flags`, so check them when you bump Luau.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 

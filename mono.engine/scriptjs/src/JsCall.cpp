@@ -319,7 +319,8 @@ namespace engine::script {
 				// `JS_ToCString` decide would turn `AddTag({})` into the tag
 				// `"[object Object]"` where Luau raises - a wrong argument
 				// answered in one language and refused in the other.
-				if (index >= Argc || !(JS_IsString(Argv[index]) || JS_IsNumber(Argv[index]))) {
+				if (index >= Argc || !(JS_IsString(Argv[index]) || JS_IsNumber(Argv[index]) ||
+									   IsJsTraceback(Context, Argv[index]))) {
 					Raise("expected a string");
 				}
 
@@ -748,7 +749,7 @@ namespace engine::script {
 					JS_ToFloat64(Context, &out.Double, value);
 					return;
 				}
-				if (JS_IsString(value)) {
+				if (JS_IsString(value) || IsJsTraceback(Context, value)) {
 					size_t length = 0;
 					if (const char *text = JS_ToCStringLen(Context, &length, value); text != nullptr) {
 						out.Type = ecs::PropertyType::String;

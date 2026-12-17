@@ -81,7 +81,7 @@ namespace engine::script {
 
 		// What a failed callback left at `index`, as text.
 		std::string ReasonAt(lua_State *thread, int index) {
-			const char *message = lua_tostring(thread, index);
+			const char *message = ErrorText(thread, index);
 			return message != nullptr ? message : "the callback raised";
 		}
 

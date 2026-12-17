@@ -69,6 +69,9 @@ presents.
   `engine.scripthost.guisurface` does.
 - An absent member is better than one that does nothing. `HttpService.cpp` and
   `SoundService.cpp` list what is absent and why.
+- A `Traceback` is one class here, with the text, `insert` and the labels. An adapter
+  reads its VM's frames and wraps it: see
+  [`SCRIPT_TRACEBACKS.md`](../../docs/engine/SCRIPT_TRACEBACKS.md).
 - Two names for one signal share one `SignalKind`. A signal chosen by name at run
   time is a filter on `Connection::Property`, not a new kind.
 - Shared ordering lives here, with callables left opaque: `SignalTable`,

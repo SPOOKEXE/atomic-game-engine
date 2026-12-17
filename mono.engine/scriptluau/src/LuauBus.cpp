@@ -255,6 +255,10 @@ namespace engine::script {
 	) {
 		if (depth > CODEC_MAX_DEPTH) return why.Because(CodecStatus::TooDeep);
 
+		// A Traceback crosses as its text.
+		if (ReplaceTraceback(state, index)) {
+			return ReadScriptValue(state, index, out, depth, why, budget);
+		}
 		if (lua_isnil(state, index)) {
 			out = ScriptValue{ValueTag::Nil};
 			return true;

@@ -37,7 +37,12 @@ mono_add_library(scriptluau
 		Vendor::luau_codegen
 		Vendor::luau_compiler
 		Vendor::luau_vm
+	# Includes the VM's own headers.
+	NO_UNITY
+		src/LuauTraceback.cpp
 )
+# For `LuauTraceback.cpp` alone, which reads the VM's call frames.
+target_include_directories(engine_scriptluau SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/mono.vendor/luau/VM/src")
 
 # The package checker reads the generated binding contract rather than keeping a
 # second handwritten type vocabulary. Configure also watches the source file, so

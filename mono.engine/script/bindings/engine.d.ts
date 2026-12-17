@@ -2275,11 +2275,54 @@ declare const os: {
 	difftime: (later: number, earlier?: number) => number;
 };
 
-// `traceback` is the message and the caller's stack, which `Error.stack` also
-// holds. A label opens a span in the frame graph, and the end of the callback
+// One line of a `Traceback`. `Kind` is "Frame" for a function that was running,
+// "Label" for a `debug.addlabel` mark in the frame above it, "Start" and "Stop"
+// around what `insert` put in, and "Gap" for lines left out of a deep one.
+// `Line` is 0 where it is not known, and `Depth` counts the blocks around it.
+declare interface TracebackStep {
+	readonly Kind: "Frame" | "Label" | "Start" | "Stop" | "Gap";
+	readonly Source: string;
+	readonly Line: number;
+	readonly Name: string;
+	readonly Thread: string;
+	readonly Depth: number;
+}
+
+// What `debug.traceback` returns: a message and the steps under it, innermost
+// first. It has every method of a string, and `+`, a template and `String()` read
+// it as its text; `typeof` and `===` need `String()` first. Iterating it walks a
+// copy of the steps.
+declare interface Traceback extends Omit<String, typeof Symbol.iterator> {
+	readonly Message: string | null;
+	readonly Steps: readonly TracebackStep[];
+	// Copies `other` in below the calling function's own frame, or at the end when
+	// this holds no such frame. `at` names a label or a step number, from one, to
+	// put it below instead. `start` and `stop` copy only what lies between those
+	// two labels of `other`. Returns the same traceback.
+	insert(other: Traceback, at?: string | number | null, start?: string | null, stop?: string | null): Traceback;
+	toJSON(): string;
+	[Symbol.iterator](): IterableIterator<TracebackStep>;
+}
+
+// Joins tracebacks: `traceback.insert(target, other)` is `target.insert(other)`.
+declare const traceback: {
+	insert: (
+		target: Traceback,
+		other: Traceback,
+		at?: string | number | null,
+		start?: string | null,
+		stop?: string | null
+	) => Traceback;
+};
+
+// `traceback` is the message and the caller's stack. `addlabel` marks the current
+// line of the calling function in every later `debug.traceback`, until that call
+// returns; the same name moves the mark, and `Error.stack` does not show it. A
+// profile label opens a span in the frame graph, and the end of the callback
 // closes any left open. Luau's `debug.info` has no form here.
 declare const debug: {
-	traceback: (message?: string) => string;
+	traceback: (message?: string | Traceback | null, level?: number) => Traceback;
+	addlabel: (name: string) => void;
 	profilebegin: (label: string) => void;
 	profileend: () => void;
 };

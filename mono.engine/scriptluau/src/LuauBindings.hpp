@@ -43,6 +43,7 @@
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/LuauTags.hpp>
+#include <engine/script/Traceback.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProfileSpans.hpp>
 #include <engine/script/RemoteEvent.hpp>
@@ -202,6 +203,11 @@ namespace engine::script {
 		// How many `World:ForEachParallel` bodies are running. Above zero, every
 		// binding that writes the world refuses through `RequireWorldWritable`.
 		uint32_t ReadOnlyDepth = 0;
+
+		// `debug.addlabel`'s, and the bytes of the live `Traceback` values. A
+		// frame has 24 bits for its mark.
+		FrameLabels Labels{0xFFFFFF};
+		size_t TracebackBytes = 0;
 
 		// The `NodeGraph` objects this VM built, made on first use. Reset before
 		// the state closes, because dropping one releases its callbacks.
@@ -539,6 +545,20 @@ namespace engine::script {
 	// message and traceback, logged under the script the thread belongs to.
 	// Returns the text for the beat's first error.
 	std::string ReportFailedThread(lua_State *thread, std::string_view fallback);
+
+	// `debug.traceback`, `debug.addlabel` and the `traceback` library. See
+	// `LuauTraceback.cpp`.
+	void OpenDebug(lua_State *state);
+
+	// Puts a Traceback's text in its place on the stack. Answers `false` and
+	// changes nothing for any other value.
+	bool ReplaceTraceback(lua_State *state, int index);
+
+	// A raised value as text, or null when it has none.
+	const char *ErrorText(lua_State *state, int index);
+
+	// Where a thread is or failed, with its labels, or nothing.
+	std::string ThreadTrace(lua_State *thread);
 	CallbackRef RetainLuauValue(lua_State *state, int index);
 	bool PushLuauValue(lua_State *state, CallbackRef reference);
 	void ReleaseLuauValue(lua_State *state, CallbackRef reference);

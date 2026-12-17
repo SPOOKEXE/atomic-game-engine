@@ -514,9 +514,8 @@ namespace engine::script {
 		}
 		lua_setglobal(state, "os");
 
-		// Luau's own `debug` holds `info` and `traceback` and nothing that reaches
-		// a local, an upvalue or an environment.
-		luaopen_debug(state);
+		OpenDebug(state);
+		lua_getglobal(state, LUA_DBLIBNAME);
 		const luaL_Reg DEBUG[] = {
 			{"profilebegin", DebugProfileBegin},
 			{"profileend", DebugProfileEnd},

@@ -907,39 +907,14 @@ namespace engine::script {
 			return JS_NewStringLen(context, named.data(), named.size());
 		}
 
-		// `debug.traceback(message?)`: the message and then the caller's stack.
-		JSValue DebugTraceback(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			std::string text;
-			if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
-				const char *message = JS_ToCString(context, argv[0]);
-				if (message == nullptr) return JS_EXCEPTION;
-				text = std::string(message) + "\n";
-				JS_FreeCString(context, message);
-			}
-			// Thrown and caught, because only a throw gives an error its stack.
-			JS_ThrowPlainError(context, "traceback");
-			JSValue error = JS_GetException(context);
-			JSValue stack = JS_GetPropertyStr(context, error, "stack");
-			JS_FreeValue(context, error);
-			if (const char *frames = JS_ToCString(context, stack); frames != nullptr) {
-				// The first frame is this function.
-				const std::string_view all(frames);
-				const size_t line = all.find('\n');
-				if (line != std::string_view::npos) text += all.substr(line + 1);
-				JS_FreeCString(context, frames);
-			}
-			JS_FreeValue(context, stack);
-			return JS_NewStringLen(context, text.data(), text.size());
-		}
-
 		void InstallDebug(JSContext *context, JSValueConst global) {
 			static const JSCFunctionListEntry members[] = {
-				JS_CFUNC_DEF("traceback", 1, DebugTraceback),
 				JS_CFUNC_DEF("profilebegin", 1, DebugProfileBegin),
 				JS_CFUNC_DEF("profileend", 0, DebugProfileEnd),
 			};
 			JSValue table = JS_NewObject(context);
 			JS_SetPropertyFunctionList(context, table, members, static_cast<int>(std::size(members)));
+			InstallJsTraceback(context, global, table);
 			JS_PreventExtensions(context, table);
 			JS_SetPropertyStr(context, global, "debug", table);
 
@@ -997,6 +972,7 @@ namespace engine::script {
 				{bound.EnumItemClass, "EnumItem"},
 				{bound.RaycastParamsClass, "RaycastParams"},
 				{bound.DateTimeClass, "DateTime"},
+				{bound.TracebackClass, "Traceback"},
 			};
 
 			for (const auto &entry : CLASSES) {
@@ -1203,6 +1179,13 @@ namespace engine::script {
 		if (JS_IsNull(value) || JS_IsUndefined(value)) {
 			out = ScriptValue{ValueTag::Nil};
 			return true;
+		}
+		// A Traceback crosses as its text.
+		if (IsJsTraceback(context, value)) {
+			const JSValue text = JS_ToString(context, value);
+			const bool read = ToScriptValue(context, text, out, depth, why, budget);
+			JS_FreeValue(context, text);
+			return read;
 		}
 		if (JS_IsBool(value)) {
 			out = ScriptValue{JS_ToBool(context, value) == 1 ? ValueTag::True : ValueTag::False};
