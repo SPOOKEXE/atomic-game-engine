@@ -549,6 +549,54 @@ TEST_CASE("bricks fired into a trampoline are caught and thrown back", "[deform]
 	}
 }
 
+TEST_CASE("a brick set a little into a taut sheet is cleared of it, not thrown", "[deform]") {
+	// With no speed and no gravity, a brick a millimetre and a half inside the
+	// thickness of a sheet at its stretch limit. The sheet gives a
+	// little and the limit clears the rest in one substep; carried on over the
+	// rest of the step as speed, that would move the brick further than it was
+	// ever in.
+	ParticleSystem system;
+	const int side = 13;
+	const float gap = 0.35f, overlap = 0.0015f;
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+			system.AddParticle(
+				Vector3(float(c - side / 2) * gap, 0, float(r - side / 2) * gap), rim ? 0.0f : 900.0f
+			);
+		}
+	for (int r = 0; r < side; ++r)
+		for (int c = 0; c < side; ++c) {
+			const uint32_t p = uint32_t(r * side + c);
+			if (c + 1 < side) system.Connect(p, p + 1, 1e-4f, LinkKind::Stretch);
+			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-4f, LinkKind::Stretch);
+		}
+	for (int r = 0; r + 1 < side; ++r)
+		for (int c = 0; c + 1 < side; ++c) {
+			const uint32_t a = uint32_t(r * side + c);
+			system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
+			system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
+		}
+	Settings settings;
+	settings.Solver = EachSolver();
+	settings.Gravity = Vector3();
+	settings.Substeps = 12;
+	settings.Iterations = 3;
+	settings.Thickness = 0.08f;
+	settings.EdgeCollision = true;
+	settings.StretchLimit = 1e-6f;
+	Collider brick;
+	brick.Shape = ColliderShape::Box;
+	brick.Size = Vector3(0.3f, 0.15f, 0.2f);
+	brick.Frame = CFrame(Vector3(0.05f, brick.Size.Y + settings.Thickness - overlap, 0.03f));
+	brick.Mass = 1.0f;
+	brick.Turns = true;
+	system.Step(1.0f / 60.0f, settings, std::span(&brick, 1));
+	INFO("solver " << int(settings.Solver));
+	CHECK(system.ColliderShoves[0].Y > 0.0f);
+	CHECK(system.ColliderShoves[0].Y < overlap);
+}
+
 TEST_CASE("links searched together against a box answer as each does alone, to the bit", "[deform]") {
 	// The plain search, one link at a time.
 	auto alone = [](const Vector3 &half, const Vector3 &a, const Vector3 &b) {
