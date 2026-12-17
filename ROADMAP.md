@@ -59,6 +59,8 @@ PHYSICS:
 - [x] Joint scene replay: a recording is taken before the scene's scripts run, so JointChainStress replays byte-identical. `just replay-check` covers it.
 - [x] ClothBench table edge pass: links are searched several at once and far or level ones are skipped, from about 4 ms to 1.5 ms a tick, bit-identical (`links searched together against a box answer as each does alone, to the bit`).
 - [x] Cloth on the GPU: a client solves cloth only the picture depends on there by itself, from 1,024 particles in a world, and on the CPU otherwise (`just device-cloth-bench`).
+- [x] StressPhysics speed: the server tick fell from 105.5 to 41.6 ms, and bodies the work budget parks no longer blow a heap apart. `Cube.luau` now falls into a real heap and costs about 18 ms a tick, up from 1 to 3 ms. [What was kept, rejected and what limits it](docs/system-plans/physics-performance.md).
+- [x] Cloth speed: the server tick fell from 98.9 to 32.3 ms in ClothBench and from 30.9 to 9.6 ms in Cloth, with the same substeps and iterations. [What was kept, rejected and what limits it](docs/system-plans/cloth-performance.md).
 
 WEATHER (docs/system-plans/weather-system.md):
 - [x] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so TornadoSim combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
@@ -152,7 +154,7 @@ Add voxel mode (which separates cardinal facing direction Fnt/Bk/Lft/Rgt/Top/Bot
 PHYSICS:
 - [_] improved custom version of lumen based on what it does? (real-time global illumination)
 - [_] improve physics to real-time (look at arxiv papers?)
-- [_] Physics stress rewrites (docs/system-plans/physics-performance.md): contact setup that writes the SIMD lane layout directly so the wide solver sweep pays off (rejected attempt saved in that doc's table), and a dynamic grid with stable proxy slots and single-proxy insert and remove so only bodies that change cells move.
+- [_] Split one large cloth sheet with colliders over workers: the ClothBench trampoline takes about 7 ms on one thread (docs/system-plans/cloth-performance.md).
 
 ### v0.30
 
