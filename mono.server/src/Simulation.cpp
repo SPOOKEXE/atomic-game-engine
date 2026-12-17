@@ -21,6 +21,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/Nameplates.hpp>
@@ -85,6 +86,7 @@ namespace server {
 		// Earth's.
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		engine::scene::RegisterFallHeightSystem(scheduler);
 		// Not presenting: cloth is simulated for server queries and never
 		// written into replicated rows.
 		engine::deform::RegisterClothSystem(scheduler, false);

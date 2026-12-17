@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 439
+components = 441
 classes = 232
-properties = 4869
+properties = 4870
 enums = 128
 functions = 278
 
@@ -1979,7 +1979,7 @@ described = false
 ["components"."scene.CharacterChanges"]
 name = "scene.CharacterChanges"
 kind = "Data"
-size = 24
+size = 56
 alignment = 8
 trivial = false
 serialisable = true
@@ -2552,6 +2552,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.FallHeight"]
+name = "scene.FallHeight"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.FallenPiece"]
 name = "scene.FallenPiece"
 kind = "Data"
@@ -2711,7 +2723,7 @@ described = false
 ["components"."scene.InputState"]
 name = "scene.InputState"
 kind = "Data"
-size = 96
+size = 112
 alignment = 8
 trivial = true
 serialisable = true
@@ -2884,6 +2896,18 @@ alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.LocalTagNames"]
+name = "scene.LocalTagNames"
+kind = "Data"
+size = 24
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -4079,8 +4103,8 @@ described = false
 ["components"."scene.SurfaceCamera"]
 name = "scene.SurfaceCamera"
 kind = "Data"
-size = 24
-alignment = 4
+size = 32
+alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
@@ -4199,8 +4223,8 @@ described = false
 ["components"."scene.Tags"]
 name = "scene.Tags"
 kind = "Data"
-size = 4
-alignment = 4
+size = 8
+alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
@@ -64116,7 +64140,7 @@ name = "Workspace"
 creatable = false
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Service"]
-property_count = 27
+property_count = 28
 
 ["classes"."Workspace"."properties"."Parent"]
 name = "Parent"
@@ -64419,6 +64443,18 @@ scriptable = true
 nullable = false
 reads = ["scene.Gravity"]
 writes = ["scene.Gravity"]
+
+["classes"."Workspace"."properties"."FallenPartsDestroyHeight"]
+name = "FallenPartsDestroyHeight"
+type = "Float"
+value_size = 4
+kind = "Resource"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FallHeight"]
+writes = ["scene.FallHeight"]
 
 ["classes"."Workspace"."properties"."RainExposureExtent"]
 name = "RainExposureExtent"

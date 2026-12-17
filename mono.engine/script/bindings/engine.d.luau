@@ -5132,6 +5132,7 @@ end
 
 declare extern type Workspace extends WorldRoot with
 	CurrentCamera: Instance
+	FallenPartsDestroyHeight: number
 	Gravity: number
 	MaxSurfaces: number
 	RainExposureExtent: number

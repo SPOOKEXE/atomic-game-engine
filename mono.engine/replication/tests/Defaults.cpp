@@ -447,7 +447,8 @@ TEST_CASE("the set is derived, and never contradicts the exclusions", "[replicat
 			component.Name == "scene.Gravity" || component.Name == "world.ServerClock" ||
 			component.Name == "scene.CharacterFidelitySettings" ||
 			component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
-			component.Name == "scene.TagTable" || component.Name == "world.WorldOrigin";
+			component.Name == "scene.TagTable" || component.Name == "world.WorldOrigin" ||
+			component.Name == "scene.FallHeight";
 		CHECK((prefixed || instance || scripted || attributes || worldResource));
 		CHECK(component.Resource == (attributes || worldResource));
 	}
@@ -655,13 +656,14 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "scene.Gravity" || component.Name == "scene.CharacterFidelitySettings" ||
 			 component.Name == "world.ServerClock" || component.Name == "scene.CollisionGroups" ||
 			 component.Name == "scene.SurfaceTable" || component.Name == "world.WorldOrigin" ||
-			 component.Name == "scene.TagTable" || component.Name == "gui.Label" ||
-			 component.Name == "gui.Entry" || component.Name == "scene.LocalizationSource" ||
-			 component.Name == "gui.LabelShaping" || component.Name == "gui.NodeCanvasNode" ||
-			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||
-			 component.Name == "gui.NodeCanvasNodeStyle" || component.Name == "gui.NodeCanvasPortStyle" ||
-			 component.Name == "gui.NodeCanvasLinkStyle" || component.Name == "gui.NodeCanvasWidget" ||
-			 component.Name == "script.Program" || component.Name == "ecs.AttributeTable")
+			 component.Name == "scene.TagTable" || component.Name == "scene.FallHeight" ||
+			 component.Name == "gui.Label" || component.Name == "gui.Entry" ||
+			 component.Name == "scene.LocalizationSource" || component.Name == "gui.LabelShaping" ||
+			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasNodeStatus" ||
+			 component.Name == "gui.NodeCanvasGroup" || component.Name == "gui.NodeCanvasNodeStyle" ||
+			 component.Name == "gui.NodeCanvasPortStyle" || component.Name == "gui.NodeCanvasLinkStyle" ||
+			 component.Name == "gui.NodeCanvasWidget" || component.Name == "script.Program" ||
+			 component.Name == "ecs.AttributeTable")
 		);
 	}
 }

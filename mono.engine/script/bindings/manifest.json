@@ -6010,6 +6010,7 @@
 				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "CurrentCamera", "type": "Instance", "kind": "resource", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.Camera"], "writes": ["scene.Camera"]},
+				{"name": "FallenPartsDestroyHeight", "type": "float", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FallHeight"], "writes": ["scene.FallHeight"]},
 				{"name": "Gravity", "type": "float", "kind": "resource", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Gravity"], "writes": ["scene.Gravity"]},
 				{"name": "LODHideDistance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODHider"], "writes": ["scene.LODHider"]},
 				{"name": "Lod1Distance", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LODSettings"], "writes": ["scene.LODSettings"]},

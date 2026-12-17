@@ -574,12 +574,14 @@ namespace engine::replication {
 				// replicated collider carries, and `scene.SurfaceTable` is what a
 				// client predicts a contact with. `scene.TagTable` names the bits
 				// of every replicated `Tags` mask. `world.WorldOrigin` is what every
-				// `Transform` is relative to.
+				// `Transform` is relative to. `scene.FallHeight` is where a client
+				// removes the bodies it made itself.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
 									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
 									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
-									  name == "scene.TagTable" || name == "world.WorldOrigin";
+									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
+									  name == "scene.FallHeight";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name);
 				if (!shared || LocalToTheClient(name)) {

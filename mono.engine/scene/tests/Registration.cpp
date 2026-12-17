@@ -101,6 +101,7 @@ namespace registration_test {
 		"scene.CloudCompute",
 		"scene.AtmosphereProcedural",
 		"scene.Gravity",
+		"scene.FallHeight",
 		"scene.LODSettings",
 		"scene.GpuBodyField",
 		"scene.GpuParticleField",

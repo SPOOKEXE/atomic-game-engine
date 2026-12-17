@@ -4789,6 +4789,7 @@ declare interface Service extends Instance {
 
 declare interface Workspace extends WorldRoot {
 	CurrentCamera: Instance;
+	FallenPartsDestroyHeight: number;
 	Gravity: number;
 	MaxSurfaces: number;
 	RainExposureExtent: number;

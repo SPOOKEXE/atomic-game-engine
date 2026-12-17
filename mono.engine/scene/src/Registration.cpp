@@ -68,6 +68,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -2709,6 +2710,10 @@ namespace engine::scene {
 		 "Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates "
 		 "them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default.",
 		 true},
+		{"scene.FallHeight",
+		 "Resource: the height below which moving bodies are removed and characters die. Set through the "
+		 "`workspace.FallenPartsDestroyHeight` property.",
+		 true},
 		{"scene.GpuBodyField",
 		 "On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the "
 		 "recent "
@@ -4198,6 +4203,8 @@ namespace engine::scene {
 		// Appended for the same reason: the post-skin deformers, contact fields
 		// and what the presenting side reads back for them.
 		RegisterMeshDeformerComponents();
+		// Appended for the same reason.
+		ecs::Components::Register<FallHeight>("scene.FallHeight");
 		// Every ClothLattice's live settings, read each step.
 		RegisterClothTuningComponents();
 		// Appended for the same reason: the uses of held tools.

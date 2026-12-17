@@ -25,6 +25,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -755,6 +756,33 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `Workspace.FallenPartsDestroyHeight`, over the `FallHeight` resource.
+		// A value that is not a number means none, as negative infinity does.
+		PropertyDescriptor FallHeightProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("FallenPartsDestroyHeight");
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Resource;
+
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<FallHeight>()});
+			property.Writes = property.Reads;
+
+			property.Get = [](const ecs::Store &store, ecs::Entity, void *out) -> bool {
+				const FallHeight *held = store.Resource<FallHeight>();
+				*static_cast<float *>(out) = (held != nullptr ? *held : FallHeight{}).Lowest;
+				return true;
+			};
+
+			property.Set = [](ecs::Store &store, ecs::Entity, const void *value) -> bool {
+				const float lowest = *static_cast<const float *>(value);
+				store.SetResource(std::isnan(lowest) ? FallHeight{} : FallHeight{lowest});
+				return true;
+			};
+
+			return property;
+		}
+
 		// `Workspace.Terrain` resolves the one generated Terrain child. Keeping
 		// the reference as a tree lookup avoids storing an entity handle beside
 		// the hierarchy that already owns the relationship.
@@ -1024,6 +1052,8 @@ namespace engine::scene {
 			{"SurfaceBounces", "How many mirror-in-mirror levels the world resolves; 0 picks automatically."},
 			{"MaxSurfaces", "Most surface panes drawn at once; 0 draws none."},
 			{"Gravity", "Downward acceleration of every dynamic body, in metres per second squared."},
+			{"FallenPartsDestroyHeight",
+			 "Height below which moving bodies are removed and characters die; negative infinity is off."},
 			{"Terrain", "Read-only: the world's Terrain instance."},
 		};
 
@@ -1272,6 +1302,7 @@ namespace engine::scene {
 			Classes::Computed(workspace, SurfaceBouncesProperty());
 			Classes::Computed(workspace, MaxSurfacesProperty());
 			Classes::Computed(workspace, GravityProperty());
+			Classes::Computed(workspace, FallHeightProperty());
 			RegisterRainWorkspaceProperties(workspace);
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());

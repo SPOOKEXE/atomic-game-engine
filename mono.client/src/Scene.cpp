@@ -55,6 +55,7 @@
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
@@ -866,6 +867,7 @@ namespace client {
 		engine::physics::RegisterPhysicsSystems(scheduler);
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
+		engine::scene::RegisterFallHeightSystem(scheduler);
 		engine::deform::RegisterClothSystem(scheduler, true);
 		engine::deform::RegisterSoftBodySystem(scheduler, true);
 		engine::deform::RegisterStrandSystem(scheduler, true);

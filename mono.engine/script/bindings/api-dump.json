@@ -3195,6 +3195,7 @@
 				{"kind":"method","name":"Blockcast","parameters":[{"name":"from","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
 				{"kind":"method","name":"Capsulecast","parameters":[{"name":"from","type":"CFrame"},{"name":"radius","type":"number"},{"name":"height","type":"number"},{"name":"direction","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
 				{"kind":"property","name":"CurrentCamera","type":"Instance","writable":true,"valueType":"Instance","storage":"resource"},
+				{"kind":"property","name":"FallenPartsDestroyHeight","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"method","name":"GetClosestPoint","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"params","type":"RaycastParams?"}],"returns":"RaycastResult?"},
 				{"kind":"method","name":"GetMaterialAt","parameters":[{"name":"position","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"string?"},
 				{"kind":"method","name":"GetPartBoundsInBox","parameters":[{"name":"frame","type":"CFrame"},{"name":"size","type":"Vector3"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
