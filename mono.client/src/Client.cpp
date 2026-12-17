@@ -5226,19 +5226,23 @@ namespace client {
 		// is: this is a window-manager round trip on some platforms and a client
 		// that made it every frame would pay for it every frame to say what it
 		// already said.
-		if (Window != nullptr && wantsTextInput != TextInputActive) {
+		//
+		// A headless client has no window to ask and still tracks the answer: typed
+		// keys must not walk there either.
+		if (wantsTextInput != TextInputActive) {
 			TextInputActive = wantsTextInput;
-
-			// **Logged because nothing else can see it.** Whether the platform
-			// accepted the request is SDL's answer and there is no test that can
-			// ask - a headless run has no input method to raise - so the one
-			// record that the call was made on the frame the focus changed is
-			// this line. `--type` synthesises the event SDL would have sent and
-			// therefore proves the hop after this one, never this one.
-			const bool accepted = wantsTextInput ? SDL_StartTextInput(Window) : SDL_StopTextInput(Window);
-			ENGINE_INFO(
-				"text input: {} - SDL {}", wantsTextInput ? "on" : "off", accepted ? "ok" : SDL_GetError()
-			);
+			if (Window != nullptr) {
+				// **Logged because nothing else can see it.** Whether the platform
+				// accepted the request is SDL's answer and there is no test that can
+				// ask - a headless run has no input method to raise - so the one
+				// record that the call was made on the frame the focus changed is
+				// this line. `--type` synthesises the event SDL would have sent and
+				// therefore proves the hop after this one, never this one.
+				const bool accepted = wantsTextInput ? SDL_StartTextInput(Window) : SDL_StopTextInput(Window);
+				ENGINE_INFO(
+					"text input: {} - SDL {}", wantsTextInput ? "on" : "off", accepted ? "ok" : SDL_GetError()
+				);
+			}
 		}
 
 		// **A capture needs an offscreen target, so asking for one turns the
