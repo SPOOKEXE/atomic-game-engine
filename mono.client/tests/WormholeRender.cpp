@@ -41,7 +41,7 @@ namespace {
 	constexpr int WIDTH = 192;
 	constexpr int HEIGHT = 144;
 	constexpr int FRAMES = 12;
-	constexpr int FRAME_RATE = 30;
+	constexpr int FRAME_RATE = 60;
 	const core::Vector3 MOUTH{0.0f, 8.0f, 0.0f};
 	// The scene's throat, from WormholeLab.luau.
 	constexpr double DEPTH = 0.6;

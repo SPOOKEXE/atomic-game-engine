@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -134,7 +135,13 @@ end)
 
 	uint64_t BundledFontPayloadBytes() {
 		uint64_t total = 0;
-		for (const char *file : {"Inter.ttf", "Roboto.ttf", "NotoSans.ttf", "JetBrainsMono.ttf"}) {
+		for (const char *file :
+			 {"Inter.ttf",
+			  "Roboto.ttf",
+			  "NotoSans.ttf",
+			  "JetBrainsMono.ttf",
+			  "NotoSansSymbols2.ttf",
+			  "NotoSansSymbols.ttf"}) {
 			const auto path = core::Paths::Fonts() / file;
 			CAPTURE(path.string());
 			REQUIRE(std::filesystem::is_regular_file(path));
@@ -261,12 +268,19 @@ TEST_CASE(
 		FontPackageHeap Before;
 		FontPackageHeap AfterInitialise;
 		FontPackageHeap AfterRun;
-		FontPackageHeap AfterShutdown;
+		FontPackageHeap AfterClose;
 	};
 	auto run = [&](const std::filesystem::path &script, GlyphCrop *crop) {
 		FontRunHeap heap;
 		heap.Before = ReadFontPackageHeap();
-		client::Client player;
+		// The worlds share the fonts, so they are freed with the client.
+		auto owned = std::make_unique<client::Client>();
+		client::Client &player = *owned;
+		const auto close = [&] {
+			player.Shutdown();
+			owned.reset();
+			heap.AfterClose = ReadFontPackageHeap();
+		};
 		client::Options options;
 		options.Headless = true;
 		options.Width = 320;
@@ -282,8 +296,7 @@ TEST_CASE(
 			heap.AfterInitialise = ReadFontPackageHeap();
 			REQUIRE(player.Run() == 0);
 			heap.AfterRun = ReadFontPackageHeap();
-			player.Shutdown();
-			heap.AfterShutdown = ReadFontPackageHeap();
+			close();
 			return heap;
 		}
 		testing::ScenarioSession<FinalFrameFacts> session(
@@ -309,7 +322,6 @@ TEST_CASE(
 			if (player.Run() != 0) throw std::runtime_error("font client run failed");
 			heap.AfterRun = ReadFontPackageHeap();
 			player.Shutdown();
-			heap.AfterShutdown = ReadFontPackageHeap();
 			if (!lease.Finish()) throw std::runtime_error(lease.Failure());
 			captures = lease.CapturedFrames();
 			if (lease.OwnedBytes() != 0) throw std::runtime_error("font image retained after crop copy");
@@ -321,6 +333,7 @@ TEST_CASE(
 		CHECK(report.Metrics.SetupCount == 1);
 		CHECK(report.Metrics.PublishedSamples == 1);
 
+		close();
 		return heap;
 	};
 	auto checkEmptyRun = [&](const FontRunHeap &heap) {
@@ -343,7 +356,7 @@ TEST_CASE(
 	CHECK(immediateCrop.NonBlack > 100);
 	if (heapProfiled)
 		CHECK(
-			afterImmediate.LiveBytes - immediateHeap.AfterShutdown.LiveBytes >=
+			afterImmediate.LiveBytes - immediateHeap.AfterClose.LiveBytes >=
 			static_cast<int64_t>(fontPayloadBytes)
 		);
 
@@ -359,7 +372,7 @@ TEST_CASE(
 	CHECK(delayedCrop.Pixels == immediateCrop.Pixels);
 	if (heapProfiled)
 		CHECK(
-			afterDelayed.LiveBytes - delayedHeap.AfterShutdown.LiveBytes >=
+			afterDelayed.LiveBytes - delayedHeap.AfterClose.LiveBytes >=
 			static_cast<int64_t>(fontPayloadBytes)
 		);
 

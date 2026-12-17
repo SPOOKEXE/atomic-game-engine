@@ -104,7 +104,12 @@ TEST_CASE("the client is behind the server, and by the delay", "[unified]") {
 		harness.Step();
 	}
 
-	const Report report = harness.Step();
+	// The probe turns round at the edge of its range, where the three positions
+	// straddle the turn, so it is read away from there.
+	Report report = harness.Step();
+	for (int step = 0; step < 600 && std::abs(report.ServerX) > 6.0f; step++)
+		report = harness.Step();
+	REQUIRE(std::abs(report.ServerX) <= 6.0f);
 
 	// The three positions and the two lags between them. Server ahead of the
 	// client's store is the round trip; the store ahead of what is drawn is the

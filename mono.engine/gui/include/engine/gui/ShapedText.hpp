@@ -115,8 +115,9 @@ namespace engine::gui {
 		uint64_t Signature() const;
 
 	  private:
-		// Shared, so a copy of a package costs no font bytes.
-		std::shared_ptr<const std::vector<FontPackageFace>> Entries;
+		// Shared, so a copy of a package costs no font bytes. `Add` writes in
+		// place only while no copy shares it.
+		std::shared_ptr<std::vector<FontPackageFace>> Entries;
 		uint64_t Fingerprint = 1469598103934665603ull;
 	};
 

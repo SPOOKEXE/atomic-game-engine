@@ -443,9 +443,8 @@ namespace engine::gui {
 		foldSize(bytes.size());
 		for (std::byte byte : bytes)
 			fold(std::to_integer<uint8_t>(byte));
-		auto grown = std::make_shared<std::vector<FontPackageFace>>(known);
-		grown->push_back(std::move(candidate));
-		Entries = std::move(grown);
+		if (Entries.use_count() != 1) Entries = std::make_shared<std::vector<FontPackageFace>>(known);
+		Entries->push_back(std::move(candidate));
 		return true;
 	}
 
