@@ -880,6 +880,101 @@ namespace engine::script {
 			JS_FreeValue(context, math);
 		}
 
+		// --- debug and Error.stack -------------------------------------------
+
+		// `debug.profilebegin(label)`, the Luau one's twin. Every callback shares
+		// one JavaScript stack, so the host entry alone says whose span it is.
+		JSValue DebugProfileBegin(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			size_t length = 0;
+			const char *label = argc > 0 ? JS_ToCStringLen(context, &length, argv[0]) : nullptr;
+			if (label == nullptr) return argc > 0 ? JS_EXCEPTION : JS_ThrowTypeError(context, "needs a label");
+			JsContext &bound = JsOf(context);
+			const bool opened = bound.Spans.Begin({label, length}, nullptr, bound.CallDepth);
+			JS_FreeCString(context, label);
+			return opened ? JS_UNDEFINED
+						  : JS_ThrowRangeError(
+								context, "debug.profilebegin: too many labels are open; call debug.profileend"
+							);
+		}
+
+		JSValue DebugProfileEnd(JSContext *context, JSValueConst, int, JSValueConst *) {
+			JsContext &bound = JsOf(context);
+			bound.Spans.End(nullptr, bound.CallDepth);
+			return JS_UNDEFINED;
+		}
+
+		// `error.stack`, with script paths where QuickJS has the compiled name.
+		// `data[0]` is the built-in getter.
+		JSValue
+		ErrorStack(JSContext *context, JSValueConst self, int, JSValueConst *, int, JSValueConst *data) {
+			JSValue stack = JS_Call(context, data[0], self, 0, nullptr);
+			if (!JS_IsString(stack)) return stack;
+			const char *text = JS_ToCString(context, stack);
+			JS_FreeValue(context, stack);
+			if (text == nullptr) return JS_EXCEPTION;
+			const std::string named = NameJsSources(context, text);
+			JS_FreeCString(context, text);
+			return JS_NewStringLen(context, named.data(), named.size());
+		}
+
+		// `debug.traceback(message?)`: the message and then the caller's stack.
+		JSValue DebugTraceback(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			std::string text;
+			if (argc > 0 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0])) {
+				const char *message = JS_ToCString(context, argv[0]);
+				if (message == nullptr) return JS_EXCEPTION;
+				text = std::string(message) + "\n";
+				JS_FreeCString(context, message);
+			}
+			// Thrown and caught, because only a throw gives an error its stack.
+			JS_ThrowPlainError(context, "traceback");
+			JSValue error = JS_GetException(context);
+			JSValue stack = JS_GetPropertyStr(context, error, "stack");
+			JS_FreeValue(context, error);
+			if (const char *frames = JS_ToCString(context, stack); frames != nullptr) {
+				// The first frame is this function.
+				const std::string_view all(frames);
+				const size_t line = all.find('\n');
+				if (line != std::string_view::npos) text += all.substr(line + 1);
+				JS_FreeCString(context, frames);
+			}
+			JS_FreeValue(context, stack);
+			return JS_NewStringLen(context, text.data(), text.size());
+		}
+
+		void InstallDebug(JSContext *context, JSValueConst global) {
+			static const JSCFunctionListEntry members[] = {
+				JS_CFUNC_DEF("traceback", 1, DebugTraceback),
+				JS_CFUNC_DEF("profilebegin", 1, DebugProfileBegin),
+				JS_CFUNC_DEF("profileend", 0, DebugProfileEnd),
+			};
+			JSValue table = JS_NewObject(context);
+			JS_SetPropertyFunctionList(context, table, members, static_cast<int>(std::size(members)));
+			JS_PreventExtensions(context, table);
+			JS_SetPropertyStr(context, global, "debug", table);
+
+			JSValue constructor = JS_GetPropertyStr(context, global, "Error");
+			JSValue prototype = JS_GetPropertyStr(context, constructor, "prototype");
+			const JSAtom name = JS_NewAtom(context, "stack");
+			JSPropertyDescriptor builtin{};
+			if (JS_GetOwnProperty(context, &builtin, prototype, name) == 1) {
+				JSValueConst data[] = {builtin.getter};
+				JS_DefinePropertyGetSet(
+					context,
+					prototype,
+					name,
+					JS_NewCFunctionData(context, ErrorStack, 0, 0, 1, data),
+					builtin.setter,
+					JS_PROP_CONFIGURABLE
+				);
+				JS_FreeValue(context, builtin.getter);
+				JS_FreeValue(context, builtin.value);
+			}
+			JS_FreeAtom(context, name);
+			JS_FreeValue(context, prototype);
+			JS_FreeValue(context, constructor);
+		}
+
 		// --- typeOf and warn -------------------------------------------------
 
 		// `typeOf(value)` - **not `typeof`**, which is a JavaScript keyword and
@@ -2086,6 +2181,7 @@ namespace engine::script {
 		);
 		JS_SetPropertyStr(context, global, "tick", JS_NewCFunction(context, ClockTick, "tick", 0));
 		InstallDateTime(context, global);
+		InstallDebug(context, global);
 
 		JS_SetPropertyStr(context, global, "typeOf", JS_NewCFunction(context, TypeOf, "typeOf", 1));
 		JS_SetPropertyStr(context, global, "warn", JS_NewCFunction(context, Warn, "warn", 1));

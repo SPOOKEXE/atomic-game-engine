@@ -31,6 +31,7 @@
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/NodeGraphService.hpp>
+#include <engine/script/ProfileSpans.hpp>
 #include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
@@ -173,6 +174,12 @@ namespace engine::script {
 
 		// `RunService:BindToRenderStep`'s functions. See `RenderSteps.hpp`.
 		RenderStepBindings RenderSteps;
+
+		// How many host callbacks are on the C stack, and the spans
+		// `debug.profilebegin` opened inside them. The callback a span was opened
+		// in closes it; one opened by a chunk or a reaction closes with the drain.
+		uint32_t CallDepth = 0;
+		ProfileSpans Spans;
 
 		// How many GUIDs `HttpService.GenerateGUID` has handed out.
 		//

@@ -148,21 +148,7 @@ namespace engine::script {
 			if (message.empty()) {
 				return "the script failed";
 			}
-			for (const auto &[atom, origin] : JsOf(context).SourceOrigins) {
-				size_t position = 0;
-				while ((position = message.find(origin.CompiledName, position)) != std::string::npos) {
-					message.replace(position, origin.CompiledName.size(), origin.OriginalName);
-					position += origin.OriginalName.size();
-				}
-			}
-
-			// **The frames name what the author wrote, when a map says what that
-			// was.** A `.ts` scene is transpiled before it ever reaches this VM,
-			// so every line number QuickJS knows is a line in generated
-			// JavaScript. `MapStackFrames` rewrites the ones it can and leaves
-			// the rest alone, which is why this is unconditional rather than
-			// asking first whether the chunk was TypeScript.
-			return MapStackFrames(message);
+			return NameJsSources(context, std::move(message));
 		}
 
 		JSValue PackageDeferred(JSContext *context, JSValueConst, int, JSValueConst *) {
@@ -582,6 +568,14 @@ namespace engine::script {
 		auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm));
 		const uint64_t jobLimit = budget != nullptr ? budget->JobLimit : 0;
 
+		// Every way out closes what the chunk and its reactions left open.
+		const struct SpanCloser {
+			ProfileSpans &Spans;
+			~SpanCloser() {
+				Spans.CloseFrom(0);
+			}
+		} closer{JsOf(Context).Spans};
+
 		for (uint64_t drained = 0;; drained++) {
 			if (jobLimit != 0 && drained >= jobLimit) {
 				Error = "script exceeded its microtask budget: " + std::to_string(jobLimit) +
@@ -765,6 +759,7 @@ namespace engine::script {
 		}
 
 		if (JS_IsException(result)) {
+			JsOf(Context).Spans.CloseFrom(0);
 			Error = ExceptionText(Context);
 			JS_FreeValue(Context, result);
 			return false;

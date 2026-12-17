@@ -73,7 +73,7 @@ presents.
 
 **Ask of anything you add: what can it observe that a recording cannot reproduce?**
 
-- No Luau `os` from the VM and no `debug`. `os` and `DateTime` read the anchored
+- No Luau `os` from the VM. `os` and `DateTime` read the anchored
   clock in [`SCRIPT_TIME.md`](../../docs/engine/SCRIPT_TIME.md), never the machine.
 - Globals are frozen, so one script cannot change the language for the next.
 - **The step budget counts steps and not seconds.** A deadline would make a replay

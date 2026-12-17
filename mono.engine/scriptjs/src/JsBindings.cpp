@@ -1879,6 +1879,22 @@ namespace engine::script {
 		return compiled;
 	}
 
+	std::string NameJsSources(JSContext *context, std::string text) {
+		for (const auto &[atom, origin] : JsOf(context).SourceOrigins) {
+			size_t position = 0;
+			while ((position = text.find(origin.CompiledName, position)) != std::string::npos) {
+				text.replace(position, origin.CompiledName.size(), origin.OriginalName);
+				position += origin.OriginalName.size();
+			}
+		}
+
+		// **The frames name what the author wrote, when a map says what that
+		// was.** A `.ts` scene is transpiled before it ever reaches this VM, so
+		// every line number QuickJS knows is a line in generated JavaScript.
+		// `MapStackFrames` rewrites the ones it can and leaves the rest alone.
+		return MapStackFrames(text);
+	}
+
 	namespace {
 		const JsContext::SourceOrigin *ExecutingJsSource(JSContext *context) {
 			auto &bound = JsOf(context);
@@ -1978,7 +1994,11 @@ namespace engine::script {
 		if (!JsCallbackAlive(context, reference)) return JS_UNDEFINED;
 		// A callback may disconnect its last registration while its bytecode is running.
 		const JSValue function = JS_DupValue(context, Held(context, reference));
+		JsContext &bound = JsOf(context);
+		bound.CallDepth++;
 		const JSValue result = JS_Call(context, function, JS_UNDEFINED, count, arguments);
+		bound.Spans.CloseFrom(bound.CallDepth);
+		bound.CallDepth--;
 		JS_FreeValue(context, function);
 		return result;
 	}

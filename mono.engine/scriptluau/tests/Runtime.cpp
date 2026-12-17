@@ -760,11 +760,6 @@ local sum = 0
 for i = 1, 1000000 do sum += i end
 local after = os.clock()
 workspace.Name = after - before > 1e-5 and 'moved' or 'held'
-if debug then
-    debug.profilebegin('outer')
-    debug.profilebegin('left open')
-    debug.profileend()
-end
 )";
 	for (const auto origin : {engine::script::ScriptOrigin::Game, engine::script::ScriptOrigin::Plugin}) {
 		RegisterClasses();
@@ -777,6 +772,5 @@ end
 		REQUIRE(ran);
 		const bool plugin = origin == engine::script::ScriptOrigin::Plugin;
 		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == (plugin ? "moved" : "held"));
-		CHECK(runtime->Run("assert(debug == nil)") != plugin);
 	}
 }

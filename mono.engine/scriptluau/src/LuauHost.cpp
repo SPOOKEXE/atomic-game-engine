@@ -270,29 +270,24 @@ namespace engine::script {
 			return 1;
 		}
 
-		// `debug.profilebegin(label)`, plugins only: opens a frame graph span
-		// that `debug.profileend()` or the end of the current resume closes.
+		// `debug.profilebegin(label)`: opens a frame graph span that
+		// `debug.profileend()` or the end of the current resume closes.
 		int DebugProfileBegin(lua_State *state) {
 			LuauContext &context = ContextOf(state);
-			const char *label = luaL_checkstring(state, 1);
+			size_t length = 0;
+			const char *label = luaL_checklstring(state, 1, &length);
 			FlushBindingRecords(context);
-			context.ProfileSpans.push_back({
-				.Scope = std::make_unique<core::FrameGraph::CopiedScope>(
-					"plugin.profile", label, core::ProfileCategory::Script, core::ProfileOwner::Studio
-				),
-				.Depth = context.ResumeDepth,
-			});
+			if (!context.Spans.Begin({label, length}, state, context.ResumeDepth))
+				luaL_errorL(state, "debug.profilebegin: too many labels are open; call debug.profileend");
 			return 0;
 		}
 
-		// `debug.profileend()`: closes the newest span this resume opened. An
-		// unmatched call is ignored, as Roblox does.
+		// `debug.profileend()`: closes the newest span this thread opened in this
+		// resume. An unmatched call is ignored.
 		int DebugProfileEnd(lua_State *state) {
 			LuauContext &context = ContextOf(state);
-			if (!context.ProfileSpans.empty() && context.ProfileSpans.back().Depth == context.ResumeDepth) {
-				FlushBindingRecords(context);
-				context.ProfileSpans.pop_back();
-			}
+			FlushBindingRecords(context);
+			context.Spans.End(state, context.ResumeDepth);
 			return 0;
 		}
 
@@ -529,16 +524,18 @@ namespace engine::script {
 		}
 		lua_setglobal(state, "os");
 
-		// Only the profiling half of `debug`: the rest reaches into frames and
-		// locals, which `OpenSafeLibraries` refuses for every runtime.
-		if (context.LiveClock) {
-			lua_newtable(state);
-			lua_pushcfunction(state, DebugProfileBegin, "profilebegin");
-			lua_setfield(state, -2, "profilebegin");
-			lua_pushcfunction(state, DebugProfileEnd, "profileend");
-			lua_setfield(state, -2, "profileend");
-			lua_setglobal(state, "debug");
+		// Luau's own `debug` holds `info` and `traceback` and nothing that reaches
+		// a local, an upvalue or an environment.
+		luaopen_debug(state);
+		const luaL_Reg DEBUG[] = {
+			{"profilebegin", DebugProfileBegin},
+			{"profileend", DebugProfileEnd},
+		};
+		for (const luaL_Reg &entry : DEBUG) {
+			lua_pushcfunction(state, entry.func, entry.name);
+			lua_setfield(state, -2, entry.name);
 		}
+		lua_pop(state, 1);
 	}
 
 	void OpenBaseExtras(lua_State *state) {

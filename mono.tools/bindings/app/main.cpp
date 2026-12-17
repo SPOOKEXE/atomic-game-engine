@@ -3291,6 +3291,19 @@ declare DockWidgetPluginGuiInfo: {
 -- typed as the module it names.
 declare require: (module: Instance | string) -> any
 
+-- Roblox's `debug`. `info` takes any of the options "slnaf" and answers in their
+-- order; neither reaches a local, an upvalue or an environment. A label opens a
+-- span in the frame graph, and the end of the callback closes any left open.
+declare debug: {
+	info: ((thread: thread, level: number, options: string) -> ...any)
+		& ((level: number, options: string) -> ...any)
+		& ((func: (...any) -> ...any, options: string) -> ...any),
+	traceback: ((message: string?, level: number?) -> string)
+		& ((thread: thread, message: string?, level: number?) -> string),
+	profilebegin: (label: string) -> (),
+	profileend: () -> (),
+}
+
 declare warn: (...any) -> ()
 declare wait: (seconds: number?) -> number
 declare spawn: (callback: (...any) -> (), ...any) -> thread
@@ -5721,6 +5734,15 @@ declare const os: {
 	time: (date?: OsDateTable) => number;
 	date: (format?: string, time?: number) => string | OsDateTable;
 	difftime: (later: number, earlier?: number) => number;
+};
+
+// `traceback` is the message and the caller's stack, which `Error.stack` also
+// holds. A label opens a span in the frame graph, and the end of the callback
+// closes any left open. Luau's `debug.info` has no form here.
+declare const debug: {
+	traceback: (message?: string) => string;
+	profilebegin: (label: string) => void;
+	profileend: () => void;
 };
 
 // PNG bytes to and from 8-bit straight alpha RGBA, top row first, as bytes, a

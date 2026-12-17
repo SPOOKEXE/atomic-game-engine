@@ -6853,6 +6853,20 @@
 			"type": "EngineWorld"
 		},
 		{
+			"name": "debug",
+			"kind": "library",
+			"functions": [
+				{"name":"info","parameters":[{"name":"thread","type":"thread"},{"name":"level","type":"number"},{"name":"options","type":"string"}],"returns":"(...any)"},
+				{"name":"info","parameters":[{"name":"level","type":"number"},{"name":"options","type":"string"}],"returns":"(...any)"},
+				{"name":"info","parameters":[{"name":"func","type":"(...any) -> (...any)"},{"name":"options","type":"string"}],"returns":"(...any)"},
+				{"name":"profilebegin","parameters":[{"name":"label","type":"string"}],"returns":"()"},
+				{"name":"profileend","parameters":[],"returns":"()"},
+				{"name":"traceback","parameters":[{"name":"message","type":"string?"},{"name":"level","type":"number?"}],"returns":"string"},
+				{"name":"traceback","parameters":[{"name":"thread","type":"thread"},{"name":"message","type":"string?"},{"name":"level","type":"number?"}],"returns":"string"}
+			],
+			"values": []
+		},
+		{
 			"name": "delay",
 			"kind": "function",
 			"overloads": [

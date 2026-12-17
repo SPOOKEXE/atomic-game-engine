@@ -2105,6 +2105,15 @@ declare const os: {
 	difftime: (later: number, earlier?: number) => number;
 };
 
+// `traceback` is the message and the caller's stack, which `Error.stack` also
+// holds. A label opens a span in the frame graph, and the end of the callback
+// closes any left open. Luau's `debug.info` has no form here.
+declare const debug: {
+	traceback: (message?: string) => string;
+	profilebegin: (label: string) => void;
+	profileend: () => void;
+};
+
 // PNG bytes to and from 8-bit straight alpha RGBA, top row first, as bytes, a
 // flat array of numbers, or rows rows[y][x] = [r, g, b, a?]. level is the
 // deflate level, 0 to 9 (default 6). Bytes the codec refuses throw.

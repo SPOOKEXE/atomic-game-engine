@@ -624,17 +624,12 @@ namespace engine::script {
 			lua_setglobal(state, "task");
 		}
 
-		// The libraries a script gets, and the two it does not.
+		// The libraries every script gets.
 		//
-		// `luaL_openlibs` would also open Luau's **`os`** and **`debug`**, and
-		// both are refused here rather than removed afterwards:
-		//
-		// - Luau's `os` reads the machine's clock, and a script branching on that
-		//   produces a run that does not replay. `OpenClock` installs an `os` of
-		//   its own that reads the world's anchored clock instead.
-		// - `debug` reaches into the interpreter: stack frames, locals,
-		//   upvalues. A game loads scripts it did not write, and that is the
-		//   library for climbing out of a sandbox rather than working inside it.
+		// Luau's **`os`** reads the machine's clock, and a script branching on
+		// that produces a run that does not replay. `OpenClock` installs an `os`
+		// of its own that reads the world's anchored clock instead, and `debug`,
+		// which a data-script package does not get.
 		void OpenSafeLibraries(lua_State *state) {
 			static const luaL_Reg libraries[] = {
 				{"", luaopen_base},
@@ -747,9 +742,9 @@ namespace engine::script {
 
 	void FinishProfiledResume(lua_State *state, int status) {
 		LuauContext &context = ContextOf(state);
-		while (!context.ProfileSpans.empty() && context.ProfileSpans.back().Depth >= context.ResumeDepth) {
+		if (!context.Spans.Empty()) {
 			FlushBindingRecords(context);
-			context.ProfileSpans.pop_back();
+			context.Spans.CloseFrom(context.ResumeDepth);
 		}
 		if (context.ResumeDepth > 0) --context.ResumeDepth;
 		const bool debugging = context.Breakpoints != nullptr && context.Breakpoints->Armed();

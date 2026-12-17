@@ -43,6 +43,7 @@
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/NodeGraphService.hpp>
+#include <engine/script/ProfileSpans.hpp>
 #include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
@@ -361,21 +362,16 @@ namespace engine::script {
 		bool NativeEligible = false;
 		bool NativeCode = false;
 
-		// A plugin runtime: `os.clock()` reads the monotonic clock on every
-		// call, and `debug.profilebegin` / `profileend` exist. A plugin never
-		// runs in a replayed world, so wall time here cannot desync one.
+		// A plugin runtime: `os.clock()` reads the monotonic clock on every call.
+		// A plugin never runs in a replayed world, so wall time here cannot
+		// desync one.
 		bool LiveClock = false;
 
-		// How many resumes are on the C stack, and the frame graph spans
-		// `debug.profilebegin` opened inside them. A span records the depth
-		// it opened at, and the resume at that depth closes whatever its
-		// script left open, so spans stay nested and never cross a yield.
+		// How many resumes are on the C stack, and the spans
+		// `debug.profilebegin` opened inside them. The resume a span was opened
+		// in closes it, so spans stay nested and never cross a yield.
 		uint32_t ResumeDepth = 0;
-		struct ProfileSpan {
-			std::unique_ptr<core::FrameGraph::CopiedScope> Scope;
-			uint32_t Depth = 0;
-		};
-		std::vector<ProfileSpan> ProfileSpans;
+		ProfileSpans Spans;
 
 		// Which registry ref holds each function a host was handed.
 		//

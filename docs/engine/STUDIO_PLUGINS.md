@@ -133,9 +133,8 @@ view. Before the pointer has been over a view, the overlay is in the first open
 view of the world.
 
 `debug.profilebegin(label)` and `debug.profileend()` open and close a span in
-the frame graph (Script category, Studio owner). A span still open when the
-current callback returns or yields is closed there. The rest of Luau's `debug`
-library is not available.
+the frame graph (Script category). A span still open when the current callback
+returns or yields is closed there.
 
 An `AnimationTrack` with `IsPlaying` set plays in a world that is not running,
 as a preview: Studio advances playing tracks by the frame time and the

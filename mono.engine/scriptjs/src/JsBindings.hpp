@@ -70,6 +70,10 @@ namespace engine::script {
 	// Host-labelled bytecode retains creation and write authority across delayed invocation.
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
+
+	// Rewrites the compiled chunk names `RegisterJsSource` made, and the lines a
+	// source map covers, into script paths an author can open.
+	std::string NameJsSources(JSContext *context, std::string text);
 	JSValue MakeJsInstanceConstructor(JSContext *, bool clientExecution);
 	// Releases every callback whose source script is destroyed, or is `stopped`.
 	void ReapJsScripts(JSContext *, ecs::Entity stopped = ecs::NULL_ENTITY);
