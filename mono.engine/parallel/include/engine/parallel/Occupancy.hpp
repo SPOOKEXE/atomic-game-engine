@@ -54,7 +54,7 @@ namespace engine::parallel {
 		uint64_t Participants = 0;
 	};
 
-	// Starts or stops counting. What was counted is kept.
+	// Starts or stops counting. Starting forgets what was counted before.
 	//
 	// Not for use while another thread dispatches.
 	void SetOccupancyTracking(bool enabled);

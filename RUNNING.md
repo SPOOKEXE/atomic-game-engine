@@ -450,6 +450,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `physics-destruction-bench [samples]` | Measure breakable structures of 512 and 4,096 pieces standing, struck and coming down. Default: `20`. |
 | `physics-pile-cell-bench [samples]` | Compare candidate counts and stage costs for the deterministic 4,000-body pile. Default: `1`. |
 | `physics-rigid-quality [only] [large] [ticks] [replay]` | Measure rigid solver time and stack quality. Defaults: empty, `0`, `60`, `240`. |
+| `physics-stress-replay [only] [repeats] [work] [workers] [directory]` | Replay the `falling`, `landing` and `churn` moments of the StressPhysics demo's 100,000 blocks: time by span, worker occupancy, contact facts and a hash that tells whether two builds answer alike. The first run plays the scene to write the moments. `work` raises the tick's work limit, in millions of units. Defaults: empty, `5`, `0`, `0`, `.cache/stress-moments`. |
 | `gui-pointer-bench [samples] [memory]` | Measure screen and spatial pointer routing without a device. Defaults: `101`, `0`. |
 | `playergui-projection-bench [samples]` | Measure ordinary GUI copy refresh with a real 1080p EditableImage payload. Default: `5`. |
 | `studio-delete-bench [build_tree] [memory]` | Measure deleting and undoing real Studio selections. Defaults: `bench`, `0`. |

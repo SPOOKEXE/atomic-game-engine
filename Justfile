@@ -2970,6 +2970,21 @@ million-parts-bench samples="1":
     cmake --build --preset bench --target bench_physics
     ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.million-parts --samples {{samples}} --warmup-samples 0
 
+#   just physics-stress-replay                          # every moment
+#   just physics-stress-replay churn 10                 # one moment, ten times
+#   just physics-stress-replay "" 5 100                 # 100 million work units a tick
+#
+# Ticks of the `StressPhysics` demo's landing and slide, from states kept in
+# `directory`, with a hash of the answer. The first run plays the scene to write
+# them and prints how it is doing; delete them to start from another build's
+# scene. Equal hashes before and after a change mean the same physics to the bit.
+[group('bench-physics')]
+[doc("Replay moments of the StressPhysics demo, with spans, worker occupancy and a hash.")]
+physics-stress-replay only="" repeats="5" work="0" workers="0" directory=".cache/stress-moments":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_physics
+    MONO_STRESS_REPLAY="{{directory}}" MONO_STRESS_REPLAY_ONLY="{{only}}" MONO_STRESS_REPLAY_REPEATS={{repeats}} MONO_STRESS_REPLAY_WORK={{work}} MONO_STRESS_REPLAY_WORKERS={{workers}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.stress-replay --samples 1 --warmup-samples 0
+
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]
 [doc("Compare candidate counts and stage costs for the deterministic 4,000-body pile.")]
