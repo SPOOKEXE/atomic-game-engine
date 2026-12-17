@@ -935,6 +935,7 @@ namespace studio {
 			);
 		}
 		GameInterface.SetFontPackage(engine::ui::GuiFontPackage());
+		State->Sounds.Packaged.Index();
 		State->Videos.IndexPackaged();
 		GameInterface.SetImageSource([this](const engine::core::Name &name) {
 			engine::render::InterfaceImage image;
@@ -1534,6 +1535,7 @@ namespace studio {
 				SampleLoopRates();
 				PumpVideos(delta);
 				PumpWeatherAudio();
+				PumpSounds();
 				if (engine::core::Clock::Seconds() >= NextDataStoreFlush) {
 					(void)FlushDataStore();
 					NextDataStoreFlush = engine::core::Clock::Seconds() + 1.0;

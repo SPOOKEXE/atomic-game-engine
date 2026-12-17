@@ -2900,6 +2900,30 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.LocalSound"]
+name = "scene.LocalSound"
+kind = "Data"
+size = 120
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.LocalSoundGroup"]
+name = "scene.LocalSoundGroup"
+kind = "Data"
+size = 8
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.LocalTagNames"]
 name = "scene.LocalTagNames"
 kind = "Data"
@@ -3911,8 +3935,68 @@ described = false
 ["components"."scene.Sound"]
 name = "scene.Sound"
 kind = "Data"
-size = 24
+size = 32
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoundEvents"]
+name = "scene.SoundEvents"
+kind = "Data"
+size = 88
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoundGroup"]
+name = "scene.SoundGroup"
+kind = "Data"
+size = 4
 alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoundLengths"]
+name = "scene.SoundLengths"
+kind = "Data"
+size = 64
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoundPlayback"]
+name = "scene.SoundPlayback"
+kind = "Data"
+size = 48
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SoundProgress"]
+name = "scene.SoundProgress"
+kind = "Data"
+size = 88
+alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = false
@@ -45189,8 +45273,8 @@ writes = ["scene.SoftTissueRegion"]
 name = "Sound"
 creatable = true
 inherits = "Instance"
-components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Sound"]
-property_count = 12
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Sound", "scene.SoundPlayback", "scene.SoundProgress"]
+property_count = 19
 
 ["classes"."Sound"."properties"."Parent"]
 name = "Parent"
@@ -45261,7 +45345,7 @@ writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
+reads = ["scene.Sound", "scene.LocalSound"]
 writes = ["scene.Sound"]
 
 ["classes"."Sound"."properties"."Volume"]
@@ -45273,7 +45357,7 @@ writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
+reads = ["scene.Sound", "scene.LocalSound"]
 writes = ["scene.Sound"]
 
 ["classes"."Sound"."properties"."Pan"]
@@ -45285,7 +45369,19 @@ writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
+reads = ["scene.Sound", "scene.LocalSound"]
+writes = ["scene.Sound"]
+
+["classes"."Sound"."properties"."SoundGroup"]
+name = "SoundGroup"
+type = "Reference"
+value_size = 8
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = true
+reads = ["scene.Sound", "scene.LocalSound"]
 writes = ["scene.Sound"]
 
 ["classes"."Sound"."properties"."Looped"]
@@ -45297,20 +45393,20 @@ writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
+reads = ["scene.Sound", "scene.LocalSound"]
 writes = ["scene.Sound"]
 
-["classes"."Sound"."properties"."Playing"]
-name = "Playing"
-type = "Bool"
-value_size = 1
+["classes"."Sound"."properties"."PlaybackSpeed"]
+name = "PlaybackSpeed"
+type = "Float"
+value_size = 4
 kind = "Field"
 writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
-writes = ["scene.Sound"]
+reads = ["scene.SoundPlayback", "scene.LocalSound"]
+writes = ["scene.SoundPlayback"]
 
 ["classes"."Sound"."properties"."RollOffMinDistance"]
 name = "RollOffMinDistance"
@@ -45321,7 +45417,7 @@ writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
+reads = ["scene.Sound", "scene.LocalSound"]
 writes = ["scene.Sound"]
 
 ["classes"."Sound"."properties"."RollOffMaxDistance"]
@@ -45333,15 +45429,87 @@ writable = true
 predicted_writable = false
 scriptable = true
 nullable = false
-reads = ["scene.Sound"]
+reads = ["scene.Sound", "scene.LocalSound"]
 writes = ["scene.Sound"]
+
+["classes"."Sound"."properties"."Playing"]
+name = "Playing"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundPlayback", "scene.LocalSound"]
+writes = ["scene.SoundPlayback"]
+
+["classes"."Sound"."properties"."TimePosition"]
+name = "TimePosition"
+type = "Double"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundPlayback", "scene.LocalSound"]
+writes = ["scene.SoundPlayback"]
+
+["classes"."Sound"."properties"."TimeLength"]
+name = "TimeLength"
+type = "Double"
+value_size = 8
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundProgress"]
+writes = []
+
+["classes"."Sound"."properties"."IsLoaded"]
+name = "IsLoaded"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundProgress"]
+writes = []
+
+["classes"."Sound"."properties"."IsPlaying"]
+name = "IsPlaying"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundPlayback", "scene.LocalSound"]
+writes = []
+
+["classes"."Sound"."properties"."IsPaused"]
+name = "IsPaused"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundPlayback", "scene.LocalSound"]
+writes = []
 
 ["classes"."SoundGroup"]
 name = "SoundGroup"
 creatable = true
 inherits = "Instance"
-components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName"]
-property_count = 5
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SoundGroup"]
+property_count = 6
 
 ["classes"."SoundGroup"."properties"."Parent"]
 name = "Parent"
@@ -45402,6 +45570,18 @@ scriptable = true
 nullable = false
 reads = ["ecs.WithholdDescendants"]
 writes = ["ecs.WithholdDescendants"]
+
+["classes"."SoundGroup"."properties"."Volume"]
+name = "Volume"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SoundGroup", "scene.LocalSoundGroup"]
+writes = ["scene.SoundGroup"]
 
 ["classes"."SpawnLocation"]
 name = "SpawnLocation"
@@ -67315,6 +67495,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Resume"]
+name = "Resume"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."Sample"]
 name = "Sample"
 owner = "Instance"
@@ -69142,12 +69329,17 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["audio"]
 surface = true
-method_count = 2
+method_count = 3
 property_count = 1
 signal_count = 0
 
 ["services"."SoundService"."methods"."GetListener"]
 name = "GetListener"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."SoundService"."methods"."PlayLocalSound"]
+name = "PlayLocalSound"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 

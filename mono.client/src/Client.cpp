@@ -1589,7 +1589,7 @@ namespace client {
 		// its end are read by scripts on a machine with no device as well.
 		const auto learn = [&](engine::world::WorldId id) {
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				LoadPackagedAudio(store);
+				PackagedAudio.Load(store, Audible, Sound ? Sound->Format() : engine::audio::AudioFormat{});
 				engine::scene::PublishSoundLengths(store, Audible.Lengths());
 			});
 		};
@@ -1655,7 +1655,6 @@ namespace client {
 			}
 			SoundStage &stage = Stages[id.Index];
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				LoadPackagedAudio(store);
 				stage.Sync(store, Sound->Mixer(), Audible, ear, rate);
 				WeatherStages[id.Index].Sync(store, Sound->Mixer(), ear, Audible);
 			});
@@ -1764,7 +1763,7 @@ namespace client {
 					decoded->Seconds()
 				);
 			}
-			IndexPackagedAudio();
+			PackagedAudio.Index();
 			return true;
 		}
 		if (Settings.DataFactory && DataAudio && DataFactory && Rendered.IsValid()) {
@@ -1773,7 +1772,7 @@ namespace client {
 			DataAudio->ResetTickClock(clock, Sound->Format().SampleRate);
 			DataAudioEpoch = clock.WorldEpoch;
 		}
-		IndexPackagedAudio();
+		PackagedAudio.Index();
 		if (!decoded) {
 			return true;
 		}

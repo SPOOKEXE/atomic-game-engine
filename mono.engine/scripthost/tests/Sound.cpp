@@ -130,7 +130,8 @@ for (const method of ['Stop', 'Resume']) {
 			Log(room.World) == "Loaded audio/one.mp3;Played audio/one.mp3;Paused audio/one.mp3;"
 							   "Resumed audio/one.mp3;Ended audio/one.mp3;Played audio/two.mp3;"
 		);
-		run("assert(music.Playing and music.TimeLength == 0 and music.TimePosition == 0)\nmusic.Looped = true",
+		run("assert(music.Playing and music.TimeLength == 0 and music.TimePosition == 0)\nmusic.Looped = "
+			"true",
 			"if (!music.Playing || music.TimeLength !== 0 || music.TimePosition !== 0)\n"
 			"	throw new Error('did not wait');\nmusic.Looped = true;");
 		room.Deliver("audio/two.mp3", 0.5);
@@ -139,12 +140,11 @@ for (const method of ['Stop', 'Resume']) {
 			"if (music.TimePosition >= 0.5) throw new Error('did not wrap');\nmusic.Stop();\n"
 			"if (music.TimePosition !== 0) throw new Error('Stop kept the position');");
 		room.Run(*runtime, 2);
-		CHECK(
-			Log(room.World).ends_with(
-				"Played audio/two.mp3;Loaded audio/two.mp3;DidLoop audio/two.mp3 1;"
-				"DidLoop audio/two.mp3 2;Stopped audio/two.mp3;"
-			)
-		);
+		CHECK(Log(room.World)
+				  .ends_with(
+					  "Played audio/two.mp3;Loaded audio/two.mp3;DidLoop audio/two.mp3 1;"
+					  "DidLoop audio/two.mp3 2;Stopped audio/two.mp3;"
+				  ));
 	}
 }
 

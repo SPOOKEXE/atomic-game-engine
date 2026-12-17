@@ -45,6 +45,7 @@
 #include <engine/scene/Sounds.hpp>
 
 #include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -117,6 +118,27 @@ namespace client {
 		engine::scene::SoundLengths Seconds;
 		// Forgotten sounds a voice may still hold.
 		std::vector<std::shared_ptr<const engine::audio::SampleBuffer>> Retired;
+	};
+
+	// The sounds staged beside the program, each answering to `audio/<file name>`
+	// and decoded when a world first names it.
+	//
+	// @since v0.27
+	class PackagedSounds {
+	  public:
+		// Finds the files. Reads none of them.
+		void Index();
+
+		// Decodes the files a world's sounds name and no world named before.
+		//
+		// @param store     The world to read. Not modified.
+		// @param catalogue Where the sounds go.
+		// @param format    What the device mixes in.
+		void
+		Load(engine::ecs::Store &store, SoundCatalogue &catalogue, const engine::audio::AudioFormat &format);
+
+	  private:
+		std::unordered_map<uint32_t, std::filesystem::path> Pending;
 	};
 
 	// What one `scene::Sound` row is currently sounding as.

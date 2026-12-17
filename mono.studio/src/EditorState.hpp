@@ -13,6 +13,7 @@
 
 #include "LocalizationPanel.hpp"
 #include "PhysicsSettings.hpp"
+#include "PlayedSounds.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineFrames.hpp"
 #include "RenderPipelineWorkspace.hpp"
@@ -184,6 +185,7 @@ namespace studio {
 		engine::render::EditableMeshUploader EditableMeshes;
 		engine::render::EditableImageUploader EditableImages;
 		engine::render::ImageGraphMeshUploader ImageGraphMeshes;
+		PlayedSounds Sounds;
 		client::VideoLibrary Videos;
 		// By `Store::Identity`. After the library, whose worker they hold.
 		std::unordered_map<uint64_t, ViewportVideos> VideoStages;

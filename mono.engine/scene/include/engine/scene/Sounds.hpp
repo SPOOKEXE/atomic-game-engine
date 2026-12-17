@@ -252,7 +252,8 @@ namespace engine::scene {
 	// @return The number of playing sounds.
 	size_t AdvanceSounds(ecs::Store &store);
 
-	// Runs `AdvanceSounds` each tick, ahead of the scripts. Idempotent.
+	// Runs `AdvanceSounds` each tick, after the scripts, which hear its reports on
+	// the next one. Idempotent.
 	void RegisterSoundClockSystem(ecs::Scheduler &scheduler);
 
 	// The events with a sequence at or after `cursor`, which then moves past the

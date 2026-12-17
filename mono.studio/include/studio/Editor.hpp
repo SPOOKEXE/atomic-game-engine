@@ -4332,6 +4332,10 @@ namespace studio {
 		// playback.
 		void PumpWeatherAudio();
 
+		// Gives every open world the lengths of its sounds, and plays those of the
+		// focused viewport's world while it runs.
+		void PumpSounds();
+
 		// Moves the videos of every world a viewport shows on by one frame, and
 		// lets go of those nobody shows any more.
 		void PumpVideos(double seconds);

@@ -355,8 +355,6 @@ namespace client {
 		void PumpContent();
 		void RefreshContentBindings();
 		void LoadPackagedExampleTextures(ContentSession &content);
-		void IndexPackagedAudio();
-		void LoadPackagedAudio(engine::ecs::Store &store);
 		void PumpContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
 		void RefreshImageGraphs(ContentSession &, std::span<const engine::world::WorldId>);
 
@@ -1201,7 +1199,7 @@ namespace client {
 		// per voice would do it once per part playing a footstep.
 		SoundCatalogue Audible;
 		// Pending files are consumed once, when a world first names the sound.
-		std::unordered_map<uint32_t, std::filesystem::path> PackagedAudio;
+		PackagedSounds PackagedAudio;
 
 		// The voices standing in for each world's `Sound` rows, one stage per
 		// world. Node ids are minted per mixer and an entity is only unique

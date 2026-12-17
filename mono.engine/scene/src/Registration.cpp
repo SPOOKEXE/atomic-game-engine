@@ -17,8 +17,8 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/Registration.hpp>
-#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/UpdateCadence.hpp>

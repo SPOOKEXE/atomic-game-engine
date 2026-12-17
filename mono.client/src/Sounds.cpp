@@ -1,9 +1,11 @@
 #include <engine/audio/Mp3.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/game/SoundLengths.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/Components.hpp>
@@ -13,8 +15,9 @@
 #include <engine/script/DataSceneService.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <client/Sounds.hpp>
+#include <cmath>
+#include <fstream>
 #include <utility>
 
 // The seam between a world's `Sound` rows and the mixer's graph.
@@ -114,6 +117,70 @@ namespace client {
 	std::shared_ptr<const engine::audio::SampleBuffer> SoundCatalogue::Find(engine::core::Name name) const {
 		const auto found = ByName.find(name.Id());
 		return found == ByName.end() ? nullptr : found->second;
+	}
+
+	void PackagedSounds::Index() {
+		ENGINE_PROFILE_CAT("client.packaged audio index", engine::core::ProfileCategory::Assets);
+		Pending.clear();
+		const std::filesystem::path directory = engine::game::PackagedAudioDirectory();
+		std::error_code error;
+		std::vector<std::filesystem::path> files;
+		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
+			 entries.increment(error)) {
+			if (!entries->is_regular_file(error) || entries->path().extension() != ".wav") continue;
+			files.push_back(entries->path());
+		}
+		if (error) {
+			ENGINE_WARN("audio: cannot list packaged sounds in {}", directory.string());
+			return;
+		}
+		std::sort(files.begin(), files.end());
+		for (const std::filesystem::path &path : files) {
+			const engine::core::Name name("audio/" + path.filename().generic_string());
+			Pending.emplace(name.Id(), path);
+		}
+	}
+
+	void PackagedSounds::Load(
+		engine::ecs::Store &store, SoundCatalogue &catalogue, const engine::audio::AudioFormat &format
+	) {
+		if (Pending.empty()) return;
+		size_t registered = 0;
+		store.Each<const engine::scene::Sound>([&](engine::ecs::Entity instance,
+												   const engine::scene::Sound &) {
+			const engine::scene::Sound sound = engine::scene::HeardSound(store, instance);
+			const auto pending = Pending.find(sound.SoundId.Id());
+			if (pending == Pending.end()) return;
+			const std::filesystem::path path = std::move(pending->second);
+			Pending.erase(pending);
+			if (catalogue.Find(sound.SoundId)) return;
+			ENGINE_PROFILE_CAT("client.packaged audio", engine::core::ProfileCategory::Assets);
+			std::ifstream input(path, std::ios::binary | std::ios::ate);
+			const std::streamoff size = input ? static_cast<std::streamoff>(input.tellg()) : 0;
+			std::vector<std::byte> bytes(static_cast<size_t>(std::max<std::streamoff>(size, 0)));
+			input.seekg(0);
+			input.read(reinterpret_cast<char *>(bytes.data()), size);
+			if (!input || bytes.empty()) {
+				ENGINE_WARN("audio: cannot read packaged sound {}", path.string());
+				return;
+			}
+			engine::core::Metrics::Count("client.audio.packaged.reads", 1.0);
+			engine::core::Metrics::Count(
+				"client.audio.packaged.read-bytes", static_cast<double>(bytes.size())
+			);
+			engine::core::Metrics::Count("client.audio.packaged.decodes", 1.0);
+			const std::optional<engine::audio::SampleBuffer> samples = DecodeAudio(bytes);
+			if (!samples) {
+				ENGINE_WARN("audio: packaged sound {} is not audio this engine decodes", path.string());
+				return;
+			}
+			auto ready = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(format));
+			engine::core::Metrics::Count(
+				"client.audio.packaged.pcm-bytes", static_cast<double>(ready->Data().size_bytes())
+			);
+			if (catalogue.Add(sound.SoundId, std::move(ready))) ++registered;
+		});
+		if (registered != 0) ENGINE_INFO("audio: {} packaged sound(s) registered", registered);
 	}
 
 	const Voice *SoundStage::Find(engine::ecs::Entity instance) const {
@@ -409,8 +476,7 @@ namespace client {
 		// rather than "replace what every sound was authored at". `Level` is
 		// the product because it is what was last *posted*, and the
 		// change-detection this file is built around compares against that.
-		const float level =
-			sound.Volume * engine::scene::SoundGroupVolume(store, sound.Group) * master;
+		const float level = sound.Volume * engine::scene::SoundGroupVolume(store, sound.Group) * master;
 		if (std::abs(voice.Level - level) > GAIN_EPSILON) {
 			command = {};
 			command.Kind = CommandKind::SetGain;
@@ -486,8 +552,7 @@ namespace client {
 			// per frame is what fills the queue.
 			const engine::audio::EmitterPlacement &last = voice.Where;
 			const bool moved = where.X != last.X || where.Y != last.Y || where.Z != last.Z ||
-							   where.FalloffStart != last.FalloffStart ||
-							   where.FalloffEnd != last.FalloffEnd;
+							   where.FalloffStart != last.FalloffStart || where.FalloffEnd != last.FalloffEnd;
 			if (!voice.WherePosted || moved) {
 				command = {};
 				command.Kind = CommandKind::SetPlacement;
@@ -619,8 +684,8 @@ namespace client {
 				}
 				made->Sound = sound.SoundId;
 				made->Jump = jump;
-				made->Behind =
-					now - from + static_cast<double>(playback.Speed) / static_cast<double>(START_DELAY_DIVISOR);
+				made->Behind = now - from +
+							   static_cast<double>(playback.Speed) / static_cast<double>(START_DELAY_DIVISOR);
 				made->ObservationGeneration = NextObservationGeneration++;
 				voice = Voices.emplace(instance.Id, *made).first;
 			} else if (voice->second.Jump != jump) {
@@ -690,8 +755,7 @@ namespace client {
 				continue;
 			const engine::scene::SoundPlayback playback = engine::scene::HeardPlayback(store, instance);
 			if (!(playback.Speed > 0.0f)) continue;
-			const bool positional =
-				store.Get<engine::scene::Transform>(store.ParentOf(instance)) != nullptr;
+			const bool positional = store.Get<engine::scene::Transform>(store.ParentOf(instance)) != nullptr;
 			std::optional<Voice> made = Open(mixer, samples, positional, playback.Start);
 			if (!made) continue;
 			made->Sound = sound.SoundId;

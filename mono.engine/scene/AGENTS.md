@@ -106,7 +106,8 @@ The build cannot refuse most of these, so they are conventions.
 - A getter creates no resource: `TrianglesOf` reads, `MeshesOf` may create.
 - `PivotTo` is `target * Offset⁻¹`.
 - `Sound` has no position. Where it is heard from is its parent. Nothing here
-  plays audio; the client does.
+  plays audio; the client does. Where it is in its clip is worked out from
+  `SoundPlayback`, so write that only when playback changes, never per tick.
 
 ## Services, players and characters
 

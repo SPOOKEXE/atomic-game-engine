@@ -30,6 +30,7 @@
 // places to say the same thing.
 
 #include "AssetPublication.hpp"
+#include "EditorState.hpp"
 #include "StreamedWorlds.hpp"
 
 #include <engine/assets/AssetKind.hpp>
@@ -578,10 +579,15 @@ namespace studio {
 		engine::core::ByteReader reader(bytes);
 		const engine::core::Name interned(name);
 
-		// **Only the two kinds this editor can show.** A sound or a script baked
-		// on demand is a real thing to have done and there is nothing here to
-		// hand it to - the publish is what delivers those, and pretending
-		// otherwise would be a status line that lied.
+		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Audio) {
+			(void)State->Sounds.Add(interned, bytes);
+			return;
+		}
+
+		// **And the two kinds this editor can show.** A script baked on demand is
+		// a real thing to have done and there is nothing here to hand it to - the
+		// publish is what delivers it, and pretending otherwise would be a status
+		// line that lied.
 		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Texture) {
 			engine::assets::TextureData image;
 			if (engine::assets::Texture::Read(reader, image)) {

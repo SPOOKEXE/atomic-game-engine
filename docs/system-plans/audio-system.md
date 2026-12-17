@@ -65,10 +65,22 @@ bounds remain required even when the node set expands.
 
 ### Scene and client adapter
 
-`scene::Sound` is shared authored state. It stores a published asset name,
-volume, loop state, playing state, and minimum and maximum rolloff distances.
-A sound inherits position from its parent. A sound without a placed parent is
-non-positional.
+`scene::Sound` is shared authored state. It stores a published asset name, a
+sound group, volume, pan, loop state, and minimum and maximum rolloff
+distances. A sound inherits position from its parent. A sound without a placed
+parent is non-positional.
+
+`scene::SoundPlayback` says whether it plays and from where: a position, the
+tick it was at, and the speed from there. It is written on a play, pause, seek,
+speed or loop change, and every machine works out the current position from it
+and the clip's length (`scene::SoundLengths`, which each host fills). Nothing is
+sent while a sound plays, and a late joiner is in step. `scene::AdvanceSounds`
+runs each tick, with or without a device, and reports loads, loops and ends.
+A client's own changes to a server's sound are in `scene::LocalSound`, kept
+until the server changes the same field.
+
+`scene::SoundGroup` holds a volume. A sound is multiplied by the group it names
+and by every group that one is inside.
 
 `scene::AudioState` is a per-world resource. It stores the world master gain
 and either a camera listener or an instance listener. A headless server may
@@ -176,7 +188,8 @@ versioned asset. Do not move the mixer downward to make serialization easier.
 ### `Sound` remains the ordinary source
 
 `Sound` stays the simple path for most games. Its parent determines whether it
-is positional. Planned properties are:
+is positional. `RollOffMode`, `EmitterSize`, `AudioBus`, `Priority` and
+`PlaybackPolicy` are planned; the others exist:
 
 | Property | Meaning |
 |---|---|
@@ -185,7 +198,7 @@ is positional. Planned properties are:
 | `PlaybackSpeed` | bounded source-rate multiplier |
 | `Looped` | restart at the declared loop region |
 | `Playing` | saved playback intent |
-| `TimePosition` | requested seek position, exposed through a revisioned command rather than per-frame replication |
+| `TimePosition` | position in the clip, worked out from the last playback change; writing it seeks. Never saved |
 | `RollOffMinDistance` | full-gain radius |
 | `RollOffMaxDistance` | silence radius |
 | `RollOffMode` | stable named attenuation curve |
@@ -197,10 +210,8 @@ is positional. Planned properties are:
 Existing fields keep their present meaning. New fields need explicit defaults,
 padding, save coverage, property registration, bindings, and migration tests.
 
-`TimePosition` is not polled from the device cursor into shared ECS every
-frame. A seek request carries a revision and target time into the client stage.
-A client-local computed playback position may be exposed for display and
-scripts that explicitly accept presentation timing.
+`TimePosition` is never read from the device cursor. The stage seeks a voice
+when the row's playback jumps, and otherwise lets it run on.
 
 ### Source shapes and direction
 
@@ -219,14 +230,12 @@ saved fields on `Sound`.
 
 ### One-shot playback
 
-Class-specific instance methods should eventually provide `Play`, `Pause`,
-`Resume`, and `Stop`. These methods update the same state and revisions as
-properties. They do not introduce a private voice path.
+`Play`, `Pause`, `Resume` and `Stop` write `scene::SoundPlayback`, as `Playing`
+does. They do not introduce a private voice path.
 
-`SoundService:PlayLocalSound` may create a bounded client-local one-shot voice
-without a replicated instance once the adapter owns completion and retirement.
-The request copies a stable asset name and settings. It never passes a
-`SoundRef` or node id through the script boundary.
+`SoundService:PlayLocalSound` plays a copy of the sound that only this client
+has and that is destroyed once it ends. It never passes a `SoundRef` or node id
+through the script boundary.
 
 One-shot pools have explicit per-world and global limits. Overflow uses a
 documented priority policy and increments a refusal counter.
@@ -407,9 +416,9 @@ must not click.
 
 ### Bus hierarchy
 
-Add a shared `SoundGroup` compatibility class or an engine-named `AudioBus`
-class only after the naming choice is settled once. It owns authored routing,
-not device nodes. Planned fields are:
+`SoundGroup` has a volume and nests by parenting. The rest of a bus is planned,
+on it or on an engine-named `AudioBus` class. It owns authored routing, not
+device nodes. Planned fields are:
 
 - stable bus name;
 - parent bus reference or name;
@@ -830,14 +839,13 @@ No script API exposes:
 
 ### `Sound`
 
-Planned class-specific methods and signals are:
+`Play`, `Pause`, `Resume`, `Stop`, `IsLoaded`, `TimeLength`, `TimePosition` and
+the `Loaded`, `Played`, `Paused`, `Resumed`, `Stopped`, `DidLoop` and `Ended`
+signals exist. Planned are:
 
-- `Play`, `Pause`, `Resume`, and `Stop`;
-- `Seek(seconds)` with a bounded finite value;
-- `Loaded` and `Ended` presentation signals;
 - a failure or diagnostic signal with a small stable reason enum;
-- computed `IsLoaded`, `PlaybackLoudness`, and local `TimePosition`;
-- saved properties listed in the source model.
+- computed `PlaybackLoudness`;
+- the planned saved properties of the source model.
 
 Methods update intent and revisions. They do not call the mixer directly. A
 server call replicates the resulting intent. A client-local instance stays
@@ -852,7 +860,6 @@ Planned additions are:
 
 - enumerate and find authored buses by stable name;
 - apply or blend a named snapshot with a duration;
-- play a bounded local one-shot;
 - select listener mode and object through the existing state seam;
 - request client-local output and mixer diagnostics;
 - open Studio editors only through Studio capability checks;

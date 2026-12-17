@@ -1,6 +1,7 @@
 // See `AnimationMethods.hpp`.
 
 #include "AnimationMethods.hpp"
+
 #include "SoundMethods.hpp"
 
 #include <engine/assets/Animation.hpp>

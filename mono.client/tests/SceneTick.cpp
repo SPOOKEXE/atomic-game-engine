@@ -1349,8 +1349,8 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// the characters step. Who is in which streaming region is
 	// settled after physics. The physics hooks close each tick's query record last.
 	// What fell below the world is removed before simulation. Sounds are moved
-	// along their clips just ahead of the scripts.
-	REQUIRE(timings.size() == 63);
+	// along their clips after the scripts.
+	REQUIRE(timings.size() == 65);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};

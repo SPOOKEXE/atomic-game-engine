@@ -584,7 +584,9 @@ namespace {
 			return const_cast<AudioMixer &>(Mixer).Graph().Find(voice->Player)->Cursor / 48000.0;
 		}
 
-		double Position() const { return engine::scene::SoundPosition(World, Sound_); }
+		double Position() const {
+			return engine::scene::SoundPosition(World, Sound_);
+		}
 	};
 }
 

@@ -665,6 +665,15 @@ namespace studio {
 				ContentAnimations++;
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
+			} else if (asset->Kind == engine::assets::AssetKind::Audio) {
+				const size_t decoded = State->Sounds.Add(name, asset->Bytes);
+				if (decoded == 0) {
+					RecordContentAssetFailure(name);
+					ENGINE_WARN("content: {} is not audio this engine decodes", asset->Name);
+					continue;
+				}
+				RecordContentAssetFootprint(name, decoded, decoded, 0);
+				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
 				const size_t bytes = asset->Bytes.size();
 				State->Videos.Open(name, std::move(asset->Bytes), {});

@@ -237,7 +237,11 @@ namespace engine::scene {
 
 		// Reports what a replica's new row says happened.
 		void ReportChange(
-			Store &store, Entity entity, const SoundProgress &progress, const SoundPlayback &now, core::Name clip
+			Store &store,
+			Entity entity,
+			const SoundProgress &progress,
+			const SoundPlayback &now,
+			core::Name clip
 		) {
 			const SoundPlayback &seen = progress.Seen;
 			if (now.Playing) {
@@ -406,9 +410,7 @@ namespace engine::scene {
 
 		// Writes one field to the row, or to this client's copy of it.
 		template <auto Member>
-		bool WriteField(
-			Store &store, Entity entity, const typename FieldOf<decltype(Member)>::Value &value
-		) {
+		bool WriteField(Store &store, Entity entity, const typename FieldOf<decltype(Member)>::Value &value) {
 			using Row = typename FieldOf<decltype(Member)>::Component;
 			const Row *row = store.Get<Row>(entity);
 			if (row == nullptr) return false;
@@ -833,7 +835,8 @@ namespace engine::scene {
 		Classes::Computed(sound, position);
 		// These two change when the clip arrives, which `SoundProgress` records.
 		for (PropertyDescriptor clipField :
-			 {PlaybackField<double, SoundLength>("TimeLength"), PlaybackField<bool, ClipLoaded>("IsLoaded")}) {
+			 {PlaybackField<double, SoundLength>("TimeLength"),
+			  PlaybackField<bool, ClipLoaded>("IsLoaded")}) {
 			clipField.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<SoundProgress>()});
 			Classes::Computed(sound, clipField);
 		}

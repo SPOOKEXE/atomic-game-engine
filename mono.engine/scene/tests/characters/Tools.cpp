@@ -318,12 +318,9 @@ TEST_CASE("one hand holds one tool", "[scene][tools]") {
 }
 
 TEST_CASE("a script equips by assigning Parent and the pass picks it up", "[scene][tools]") {
-	// **The whole script surface, and it is deliberately not a method.** Class
-	// tables here carry properties and no methods - `Sound.Playing` is a
-	// property for exactly that reason - so `Humanoid:EquipTool` cannot exist
-	// and does not need to: a Roblox script equips by writing `tool.Parent`,
-	// which is a declared property on `Instance`, and `UpdateToolGrips` is what
-	// makes the world agree with the tree afterwards.
+	// A Roblox script may equip by writing `tool.Parent`, which is a declared
+	// property on `Instance`, and `UpdateToolGrips` is what makes the world agree
+	// with the tree afterwards.
 	World world;
 	const Entity player = world.Join();
 	const Entity character = CharacterOf(world.Store_, player);

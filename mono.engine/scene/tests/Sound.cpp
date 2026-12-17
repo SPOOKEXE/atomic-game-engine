@@ -24,18 +24,18 @@ using engine::ecs::ClassId;
 using engine::ecs::Entity;
 using engine::ecs::NULL_ENTITY;
 using engine::ecs::Store;
+using engine::scene::AdvanceSounds;
 using engine::scene::MakePart;
 using engine::scene::PartDesc;
-using engine::scene::RegisterSceneClasses;
-using engine::scene::Sound;
-using engine::scene::SoundClass;
-using engine::scene::AdvanceSounds;
 using engine::scene::PauseSound;
 using engine::scene::PlaySound;
 using engine::scene::PublishSoundLengths;
 using engine::scene::RecordSoundLength;
+using engine::scene::RegisterSceneClasses;
 using engine::scene::ResumeSound;
+using engine::scene::Sound;
 using engine::scene::SoundAction;
+using engine::scene::SoundClass;
 using engine::scene::SoundEvent;
 using engine::scene::SoundEventKind;
 using engine::scene::SoundGroupVolume;
@@ -169,7 +169,9 @@ namespace {
 			}
 		}
 
-		double Position() const { return Read<double>(World, Sound_, "TimePosition"); }
+		double Position() const {
+			return Read<double>(World, Sound_, "TimePosition");
+		}
 
 		std::vector<SoundEventKind> Reports() {
 			std::vector<SoundEventKind> kinds;
@@ -303,8 +305,10 @@ TEST_CASE("a sound's group multiplies through the groups it is inside", "[scene]
 	CHECK_FALSE(Write(store, sound, "SoundGroup", sound));
 }
 
-TEST_CASE("a client's own changes to a server's sound last until the server changes the same thing",
-		  "[scene][sound]") {
+TEST_CASE(
+	"a client's own changes to a server's sound last until the server changes the same thing",
+	"[scene][sound]"
+) {
 	Played played("sound_test.local");
 	Store &store = played.World;
 	const Entity sound = played.Sound_;
