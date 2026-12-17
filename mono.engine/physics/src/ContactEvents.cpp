@@ -29,7 +29,7 @@ namespace engine::physics {
 
 	namespace {
 		// Manifolds per worker: two component reads each, and a short merge.
-		constexpr size_t EVENT_GRAIN = 4096;
+		constexpr size_t EVENT_GRAIN = 2048;
 
 		// What became of a pair that touched last step and has no manifold now.
 		enum class Parting : uint8_t {
@@ -246,8 +246,6 @@ namespace engine::physics {
 		std::vector<CandidatePair> &last = PipelineInternals::TouchingLast(world);
 		std::vector<CandidatePair> &now = PipelineInternals::TouchingNow(world);
 		ContactReportState &stream = PipelineInternals::ReportState(world);
-		now.clear();
-		stream.Now.clear();
 		stream.Last.resize(last.size());
 		stream.BeginStep(store.Time().Tick);
 
@@ -286,6 +284,9 @@ namespace engine::physics {
 			std::vector<ContactTouch> StillTouches;
 			// Bodies whose sleep this step's changes ended.
 			std::vector<ecs::Entity> Waking;
+			// Where its events and pairs go in the joined lists.
+			size_t FirstEvent = 0;
+			size_t FirstPair = 0;
 		};
 		static thread_local std::vector<Chunk> ownerChunks;
 		std::vector<Chunk> &chunks = ownerChunks;
@@ -453,26 +454,47 @@ namespace engine::physics {
 				retire(&limit);
 			}
 		};
-		parallel::Jobs::For(chunkCount, 1, [&](size_t begin, size_t end) {
-			for (size_t index = begin; index < end; index++)
-				merge(chunks[index], index + 1 == chunkCount);
-		});
+		const auto eachChunk = [chunkCount](const auto &body) {
+			parallel::Jobs::For(
+				chunkCount,
+				1,
+				[&body](size_t begin, size_t end) {
+					for (size_t index = begin; index < end; index++)
+						body(index);
+				},
+				2
+			);
+		};
+		eachChunk([&](size_t index) { merge(chunks[index], index + 1 == chunkCount); });
 
 		// `events` is appended to, not rebuilt: NarrowPhase clears it, and a
 		// Publish that runs without one keeps adding.
-		now.reserve(manifolds.size() + last.size());
 		std::vector<ecs::Entity> &waking = disturbed;
+		size_t eventCount = events.size();
+		size_t pairCount = 0;
 		for (size_t index = 0; index < chunkCount; index++) {
 			Chunk &chunk = chunks[index];
-			events.insert(events.end(), chunk.Events.begin(), chunk.Events.end());
+			chunk.FirstEvent = eventCount;
+			chunk.FirstPair = pairCount;
+			eventCount += chunk.Events.size();
+			pairCount += chunk.Now.size();
 			for (const Pending &pending : chunk.Reports)
 				if (!stream.Admit(pending.Report) && pending.Report.Kind == ContactReportKind::Began)
 					chunk.Touches[pending.Touch].Set(ContactTouch::UNREPORTED, true);
-			now.insert(now.end(), chunk.Now.begin(), chunk.Now.end());
-			stream.Now.insert(stream.Now.end(), chunk.Touches.begin(), chunk.Touches.end());
 			for (size_t at = 0; at < chunk.Still.size(); at++)
 				rest.Add(chunk.Still[at].A, chunk.Still[at].B, chunk.StillTouches[at]);
 		}
+		events.resize(eventCount);
+		now.resize(pairCount);
+		stream.Now.resize(pairCount);
+		eachChunk([&](size_t index) {
+			const Chunk &chunk = chunks[index];
+			const auto event = static_cast<std::ptrdiff_t>(chunk.FirstEvent);
+			const auto pair = static_cast<std::ptrdiff_t>(chunk.FirstPair);
+			std::copy(chunk.Events.begin(), chunk.Events.end(), events.begin() + event);
+			std::copy(chunk.Now.begin(), chunk.Now.end(), now.begin() + pair);
+			std::copy(chunk.Touches.begin(), chunk.Touches.end(), stream.Now.begin() + pair);
+		});
 		for (size_t index = 0; index < chunkCount; index++)
 			waking.insert(waking.end(), chunks[index].Waking.begin(), chunks[index].Waking.end());
 		std::swap(last, now);

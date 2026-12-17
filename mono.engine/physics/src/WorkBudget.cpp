@@ -11,6 +11,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -32,7 +33,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::physics {
@@ -257,6 +260,9 @@ namespace engine::physics {
 		// something to spare.
 		constexpr uint64_t WORK_PER_ACTIVE_BODY = 160;
 
+		// Bodies to a worker while their regions are found.
+		constexpr size_t ADMISSION_RUN = 2048;
+
 		// Bits for the parked test over the sorted `Active`, unless the ids
 		// spread past a few words per active body.
 		void IndexActive(PhysicsWorkBudget &budget) {
@@ -302,64 +308,108 @@ namespace engine::physics {
 				});
 			std::sort(pinned.begin(), pinned.end());
 
-			// Bodies are bucketed by region through a small table rather than
-			// sorted as a whole: a region within its quota keeps every body, so
-			// only the ids of an over-quota region need sorting for its window.
-			// Region order does not matter, `Active` is sorted afterwards.
-			static thread_local std::vector<std::array<int64_t, 3>> regions;
-			static thread_local std::vector<uint32_t> regionOf;
-			static thread_local std::vector<uint64_t> ids;
-			static thread_local std::vector<size_t> starts;
-			static thread_local std::vector<uint64_t> grouped;
-			regions.clear();
-			regionOf.clear();
-			ids.clear();
-			std::unordered_map<std::array<int64_t, 3>, uint32_t, RegionHash> lookup;
+			// Each body's region, by number. Workers name the regions of a run of rows
+			// among themselves first, so the one table is asked once a run for each
+			// region in it. Region order does not matter: `Active` is in id order.
+			using Region = std::array<int64_t, 3>;
+			struct Run {
+				std::vector<Region> Regions;
+				std::vector<uint32_t> Number;
+				std::unordered_map<Region, uint32_t, RegionHash> Lookup;
+			};
+			static thread_local std::vector<Region> ownerCells;
+			static thread_local std::vector<uint32_t> ownerRegionOf;
+			static thread_local std::vector<uint64_t> ownerIds;
+			static thread_local std::vector<Run> ownerRuns;
+			std::vector<Region> &cells = ownerCells;
+			std::vector<uint32_t> &regionOf = ownerRegionOf;
+			std::vector<uint64_t> &ids = ownerIds;
+			std::vector<Run> &runs = ownerRuns;
 			const float edge = static_cast<float>(std::max<uint64_t>(budget.Limits.RegionMetres, 1));
 			// Bodies in storage are never integrated, so they take no quota. Those
 			// in a resting cell take none either and are parked.
 			budget.Windowed = store.Query<const scene::Motion, const scene::Suspended>().Count() != 0;
+			const size_t rows =
+				store.Query<const scene::Motion, const scene::Transform>()
+					.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
+					.Count();
+			cells.resize(rows);
+			regionOf.resize(rows);
+			ids.resize(rows);
 			store.Query<const scene::Motion, const scene::Transform>()
 				.Without<scene::OutsideWorld, scene::PhysicsRootMember, scene::Suspended>()
-				.Each([&](ecs::Entity entity, const scene::Motion &, const scene::Transform &transform) {
-					const core::Vector3 &at = transform.Frame.Position;
-					const auto cell = [edge](float value) {
-						return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
-					};
-					const std::array<int64_t, 3> region{cell(at.X), cell(at.Y), cell(at.Z)};
+				.EachBatchEntitiesParallel(
+					[&](size_t first,
+						size_t count,
+						const ecs::Entity *entities,
+						const scene::Motion *,
+						const scene::Transform *transforms) {
+						const auto cell = [edge](float value) {
+							return std::isfinite(value) ? static_cast<int64_t>(std::floor(value / edge)) : 0;
+						};
+						for (size_t row = 0; row < count; row++) {
+							const core::Vector3 &at = transforms[row].Frame.Position;
+							cells[first + row] = {cell(at.X), cell(at.Y), cell(at.Z)};
+							ids[first + row] = entities[row].Id;
+						}
+					},
+					ADMISSION_RUN
+				);
+			const size_t runCount = (rows + ADMISSION_RUN - 1) / ADMISSION_RUN;
+			if (runs.size() < runCount) runs.resize(runCount);
+			const auto eachRun = [&](const auto &body) {
+				parallel::Jobs::For(
+					runCount,
+					1,
+					[&](size_t first, size_t last) {
+						for (size_t at = first; at < last; at++)
+							body(runs[at], at * ADMISSION_RUN, std::min(rows, (at + 1) * ADMISSION_RUN));
+					},
+					2
+				);
+			};
+			eachRun([&](Run &run, size_t begin, size_t end) {
+				run.Regions.clear();
+				run.Lookup.clear();
+				for (size_t at = begin; at < end; at++) {
 					// Neighbouring rows are usually in the same region.
-					if (regionOf.empty() || regions[regionOf.back()] != region) {
-						const auto [found, added] =
-							lookup.try_emplace(region, static_cast<uint32_t>(regions.size()));
-						if (added) regions.push_back(region);
-						regionOf.push_back(found->second);
-					} else {
-						regionOf.push_back(regionOf.back());
+					if (at != begin && cells[at] == cells[at - 1]) {
+						regionOf[at] = regionOf[at - 1];
+						continue;
 					}
-					ids.push_back(entity.Id);
-				});
-			starts.assign(regions.size() + 1, 0);
-			for (const uint32_t region : regionOf)
-				starts[region + 1]++;
-			for (size_t region = 0; region < regions.size(); region++)
-				starts[region + 1] += starts[region];
-			grouped.resize(ids.size());
-			{
-				std::vector<size_t> cursor(starts.begin(), starts.end() - 1);
-				for (size_t at = 0; at < ids.size(); at++)
-					grouped[cursor[regionOf[at]]++] = ids[at];
+					const auto [found, added] =
+						run.Lookup.try_emplace(cells[at], static_cast<uint32_t>(run.Regions.size()));
+					if (added) run.Regions.push_back(cells[at]);
+					regionOf[at] = found->second;
+				}
+			});
+			std::unordered_map<Region, uint32_t, RegionHash> lookup;
+			for (size_t at = 0; at < runCount; at++) {
+				Run &run = runs[at];
+				run.Number.clear();
+				for (const Region &region : run.Regions)
+					run.Number.push_back(
+						lookup.try_emplace(region, static_cast<uint32_t>(lookup.size())).first->second
+					);
 			}
+			eachRun([&](Run &run, size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++)
+					regionOf[at] = run.Number[regionOf[at]];
+			});
+			std::vector<uint64_t> counts(lookup.size(), 0);
+			for (const uint32_t region : regionOf)
+				counts[region]++;
 
 			// The quota is each region's and learns from the tick before, and a world
 			// may open with a thousand regions awake. What they simulate together is
 			// kept to what a tick can pay for.
 			const uint64_t affordable = std::max<uint64_t>(
-				{budget.Limits.WorkPerTick / WORK_PER_ACTIVE_BODY, INITIAL_REGION_QUOTA, regions.size()}
+				{budget.Limits.WorkPerTick / WORK_PER_ACTIVE_BODY, INITIAL_REGION_QUOTA, counts.size()}
 			);
 			const auto simulated = [&](uint64_t quota) {
 				uint64_t total = 0;
-				for (size_t region = 0; region < regions.size(); region++)
-					total += std::min<uint64_t>(starts[region + 1] - starts[region], quota);
+				for (const uint64_t count : counts)
+					total += std::min(count, quota);
 				return total;
 			};
 			if (simulated(perRegion) > affordable) {
@@ -373,43 +423,67 @@ namespace engine::physics {
 				perRegion = fits;
 			}
 
-			for (size_t region = 0; region < regions.size(); region++) {
-				const auto begin = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region]);
-				const auto end = grouped.begin() + static_cast<std::ptrdiff_t>(starts[region + 1]);
-				const size_t count = static_cast<size_t>(end - begin);
+			if (std::any_of(counts.begin(), counts.end(), [&](uint64_t count) { return count > perRegion; }))
+				budget.Windowed = true;
+			if (!budget.Windowed) return rows;
+
+			// A region over its quota keeps the bodies ranked from its window's start
+			// onwards in id order, wrapping. Bodies are visited in that order, so
+			// each one's rank is how many of its region came before.
+			struct Window {
+				uint64_t Seen = 0;
+				uint64_t From = 0;
+				uint64_t Until = 0;
+				bool Wraps = false;
+			};
+			std::vector<Window> windows(counts.size());
+			for (size_t region = 0; region < counts.size(); region++) {
+				const uint64_t count = counts[region];
 				if (count <= perRegion) {
-					budget.Active.insert(budget.Active.end(), begin, end);
+					windows[region] = {0, 0, count, false};
+					continue;
+				}
+				const uint64_t from = (budget.WindowTurn * perRegion) % count;
+				const uint64_t until = from + perRegion;
+				windows[region] = {0, from, until <= count ? until : until - count, until > count};
+			}
+			const auto visit = [&](uint64_t id, uint32_t region) {
+				Window &window = windows[region];
+				const uint64_t rank = window.Seen++;
+				const bool after = rank >= window.From, before = rank < window.Until;
+				if (window.Wraps ? after || before : after && before) budget.Active.push_back(id);
+			};
+			if (rows != 0) {
+				const auto [low, high] = std::minmax_element(ids.begin(), ids.end());
+				const uint64_t lowest = *low, span = *high - *low + 1;
+				// A table by id, unless the ids spread past a few places per body.
+				if (span <= rows * 8 + 65536) {
+					static thread_local std::vector<uint32_t> regionAt;
+					constexpr uint32_t NOBODY = UINT32_MAX;
+					regionAt.assign(static_cast<size_t>(span), NOBODY);
+					for (size_t at = 0; at < rows; at++)
+						regionAt[ids[at] - lowest] = regionOf[at];
+					for (size_t at = 0; at < regionAt.size(); at++)
+						if (regionAt[at] != NOBODY) visit(lowest + at, regionAt[at]);
 				} else {
-					budget.Windowed = true;
-					// The window is the ids ranked `offset` onwards in id order,
-					// wrapping. `Active` is sorted below, so only which ids those
-					// are matters: two selections find them without sorting the
-					// region.
-					const size_t offset = static_cast<size_t>((budget.WindowTurn * perRegion) % count);
-					const size_t last = offset + static_cast<size_t>(perRegion);
-					const auto at = [begin](size_t rank) {
-						return begin + static_cast<std::ptrdiff_t>(rank);
-					};
-					if (last <= count) {
-						std::nth_element(begin, at(offset), end);
-						std::nth_element(at(offset), at(last), end);
-						budget.Active.insert(budget.Active.end(), at(offset), at(last));
-					} else {
-						const size_t wrapped = last - count;
-						std::nth_element(begin, at(wrapped), end);
-						std::nth_element(at(wrapped), at(offset), end);
-						budget.Active.insert(budget.Active.end(), begin, at(wrapped));
-						budget.Active.insert(budget.Active.end(), at(offset), end);
-					}
+					std::vector<std::pair<uint64_t, uint32_t>> sorted(rows);
+					for (size_t at = 0; at < rows; at++)
+						sorted[at] = {ids[at], regionOf[at]};
+					std::sort(sorted.begin(), sorted.end());
+					for (const auto &[id, region] : sorted)
+						visit(id, region);
 				}
 			}
-			if (!budget.Windowed) {
-				budget.Active.clear();
-				return ids.size();
+			if (!pinned.empty()) {
+				const auto middle = static_cast<std::ptrdiff_t>(budget.Active.size());
+				budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
+				std::inplace_merge(
+					budget.Active.begin(), budget.Active.begin() + middle, budget.Active.end()
+				);
+				budget.Active.erase(
+					std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end()
+				);
 			}
-			budget.Active.insert(budget.Active.end(), pinned.begin(), pinned.end());
-			std::sort(budget.Active.begin(), budget.Active.end());
-			budget.Active.erase(std::unique(budget.Active.begin(), budget.Active.end()), budget.Active.end());
 			IndexActive(budget);
 			return budget.Active.size();
 		}

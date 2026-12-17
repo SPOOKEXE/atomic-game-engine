@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <mutex>
 #include <span>
 #include <vector>
 
@@ -407,6 +408,9 @@ namespace engine::physics {
 	}
 
 	namespace {
+		// Moving bodies to a worker while their loads and damping are applied.
+		constexpr size_t LOAD_GRAIN = 512;
+
 		bool Loaded(const scene::RigidBody &body) {
 			return body.AppliedForce != core::Vector3::Zero || body.AppliedTorque != core::Vector3::Zero;
 		}
@@ -493,56 +497,58 @@ namespace engine::physics {
 			world->Wake(entity);
 			store.Set<scene::Motion>(entity, scene::Motion{});
 		}
-		Scoped(
-			store.Query<const scene::Motion, const scene::Collider, const scene::RigidBody>()
-				.With<scene::Simulated>(),
-			scope
-		)
-			.Each([&](ecs::Entity entity,
-					  const scene::Motion &,
-					  const scene::Collider &,
-					  const scene::RigidBody &body) {
-				if (!InScopeRow(store, entity, scope)) return;
-				if (body.Kind == scene::BodyKind::Dynamic && Loaded(body)) world->Wake(entity);
-			});
-
 		const PhysicsWorkBudget *budget = scope.Budget;
 		const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+		// Each row writes its own motion, so rows run on workers. The few that are
+		// loaded are noted, because waking one is the owner's to do.
+		static thread_local std::vector<ecs::Entity> ownerLoaded;
+		std::vector<ecs::Entity> &loaded = ownerLoaded;
+		loaded.clear();
+		std::mutex loadedGuard;
+		const ecs::Store &reader = store;
 		Scoped(
 			store
 				.Query<scene::Motion, const scene::Transform, const scene::Collider, const scene::RigidBody>()
 				.With<scene::Simulated>(),
 			scope
 		)
-			.Each([&store, &scope, delta, budget, shapes](
-					  ecs::Entity entity,
-					  scene::Motion &motion,
-					  const scene::Transform &transform,
-					  const scene::Collider &collider,
-					  const scene::RigidBody &body
-				  ) {
-				// A parked body takes its load on the tick it is simulated.
-				if (body.Kind != scene::BodyKind::Dynamic || PhysicsBodyParked(budget, entity) ||
-					!InScopeRow(store, entity, scope)) {
-					return;
-				}
-				// Drag, exponential so the speed lost over a second does not
-				// depend on how many steps the second was cut into.
-				if (body.LinearDamping > 0.0f) {
-					motion.Linear = motion.Linear * std::exp(-body.LinearDamping * delta);
-				}
-				if (body.AngularDamping > 0.0f) {
-					motion.Angular = motion.Angular * std::exp(-body.AngularDamping * delta);
-				}
-				const float mass =
-					scene::MassOf(collider, body, store.Get<scene::PhysicsProperties>(entity), shapes);
-				if (!(mass > 0.0f) || !std::isfinite(mass)) {
-					return;
-				}
-				motion.Linear = motion.Linear + body.AppliedForce * (delta / mass);
-				motion.Angular =
-					motion.Angular +
-					SpinFrom(transform.Frame, collider, mass, shapes, body.AppliedTorque * delta);
-			});
+			.EachParallel(
+				[&reader, &scope, &loaded, &loadedGuard, delta, budget, shapes](
+					ecs::Entity entity,
+					scene::Motion &motion,
+					const scene::Transform &transform,
+					const scene::Collider &collider,
+					const scene::RigidBody &body
+				) {
+					if (body.Kind != scene::BodyKind::Dynamic || !InScopeRow(reader, entity, scope)) return;
+					if (Loaded(body)) {
+						const std::lock_guard lock(loadedGuard);
+						loaded.push_back(entity);
+					}
+					// A parked body takes its load on the tick it is simulated.
+					if (PhysicsBodyParked(budget, entity)) return;
+					// Drag, exponential so the speed lost over a second does not
+					// depend on how many steps the second was cut into.
+					if (body.LinearDamping > 0.0f) {
+						motion.Linear = motion.Linear * std::exp(-body.LinearDamping * delta);
+					}
+					if (body.AngularDamping > 0.0f) {
+						motion.Angular = motion.Angular * std::exp(-body.AngularDamping * delta);
+					}
+					const float mass =
+						scene::MassOf(collider, body, reader.Get<scene::PhysicsProperties>(entity), shapes);
+					if (!(mass > 0.0f) || !std::isfinite(mass)) {
+						return;
+					}
+					motion.Linear = motion.Linear + body.AppliedForce * (delta / mass);
+					motion.Angular =
+						motion.Angular +
+						SpinFrom(transform.Frame, collider, mass, shapes, body.AppliedTorque * delta);
+				},
+				LOAD_GRAIN
+			);
+		std::sort(loaded.begin(), loaded.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		for (const ecs::Entity entity : loaded)
+			world->Wake(entity);
 	}
 }
