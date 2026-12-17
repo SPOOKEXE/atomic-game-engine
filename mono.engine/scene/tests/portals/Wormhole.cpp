@@ -127,9 +127,9 @@ TEST_CASE("resolved wormholes carry the effective values, never the broken ones"
 	std::array<WormholeState, engine::scene::MAX_SCENE_WORMHOLES> resolved;
 	REQUIRE(engine::scene::ResolveWormholes(store, resolved) == 1);
 	const WormholeState &pair = resolved[0];
-	// Disc bound 2, so depth caps at 0.5, softness at the depth, and the lens
-	// at least 1.1 bounding radii (bound 2 + 0.5 = 2.5).
-	CHECK(pair.Depth == 0.5f);
+	// Depth stands whatever the size. Disc bound 2, so softness caps at a quarter
+	// of it, and the lens at least 1.1 bounding radii (bound 2 + 0.5 = 2.5).
+	CHECK(pair.Depth == 1.03f);
 	CHECK(pair.Softness == 0.5f);
 	CHECK(pair.LensRadius >= 1.1f * 2.5f - 1e-4f);
 

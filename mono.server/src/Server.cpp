@@ -3267,6 +3267,11 @@ namespace server {
 		ReplyToAdmission(client, game::EncodePortalSession(refusal));
 	}
 
+	void Server::SendApproachAnswer(PortalApproach &approach, double nowSeconds) {
+		if (!approach.Answer.empty() && Replication->SendTo(approach.Client, approach.Answer, nowSeconds))
+			approach.Answer.clear();
+	}
+
 	void Server::PumpPortalApproaches(double nowSeconds) {
 		using namespace engine;
 		if (PortalSessionEndpoint.Generation == 0 || !Identity) return;
@@ -3312,6 +3317,7 @@ namespace server {
 				current = PortalApproaches.emplace(index, std::move(approach)).first;
 			}
 			auto &approach = current->second;
+			SendApproachAnswer(approach, nowSeconds);
 			const auto destination = Worlds().Find(core::Name(approach.Request.Destination));
 			const auto endpoint = Worlds().LookupPresentation(destination, "portal-sessions");
 			if (endpoint.Generation == 0 || nowSeconds < approach.RetryAt) continue;
@@ -3839,7 +3845,7 @@ namespace server {
 				continue;
 			}
 			if (request.Kind == game::PortalSessionKind::Approach) {
-				for (const auto &[index, approach] : PortalApproaches) {
+				for (auto &[index, approach] : PortalApproaches) {
 					if (approach.Request.Attempt != request.Attempt || approach.Destination != message.From ||
 						request.World != approach.Request.World ||
 						request.Destination != approach.Request.Destination ||
@@ -3847,9 +3853,8 @@ namespace server {
 						continue;
 					auto forward = request;
 					forward.Address = ForwardedAddress(request.Address);
-					(void)Replication->SendTo(
-						approach.Client, game::EncodePortalSession(forward), nowSeconds
-					);
+					approach.Answer = game::EncodePortalSession(forward);
+					SendApproachAnswer(approach, nowSeconds);
 					break;
 				}
 				if (request.Port != 0) continue;

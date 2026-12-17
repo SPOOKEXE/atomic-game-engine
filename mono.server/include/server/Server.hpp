@@ -1525,7 +1525,11 @@ namespace server {
 			engine::world::PresentationAddress Destination;
 			double RetryAt = 0;
 			bool Advertised = false;
+			// The route for the client, kept until its link takes it: one still
+			// carrying a join can refuse, and a player can cross before the next ask.
+			std::vector<std::byte> Answer;
 		};
+		void SendApproachAnswer(PortalApproach &approach, double nowSeconds);
 		// One route per client bounds route discovery and destination prewarm work.
 		std::unordered_map<uint32_t, PortalApproach> PortalApproaches;
 
