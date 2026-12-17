@@ -4,6 +4,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DataCaptureDriver.hpp>
@@ -331,6 +332,10 @@ namespace engine::script {
 		 "Per-world singleton table of script text keyed by asset path, in the order programs were first "
 		 "set, with a write counter that makes noticing a change cheap.",
 		 true},
+		{"script.DataModelAttributes",
+		 "Per-world singleton attributes scripts set on `game`, which is no entity and so has no row in the "
+		 "attribute table. Each side's own: a client is not sent the server's.",
+		 true},
 		{"script.SourceRoot",
 		 "Per-world singleton folder that relative script source paths are read from on a cache miss, set "
 		 "from a Rojo project file's folder.",
@@ -434,6 +439,7 @@ namespace engine::script {
 		RegisterCharacterControllerComponents();
 		RegisterTeleportComponents();
 		RegisterLocalizationServiceComponents();
+		RegisterDataModelComponents();
 	}
 
 	void MirrorSourcePrograms(ecs::Store &store, SourceMirror &mirror) {

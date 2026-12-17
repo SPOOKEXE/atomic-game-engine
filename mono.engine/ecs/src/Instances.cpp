@@ -52,11 +52,14 @@ namespace engine::ecs {
 		// Marks one announcement in progress.
 		struct AnnouncingGuard {
 			StoreState &State;
-			explicit AnnouncingGuard(StoreState &state) : State(state) {
+			Entity Outer;
+			AnnouncingGuard(StoreState &state, Entity to) : State(state), Outer(state.AnnouncingTo) {
 				++State.Announcing;
+				State.AnnouncingTo = to;
 			}
 			~AnnouncingGuard() {
 				--State.Announcing;
+				State.AnnouncingTo = Outer;
 			}
 			AnnouncingGuard(const AnnouncingGuard &) = delete;
 			AnnouncingGuard &operator=(const AnnouncingGuard &) = delete;
@@ -102,7 +105,7 @@ namespace engine::ecs {
 			subjects.push_back(leaving);
 			EachDescendant(state, leaving, [&subjects](Entity under) { subjects.push_back(under); });
 
-			const AnnouncingGuard guard(state);
+			const AnnouncingGuard guard(state, to);
 
 			for (const Entity subject : subjects) {
 				// A handler may have taken this one already, and announcing a

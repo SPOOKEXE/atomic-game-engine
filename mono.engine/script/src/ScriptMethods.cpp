@@ -106,6 +106,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/LocalizationService.hpp>
 #include <engine/script/PlayerGui.hpp>
@@ -991,7 +992,7 @@ namespace engine::script {
 			const Name name = call.AsName(0);
 
 			AttributeValue &value = AttributeScratch();
-			if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
+			if (!ReadScriptAttribute(call.World(), ScriptReadSubject(call), name, value)) {
 				// **Nil for an attribute nobody set**, which is Roblox's answer
 				// and the only one a script can act on: an error would make
 				// `if part:GetAttribute("Health") then` a crash rather than a
@@ -1012,7 +1013,8 @@ namespace engine::script {
 		// `ecs::SetAttribute` carries the argument for why removal is not a
 		// method of its own.
 		void SetAttribute(ScriptCall &call) {
-			RequireOwnedMutation(call, call.Subject());
+			// Each side has its own attributes on `game`.
+			if (call.Subject() != DATA_MODEL) RequireOwnedMutation(call, call.Subject());
 			const Name name = call.AsName(0);
 
 			// An `Opaque` value is what `ecs::SetAttribute` reads as remove, and
@@ -1028,7 +1030,7 @@ namespace engine::script {
 				}
 			}
 
-			if (!ecs::SetAttribute(call.World(), call.Subject(), name, value)) {
+			if (!WriteScriptAttribute(call.World(), call.Subject(), name, value)) {
 				call.Raise(("could not set attribute '" + std::string(name.Text()) + "'").c_str());
 			}
 
@@ -1050,9 +1052,9 @@ namespace engine::script {
 			// be state a method body could get wrong, and this is the surface
 			// nobody should be able to get wrong twice.
 			std::vector<std::pair<Name, AttributeValue>> found;
-			for (const Name &name : ecs::AttributeNames(call.World(), ScriptReadSubject(call))) {
+			for (const Name &name : ScriptAttributeNames(call.World(), ScriptReadSubject(call))) {
 				AttributeValue value;
-				if (!ecs::GetAttribute(call.World(), ScriptReadSubject(call), name, value)) {
+				if (!ReadScriptAttribute(call.World(), ScriptReadSubject(call), name, value)) {
 					continue;
 				}
 				found.emplace_back(name, std::move(value));
@@ -1098,6 +1100,10 @@ namespace engine::script {
 
 		// `instance:IsA(className)`
 		void IsA(ScriptCall &call) {
+			if (call.Subject() == DATA_MODEL) {
+				call.ReturnBoolean(DataModelIsA(call.AsString(0)));
+				return;
+			}
 			const ecs::ClassId wanted = ClassArgument(call, 0);
 			if (!wanted.IsValid()) {
 				// False rather than an error, matching Roblox - see
@@ -1375,44 +1381,65 @@ namespace engine::script {
 			return ecs::NULL_ENTITY;
 		}
 
+		// Answers with the ancestor found, or with `game`, the last one, when
+		// nothing nearer matched and it does.
+		void ReturnAncestor(ScriptCall &call, Entity found, bool gameMatches) {
+			const bool game = found == ecs::NULL_ENTITY && gameMatches &&
+							  UnderDataModel(call.World(), ScriptReadSubject(call));
+			call.ReturnInstance(game ? DATA_MODEL : found);
+		}
+
 		// `instance:FindFirstAncestor(name)`
 		void FindFirstAncestor(ScriptCall &call) {
 			const std::string name = call.AsString(0);
 			const Name wanted(name);
-			call.ReturnInstance(
-				name.empty() ? ecs::NULL_ENTITY : FindScriptAncestor(call, [&](Entity ancestor) {
-					return call.World().InstanceNameOf(ancestor) == wanted;
-				})
+			ReturnAncestor(
+				call,
+				name.empty()
+					? ecs::NULL_ENTITY
+					: FindScriptAncestor(
+						  call,
+						  [&](Entity ancestor) { return call.World().InstanceNameOf(ancestor) == wanted; }
+					  ),
+				name == DATA_MODEL_NAME
 			);
 		}
 
 		// `instance:FindFirstAncestorOfClass(className)`
 		void FindFirstAncestorOfClass(ScriptCall &call) {
 			const auto wanted = ClassArgument(call, 0);
-			call.ReturnInstance(
+			ReturnAncestor(
+				call,
 				wanted.IsValid()
 					? FindScriptAncestor(
 						  call, [&](Entity ancestor) { return call.World().ClassOf(ancestor) == wanted; }
 					  )
-					: ecs::NULL_ENTITY
+					: ecs::NULL_ENTITY,
+				call.AsString(0) == DATA_MODEL_CLASS
 			);
 		}
 
 		// `instance:FindFirstAncestorWhichIsA(className)`
 		void FindFirstAncestorWhichIsA(ScriptCall &call) {
 			const auto wanted = ClassArgument(call, 0);
-			call.ReturnInstance(
+			ReturnAncestor(
+				call,
 				wanted.IsValid()
 					? FindScriptAncestor(
 						  call, [&](Entity ancestor) { return call.World().IsA(ancestor, wanted); }
 					  )
-					: ecs::NULL_ENTITY
+					: ecs::NULL_ENTITY,
+				DataModelIsA(call.AsString(0))
 			);
 		}
 
 		// `instance:GetFullName()`
 		void GetFullName(ScriptCall &call) {
-			call.ReturnString(call.World().GetFullName(ScriptReadSubject(call)));
+			// A path starts at the service, so `game` is in none but its own.
+			call.ReturnString(
+				call.Subject() == DATA_MODEL ? std::string(DATA_MODEL_NAME)
+											 : call.World().GetFullName(ScriptReadSubject(call))
+			);
 		}
 
 		// `instance:IsDescendantOf(ancestor)`
@@ -1422,9 +1449,11 @@ namespace engine::script {
 		// instance in the world, because the world was every root's ancestor. It
 		// is the real subtree question - the same one the renderer asks - so a
 		// script and the render gate cannot disagree about whether something is
-		// in the scene.
+		// in the scene. `game` is above every service, so it asks whether an
+		// instance is in the tree at all.
 		void IsDescendantOf(ScriptCall &call) {
-			call.ReturnBoolean(call.World().IsDescendantOf(
+			call.ReturnBoolean(IsScriptDescendantOf(
+				call.World(),
 				ScriptReadSubject(call),
 				InstanceForScriptRead(call.World(), call.AsInstance(0), ClientExecution(call))
 			));
@@ -1438,7 +1467,8 @@ namespace engine::script {
 		// answer with the arguments swapped, so there is nothing here for the
 		// two to disagree about.
 		void IsAncestorOf(ScriptCall &call) {
-			call.ReturnBoolean(call.World().IsDescendantOf(
+			call.ReturnBoolean(IsScriptDescendantOf(
+				call.World(),
 				InstanceForScriptRead(call.World(), call.AsInstance(0), ClientExecution(call)),
 				ScriptReadSubject(call)
 			));
@@ -1458,7 +1488,9 @@ namespace engine::script {
 			// half used to ignore `PropertyDescriptor::Scriptable`, so the two
 			// languages disagreed about whether a script may watch a member it
 			// cannot read.
-			if (ScriptableProperty(call.World(), call.Subject(), field) == nullptr) {
+			const bool ofGame = call.Subject() == DATA_MODEL &&
+								(field == "Name" || field == "ClassName" || field == "Parent");
+			if (!ofGame && ScriptableProperty(call.World(), call.Subject(), field) == nullptr) {
 				call.Raise(("'" + field + "' is not a valid member of this instance").c_str());
 			}
 

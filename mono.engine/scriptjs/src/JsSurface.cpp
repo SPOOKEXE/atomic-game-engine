@@ -49,6 +49,7 @@
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Capabilities.hpp>
 #include <engine/script/CharacterController.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/InstanceShim.hpp>
@@ -233,6 +234,17 @@ namespace engine::script {
 						FireJsSignal(context, SignalKind::DescendantRemoving, ancestor, 1, &subject);
 					if (!failed.empty()) {
 						ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
+					}
+
+					// `game` is above every service, and hears what leaves the tree.
+					if (hooked.Signals.Count(SignalKind::DescendantRemoving, DATA_MODEL) != 0 &&
+						IsGameService(*world, ancestor) &&
+						!UnderDataModel(*world, world->RemovalDestination())) {
+						const std::string gone =
+							FireJsSignal(context, SignalKind::DescendantRemoving, DATA_MODEL, 1, &subject);
+						if (!gone.empty()) {
+							ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", gone);
+						}
 					}
 
 					// The Luau side's reason, unchanged: a character dies by being
@@ -877,7 +889,8 @@ namespace engine::script {
 		JSValue DebugProfileBegin(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
 			size_t length = 0;
 			const char *label = argc > 0 ? JS_ToCStringLen(context, &length, argv[0]) : nullptr;
-			if (label == nullptr) return argc > 0 ? JS_EXCEPTION : JS_ThrowTypeError(context, "needs a label");
+			if (label == nullptr)
+				return argc > 0 ? JS_EXCEPTION : JS_ThrowTypeError(context, "needs a label");
 			JsContext &bound = JsOf(context);
 			const bool opened = bound.Spans.Begin({label, length}, nullptr, bound.CallDepth);
 			JS_FreeCString(context, label);
@@ -1499,6 +1512,13 @@ namespace engine::script {
 						break;
 					}
 					fire(SignalKind::DescendantAdded, above, change.Instance);
+				}
+
+				// `game` is above every root, and hears what enters the tree.
+				if (bound.Signals.Count(SignalKind::DescendantAdded, DATA_MODEL) != 0 &&
+					!UnderDataModel(*bound.World, change.From) &&
+					UnderDataModel(*bound.World, change.Instance)) {
+					fire(SignalKind::DescendantAdded, DATA_MODEL, change.Instance);
 				}
 			}
 

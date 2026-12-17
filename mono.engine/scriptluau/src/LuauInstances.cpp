@@ -10,6 +10,7 @@
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/CharacterController.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
@@ -86,6 +87,10 @@ namespace engine::script {
 		// across every path that returns an instance. The current Workspace
 		// always comes back as the builtin `workspace` global.
 		void PushInstance(lua_State *state, Entity entity) {
+			if (entity == DATA_MODEL) {
+				lua_getfield(state, LUA_REGISTRYINDEX, "engine.game");
+				return;
+			}
 			// `WorkspaceOf` scans every root, so it is asked only about an
 			// instance of the Workspace class: the one that can be the service.
 			static const core::Name WORKSPACE("Workspace");
@@ -284,7 +289,9 @@ namespace engine::script {
 			// script that held on to one finds out. It keeps its name until its
 			// removal is delivered, so a `ChildRemoved` handler can read the
 			// child it was handed. See `DepartedInstances`.
-			if (!store.Alive(held)) {
+			if (held == DATA_MODEL) {
+				if (PushGameMember(state, name)) return 1;
+			} else if (!store.Alive(held)) {
 				if (name == "Parent") {
 					lua_pushnil(state);
 					return 1;
@@ -377,13 +384,6 @@ namespace engine::script {
 					luaL_errorL(state, "could not read '%s'", field);
 				}
 
-				// A service is at the top of the tree, under `game`.
-				if (name == "Parent" && *reinterpret_cast<const Entity *>(bytes) == ecs::NULL_ENTITY &&
-					IsGameService(store, instance)) {
-					lua_getfield(state, LUA_REGISTRYINDEX, "engine.game");
-					return 1;
-				}
-
 				if (!PushPropertyValue(state, property->Type, property->EnumName, bytes)) {
 					luaL_errorL(state, "'%s' has no script representation", field);
 				}
@@ -461,6 +461,7 @@ namespace engine::script {
 				return 1;
 			}
 
+			if (held == DATA_MODEL) luaL_errorL(state, "game has no member '%s'", field);
 			luaL_errorL(state, "'%s' is not a valid member of this instance", field);
 		}
 
@@ -471,6 +472,7 @@ namespace engine::script {
 			const char *field = luaL_checkstring(state, 2);
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
+			if (instance == DATA_MODEL) luaL_errorL(state, "game's '%s' cannot be assigned", field);
 
 			// The other half of the Workspace's own members. Before the property
 			// lookup rather than after it only because there is no property of
@@ -561,6 +563,10 @@ namespace engine::script {
 		int InstanceToString(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
 			const Entity instance = CheckInstance(state, 1);
+			if (instance == DATA_MODEL) {
+				lua_pushstring(state, DATA_MODEL_NAME);
+				return 1;
+			}
 			core::Name name;
 			if (store.Alive(instance)) {
 				name = InstanceNameOf(store, instance);
@@ -1058,6 +1064,14 @@ namespace engine::script {
 					if (!listened(SignalKind::DescendantAdded, above)) continue;
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::DescendantAdded, above, 1, {}, change.Instance));
+				}
+
+				// `game` is above every root, and hears what enters the tree.
+				if (listened(SignalKind::DescendantAdded, DATA_MODEL) &&
+					!UnderDataModel(*context.World, change.From) &&
+					UnderDataModel(*context.World, change.Instance)) {
+					PushInstance(state, change.Instance);
+					note(FireSignal(state, SignalKind::DescendantAdded, DATA_MODEL, 1, {}, change.Instance));
 				}
 			}
 

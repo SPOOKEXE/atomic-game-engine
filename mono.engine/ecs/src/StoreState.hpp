@@ -357,6 +357,10 @@ namespace engine::ecs {
 		// what it was told about still stops.
 		uint32_t Announcing = 0;
 
+		// The parent the subtree being announced moves to. See
+		// `Store::RemovalDestination`.
+		Entity AnnouncingTo;
+
 		// Set while an announced destroy unparents its own rows, which the
 		// announcement already covered.
 		bool SilentRemoval = false;

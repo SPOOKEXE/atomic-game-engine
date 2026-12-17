@@ -450,6 +450,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
 		// `RemoteEvent` calls wait in queues that belong to one end of one link.
+		// `game` has no entity to replicate, so its attributes are each world's own.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -473,6 +474,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" || name == "script.RemoteTraffic" ||
+			name == "script.DataModelAttributes" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||

@@ -3,6 +3,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/script/Capabilities.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 
 #include <lualib.h>
@@ -85,6 +86,18 @@ namespace engine::script {
 					const std::string failed = FireSignal(state, SignalKind::DescendantRemoving, ancestor, 1);
 					if (!failed.empty()) {
 						ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", failed);
+					}
+
+					// `game` is above every service, and hears what leaves the tree.
+					if (hooked.Signals.Count(SignalKind::DescendantRemoving, DATA_MODEL) != 0 &&
+						IsGameService(*world, ancestor) &&
+						!UnderDataModel(*world, world->RemovalDestination())) {
+						PushInstanceValue(state, leaving);
+						const std::string left =
+							FireSignal(state, SignalKind::DescendantRemoving, DATA_MODEL, 1);
+						if (!left.empty()) {
+							ENGINE_WARN("[script] a DescendantRemoving handler failed: {}", left);
+						}
 					}
 
 					// **`PlayerRemoving` rides this hook rather than the barrier**,

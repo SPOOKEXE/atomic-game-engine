@@ -489,6 +489,7 @@ state until v0.19.
 | `script.CharacterControllerHost` | 16 | 8 | yes | . | . | . | yes | Per-world singleton naming the script runtime whose binding steps and predicts characters, held weakly; snapshots restore it empty and character.step sets it again. |
 | `script.CodeSourceContainerSelector` | 1 | 1 | yes | yes | . | . | . | Which language container the script actually runs, and the one part of the script trio a game may set at run time. Absent means Luau. |
 | `script.DataCaptureDriver` | 8 | 8 | yes | . | . | . | yes | Per-world singleton holding the scene's retained data-capture callback. The client invokes it only at a paused capture barrier, and snapshot restore clears the VM-local handle. |
+| `script.DataModelAttributes` | 32 | 8 | yes | . | . | . | yes | Per-world singleton attributes scripts set on `game`, which is no entity and so has no row in the attribute table. Each side's own: a client is not sent the server's. |
 | `script.Disabled` | 0 | 1 | . | . | . | . | yes | A tag: the host must not run this script. Presence moves it to a different archetype so the run loop never visits the row at all. |
 | `script.EventNarratives` | 176 | 8 | yes | . | . | . | yes | Per-world canonical bundle of validated script-declared narrative records, retained for data-scene reads and checkpoint serialization. |
 | `script.JavaScriptSourceContainer` | 4 | 4 | yes | . | . | . | . | Where a script's JavaScript program is read from, as an asset-relative path. A separate component, so a world of Luau scripts pays nothing for the column. |
@@ -549,4 +550,4 @@ state until v0.19.
 
 ---
 
-460 components registered by the engine, 0 without a description.
+461 components registered by the engine, 0 without a description.

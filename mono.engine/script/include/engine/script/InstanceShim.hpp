@@ -73,7 +73,8 @@ namespace engine::script {
 	// script reads as `game`.
 	bool IsGameService(const ecs::Store &store, ecs::Entity instance);
 
-	// Reads a descriptor obtained from this shim.
+	// Reads a descriptor obtained from this shim. A service's `Parent` is
+	// `DATA_MODEL`.
 	bool ReadInstanceProperty(
 		const ecs::Store &store,
 		ecs::Entity instance,
@@ -86,7 +87,8 @@ namespace engine::script {
 	// Writes a writable descriptor obtained from this shim.
 	//
 	// A destroyed instance given as a `Parent` is written as no parent: late
-	// work on a destroyed container is ordinary, and what it builds is loose.
+	// work on a destroyed container is ordinary, and what it builds is loose. So
+	// is `game`, which holds services alone. No other reference may be `game`.
 	bool WriteInstanceProperty(
 		ecs::Store &store,
 		ecs::Entity instance,

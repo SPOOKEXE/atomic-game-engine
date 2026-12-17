@@ -1434,6 +1434,12 @@ namespace engine::script {
 	// @param store The world this script runs on.
 	void OpenWorkspace(lua_State *state, ecs::Store &store);
 
+	// Pushes a member `game` has and no other instance does, or one it answers for
+	// itself such as `Name`.
+	//
+	// @return Whether `field` is one. Nothing was pushed otherwise.
+	bool PushGameMember(lua_State *state, std::string_view field);
+
 	// Installs the `SoundService` global: the world's instance of that class,
 	// followed through a replica's arrival as `workspace` is.
 	void OpenSoundService(lua_State *state);

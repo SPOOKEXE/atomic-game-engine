@@ -35,6 +35,8 @@ namespace engine::script {
 	// friends, and every one of them starts here.
 	ecs::Entity JsEntityOf(JSContext *context, JSValueConst object) {
 		auto &bound = JsOf(context);
+		// `game` is a plain object behind the instance methods.
+		if (JS_IsObject(object) && JS_IsStrictEqual(context, object, bound.Game)) return DATA_MODEL;
 		void *opaque = JS_GetOpaque2(context, object, bound.InstanceClass);
 		if (opaque == nullptr) {
 			// The class check throws when the object is of another class.
@@ -433,11 +435,12 @@ namespace engine::script {
 				return true;
 			}
 
-			void *opaque = JS_GetOpaque2(context, value, JsOf(context).InstanceClass);
-			if (opaque == nullptr) {
+			const Entity named = JsEntityOf(context, value);
+			if (named != DATA_MODEL &&
+				JS_GetOpaque2(context, value, JsOf(context).InstanceClass) == nullptr) {
 				return false;
 			}
-			*static_cast<Entity *>(out) = JsEntityOf(context, value);
+			*static_cast<Entity *>(out) = named;
 			return true;
 		}
 		case PropertyType::Opaque:
@@ -541,12 +544,6 @@ namespace engine::script {
 			if (property->Size > sizeof(bytes) ||
 				!ReadInstanceProperty(*bound.World, instance, *property, bytes, property->Size, client)) {
 				return JS_ThrowTypeError(context, "could not read '%s'", property->Name.Text().data());
-			}
-			// A service is at the top of the tree, under `game`.
-			static const Name PARENT("Parent");
-			if (property->Name == PARENT && *reinterpret_cast<const Entity *>(bytes) == ecs::NULL_ENTITY &&
-				IsGameService(*bound.World, instance)) {
-				return JS_DupValue(context, bound.Game);
 			}
 			return ToJsValue(context, property->Type, property->EnumName, bytes);
 		}
@@ -2117,6 +2114,7 @@ namespace engine::script {
 		if (instance == ecs::NULL_ENTITY) {
 			return JS_NULL;
 		}
+		if (instance == DATA_MODEL) return JS_DupValue(context, bound.Game);
 
 		// **Alive, not "has a class", and the difference arrived with v0.12.**
 		// This used to refuse anything `ClassOf` could not name, which conflated
@@ -2607,7 +2605,11 @@ namespace engine::script {
 				JS_CGETSET_DEF("PrivateServerId", GamePrivateServerId, nullptr),
 			};
 			JS_SetPropertyFunctionList(context, table, identity, 3);
-			InstallJsServiceMethods(context, table, DataModelMethods());
+			// Behind its own members, what any instance answers. Each reads `game`
+			// as `DATA_MODEL`.
+			JSValue methods = JS_GetPropertyStr(context, global, "__instanceMethods");
+			(void)JS_SetPrototype(context, table, methods);
+			JS_FreeValue(context, methods);
 			JS_DefinePropertyValueStr(context, table, "Parent", JS_NULL, JS_PROP_ENUMERABLE);
 			JS_DefinePropertyValueStr(
 				context, table, "Name", JS_NewString(context, DATA_MODEL_NAME), JS_PROP_ENUMERABLE

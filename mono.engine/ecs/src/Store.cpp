@@ -1159,6 +1159,10 @@ namespace engine::ecs {
 		});
 	}
 
+	Entity Store::RemovalDestination() const {
+		return State->AnnouncingTo;
+	}
+
 	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner) {
 		RequireOwningThread("OnDescendantRemoving");
 

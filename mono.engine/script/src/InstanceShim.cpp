@@ -6,6 +6,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Runtime.hpp>
 
@@ -91,7 +92,7 @@ namespace engine::script {
 	}
 
 	ecs::Entity InstanceForScriptRead(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
-		if (instance == ecs::NULL_ENTITY) return instance;
+		if (instance == ecs::NULL_ENTITY || instance == DATA_MODEL) return instance;
 		if (!clientExecution && !store.AdoptOnly()) {
 			return store.Alive(instance) && ServerVisible(store, instance) ? instance : ecs::NULL_ENTITY;
 		}
@@ -110,6 +111,13 @@ namespace engine::script {
 	) {
 		instance = InstanceForScriptRead(store, instance, clientExecution);
 		if (instance == ecs::NULL_ENTITY) return;
+		if (instance == DATA_MODEL) {
+			store.EachRoot([&](ecs::Entity root) {
+				if (IsGameService(store, root) && InstanceVisibleToScript(store, root, clientExecution))
+					body(root);
+			});
+			return;
+		}
 		store.EachChild(instance, [&](ecs::Entity child) {
 			if (InstanceVisibleToScript(store, child, clientExecution)) body(child);
 		});
@@ -123,6 +131,18 @@ namespace engine::script {
 	) {
 		instance = InstanceForScriptRead(store, instance, clientExecution);
 		if (instance == ecs::NULL_ENTITY) return;
+		if (instance == DATA_MODEL) {
+			EachInstanceChild(
+				store,
+				instance,
+				[&](ecs::Entity service) {
+					body(service);
+					EachInstanceDescendant(store, service, body, clientExecution);
+				},
+				clientExecution
+			);
+			return;
+		}
 		store.EachDescendant(instance, [&](ecs::Entity child) {
 			if (InstanceVisibleToScript(store, child, clientExecution)) body(child);
 		});
@@ -222,6 +242,10 @@ namespace engine::script {
 		if (property.Type == ecs::PropertyType::Reference && bytes == sizeof(ecs::Entity)) {
 			auto &reference = *static_cast<ecs::Entity *>(value);
 			reference = InstanceForScriptRead(store, reference, clientExecution);
+			// A service is at the top of the tree, under `game`.
+			static const core::Name PARENT("Parent");
+			if (reference == ecs::NULL_ENTITY && property.Name == PARENT && IsGameService(store, instance))
+				reference = DATA_MODEL;
 		}
 		return true;
 	}
@@ -240,6 +264,9 @@ namespace engine::script {
 		if (property.Name == PARENT && value != nullptr && bytes == sizeof(ecs::Entity) &&
 			!store.Alive(*static_cast<const ecs::Entity *>(value)))
 			value = &nowhere;
+		else if (property.Type == ecs::PropertyType::Reference && value != nullptr &&
+				 bytes == sizeof(ecs::Entity) && *static_cast<const ecs::Entity *>(value) == DATA_MODEL)
+			return false;
 		const bool client = clientExecution || store.AdoptOnly();
 		if (!client && ecs::IsClientLocalInstance(store, instance)) return false;
 		if (!client && property.Type == ecs::PropertyType::Reference && value != nullptr &&
@@ -309,6 +336,8 @@ namespace engine::script {
 		ecs::Store &store, std::string_view className, ecs::Entity parent, bool clientExecution
 	) {
 		const ecs::ClassId id = ecs::Classes::Find(core::Name(className));
+		// Under `game` and no service is loose, as it is for a written `Parent`.
+		if (parent == DATA_MODEL) parent = ecs::NULL_ENTITY;
 		if (!id.IsValid()) {
 			return {.Failure = InstanceCreateFailure::UnknownClass};
 		}

@@ -1828,6 +1828,15 @@ namespace engine::ecs {
 		// @param owner Whose listener this is, compared by address only.
 		void OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner = nullptr);
 
+		// The parent a removal being announced moves its subtree to.
+		//
+		// For an `OnDescendantRemoving` listener that stands above the roots,
+		// which the fan-out cannot name.
+		//
+		// @return The parent, or NULL_ENTITY for a destroy, for a move to no
+		//         parent, and outside a listener.
+		Entity RemovalDestination() const;
+
 		// Takes one owner's removal listener back.
 		//
 		// **Called before the store outlives the VM**, exactly as

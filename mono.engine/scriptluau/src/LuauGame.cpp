@@ -110,83 +110,76 @@ namespace engine::script {
 
 			luaL_errorL(state, "'%s' is not a service this engine provides", name);
 		}
+	}
 
-		// `game.Workspace` and `game:GetService("Workspace")`.
-		int GameIndex(lua_State *state) {
-			const std::string_view field = luaL_checkstring(state, 2);
-
-			// `game.Workspace` is the world this script runs on, which is the
-			// mapping `LuauBindings.hpp` states: game is the universe, workspace is
-			// the world.
-			if (field == "Workspace") {
-				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
-				return 1;
-			}
-
-			if (field == "GetService") {
-				// **The context is forwarded, not re-derived.** `GetService`
-				// reaches the world to resolve a service instance from the
-				// tree, and a plain `lua_pushcfunction` would give it no
-				// upvalue to read one from - which is a garbage pointer rather
-				// than a compile error.
-				lua_pushvalue(state, lua_upvalueindex(2));
-				lua_pushcclosure(state, GetService, "GetService", 1);
-				return 1;
-			}
-
-			// **Which world this script is running on, by name.**
-			//
-			// Roblox's `JobId` identifies the server instance a script is
-			// standing on, and a world here *is* that instance - one clock, one
-			// store, one set of scripts. So the mapping is the same one `game`
-			// and `workspace` already use rather than a new idea:
-			//
-			//     game.JobId -> the server world's name
-			//
-			// A client answers with the server world it mirrors, so both sides of
-			// one server agree.
-			//
-			// **This is what lets one script build four different worlds**, and
-			// `Mirrors-4-worlds.luau` is why it exists: `--worlds N` runs the
-			// same file in every world, so without an identity every view is
-			// identical and a compositor that placed them in the wrong order
-			// would look correct.
-			//
-			// A name rather than Roblox's GUID, because a name is what a bus
-			// envelope, a snapshot and a view header already carry - a second
-			// identifier for one world would be the two-sources-of-truth
-			// problem, and this one is already the key everything else uses.
-			if (field == "JobId") {
-				const auto &context =
-					*static_cast<LuauContext *>(lua_tolightuserdata(state, lua_upvalueindex(2)));
-				const std::string_view name = ServerInstanceOf(*context.World);
-				lua_pushlstring(state, name.data(), name.size());
-				return 1;
-			}
-
-			// The two halves of that name: the place a game teleports to, and
-			// the id of a reserved server, empty on a public one.
-			if (field == "PlaceId" || field == "PrivateServerId") {
-				const auto &context =
-					*static_cast<LuauContext *>(lua_tolightuserdata(state, lua_upvalueindex(2)));
-				const InstanceNameParts parts = SplitInstanceName(ServerInstanceOf(*context.World));
-				const std::string_view part = field == "PlaceId" ? parts.Place : parts.PrivateServer;
-				lua_pushlstring(state, part.empty() ? "" : part.data(), part.size());
-				return 1;
-			}
-
-			// Nothing is above it.
-			if (field == "Parent") {
-				lua_pushnil(state);
-				return 1;
-			}
-			if (field == "Name" || field == "ClassName") {
-				lua_pushstring(state, field == "Name" ? DATA_MODEL_NAME : DATA_MODEL_CLASS);
-				return 1;
-			}
-
-			luaL_errorL(state, "game has no member '%s'", std::string(field).c_str());
+	bool PushGameMember(lua_State *state, std::string_view field) {
+		// `game.Workspace` is the world this script runs on, which is the
+		// mapping `LuauBindings.hpp` states: game is the universe, workspace is
+		// the world.
+		if (field == "Workspace") {
+			lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace");
+			return true;
 		}
+
+		if (field == "GetService") {
+			// **The context is forwarded, not re-derived.** `GetService`
+			// reaches the world to resolve a service instance from the
+			// tree, and a plain `lua_pushcfunction` would give it no
+			// upvalue to read one from - which is a garbage pointer rather
+			// than a compile error.
+			lua_pushlightuserdata(state, &ContextOf(state));
+			lua_pushcclosure(state, GetService, "GetService", 1);
+			return true;
+		}
+
+		// **Which world this script is running on, by name.**
+		//
+		// Roblox's `JobId` identifies the server instance a script is
+		// standing on, and a world here *is* that instance - one clock, one
+		// store, one set of scripts. So the mapping is the same one `game`
+		// and `workspace` already use rather than a new idea:
+		//
+		//     game.JobId -> the server world's name
+		//
+		// A client answers with the server world it mirrors, so both sides of
+		// one server agree.
+		//
+		// **This is what lets one script build four different worlds**, and
+		// `Mirrors-4-worlds.luau` is why it exists: `--worlds N` runs the
+		// same file in every world, so without an identity every view is
+		// identical and a compositor that placed them in the wrong order
+		// would look correct.
+		//
+		// A name rather than Roblox's GUID, because a name is what a bus
+		// envelope, a snapshot and a view header already carry - a second
+		// identifier for one world would be the two-sources-of-truth
+		// problem, and this one is already the key everything else uses.
+		if (field == "JobId") {
+			const std::string_view name = ServerInstanceOf(*ContextOf(state).World);
+			lua_pushlstring(state, name.data(), name.size());
+			return true;
+		}
+
+		// The two halves of that name: the place a game teleports to, and
+		// the id of a reserved server, empty on a public one.
+		if (field == "PlaceId" || field == "PrivateServerId") {
+			const InstanceNameParts parts = SplitInstanceName(ServerInstanceOf(*ContextOf(state).World));
+			const std::string_view part = field == "PlaceId" ? parts.Place : parts.PrivateServer;
+			lua_pushlstring(state, part.empty() ? "" : part.data(), part.size());
+			return true;
+		}
+
+		// Nothing is above it.
+		if (field == "Parent") {
+			lua_pushnil(state);
+			return true;
+		}
+		if (field == "Name" || field == "ClassName") {
+			lua_pushstring(state, field == "Name" ? DATA_MODEL_NAME : DATA_MODEL_CLASS);
+			return true;
+		}
+
+		return false;
 	}
 
 	void OpenGame(lua_State *state) {
@@ -201,22 +194,14 @@ namespace engine::script {
 		//     game      -> the universe
 		//     workspace -> the world this script runs on
 		//
-		// What it carries is `GetService`, `Workspace` and the lookups of
-		// `DataModel.hpp` over the services. Reaching *another*
+		// It is an `Instance` value over `DATA_MODEL`, so it answers what any
+		// instance does, and `PushGameMember` adds the rest. Reaching *another*
 		// world is deliberately not here and never will be as a property:
 		// rule 3 says nothing crossing a world boundary is a pointer, so the
 		// route out is `MessagingService` and the other bus services, which
 		// carry copies.
-		lua_newtable(state);
-		InstallLuauServiceMethods(state, DataModelMethods());
-
-		lua_newtable(state);
-		lua_pushlightuserdata(state, &ContextOf(state));
-		lua_pushcclosure(state, GameIndex, "__index", 1);
-		lua_setfield(state, -2, "__index");
-		lua_pushstring(state, "DataModel");
-		lua_setfield(state, -2, "__metatable");
-		lua_setmetatable(state, -2);
+		void *memory = NewTypedUserdata(state, sizeof(ecs::Entity), TAG_INSTANCE, "Instance");
+		*static_cast<ecs::Entity *>(memory) = DATA_MODEL;
 
 		// Kept for a service's `Parent`.
 		lua_pushvalue(state, -1);

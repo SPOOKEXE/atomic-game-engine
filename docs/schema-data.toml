@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 451
+components = 452
 classes = 236
 properties = 4907
 enums = 133
@@ -4970,6 +4970,18 @@ kind = "Data"
 size = 8
 alignment = 8
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."script.DataModelAttributes"]
+name = "script.DataModelAttributes"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false

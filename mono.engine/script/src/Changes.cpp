@@ -2,6 +2,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Changes.hpp>
+#include <engine/script/DataModel.hpp>
 
 #include <algorithm>
 
@@ -121,7 +122,7 @@ namespace engine::script {
 	void ChangeQueue::WatchAttribute(const Store &store, Entity instance, Entity source, core::Name name) {
 		std::vector<WatchedAttribute> &held = Attributes[instance.Id];
 		if (std::ranges::find(held, name, &WatchedAttribute::Name) != held.end()) return;
-		held.push_back({instance, source, name, ecs::AttributeRevision(store, source, name)});
+		held.push_back({instance, source, name, ScriptAttributeRevision(store, source, name)});
 	}
 
 	bool ChangeQueue::Compared(Entity instance, core::Name property) const {
@@ -140,12 +141,13 @@ namespace engine::script {
 			}
 		}
 		const auto *table = store.Resource<ecs::AttributeTable>();
-		const uint64_t written = table == nullptr ? 0 : table->NextRevision;
+		const uint64_t written =
+			(table == nullptr ? 0 : table->NextRevision) + DataModelAttributesRevision(store);
 		if (written == AttributesPolled && table != nullptr) return;
 		AttributesPolled = written;
 		for (auto &[instance, held] : Attributes) {
 			for (WatchedAttribute &watched : held) {
-				const uint64_t revision = ecs::AttributeRevision(store, watched.Source, watched.Name);
+				const uint64_t revision = ScriptAttributeRevision(store, watched.Source, watched.Name);
 				if (revision == watched.Revision) continue;
 				watched.Revision = revision;
 				Record(watched.Instance, watched.Name);

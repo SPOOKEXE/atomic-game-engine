@@ -4801,9 +4801,7 @@ declare task: {
 		// concrete `self` is what makes the singleton argument reach `T`.
 		//
 		// **An `Instance`**, so a service's `Parent` compares with it and a script
-		// that climbs parents can hold it. `game` is no entity: of the inherited
-		// members it answers those `script/DataModel.hpp` lists, and raises on the
-		// rest.
+		// that climbs parents can hold it. See `script/DataModel.hpp`.
 		//
 		// The generic goes through a name: an extern type's members bind no type
 		// parameter of their own.
@@ -8316,8 +8314,8 @@ declare const task: {
 		WriteBusStatus(out, false);
 		out << TYPESCRIPT_SERVICES;
 
-		// An `Instance` as well, so a service's `Parent` compares with it. `game`
-		// is no entity, and answers only the members `script/DataModel.hpp` lists.
+		// An `Instance` as well, so a service's `Parent` compares with it. See
+		// `script/DataModel.hpp`.
 		out << "declare const game: Instance & {\n";
 		out << "\treadonly Workspace: Workspace;\n";
 
