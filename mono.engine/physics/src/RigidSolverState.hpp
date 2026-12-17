@@ -118,6 +118,10 @@ namespace engine::physics {
 		std::vector<uint32_t> Sleeping;
 		std::vector<core::Vector3> Held;
 		//@}
+		// Whether any body is in a set, so a world awake skips the looks for one.
+		bool AnySleeping = false;
+		// Per body, how long it has been at rest, seconds.
+		std::vector<float> BodyRest;
 
 		// Per island, the least time any body of it has been at rest, seconds, and
 		// the set it falls asleep as.
@@ -210,6 +214,7 @@ namespace engine::physics {
 			visit(state.Roused);
 			visit(state.Sleeping);
 			visit(state.Held);
+			visit(state.BodyRest);
 			visit(state.IslandRest);
 			visit(state.IslandGroup);
 			visit(state.ImpulseStart);
