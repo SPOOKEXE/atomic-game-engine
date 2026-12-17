@@ -8,9 +8,27 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <client/Client.hpp>
 
 namespace client {
+	namespace {
+		// Changes whenever any override does. Computed rather than taken from
+		// ImageGraph::Revision, which a replica never advances.
+		uint64_t InputFingerprint(std::span<const engine::scene::ImageGraphInput> inputs) {
+			uint64_t hash = 0xcbf29ce484222325ull;
+			const auto fold = [&](uint64_t word) { hash = (hash ^ word) * 1099511628211ull + (hash >> 29); };
+			for (const auto &input : inputs) {
+				fold(input.Name.Id());
+				fold(uint64_t(input.Kind));
+				fold(std::bit_cast<uint64_t>(input.Number));
+				fold(uint64_t(input.Boolean) << 32 | std::bit_cast<uint32_t>(input.Colour));
+				fold(std::hash<std::string>{}(input.String));
+			}
+			return hash;
+		}
+	}
+
 	void Client::RefreshImageGraphs(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
 		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Assets);
 		using namespace engine;
@@ -20,10 +38,14 @@ namespace client {
 			core::Name Asset;
 			std::vector<core::Name> Outputs;
 			std::vector<imagegraph::InputOverride> Inputs;
+			// Fingerprint of Inputs, so one graph moving never reinstalls the others:
+			// an install abandons a sliced evaluation that is still running.
 			uint64_t Revision = 0;
 			// World that owns the instance, for mesh attribute lowering.
 			world::WorldId World{};
-			// Script-authored graph JSON that replaces Asset when present.
+			// Hash of the script-authored graph JSON that replaces Asset, or zero.
+			uint64_t DocumentHash = 0;
+			// That JSON, copied only when its hash is not the one already applied.
 			std::string Document{};
 			// The instance's cache generation; zero for a direct asset reference.
 			uint32_t CacheGeneration = 0;
@@ -59,8 +81,6 @@ namespace client {
 			}
 			// Copy controls while entering the world. GPU work runs after leaving it.
 			Universe_->Enter(world, [&](ecs::Store &store) {
-				store.Observe<scene::ImageGraph>();
-				const uint64_t inputVersion = store.ComponentChangeVersion<scene::ImageGraph>();
 				store.Each<const scene::ImageGraph>([&](ecs::Entity, const scene::ImageGraph &graph) {
 					if (!imagegraph::IsReferenceToken(graph.InstanceKey.Text()) ||
 						(!imagegraph::IsRuntimeAsset(graph.Graph.Text()) && graph.Document.empty()))
@@ -71,9 +91,10 @@ namespace client {
 						graph.Graph,
 						{},
 						{},
-						inputVersion,
+						InputFingerprint(graph.Inputs),
 						world,
-						graph.Document,
+						graph.Document.empty() ? 0 : std::hash<std::string>{}(graph.Document) | 1,
+						{},
 						graph.CacheGeneration
 					};
 					if (references != content.GraphReferences.end()) {
@@ -86,6 +107,12 @@ namespace client {
 						}
 					}
 					if (demand.Outputs.empty()) return;
+					const auto known =
+						content.AppliedGraphs.find((uint64_t(owner.Id()) << 32) | demand.Name.Id());
+					if (known == content.AppliedGraphs.end() ||
+						known->second.DocumentHash != demand.DocumentHash ||
+						known->second.CacheGeneration != demand.CacheGeneration)
+						demand.Document = graph.Document;
 					for (const auto &input : graph.Inputs) {
 						imagegraph::InputValue value;
 						switch (input.Kind) {
@@ -145,10 +172,10 @@ namespace client {
 			};
 			const imagegraph::Document *authored = nullptr;
 			uint64_t contentRevision = 0;
-			if (!demand.Document.empty()) {
+			if (demand.DocumentHash != 0) {
 				// A script-authored document is admitted like signed content and parsed
 				// once per text; it needs no asset request.
-				const uint64_t hash = std::hash<std::string>{}(demand.Document) | 1;
+				const uint64_t hash = demand.DocumentHash;
 				if (applied.DocumentHash != hash) {
 					applied.DocumentHash = hash;
 					applied.Runtime.reset();

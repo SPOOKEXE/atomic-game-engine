@@ -17,6 +17,7 @@
 #include <array>
 #include <client/ContentDemand.hpp>
 #include <cstddef>
+#include <string_view>
 #include <unordered_set>
 
 namespace client {
@@ -120,17 +121,18 @@ namespace client {
 			[&out, &seen](engine::ecs::Entity, const engine::scene::ImageGraph &graph) {
 				Want(out, seen, graph.Graph);
 				// A script graph that reads another instance's output demands that
-				// output like an image slot would, so the producer is evaluated.
-				if (graph.Document.empty() ||
-					graph.Document.find("imagegraph-instance://") == std::string::npos)
-					return;
-				engine::imagegraph::Document document;
-				engine::imagegraph::Diagnostic diagnostic;
-				if (!engine::imagegraph::Read(graph.Document, document, diagnostic)) return;
-				for (const auto &node : document.Nodes)
-					if (const auto *source = std::get_if<engine::imagegraph::Source>(&node.Value))
-						if (engine::imagegraph::IsInstanceSource(source->Path))
-							Want(out, seen, engine::core::Name(source->Path));
+				// output like an image slot would, so the producer is evaluated. The
+				// quoted references are read straight from the text: this runs whenever
+				// an input moves, and parsing every document then costs milliseconds.
+				constexpr std::string_view OPENING = "\"imagegraph-instance://";
+				const std::string_view text = graph.Document;
+				for (size_t at = text.find(OPENING); at != text.npos; at = text.find(OPENING, at + 1)) {
+					const size_t end = text.find('"', at + 1);
+					if (end == text.npos) return;
+					const std::string_view source = text.substr(at + 1, end - at - 1);
+					if (engine::imagegraph::IsInstanceSource(source))
+						Want(out, seen, engine::core::Name(source));
+				}
 			}
 		);
 
