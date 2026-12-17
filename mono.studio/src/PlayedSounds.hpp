@@ -30,7 +30,8 @@ namespace studio {
 		// Whether a world plays a sound there are samples for.
 		bool WantsDevice(engine::ecs::Store &store) const;
 
-		// Makes the mixer sound like this world, and no other.
+		// Makes the mixer sound like this world, and no other, heard from `listener`
+		// unless the world names its own.
 		void Sync(engine::ecs::Store &store, engine::audio::Device &device, engine::core::Vector3 listener);
 
 		// Stops every world but the one `heard` names, and all of them for 0.

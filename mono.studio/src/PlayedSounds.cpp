@@ -41,7 +41,13 @@ namespace studio {
 		engine::ecs::Store &store, engine::audio::Device &device, engine::core::Vector3 listener
 	) {
 		Silence(device.Mixer(), store.Identity());
-		Stages[store.Identity()].Sync(store, device.Mixer(), Catalogue, listener, device.Format().SampleRate);
+		Stages[store.Identity()].Sync(
+			store,
+			device.Mixer(),
+			Catalogue,
+			client::ResolveListener(store, listener),
+			device.Format().SampleRate
+		);
 	}
 
 	void PlayedSounds::Silence(engine::audio::AudioMixer &mixer, uint64_t heard) {
@@ -63,7 +69,9 @@ namespace studio {
 		if (heard) {
 			const ViewportState *viewport = ExtraAt(FocusedViewport);
 			const auto listener = viewport ? viewport->Frame.Position : CameraFrame.Position;
-			Universe->Enter(VisualWorldOf(shown), [&](engine::ecs::Store &store) {
+			// A client's own world and not its authority's: it holds the server's sounds
+			// and those its local scripts made.
+			Universe->Enter(shown, [&](engine::ecs::Store &store) {
 				if (State->Sounds.WantsDevice(store)) {
 					if (!WeatherAudio_) WeatherAudio_ = std::make_unique<WeatherAudio>();
 					(void)WeatherAudio_->Open();

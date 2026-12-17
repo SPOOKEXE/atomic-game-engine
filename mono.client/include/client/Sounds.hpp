@@ -245,6 +245,19 @@ namespace client {
 		engine::audio::NodeId Player;
 	};
 
+	// Where a world hears from: the instance `SoundService:SetListener` named while
+	// it has a place, and the camera otherwise.
+	//
+	// A mixer has one ear and a client may sound several worlds into it, so the host
+	// asks the world its player is in once and gives every stage the same answer.
+	engine::core::Vector3 ResolveListener(const engine::ecs::Store &store, engine::core::Vector3 camera);
+
+	// Where a sound parented to an instance is heard from: a part or an attachment.
+	// Nothing for any other parent, whose sounds are heard everywhere at one level.
+	// A `Model` has a transform and is not a place, and `Workspace` is a `Model`.
+	std::optional<engine::core::Vector3>
+	SoundPlace(const engine::ecs::Store &store, engine::ecs::Entity parent);
+
 	// Reads the authoritative camera row for deterministic data-factory audio.
 	engine::core::Vector3
 	DataFactoryListener(const engine::ecs::Store &store, engine::core::Vector3 fallback);
@@ -284,10 +297,7 @@ namespace client {
 		// @param store     The world to read. Not modified.
 		// @param mixer     Where the commands go.
 		// @param catalogue What a `SoundId` resolves to.
-		// @param listener  Where the ear is by default, for positional sounds.
-		//        A world naming a listener instance under
-		//        `scene::ListenerMode::ObjectPosition` overrides this for its own
-		//        pass.
+		// @param listener  Where the mixer's one ear is, from `ResolveListener`.
 		// @param sampleRate The device's rate, for scheduling a start.
 		void Sync(
 			engine::ecs::Store &store,

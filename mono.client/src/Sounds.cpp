@@ -4,9 +4,11 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/SoundLengths.hpp>
 #include <engine/gui/PlayerGui.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Sounds.hpp>
@@ -186,6 +188,31 @@ namespace client {
 	const Voice *SoundStage::Find(engine::ecs::Entity instance) const {
 		const auto found = Voices.find(instance.Id);
 		return found == Voices.end() ? nullptr : &found->second;
+	}
+
+	// Position only: a listener's facing would need the camera's rotation, and panning
+	// against a right vector nobody set would put a sound in the wrong ear rather than
+	// in the middle. That is why `scene::ListenerMode` has two members where Roblox's
+	// `Enum.ListenerType` has four.
+	//
+	// A named listener that was destroyed falls back to the camera rather than to the
+	// origin, which would be a scene that goes quiet for no stated reason.
+	engine::core::Vector3 ResolveListener(const engine::ecs::Store &store, engine::core::Vector3 camera) {
+		const auto *audio = store.Resource<engine::scene::AudioState>();
+		if (audio == nullptr || audio->Mode != engine::scene::ListenerMode::ObjectPosition) return camera;
+		const auto *placed = store.Get<engine::scene::Transform>(audio->Listener);
+		return placed == nullptr ? camera : placed->Frame.Position;
+	}
+
+	std::optional<engine::core::Vector3>
+	SoundPlace(const engine::ecs::Store &store, engine::ecs::Entity parent) {
+		if (store.Get<engine::scene::Attachment>(parent) != nullptr)
+			return engine::scene::ResolveAttachment(store, parent).Position;
+		const auto *placement = store.Get<engine::scene::Transform>(parent);
+		static const engine::ecs::ClassId model = engine::ecs::Classes::Find(engine::core::Name("Model"));
+		if (placement == nullptr || engine::ecs::Classes::IsA(store.ClassOf(parent), model))
+			return std::nullopt;
+		return placement->Frame.Position;
 	}
 
 	engine::core::Vector3
@@ -537,12 +564,12 @@ namespace client {
 		}
 
 		// The parent a positional voice was built for, which still has a place.
-		const auto *placement = store.Get<engine::scene::Transform>(store.ParentOf(instance));
-		if (voice.Placement.IsValid() && placement != nullptr) {
+		const auto place = SoundPlace(store, store.ParentOf(instance));
+		if (voice.Placement.IsValid() && place) {
 			engine::audio::EmitterPlacement where;
-			where.X = placement->Frame.Position.X;
-			where.Y = placement->Frame.Position.Y;
-			where.Z = placement->Frame.Position.Z;
+			where.X = place->X;
+			where.Y = place->Y;
+			where.Z = place->Z;
 			where.FalloffStart = sound.RollOffMinDistance;
 			where.FalloffEnd = sound.RollOffMaxDistance;
 
@@ -646,13 +673,7 @@ namespace client {
 
 			// **Where it is heard from is its parent's**, which is the whole
 			// of the positional rule and is read here rather than stored.
-			// A parent with a place in the world makes this an emitter; a
-			// parent that is a service - or none at all - makes it heard
-			// everywhere at one level.
-			const engine::ecs::Entity parent = store.ParentOf(instance);
-			const engine::scene::Transform *placement =
-				parent == engine::ecs::NULL_ENTITY ? nullptr : store.Get<engine::scene::Transform>(parent);
-			const bool positional = placement != nullptr;
+			const bool positional = SoundPlace(store, store.ParentOf(instance)).has_value();
 
 			if (existing != Voices.end() && (existing->second.Sound != sound.SoundId ||
 											 existing->second.Placement.IsValid() != positional)) {
@@ -755,7 +776,7 @@ namespace client {
 				continue;
 			const engine::scene::SoundPlayback playback = engine::scene::HeardPlayback(store, instance);
 			if (!(playback.Speed > 0.0f)) continue;
-			const bool positional = store.Get<engine::scene::Transform>(store.ParentOf(instance)) != nullptr;
+			const bool positional = SoundPlace(store, store.ParentOf(instance)).has_value();
 			std::optional<Voice> made = Open(mixer, samples, positional, playback.Start);
 			if (!made) continue;
 			made->Sound = sound.SoundId;
@@ -773,36 +794,16 @@ namespace client {
 			Draining.push_back(*made);
 		}
 
-		// The ear. Position only: a listener's facing would need the camera's
-		// rotation, and every sound this engine places today is either
-		// omnidirectional or attenuated by distance alone - panning against a
-		// right vector nobody set would put a sound in the wrong ear rather
-		// than in the middle. That is also why `scene::ListenerMode` has two
-		// members where Roblox's `Enum.ListenerType` has four.
-		//
-		// **A world may move it, and an override that resolves to nothing falls
-		// back rather than to the origin.** `SoundService:SetListener` names an
-		// instance, the instance may be destroyed while the setting stands, and
-		// an ear silently teleported to (0, 0, 0) is a scene that goes quiet for
-		// no stated reason - where falling back to the camera is what the world
-		// meant before it was told otherwise.
-		engine::core::Vector3 ear = listener;
-		if (audio != nullptr && audio->Mode == engine::scene::ListenerMode::ObjectPosition) {
-			if (const auto *placed = store.Get<engine::scene::Transform>(audio->Listener)) {
-				ear = placed->Frame.Position;
-			}
-		}
-
 		// **Posted when it moves, not every pass.** `SetListener` is the same
 		// coalescable kind as a gain and was the one command here with no
 		// last-posted value beside it, so a still listener spent a queue slot
 		// per world per frame saying where it already was.
-		if (!EarPosted || ear.X != Ear.X || ear.Y != Ear.Y || ear.Z != Ear.Z) {
+		if (!EarPosted || listener.X != Ear.X || listener.Y != Ear.Y || listener.Z != Ear.Z) {
 			Command listen;
 			listen.Kind = CommandKind::SetListener;
-			listen.Pose.X = ear.X;
-			listen.Pose.Y = ear.Y;
-			listen.Pose.Z = ear.Z;
+			listen.Pose.X = listener.X;
+			listen.Pose.Y = listener.Y;
+			listen.Pose.Z = listener.Z;
 			if (queue.Post(listen)) {
 				Ear = listen.Pose;
 				EarPosted = true;

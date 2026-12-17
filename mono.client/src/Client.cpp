@@ -1655,6 +1655,8 @@ namespace client {
 				ear = DataFactoryListener(store, ear);
 			});
 		}
+		if (const engine::world::WorldId heard = InterfaceWorld(); heard.IsValid())
+			Universe_->Enter(heard, [&](engine::ecs::Store &store) { ear = ResolveListener(store, ear); });
 		const uint32_t rate = Sound->Format().SampleRate;
 
 		const auto sync = [&](engine::world::WorldId id) {

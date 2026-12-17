@@ -1,6 +1,7 @@
 #include <engine/audio/Mixer.hpp>
 #include <engine/audio/Sample.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/Components.hpp>
@@ -504,38 +505,48 @@ TEST_CASE("a world's master volume scales every voice", "[client][sounds]") {
 
 TEST_CASE("a world may move the ear off the camera", "[client][sounds]") {
 	Store store("sounds_test.listener");
-	AudioMixer mixer;
-	SoundStage stage;
-	const SoundCatalogue catalogue = With("audio/track.mp3");
-
 	PartDesc where;
 	where.Frame.Position = Vector3{40.0f, 0.0f, 0.0f};
 	const Entity ear = MakePart(store, where);
-
-	NewSound(store, "audio/track.mp3");
-
 	// The default is the camera's position, which is what the caller passes.
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	mixer.ApplyPending();
-	CHECK(mixer.Graph().Listener().X == 0.0f);
+	CHECK(client::ResolveListener(store, EAR).X == 0.0f);
 
 	engine::scene::AudioState settings;
 	settings.Mode = engine::scene::ListenerMode::ObjectPosition;
 	settings.Listener = ear;
 	store.SetResource(settings);
-
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	mixer.ApplyPending();
-	CHECK(mixer.Graph().Listener().X == 40.0f);
+	CHECK(client::ResolveListener(store, EAR).X == 40.0f);
 
 	// **A listener that has gone away falls back rather than teleporting the ear
 	// to the origin.** The setting outlives the instance - a script sets it once
 	// and something else destroys the part - and a scene that went quiet with
 	// nothing said would be the harder of the two to explain.
 	store.Destroy(ear);
-	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
-	mixer.ApplyPending();
-	CHECK(mixer.Graph().Listener().X == 0.0f);
+	CHECK(client::ResolveListener(store, EAR).X == 0.0f);
+}
+
+TEST_CASE("a part or an attachment places a sound and a model does not", "[client][sounds]") {
+	Store store("sounds_test.place");
+	const auto under = [&](std::string_view klass, Entity parent) {
+		const Entity made = store.CreateInstance(engine::ecs::Classes::Find(Name(klass)), klass);
+		REQUIRE(made != engine::ecs::NULL_ENTITY);
+		if (parent != engine::ecs::NULL_ENTITY) REQUIRE(store.SetParent(made, parent));
+		return made;
+	};
+	PartDesc where;
+	where.Frame.Position = Vector3{40.0f, 0.0f, 0.0f};
+	const Entity part = MakePart(store, where);
+	const auto place = client::SoundPlace(store, part);
+	REQUIRE(place.has_value());
+	CHECK(place->X == 40.0f);
+	const auto point = client::SoundPlace(store, under("Attachment", part));
+	REQUIRE(point.has_value());
+	CHECK(point->X == 40.0f);
+
+	// Music under `Workspace` is as loud wherever the player stands.
+	CHECK_FALSE(client::SoundPlace(store, under("Model", engine::ecs::NULL_ENTITY)).has_value());
+	CHECK_FALSE(client::SoundPlace(store, under("Workspace", engine::ecs::NULL_ENTITY)).has_value());
+	CHECK_FALSE(client::SoundPlace(store, engine::ecs::NULL_ENTITY).has_value());
 }
 
 // --- where a voice is in its clip --------------------------------------------
