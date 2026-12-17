@@ -12,6 +12,7 @@
 
 #include "ParticleGeometry.hpp"
 
+#include <engine/core/math/Four.hpp>
 #include <engine/core/types/Vector3.hpp>
 
 #include <cstdint>
@@ -59,7 +60,24 @@ namespace engine::deform::detail {
 
 		// A bit for each such face. None for a NaN place, which is past nothing.
 		uint8_t operator[](uint32_t particle) const {
-			return Codes[particle];
+			return Codes[particle] & PAST;
+		}
+
+		// Whether a face may have crossed one of the points of the shape's
+		// `grid`, read for `Past::Crossing`: the corners, edge and face middles
+		// and centre of a box of that half size (a fourth lane of 0). Most
+		// faces over a large box lie between its points.
+		bool NearGrid(uint32_t i, uint32_t j, uint32_t k, core::Four grid) const {
+			using core::Four;
+			if ((Codes[i] & Codes[j] & Codes[k] & PLACED) == 0) return true;
+			const Four a = Four::Load(&At[i * 4u]), b = Four::Load(&At[j * 4u]), c = Four::Load(&At[k * 4u]);
+			const Four none = Four::Of(0.0f), grown = Four::Of(Grown), back = none - grid;
+			const Four low = Four::Min(Four::Min(a, b), c) - grown,
+					   high = Four::Max(Four::Max(a, b), c) + grown;
+			const uint32_t hit = (Four::MaskUpTo(low, grid) & Four::MaskUpTo(grid, high)) |
+								 (Four::MaskUpTo(low, none) & Four::MaskUpTo(none, high)) |
+								 (Four::MaskUpTo(low, back) & Four::MaskUpTo(back, high));
+			return hit == 15u;
 		}
 
 		// Notes that a pass moved a particle, which is past nothing until the
@@ -69,7 +87,15 @@ namespace engine::deform::detail {
 		}
 
 	  private:
+		// The bits for the faces, and one for a particle whose place in `At`
+		// and the list's growth both hold.
+		static constexpr uint8_t PAST = 63, PLACED = 64;
+
 		std::vector<uint8_t> Codes;
+		// Each particle in the shape's frame, four floats each, and how far
+		// round a face the shape may be met, both for `Past::Crossing`.
+		std::vector<float> At;
+		float Grown = 0.0f;
 		// Places now and then, by place in the list, padded to fours.
 		std::vector<float> X, Y, Z, OldX, OldY, OldZ;
 		// How far each went between the two.

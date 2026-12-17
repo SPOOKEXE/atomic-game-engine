@@ -145,8 +145,17 @@ namespace engine::deform::detail {
 				);
 		}
 		if (past != Past::Crossing) return;
-		for (size_t at = 0; at < n; ++at)
-			if (!(Gone[at] <= allowed)) Codes[list[at]] = 0;
+		Grown = more;
+		if (At.size() < positions.size() * 4) At.resize(positions.size() * 4);
+		for (size_t at = 0; at < n; ++at) {
+			const uint32_t i = list[at];
+			if (!(Gone[at] <= allowed)) {
+				Codes[i] = 0;
+				continue;
+			}
+			Codes[i] |= PLACED;
+			Four::From(X[at], Y[at], Z[at], 0.0f).Store(&At[i * size_t(4)]);
+		}
 	}
 
 	bool ShapeCodes::Hold(const FrameMath &end, const Vector3 &shove) const {

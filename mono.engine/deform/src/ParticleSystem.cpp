@@ -1173,23 +1173,25 @@ namespace engine::deform {
 			if (nearby->empty()) continue;
 			if (Profile != nullptr) [[unlikely]]
 				Profile->Counts.FacesTried += nearby->size();
-			std::vector<std::pair<Vector3, float>> points;
+			std::array<std::pair<Vector3, float>, 27> every;
+			size_t count = 0;
 			const Vector3 &h = collider.Size;
 			float bound = 0.0f;
 			if (collider.Shape == ColliderShape::Sphere) {
-				points.push_back({Vector3(), h.X});
+				every[count++] = {Vector3(), h.X};
 				bound = h.X;
 			} else if (collider.Shape == ColliderShape::Capsule) {
 				for (int k = -2; k <= 2; ++k)
-					points.push_back({Vector3(0, h.Y * float(k) / 2.0f, 0), h.X});
+					every[count++] = {Vector3(0, h.Y * float(k) / 2.0f, 0), h.X};
 				bound = h.X + h.Y;
 			} else {
 				for (int x = -1; x <= 1; ++x)
 					for (int y = -1; y <= 1; ++y)
 						for (int z = -1; z <= 1; ++z)
-							points.push_back({Vector3(h.X * float(x), h.Y * float(y), h.Z * float(z)), 0.0f});
+							every[count++] = {Vector3(h.X * float(x), h.Y * float(y), h.Z * float(z)), 0.0f};
 				bound = ParticleLength(h);
 			}
+			const std::span<const std::pair<Vector3, float>> points(every.data(), count);
 			// How far the points reach from the shape's centre on each axis,
 			// and the widest of them.
 			Vector3 extent;
@@ -1223,6 +1225,7 @@ namespace engine::deform {
 				);
 			};
 			read();
+			const core::Four corner = core::Four::From(extent.X, extent.Y, extent.Z, 0.0f);
 			uint32_t localPass = NextLocalPass();
 			auto local = [&](uint32_t p, const Vector3 &shove) {
 				if (LocalPasses[p] != localPass) {
@@ -1235,6 +1238,7 @@ namespace engine::deform {
 				const uint32_t f = (*nearby)[at];
 				const uint32_t i = Faces[f][0], j = Faces[f][1], k = Faces[f][2];
 				if (((*Codes)[i] & (*Codes)[j] & (*Codes)[k]) != 0) continue;
+				if (grid && !Codes->NearGrid(i, j, k, corner)) continue;
 				if (!FaceWhole.empty() && !FaceWhole[f]) continue;
 				if (Weights[i] + Weights[j] + Weights[k] == 0.0f) continue;
 				if (i < Collides.size() && (!Collides[i] || !Collides[j] || !Collides[k])) continue;
