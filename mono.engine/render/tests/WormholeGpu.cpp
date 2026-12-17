@@ -1983,6 +1983,95 @@ namespace {
 		CHECK(differ * 10 <= seen);
 	}
 
+	// A part halfway through a doorway shows whole from both mouths.
+	void PartHalfwayThrough(WormholeDevice &device) {
+		INFO("a part halfway through a doorway shows whole from both mouths");
+		Renderer &renderer = device.Fixture.Render;
+		const core::Name card = device.Card;
+
+		// A green part seen at an angle, as two crossed cards that poke out of
+		// both faces of the opening, in front of a grey wall. With the part in
+		// mouth A (seen directly) or in mouth B (its twin seen at A), the eye
+		// should see what it sees with no doorway.
+		const auto scene = [&](float x) {
+			std::array<scene::DrawInstance, 3> rows{};
+			rows[0].Source = 10;
+			rows[0].Mesh = card;
+			rows[0].Frame = core::CFrame(core::Vector3{0.0f, 0.0f, -20.0f});
+			rows[0].HalfExtent = {40.0f, 40.0f, 0.01f};
+			rows[0].Tint = {0.5f, 0.5f, 0.5f};
+			rows[0].EmissiveTint = {0.5f, 0.5f, 0.5f};
+			rows[0].EmissiveStrength = 1.0f;
+			rows[0].CastShadow = false;
+			rows[1].Source = 11;
+			rows[1].Mesh = card;
+			rows[1].Frame =
+				core::CFrame{core::Vector3{x, 0.0f, 0.0f}} * core::CFrame::Angles(0.0f, -1.2f, 0.0f);
+			rows[1].HalfExtent = {0.8f, 1.0f, 0.01f};
+			rows[1].Tint = {0.05f, 1.0f, 0.05f};
+			rows[1].EmissiveTint = {0.05f, 1.0f, 0.05f};
+			rows[1].EmissiveStrength = 1.0f;
+			rows[1].CastShadow = false;
+			rows[2] = rows[1];
+			rows[2].Source = 12;
+			rows[2].Frame =
+				core::CFrame{core::Vector3{x, 0.0f, 0.0f}} * core::CFrame::Angles(-1.2f, 0.0f, 0.0f);
+			return rows;
+		};
+		constexpr uint32_t SIDE = 128;
+		SceneTarget target{SIDE, SIDE};
+		View view;
+		view.World = 448;
+		view.WorldName = core::Name("wormhole.gpu.doorway-halfway.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 0.5f;
+		view.Camera.NearPlane = 0.05f;
+		view.Camera.FarPlane = 1000.0f;
+		view.OverrideLighting = true;
+		view.CameraFrame = core::CFrame::LookAt({2.0f, 1.5f, 7.0f}, {0.0f, 0.0f, 0.0f});
+		scene::WormholeState pair;
+		pair.FrameB = core::CFrame{core::Vector3{1000.0f, 0.0f, 0.0f}};
+		pair.EntityA = 1;
+		pair.EntityB = 2;
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {1.5f, 2.0f, 0.05f};
+		pair.Depth = 0.001f;
+		pair.Softness = 0.02f;
+
+		const auto greenOf = [&](float x, size_t pairs) {
+			const auto rows = scene(x);
+			view.Instances = std::span(rows);
+			view.Lighting.Wormholes[0] = pair;
+			view.Lighting.WormholeCount = pairs;
+			view.Damage.Scene = true;
+			OverlayImage overlay;
+			for (int frame = 0; frame < 4; ++frame)
+				(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			const auto pixels = CaptureHalf(renderer, OUTPUT, SIDE, SIDE);
+			std::vector<uint8_t> green(pixels.size());
+			for (size_t index = 0; index < pixels.size(); ++index)
+				green[index] =
+					pixels[index].g > 2.0f * pixels[index].r && pixels[index].g > 2.0f * pixels[index].b;
+			return green;
+		};
+		const std::vector<uint8_t> direct = greenOf(0.0f, 0);
+		for (const float at : {0.0f, 1000.0f}) {
+			CAPTURE(at);
+			const std::vector<uint8_t> through = greenOf(at, 1);
+			size_t seen = 0;
+			size_t differ = 0;
+			for (size_t index = 0; index < direct.size(); ++index) {
+				seen += direct[index];
+				differ += direct[index] != through[index] ? 1 : 0;
+			}
+			std::cout << "wormhole doorway halfway: at=" << at << " direct=" << seen << " differ=" << differ
+					  << '\n';
+			REQUIRE(seen > 300);
+			CHECK(differ * 10 <= seen);
+		}
+	}
+
 	// Glass beside a doorway's far mouth blends over the bodies and the cube in depth order.
 	void GlassBesideFarMouth(WormholeDevice &device) {
 		INFO("glass beside a doorway's far mouth blends over the bodies and the cube in depth order");
@@ -2133,7 +2222,14 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 		{"inside", {0.2f, 0.5f, 2.6f}},
 		{"rim", {2.2f, 0.3f, 3.0f}},
 	}};
-	for (const ShapeCase &shape : CASES) {
+	// The mouths as they are, then each with the longest throat there is.
+	std::vector<ShapeCase> shapes(CASES.begin(), CASES.end());
+	for (ShapeCase shape : CASES) {
+		shape.Depth = float(wormhole::MAXIMUM_DEPTH);
+		shapes.push_back(shape);
+	}
+	for (const ShapeCase &shape : shapes) {
+		const bool longest = shape.Depth == float(wormhole::MAXIMUM_DEPTH);
 		const wormhole::WormholeShape library = LibraryShapeOf(shape);
 		std::optional<wormhole::LensTable> table;
 		if (library.Kind == wormhole::ShapeKind::Sphere) {
@@ -2142,18 +2238,23 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 		}
 		for (const auto &[eyeName, eye] : eyes) {
 			const Parity parity = Measure(fixture.Render, view, shape, eye, table);
-			std::cout << "wormhole parity " << shape.Name << " " << eyeName << ": lensed=" << parity.Lensed
-					  << " compared=" << parity.Compared << " side-mismatches=" << parity.SideMismatches
-					  << " lost=" << parity.Lost << " ill-conditioned=" << parity.IllConditioned
-					  << " mean-deg=" << parity.Mean << " raw-mean-deg=" << parity.RawMean
-					  << " worst-deg=" << parity.Worst << '\n';
-			INFO(shape.Name << " " << eyeName);
+			std::cout << "wormhole parity " << shape.Name << (longest ? " longest " : " ") << eyeName
+					  << ": lensed=" << parity.Lensed << " compared=" << parity.Compared
+					  << " side-mismatches=" << parity.SideMismatches << " lost=" << parity.Lost
+					  << " ill-conditioned=" << parity.IllConditioned << " mean-deg=" << parity.Mean
+					  << " raw-mean-deg=" << parity.RawMean << " worst-deg=" << parity.Worst << '\n';
+			INFO(shape.Name << " " << eyeName << " depth " << shape.Depth);
 			CHECK(parity.Compared > parity.Lensed / 2);
-			CHECK(parity.Mean < 0.1);
+			// A ray winds many times round a long throat, so float error grows
+			// and more of its neighbours part: measured 0.16 degrees at most.
+			CHECK(parity.Mean < (longest ? 0.25 : 0.1));
 			// Chaotic rays are a thin set: the photon ring and the sharp edges.
 			// The inside views of the thin box and prism and the cylinder measure
 			// 2.2 to 2.6 percent; every outside view stays under 0.7.
-			CHECK(parity.IllConditioned * 100 <= parity.Lensed * 3);
+			// With the longest throat the torus measures 14.6 and the cylinder 5.4.
+			CHECK(parity.IllConditioned * 100 <= parity.Lensed * (longest ? 18 : 3));
+			// Nearly every ray gets through, however long the throat.
+			CHECK(parity.Lost * 100 <= parity.Lensed * (longest ? 8 : 1));
 			// Side choice flips only on the critical rim, a pixel ring at most.
 			CHECK(parity.SideMismatches <= parity.Lensed / 50 + 2);
 		}
@@ -2205,5 +2306,6 @@ TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render
 	DoorwayFromAbove(device);
 	BodyInFront(device);
 	BodyInFarMouth(device);
+	PartHalfwayThrough(device);
 	GlassBesideFarMouth(device);
 }

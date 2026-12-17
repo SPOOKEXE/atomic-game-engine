@@ -1679,6 +1679,10 @@ namespace engine::render {
 		// remapped into them. Filled only when a row carries a hide distance.
 		std::vector<scene::DrawInstance> DrawableNear;
 		std::vector<uint32_t> DrawableNearHidden;
+		// The twins of the parts standing in doorways (`AppendDoorwayTwins`), and
+		// the view's rows with them appended. Filled only when there are any.
+		std::vector<scene::DrawInstance> DoorwayTwins;
+		std::vector<scene::DrawInstance> DrawableTwinned;
 
 		std::vector<uint32_t> SceneOrder;
 

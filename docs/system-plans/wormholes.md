@@ -70,7 +70,7 @@ symmetry the table needs, so it uses the march below.
 Three authored numbers set how big the inside is, independent of the mouth
 shape and size:
 
-- `Depth` (`h`): length of the throat along `w`. Large gives the long tunnel
+- `Depth` (`h`): half-length of the throat along `w`, read up to 10 studs. Large gives the long tunnel
   with repeating worlds. Tiny gives a gap you only see at grazing angles.
 - `Squash`: scale of the throat cross-section against the mouth. Below 1 the
   throat pinches in the middle (hourglass), above 1 it bulges.
@@ -98,7 +98,8 @@ when the ray is back on a flat plane outside the lens bounds; `w` sign picks
 cube A or cube B, the 4D velocity maps back to a 3D direction.
 
 - Step size from the SDF distance to the rim, so flat stretches take big steps.
-- Step cap (about 96) per pixel. A ray that runs out returns black.
+- Step cap per pixel: 96, rising to 512 for a throat long against its mouth. A
+  ray that runs out shows the world it was heading into.
 - Same integrator in a CPU library (doubles) for tests and for riders.
 - Cost scales with mouth screen area. Budget the step cap with the mouth count.
 - Rays march at half resolution. A pixel blends its four exits where they
@@ -164,6 +165,10 @@ around the far mouth (`WormholeLightWorlds.luau`).
   contact is not supported.
 - Thin-shape mouths: the solid frame around the opening is a normal collider in
   each world. Only the opening makes riders.
+- A part halfway through a doorway (thin shapes, both mouths in one world) that
+  is no rider, such as an anchored part, is drawn at both mouths: a twin row
+  (`AppendDoorwayTwins`) stands at the partner, and the lens takes both from the
+  doorway layer. It is drawing only; the twin has no collider.
 - Nothing is split. Observers see a rider through the lens: draw it at its
   lens-mapped apparent position with the table's magnification, so it shrinks
   toward the throat like the video's flyby. The rider is drawn once, with one

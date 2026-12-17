@@ -282,6 +282,58 @@ TEST_CASE("a doorway shows its partner's surroundings straight through", "[rende
 	CHECK(back.z == Catch::Approx(-15.0f).margin(1e-4));
 }
 
+TEST_CASE("a part halfway through a doorway has one twin at the other mouth", "[render][wormhole]") {
+	const scene::WormholeState pair = SkipDoorway();
+	std::vector<scene::DrawInstance> rows(6);
+	for (size_t index = 0; index < rows.size(); ++index)
+		rows[index].Source = 10 + index;
+	// Off centre in mouth A, longer than the doorway is wide.
+	rows[0].Frame.Position = {-19.0f, 3.0f, 15.0f};
+	rows[0].HalfExtent = {1.0f, 0.5f, 12.0f};
+	// Short of the mouth, a post flush with the opening's side, a wall bigger
+	// than the opening, a film lying in it, and a character's limb.
+	rows[1].Frame.Position = {-20.0f, 3.0f, 17.0f};
+	rows[1].HalfExtent = {1.0f, 1.0f, 1.0f};
+	rows[2].Frame.Position = {-16.5f, 4.0f, 14.0f};
+	rows[2].HalfExtent = {0.5f, 4.0f, 0.5f};
+	rows[3].Frame.Position = {-20.0f, 4.0f, 14.0f};
+	rows[3].HalfExtent = {8.0f, 8.0f, 0.5f};
+	rows[4].Frame.Position = {-20.0f, 4.0f, 14.0f};
+	rows[4].HalfExtent = {2.0f, 2.0f, 0.01f};
+	rows[5] = rows[0];
+	rows[5].Source = 15;
+	rows[5].Rig = 7;
+
+	std::vector<scene::DrawInstance> twins;
+	AppendDoorwayTwins(rows, std::span(&pair, 1), {}, twins);
+	REQUIRE(twins.size() == 1);
+	CHECK(twins[0].Source == 10);
+	CHECK(twins[0].Variant != 0);
+	CHECK(twins[0].Frame.Position.X == Catch::Approx(-19.0f).margin(1e-4));
+	CHECK(twins[0].Frame.Position.Z == Catch::Approx(-13.0f).margin(1e-4));
+
+	// Both leave their mouth's cube for the layer drawn through the doorway.
+	const std::array<scene::DrawInstance, 2> drawn{rows[0], twins[0]};
+	const std::array<uint32_t, 2> order{0, 1};
+	const DoorwaySlots slots{.Opaque = 2, .FirstBlended = 2, .Blended = 0};
+	std::vector<uint8_t> atA, atB;
+	CHECK(MarkDoorwayBodies(drawn, order, slots, pair, 0, atA) == 1);
+	CHECK(atA == std::vector<uint8_t>{1, 0});
+	CHECK(MarkDoorwayBodies(drawn, order, slots, pair, 1, atB) == 1);
+	CHECK(atB == std::vector<uint8_t>{0, 1});
+
+	// A throat rider is drawn once, and a far world's rows are not here.
+	scene::WormholeRiderState rider;
+	rider.Entity = 10;
+	twins.clear();
+	AppendDoorwayTwins(rows, std::span(&pair, 1), std::span(&rider, 1), twins);
+	CHECK(twins.empty());
+	scene::WormholeState remote = pair;
+	remote.RemoteSide = 1;
+	AppendDoorwayTwins(rows, std::span(&remote, 1), {}, twins);
+	CHECK(twins.empty());
+}
+
 TEST_CASE("a doorway's cube leaves out the bodies standing in it", "[render][wormhole]") {
 	const scene::WormholeState pair = SkipDoorway();
 	std::array<scene::DrawInstance, 8> rows{};

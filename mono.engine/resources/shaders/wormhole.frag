@@ -563,12 +563,13 @@ vec3 ShadeExit(MarchResult result, vec3 momentum, float sceneWeight) {
 
 // How far along a mouth-local ray, starting at `from` (its lens sphere
 // entry), it first comes within reach of the shape: the throat bends a ray
-// only within `Softness` of the shape, and the throat's depth is added as a
-// margin. Sphere-traced on the shape's distance field; a ray that never comes
+// only within `Softness` of the shape, and the throat's depth, up to a quarter
+// of the bounding radius, is added as a margin (a long throat bends a ray no
+// farther out, and must not paint over what stands in front of the mouth). Sphere-traced on the shape's distance field; a ray that never comes
 // that near inside the lens sphere returns its exit, where it is unbent.
 float BendEnter(vec3 origin, vec3 direction, float from) {
 	WormholeSurface surface = SurfaceOf();
-	float reach = surface.Softness + surface.Depth;
+	float reach = surface.Softness + min(surface.Depth, 0.25 * surface.Bound);
 	float tolerance = 1e-4 * max(surface.Feature, 1.0);
 	float along = dot(origin, direction);
 	float exit = -along + sqrt(max(along * along - dot(origin, origin) + pass.Throat.z * pass.Throat.z, 0.0));

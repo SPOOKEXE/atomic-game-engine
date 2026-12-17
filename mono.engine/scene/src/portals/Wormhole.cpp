@@ -769,7 +769,7 @@ namespace engine::scene {
 			{"Shape", "The mouth's 3D shape: Sphere, Disc, Box, Prism, Torus or Cylinder."},
 			{"Size",
 			 "Shape dimensions in studs; what each axis means depends on Shape, and Z is the through axis."},
-			{"Depth", "Half-length of the throat, in studs, read up to a quarter of the shape's size."},
+			{"Depth", "Half-length of the throat, in studs, read up to 10."},
 			{"Squash", "Throat cross-section scale at its middle, 0.25 to 3; below 1 pinches, above bulges."},
 			{"Softness", "Smoothing radius where the throat meets each rim, in studs."},
 			{"LensRadius",

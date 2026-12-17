@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -102,6 +103,17 @@ TEST_CASE("Zero and non-finite authored numbers read as the floor, the cap or th
 	CHECK(LensBound(shape, 1e30) == MAXIMUM_LENS_RATIO * BoundingRadius(shape));
 }
 
+TEST_CASE("Depth reads up to ten studs whatever the mouth's size, and softness stays relative to it") {
+	for (const double size : {0.5, 1.0, 100.0}) {
+		WormholeShape shape{.Kind = ShapeKind::Sphere, .Size = {size, size, size}, .Depth = 10.0};
+		CHECK(EffectiveDepth(shape) == 10.0);
+		shape.Depth = 11.0;
+		CHECK(EffectiveDepth(shape) == 10.0);
+		shape.Softness = 1e9;
+		CHECK(EffectiveSoftness(shape) == std::min(10.0, MAXIMUM_SOFTNESS_RATIO * size));
+	}
+}
+
 TEST_CASE("A sphere table whose trace would hit the step cap is refused quickly") {
 	// Found by the sweep: a 1 mm feature under a lens millions of features wide
 	// spent up to 12 s per bake running into the cap.
@@ -114,8 +126,9 @@ TEST_CASE("A sphere table whose trace would hit the step cap is refused quickly"
 }
 
 TEST_CASE("At the ends of every valid range the render march loses no more than the reference") {
-	// What the ranges in Shape.hpp are for: past MAXIMUM_DEPTH_RATIO the 96 step
-	// render cap lost up to 12 % of rays the reference kept, and a zero softness
+	// What the ranges in Shape.hpp and the render step cap are for: a throat long
+	// against its mouth loses rays the reference keeps when the cap does not grow
+	// with it, and a zero softness
 	// creased the rim. At the clamped ends the two marches agree to 4 % (the
 	// worst measured is 3.6 %, a box at the softness floor).
 	const auto lostShare = [](const WormholeShape &shape, const MarchSettings &settings) {
@@ -137,6 +150,7 @@ TEST_CASE("At the ends of every valid range the render march loses no more than 
 		if (kind == 4) base.Size = {1.0, 0.3, 0.3};
 		for (const WormholeShape &shape :
 			 {WormholeShape{base.Kind, base.Size, 1e9, 1.0, 0.1},
+			  WormholeShape{base.Kind, base.Size, 3.0, 1.0, 0.1},
 			  WormholeShape{base.Kind, base.Size, 0.5, 0.0, 0.1},
 			  WormholeShape{base.Kind, base.Size, 0.5, 1e9, 0.1},
 			  WormholeShape{base.Kind, base.Size, 0.5, 1.0, 0.0}}) {

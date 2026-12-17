@@ -285,6 +285,24 @@ namespace engine::render {
 	// the way through), so this is the partner's frame times `from`'s inverse.
 	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from);
 
+	// Whether a row stands in mouth `side` of a doorway pair: it pokes out of
+	// both faces of the opening and its cross-section fits through, however long
+	// it is. A frame post beside the opening, a film lying in it and a wall
+	// around it do not.
+	bool StandsInDoorway(const scene::DrawInstance &row, const scene::WormholeState &pair, size_t side);
+
+	// Appends to `twins` a copy, at the partner mouth, of every row that
+	// `StandsInDoorway`, so what went in at one mouth is drawn coming out of the
+	// other. Characters, riders, skinned rows and mirrors get none, and neither
+	// does a pair with a far world. Call it before culling, so every pass sees
+	// the twins as ordinary rows; a twin's `Variant` is never zero.
+	void AppendDoorwayTwins(
+		std::span<const scene::DrawInstance> rows,
+		std::span<const scene::WormholeState> pairs,
+		std::span<const scene::WormholeRiderState> riders,
+		std::vector<scene::DrawInstance> &twins
+	);
+
 	// The scene slot runs `MarkDoorwayBodies` looks in: the opaque rows a
 	// layer can draw (the order's head up to its mirrors), and the blended run.
 	struct DoorwaySlots {
@@ -308,7 +326,10 @@ namespace engine::render {
 	//   the cube too it would be blended twice. It writes no depth, so the
 	//   cube's parallax loses nothing.
 	//
-	// Opaque rows that are no rig's (floors, walls, props) stay in the cube:
+	// - every row that `StandsInDoorway`, a part halfway through or its twin
+	//   (`AppendDoorwayTwins`). The cube's centre is inside it.
+	//
+	// Every other opaque row that is no rig's (floors, walls, props) stays in the cube:
 	// the cube's parallax needs the scenery behind and around them, and a
 	// wall split between cube and layer left holes in the cube it then
 	// showed. `marked` is sized to cover both runs first and only ever set,

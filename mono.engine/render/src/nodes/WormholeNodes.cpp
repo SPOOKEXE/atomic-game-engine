@@ -54,7 +54,9 @@
 // most of the cube and hides what stands behind it. Each drawn doorway mouth
 // whose partner has such bodies gets a view-resolution layer of them, drawn
 // from the eye through the opening (`ThroughDoorway`), which the lens shows in
-// front of the cube wherever a ray went through.
+// front of the cube wherever a ray went through. A part halfway through a
+// doorway is such a body at both mouths: it and its twin
+// (`AppendDoorwayTwins`).
 
 #include "../RendererTestHooks.hpp"
 #include "capture/ViewRecording.hpp"

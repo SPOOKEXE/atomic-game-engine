@@ -379,6 +379,72 @@ namespace engine::render {
 		return (far * near.Inverse()).ToMatrix();
 	}
 
+	bool StandsInDoorway(const scene::DrawInstance &row, const scene::WormholeState &pair, size_t side) {
+		// Every row of the view comes through here, so the ones nowhere near the
+		// mouth go first. Twice the size's length holds any shape's opening.
+		const core::CFrame &mouth = side == 0 ? pair.FrameA : pair.FrameB;
+		const core::Vector3 offset = row.Frame.Position - mouth.Position;
+		const float reach = 2.0f * pair.Size.Magnitude() + row.HalfExtent.Magnitude();
+		if (!(offset.Dot(offset) <= reach * reach)) return false;
+		const wormhole::WormholeShape shape = LibraryShape(pair);
+		if (!wormhole::IsThinShape(shape)) return false;
+
+		// The row's bounds in the mouth's axes.
+		const core::CFrame local = mouth.Inverse() * row.Frame;
+		const glm::mat3 axes = glm::mat3_cast(local.Rotation());
+		const glm::dvec3 centre{local.Position.X, local.Position.Y, local.Position.Z};
+		glm::dvec3 half{0.0};
+		for (int axis = 0; axis < 3; ++axis) {
+			const float extent =
+				axis == 0 ? row.HalfExtent.X : (axis == 1 ? row.HalfExtent.Y : row.HalfExtent.Z);
+			half += glm::dvec3(glm::abs(axes[axis]) * extent);
+		}
+		// Out of both faces of the slab the mouth fills.
+		const double slab = shape.Size.Z + wormhole::EffectiveSoftness(shape);
+		if (!(half.z - std::abs(centre.z) > slab)) return false;
+
+		glm::dvec2 opening{shape.Size.X};
+		if (shape.Kind == wormhole::ShapeKind::Box) opening.y = shape.Size.Y;
+		if (shape.Kind == wormhole::ShapeKind::Prism)
+			opening = glm::dvec2{2.0 * shape.Size.X / std::sqrt(3.0)};
+		if (half.x > opening.x || half.y > opening.y) return false;
+		// The point of the bounds nearest the opening's middle, a little inside
+		// the rim, so a post flush with the opening is not in it.
+		const double x = std::clamp(0.0, centre.x - half.x, centre.x + half.x);
+		const double y = std::clamp(0.0, centre.y - half.y, centre.y + half.y);
+		return wormhole::OpeningDistance(shape, x, y) < -0.01 * std::min(opening.x, opening.y);
+	}
+
+	void AppendDoorwayTwins(
+		std::span<const scene::DrawInstance> rows,
+		std::span<const scene::WormholeState> pairs,
+		std::span<const scene::WormholeRiderState> riders,
+		std::vector<scene::DrawInstance> &twins
+	) {
+		for (const scene::WormholeState &pair : pairs) {
+			if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR || !wormhole::IsThinShape(LibraryShape(pair)))
+				continue;
+			for (const scene::DrawInstance &row : rows) {
+				if (row.Rig != 0 || row.SkinCount != 0 || row.Surface >= 0) continue;
+				for (size_t side = 0; side < 2; ++side) {
+					if (!StandsInDoorway(row, pair, side)) continue;
+					const bool rides = std::any_of(riders.begin(), riders.end(), [&](const auto &rider) {
+						return InRiderBody(row, rider.Entity, 0);
+					});
+					if (rides) break;
+					const core::CFrame &near = side == 0 ? pair.FrameA : pair.FrameB;
+					const core::CFrame &far = side == 0 ? pair.FrameB : pair.FrameA;
+					scene::DrawInstance &twin = twins.emplace_back(row);
+					twin.Frame = far * (near.Inverse() * row.Frame);
+					// One resident GPU row per twin: the mouth it comes out of
+					// tells the twins of one part apart.
+					const uint64_t out = side == 0 ? pair.EntityB : pair.EntityA;
+					twin.Variant = scene::MixSignature(row.Variant ^ 0xD00Dull, out) | 1;
+				}
+			}
+		}
+	}
+
 	size_t MarkDoorwayBodies(
 		std::span<const scene::DrawInstance> instances,
 		std::span<const uint32_t> order,
@@ -425,7 +491,8 @@ namespace engine::render {
 			const scene::DrawInstance *row = rowAt(slot);
 			if (!row) return;
 			const bool body = row->Rig != 0 && std::find(rigs.begin(), rigs.end(), row->Rig) != rigs.end();
-			if (!body && !(blended && reaches(*row))) return;
+			if (!body && !(blended && reaches(*row)) && !(row->Rig == 0 && StandsInDoorway(*row, pair, side)))
+				return;
 			if (marked[slot] == 0) ++count;
 			marked[slot] = 1;
 		});

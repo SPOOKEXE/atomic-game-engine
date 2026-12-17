@@ -62,8 +62,8 @@ end
 checkerRoom("RoomA", Vector3.zero, Color3.new(0.85, 0.08, 0.06), Color3.new(1, 0.55, 0.5))
 checkerRoom("RoomB", ROOM_B_OFFSET, Color3.new(0.06, 0.12, 0.85), Color3.new(0.5, 0.6, 1))
 
--- The longest throat a sphere takes is a quarter of its size, and a squash
--- below 1 pinches its middle so the sideways rays wind round it.
+-- A throat a quarter of the sphere's size, and a squash below 1 that pinches
+-- its middle so the sideways rays wind round it.
 local mouthA = Instance.new("Wormhole")
 mouthA.Name = "MouthA"
 mouthA.CFrame = CFrame.new(0, MOUTH_HEIGHT, 0)

@@ -31,7 +31,7 @@ view.CFrame = VIEWS[viewIndex]
 -- The same ranges the server clamps to, so a track maps its width onto them.
 type Range = {Name: string, Minimum: number, Maximum: number}
 local RANGES: {Range} = {
-	{Name = "Depth", Minimum = 0.01, Maximum = 1.5},
+	{Name = "Depth", Minimum = 0.01, Maximum = 10},
 	{Name = "Squash", Minimum = 0.25, Maximum = 3},
 	{Name = "Softness", Minimum = 0.01, Maximum = 1},
 	{Name = "Size", Minimum = 0.5, Maximum = 2},

@@ -16,7 +16,11 @@ namespace engine::wormhole {
 		constexpr double PROFILE_SAMPLES_PER_FEATURE = 400.0;
 		constexpr double CURVED_STEP_SAMPLES = 16.0;
 		// A ray still inside after this many turns around the throat is an orbit.
+		// A slanted ray winds on its way through, so a throat long against its
+		// waist allows more, up to a bound on what one sample costs.
 		constexpr double TURN_LIMIT = 4.0;
+		constexpr double TURNS_PER_WAIST = 4.0;
+		constexpr double MAXIMUM_TURNS = 64.0;
 		constexpr int TRACE_STEP_LIMIT = 2'000'000;
 
 		struct ProfileValue {
@@ -312,6 +316,8 @@ namespace engine::wormhole {
 		const double halfLength = profile.HalfLength;
 		const double curvedStep = CURVED_STEP_SAMPLES * profile.Spacing;
 		double travelled = 0.0;
+		const double turnLimit =
+			std::min(TURN_LIMIT + TURNS_PER_WAIST * profile.W.back() / profile.WaistRadius, MAXIMUM_TURNS);
 		for (int iteration = 0; iteration < TRACE_STEP_LIMIT; ++iteration) {
 			if (std::abs(position) >= halfLength - 1e-12 * halfLength && position * momentum > 0.0) {
 				// Out on a flat sheet. The direction angle is the Cartesian one and
@@ -328,10 +334,15 @@ namespace engine::wormhole {
 				const double py = -back * std::sin(direction - turned);
 				return {sign, direction, turned + std::atan2(py, px), travelled - back};
 			}
-			if (std::abs(turned) > TURN_LIMIT * 2.0 * std::numbers::pi) {
+			if (std::abs(turned) > turnLimit * 2.0 * std::numbers::pi) {
 				break;
 			}
 			const RadiusSlope here = RadiusAt(profile, position);
+			// Straight round a wall that neither widens nor narrows: nothing will
+			// ever turn it out of this circle.
+			if (std::abs(momentum) < 1e-9 && std::abs(here.Slope) < 1e-9) {
+				break;
+			}
 			const double beyond = std::abs(position) - profile.FlatLength;
 			const double length =
 				beyond > 0.0 ? std::max(std::min(0.25 * beyond, 0.05 * here.Radius), curvedStep) : curvedStep;

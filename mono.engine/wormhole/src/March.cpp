@@ -21,12 +21,47 @@ namespace engine::wormhole {
 		using detail::SETTLE_ITERATIONS;
 		using detail::Tangent;
 
-		// The state at the end of a chord: velocity is the chord in the tangent
-		// space there, renormalised.
-		std::optional<PlacedState> EndOfChord(const ResolvedShape &shape, Double4 start, Double4 chord) {
+		// Cosine of the turn between a step's two normals past which the step
+		// crossed a crease (a box's edge) rather than a smooth bend.
+		constexpr double CREASE_COSINE = 0.5;
+		// Reaching over an edge sharper than a right angle (a prism's 60 degrees),
+		// a chord may turn back past a quarter turn: to within 30 degrees of
+		// straight back, then half of that, this many times.
+		constexpr double EDGE_REVERSE = std::numbers::pi / 6.0;
+		constexpr int EDGE_HALVINGS = 6;
+
+		// How far a point on a flat mouth face is from the face's rim: zero on the
+		// side walls and for a shape without flat faces.
+		double FlatFaceReach(const ResolvedShape &shape, Double4 point) {
+			switch (shape.Kind) {
+			case ShapeKind::Disc:
+			case ShapeKind::Box:
+			case ShapeKind::Prism:
+			case ShapeKind::Cylinder:
+				break;
+			default:
+				return 0.0;
+			}
+			const double scale = detail::SquashScale(shape, point.W);
+			const WormholeShape opening{.Kind = shape.Kind, .Size = shape.Size};
+			return -scale * std::min(OpeningDistance(opening, point.X / scale, point.Y / scale), 0.0);
+		}
+
+		// The state at the end of a chord that left along the unit `velocity` at a
+		// point with normal `from`. The new velocity is the chord in the tangent
+		// space there, renormalised. Across a crease it is the velocity carried
+		// over as if the two faces were unfolded flat: the part along the crease
+		// is kept exactly. The projected chord would lose some of it at every edge,
+		// until a ray in a long throat stopped moving along w and orbited.
+		std::optional<PlacedState>
+		EndOfChord(const ResolvedShape &shape, Double4 start, Double4 chord, Double4 velocity, Double4 from) {
 			const Double4 end = start + chord;
 			const Double4 normal = detail::SurfaceNormal(shape, end);
-			const Double4 direction = Tangent(chord, normal);
+			const double turn = from.Dot(normal);
+			const Double4 direction =
+				turn < CREASE_COSINE && turn > -0.99
+					? Tangent(velocity - (from + normal) * (velocity.Dot(normal) / (1.0 + turn)), normal)
+					: Tangent(chord, normal);
 			if (!(direction.Length() > 0.0) || !std::isfinite(end.Dot(end))) {
 				return std::nullopt;
 			}
@@ -62,10 +97,17 @@ namespace engine::wormhole {
 
 	MarchSettings RenderSettings(const WormholeShape &shape) {
 		MarchSettings settings;
-		settings.MaximumSteps = 96;
 		settings.StepScale = 0.5;
 		settings.MinimumStep = 0.05 * FeatureLength(shape);
 		settings.MaximumStep = 0.25 * BoundingRadius(shape);
+		// A quarter of the bounding radius is the throat the base cap covers. Each
+		// wall step past it, over both halves, gets three steps of budget because a
+		// slanted ray winds around the throat on its way through.
+		const double excess = std::max(EffectiveDepth(shape) - settings.MaximumStep, 0.0);
+		const double wallStep = Bounded(settings.StepScale * FeatureLength(shape), settings);
+		settings.MaximumSteps = static_cast<int>(
+			std::min(RENDER_BASE_STEPS + 6.0 * excess / wallStep, double(RENDER_MAXIMUM_STEPS))
+		);
 		return settings;
 	}
 
@@ -140,10 +182,14 @@ namespace engine::wormhole {
 			}
 			// In the blend or on the throat wall: the way to the nearer rim, capped at
 			// the feature length because the wall itself bends on that scale (a thin
-			// box's edges, a squashed waist), and no finer than the blend radius.
+			// box's edges, a squashed waist), or at the way to the edge of the flat
+			// face it is on, and no finer than the blend radius.
 			const double toRim = std::max(shape.Depth - std::abs(state.Position.W), 0.0);
-			const double feature =
-				std::max(std::max(toShape, 0.0) + std::min(toRim, shape.Feature), softness);
+			const double feature = std::max(
+				std::max(toShape, 0.0) +
+					std::min(toRim, std::max(shape.Feature, FlatFaceReach(shape, state.Position))),
+				softness
+			);
 			return Bounded(settings.StepScale * feature, settings);
 		}
 
@@ -162,7 +208,7 @@ namespace engine::wormhole {
 			double turn = 0.0;
 			double value = field(turn);
 			if (value == 0.0) {
-				return EndOfChord(shape, start, chord(turn));
+				return EndOfChord(shape, start, chord(turn), velocity, normal);
 			}
 			// Shrink each end of the bracket until it has the right sign: a long chord
 			// over a thin throat can reach the far sheet at a quarter turn.
@@ -172,6 +218,12 @@ namespace engine::wormhole {
 			for (int halving = 0; halving < BRACKET_HALVINGS && !below; ++halving) {
 				low *= 0.5;
 				below = field(low) < 0.0;
+			}
+			double reverse = EDGE_REVERSE;
+			for (int halving = 0; halving < EDGE_HALVINGS && !below; ++halving) {
+				low = reverse - std::numbers::pi;
+				below = field(low) < 0.0;
+				reverse *= 0.5;
 			}
 			bool above = field(high) > 0.0;
 			for (int halving = 0; halving < BRACKET_HALVINGS && !above; ++halving) {
@@ -199,7 +251,7 @@ namespace engine::wormhole {
 					break;
 				}
 			}
-			return EndOfChord(shape, start, chord(turn));
+			return EndOfChord(shape, start, chord(turn), velocity, normal);
 		}
 
 		PlacedState Place(const ResolvedShape &shape, const SurfaceState &state) {

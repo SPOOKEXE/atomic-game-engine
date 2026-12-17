@@ -130,8 +130,8 @@ namespace engine::wormhole {
 			return {Floor(size.X), Floor(size.Y), Floor(size.Z)};
 		}
 
-		double DepthFrom(double authored, double bound) {
-			return std::min(Floor(authored), std::max(MAXIMUM_DEPTH_RATIO * bound, MINIMUM_LENGTH));
+		double DepthFrom(double authored) {
+			return std::min(Floor(authored), MAXIMUM_DEPTH);
 		}
 
 	}
@@ -143,15 +143,21 @@ namespace engine::wormhole {
 			out.Kind = shape.Kind;
 			out.Size = Floored(shape.Size);
 			const double bound = ShapeBound(out.Kind, out.Size);
-			out.Depth = DepthFrom(shape.Depth, bound);
+			out.Depth = DepthFrom(shape.Depth);
 			out.Squash = EffectiveSquash(shape);
 			const double throat = ShapeMinimum(out.Kind, out.Size) * std::min(out.Squash, 1.0);
 			out.Feature = std::max(std::min(out.Depth, throat), MINIMUM_LENGTH);
 			const double floor = MINIMUM_SOFTNESS_RATIO * out.Feature;
 			const double softness = std::isnan(shape.Softness) ? floor : shape.Softness;
-			out.Softness = std::clamp(softness, floor, out.Depth);
+			const double ceiling =
+				std::min(out.Depth, std::max(MAXIMUM_SOFTNESS_RATIO * bound, MINIMUM_LENGTH));
+			out.Softness = std::clamp(softness, floor, ceiling);
 			out.Bound = bound * std::max(out.Squash, 1.0) + out.Softness;
 			return out;
+		}
+
+		double SquashScale(const ResolvedShape &shape, double w) {
+			return SquashScaleAt(shape.Depth, shape.Squash, w);
 		}
 
 		double ThroatDistance(const ResolvedShape &shape, Double4 point) {
@@ -187,7 +193,7 @@ namespace engine::wormhole {
 	}
 
 	double EffectiveDepth(const WormholeShape &shape) {
-		return DepthFrom(shape.Depth, ShapeBound(shape.Kind, Floored(shape.Size)));
+		return DepthFrom(shape.Depth);
 	}
 
 	double EffectiveSoftness(const WormholeShape &shape) {

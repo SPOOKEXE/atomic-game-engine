@@ -441,6 +441,26 @@ namespace engine::render {
 			}
 		}
 
+		// Before `AddBodies`, whose rows must stay last.
+		if (State->WormholeCount != 0) {
+			ENGINE_PROFILE_CAT("doorway twins", core::ProfileCategory::Render);
+			State->DoorwayTwins.clear();
+			AppendDoorwayTwins(
+				Prepared.Instances,
+				std::span(State->Wormholes).first(std::min(State->WormholeCount, State->Wormholes.size())),
+				std::span(State->WormholeRiders)
+					.first(std::min(State->WormholeRiderCount, State->WormholeRiders.size())),
+				State->DoorwayTwins
+			);
+			if (!State->DoorwayTwins.empty()) {
+				State->DrawableTwinned.assign(Prepared.Instances.begin(), Prepared.Instances.end());
+				State->DrawableTwinned.insert(
+					State->DrawableTwinned.end(), State->DoorwayTwins.begin(), State->DoorwayTwins.end()
+				);
+				Prepared.Instances = State->DrawableTwinned;
+			}
+		}
+
 		bool bodiesChanged = false;
 		Prepared.Instances = AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
 		Prepared.Damage.Objects = Prepared.Damage.Objects || bodiesChanged;

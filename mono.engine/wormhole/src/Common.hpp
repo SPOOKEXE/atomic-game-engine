@@ -37,6 +37,8 @@ namespace engine::wormhole::detail {
 	};
 	ResolvedShape Resolve(const WormholeShape &shape);
 
+	// `wormhole::SquashScale` on a resolved shape.
+	double SquashScale(const ResolvedShape &shape, double w);
 	// The public functions of the same names, on a resolved shape.
 	double ThroatDistance(const ResolvedShape &shape, Double4 point);
 	double SurfaceDistance(const ResolvedShape &shape, Double4 point);
