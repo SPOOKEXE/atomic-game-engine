@@ -149,6 +149,9 @@ namespace engine::parallel {
 
 		thread_local BatchTiming LastTiming;
 
+		// Whether a `Jobs::Itemised` is alive on this thread.
+		thread_local bool itemised = false;
+
 		// Process-wide so profiling cannot be bypassed by worker threads.
 		std::atomic<bool> Forced{false};
 
@@ -341,7 +344,8 @@ namespace engine::parallel {
 		}
 
 		// Hold one range until participant totals are published.
-		void Drain(Batch &batch, size_t first = NO_RANGE) {
+		// Returns how long the bodies it ran took.
+		uint64_t Drain(Batch &batch, size_t first = NO_RANGE) {
 			uint64_t busy = 0;
 			occupancy::Share share;
 			bool took = false;
@@ -375,10 +379,12 @@ namespace engine::parallel {
 			if (pending != NO_RANGE) {
 				Retire(batch);
 			}
+			return busy;
 		}
 
 		void DrainAssigned(Batch &batch, unsigned workerIndex) {
 			const uint64_t started = batch.CaptureAssigned ? core::Clock::Nanoseconds() : 0;
+			const uint64_t tracedBefore = core::FrameGraph::TracedNanoseconds();
 			uint64_t busy = 0;
 			occupancy::Share share;
 			size_t ran = 0;
@@ -402,8 +408,11 @@ namespace engine::parallel {
 			}
 			if (batch.CaptureAssigned) {
 				// Published before Inside retires, including workers that found no assigned task.
+				// What a trace recorded is on the graph by name already.
+				const uint64_t traced = core::FrameGraph::TracedNanoseconds() - tracedBefore;
+				const uint64_t inclusive = core::Clock::Nanoseconds() - started;
 				batch.Owner->AssignedReadings[workerIndex] = {
-					core::Clock::Nanoseconds() - started, busy, true, ran > 0
+					inclusive - std::min(traced, inclusive), busy - std::min(traced, busy), true, ran > 0
 				};
 			}
 		}
@@ -670,6 +679,19 @@ namespace engine::parallel {
 			return std::exchange(batch.Failure, nullptr);
 		}
 
+		// Puts the time of the threads that helped `caller` under the span that
+		// dispatched, as work of its own kind.
+		void ReportHelpers(const Batch &batch, uint64_t caller) {
+			if (itemised || !core::FrameGraph::RecordsOnThisThread()) return;
+			const uint64_t busy = batch.BusyNanoseconds.load(std::memory_order_relaxed);
+			if (busy <= caller) return;
+			core::FrameGraph::Report(
+				"jobs.helpers",
+				core::FrameGraph::OpenCategory(),
+				static_cast<float>(static_cast<double>(busy - caller) / 1e6)
+			);
+		}
+
 		// A `For` that found the pool claimed. Idle workers join it; with none
 		// idle it runs inline, which costs two loads.
 		void
@@ -699,9 +721,10 @@ namespace engine::parallel {
 			const size_t ranges = (count + grain - 1) / grain;
 			OpenBatch(pool, *batch);
 			WakeSleepers(pool, static_cast<unsigned>(std::min<size_t>(ranges - 1, idle)));
+			uint64_t drained = 0;
 			{
-				ENGINE_PROFILE_CAT("jobs.drain", core::ProfileCategory::Engine);
-				Drain(*batch, 0);
+				ENGINE_PROFILE_CAT("jobs.drain", core::FrameGraph::OpenCategory());
+				drained = Drain(*batch, 0);
 			}
 			const uint64_t joined = core::Clock::Nanoseconds();
 			{
@@ -711,6 +734,7 @@ namespace engine::parallel {
 			}
 
 			const std::exception_ptr failure = Finish(*batch, dispatched, joined);
+			ReportHelpers(*batch, drained);
 			{
 				std::lock_guard lock(pool.OpenGuard);
 				pool.Spare.push_back(batch);
@@ -922,10 +946,11 @@ namespace engine::parallel {
 			OpenBatch(pool, batch);
 		}
 
+		uint64_t drained = 0;
 		{
-			ENGINE_PROFILE_CAT("jobs.drain", core::ProfileCategory::Engine);
+			ENGINE_PROFILE_CAT("jobs.drain", core::FrameGraph::OpenCategory());
 
-			Drain(batch, 0);
+			drained = Drain(batch, 0);
 		}
 
 		const uint64_t joined = core::Clock::Nanoseconds();
@@ -938,7 +963,9 @@ namespace engine::parallel {
 			WaitZero(batch.Outstanding);
 		}
 
-		if (const std::exception_ptr failure = Finish(batch, dispatched, joined)) {
+		const std::exception_ptr failure = Finish(batch, dispatched, joined);
+		ReportHelpers(batch, drained);
+		if (failure) {
 			std::rethrow_exception(failure);
 		}
 	}
@@ -1086,6 +1113,12 @@ namespace engine::parallel {
 		if (failure) {
 			std::rethrow_exception(failure);
 		}
+	}
+
+	Jobs::Itemised::Itemised() : Previous(std::exchange(itemised, true)) {}
+
+	Jobs::Itemised::~Itemised() {
+		itemised = Previous;
 	}
 
 	BatchTiming Jobs::LastBatch() {

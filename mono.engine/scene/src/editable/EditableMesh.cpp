@@ -4,7 +4,6 @@
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
-#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Name.hpp>
@@ -919,6 +918,7 @@ namespace engine::scene {
 		// several worlds, Universe already runs this same batch concurrently per
 		// scene; with one world, several changed meshes use the process pool.
 		if (!builds.empty()) {
+			ENGINE_PROFILE_CAT("editable collision build", core::ProfileCategory::Physics);
 			parallel::Jobs::For(
 				builds.size(),
 				1,
@@ -935,10 +935,6 @@ namespace engine::scene {
 					}
 				},
 				2
-			);
-			const parallel::BatchTiming collisionTiming = parallel::Jobs::LastBatch();
-			core::FrameGraph::Report(
-				"editable collision workers", core::ProfileCategory::Physics, collisionTiming.BusyMilliseconds
 			);
 		}
 		// **The shapes of meshes that are gone, dropped here.** A streamed

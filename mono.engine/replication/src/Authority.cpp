@@ -1379,6 +1379,7 @@ namespace engine::replication {
 		// the same either way.
 		{
 			ENGINE_PROFILE_CAT("Authority::Resign::sign", core::ProfileCategory::Network);
+			const parallel::Jobs::Itemised itemised;
 			parallel::Jobs::For(ResignWork.size(), 1, [this](size_t begin, size_t end) {
 				for (size_t at = begin; at < end; at++) {
 					SignSlot(Signatures[ResignWork[at]]);
@@ -3473,6 +3474,7 @@ namespace engine::replication {
 
 		{
 			ENGINE_PROFILE_CAT("Authority::Resign::sign many", core::ProfileCategory::Network);
+			const parallel::Jobs::Itemised itemised;
 			std::vector<SignWork> *workList = &signing;
 			parallel::Jobs::For(signing.size(), 1, [workList](size_t begin, size_t end) {
 				for (size_t index = begin; index < end; index++) {
@@ -3755,6 +3757,7 @@ namespace engine::replication {
 				// construction - `LanesFor` has already decided there is enough of
 				// it - and the default derives one from the grain on the
 				// assumption that an index is cheap.
+				const parallel::Jobs::Itemised itemised;
 				parallel::Jobs::For(lanes, 1, publishLane, 2);
 			}
 		}

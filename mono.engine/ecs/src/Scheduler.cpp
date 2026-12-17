@@ -26,6 +26,7 @@ namespace engine::ecs {
 		uint64_t Revision = 1;
 		Execution Mode = Execution::Serial;
 		SystemLifetime Lifetime = SystemLifetime::Portable;
+		core::ProfileCategory Category = core::ProfileCategory::ECS;
 	};
 
 	struct Scheduler::Wave {
@@ -250,6 +251,14 @@ namespace engine::ecs {
 		}
 	}
 
+	void Scheduler::SetCategory(std::string_view name, core::ProfileCategory category) {
+		const auto state = GetState();
+		const std::lock_guard lock(state->Guard);
+		for (Registered &system : state->Systems) {
+			if (system.Name == name) system.Category = category;
+		}
+	}
+
 	SystemScheduleIssue Scheduler::PreserveForWorldReplacement(const Scheduler &original) {
 		// Copy outside the source locks: a callable's copy constructor may reenter.
 		Scheduler accepted(original);
@@ -285,6 +294,7 @@ namespace engine::ecs {
 					registration.Order,
 					binding.Lifetime
 				);
+			preservedState->Systems.back().Category = binding.Category;
 			preservedState->Systems.back().Revision = registration.Lifetime == SystemLifetime::WorldBound
 														  ? std::max(registration.Revision, binding.Revision)
 														  : registration.Revision;
@@ -640,6 +650,7 @@ namespace engine::ecs {
 			for (const Wave &wave : (*runningSchedule)[index]) {
 				if (wave.Parallel) {
 					std::vector<float> milliseconds(wave.Systems.size(), 0.0f);
+					const parallel::Jobs::Itemised itemised;
 					parallel::Jobs::For(
 						wave.Systems.size(),
 						1,
@@ -669,20 +680,21 @@ namespace engine::ecs {
 					);
 					for (size_t task = 0; task < wave.Systems.size(); task++) {
 						std::string_view label;
+						core::ProfileCategory category;
 						{
 							const std::lock_guard lock(state->Guard);
 							label = state->Systems[wave.Systems[task]].Name;
+							category = state->Systems[wave.Systems[task]].Category;
 						}
 						RecordTiming(state.get(), wave.Systems[task], milliseconds[task]);
-						core::FrameGraph::ReportNamed(
-							"parallel system", label, core::ProfileCategory::ECS, milliseconds[task]
-						);
+						core::FrameGraph::ReportNamed("parallel system", label, category, milliseconds[task]);
 					}
 					continue;
 				}
 
 				for (const size_t systemIndex : wave.Systems) {
 					std::string_view label;
+					core::ProfileCategory category;
 					std::shared_ptr<System> body;
 					std::shared_ptr<ParallelSystem> parallelBody;
 					std::optional<Invocation> invocation;
@@ -690,6 +702,7 @@ namespace engine::ecs {
 						const std::lock_guard lock(state->Guard);
 						const Registered &system = state->Systems[systemIndex];
 						label = system.Name;
+						category = system.Category;
 						body = system.Body;
 						parallelBody = system.ParallelBody;
 						invocation.emplace(
@@ -700,7 +713,7 @@ namespace engine::ecs {
 					}
 					const uint64_t started = core::Clock::Nanoseconds();
 					{
-						ENGINE_PROFILE_DYNAMIC("system", label, core::ProfileCategory::ECS);
+						ENGINE_PROFILE_DYNAMIC("system", label, category);
 						ENGINE_HEAP_SCOPE(label);
 						if (body)
 							(*body)(store);

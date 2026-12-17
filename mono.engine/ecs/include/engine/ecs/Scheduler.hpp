@@ -23,6 +23,10 @@
 #include <utility>
 #include <vector>
 
+namespace engine::core {
+	enum class ProfileCategory : uint8_t;
+}
+
 namespace engine::ecs {
 
 	// A coarse stage in the fixed order of one world update.
@@ -174,6 +178,11 @@ namespace engine::ecs {
 			SystemOrder order = {},
 			SystemLifetime lifetime = SystemLifetime::Portable
 		);
+
+		// Files every system registered under `name` with one of the profiler's
+		// categories. They are `ECS` until then. A name nothing has is ignored.
+		// @since v0.27
+		void SetCategory(std::string_view name, core::ProfileCategory category);
 
 		// Preserves portable callbacks, their state, order, mode and revisions from
 		// the accepted schedule. Fresh matching bindings replace WorldBound bodies;

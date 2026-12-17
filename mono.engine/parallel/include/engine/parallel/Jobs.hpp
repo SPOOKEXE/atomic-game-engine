@@ -195,15 +195,29 @@ namespace engine::parallel {
 		static void
 		ForWorkers(std::span<const unsigned> workerByIndex, const std::function<void(size_t, size_t)> &body);
 
+		// While it lives, a `For` on this thread leaves its helpers' time off the
+		// frame graph, for a caller that reports what they ran by name.
+		//
+		// Otherwise the helpers' total appears as `jobs.helpers` under the span
+		// that dispatched, in that span's category.
+		//
+		// @since v0.27
+		class Itemised {
+		  public:
+			Itemised();
+			~Itemised();
+			Itemised(const Itemised &) = delete;
+			Itemised &operator=(const Itemised &) = delete;
+
+		  private:
+			bool Previous = false;
+		};
+
 		// What the calling thread's most recent `For` cost.
 		//
-		// **This is how parallel work reaches the frame graph.** A worker
-		// cannot record its own span - `FrameGraph::Push` refuses anything off
-		// the frame's owning thread, and locking there would put contention on
-		// every span of every frame - so the workers measure themselves, the
-		// dispatch sums what they reported, and the caller hands the number to
-		// `FrameGraph::Report`. The graph plots the latest timing received
-		// rather than a clock reading that belongs to another thread.
+		// The workers measure themselves and the dispatch sums what they took, so
+		// this is work done and not wall time. The frame graph already has it;
+		// see `Itemised`.
 		//
 		// Per calling thread, so two threads dispatching at once each read
 		// their own. Reset by every `For`, including the ones that ran inline.

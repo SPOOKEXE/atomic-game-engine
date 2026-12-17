@@ -652,6 +652,7 @@ namespace engine::ang {
 			}
 			// Workers only evaluate. Commit, budget and reporting stay on this thread
 			// in wave order, so the result is the same however the batch was split.
+			const parallel::Jobs::Itemised itemised;
 			parallel::Jobs::For(
 				parallelBatch.size(),
 				1,

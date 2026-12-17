@@ -1,4 +1,3 @@
-#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -47,10 +46,6 @@ namespace engine::script {
 				}
 			},
 			2
-		);
-		const parallel::BatchTiming timing = parallel::Jobs::LastBatch();
-		core::FrameGraph::Report(
-			"editable mesh workers", core::ProfileCategory::Script, timing.BusyMilliseconds
 		);
 
 		std::sort(Pending.begin(), Pending.end(), [](const Request &left, const Request &right) {

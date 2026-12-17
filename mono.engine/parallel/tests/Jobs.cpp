@@ -283,6 +283,97 @@ TEST_CASE("assigned profiling reports task owners rather than the whole pool", "
 	CHECK(signaledAfter->Value - (signaledBefore ? signaledBefore->Value : 0.0) == 2);
 }
 
+TEST_CASE("helpers' time is filed under the work that dispatched it", "[jobs][profiling]") {
+	using engine::core::FrameGraph;
+	using engine::core::ProfileCategory;
+	Pool pool{2};
+	struct Collecting {
+		Collecting() {
+			FrameGraph::SetEnabled(true);
+		}
+		~Collecting() {
+			FrameGraph::SetEnabled(false);
+		}
+	} collecting;
+
+	// Each range waits for the other, so a helper has to take one of them.
+	const auto dispatch = [] {
+		std::atomic<int> arrived{0};
+		Jobs::For(
+			2,
+			1,
+			[&](size_t, size_t) {
+				arrived.fetch_add(1);
+				while (arrived.load() < 2)
+					std::this_thread::yield();
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			},
+			2
+		);
+	};
+	FrameGraph::BeginFrame();
+	{
+		const FrameGraph::Scope scope("solve", ProfileCategory::Cloth);
+		dispatch();
+	}
+	{
+		const FrameGraph::Scope scope("itemised", ProfileCategory::Cloth);
+		const Jobs::Itemised itemised;
+		dispatch();
+	}
+	FrameGraph::EndFrame();
+
+	size_t helpers = 0, drains = 0;
+	for (const auto &span : FrameGraph::Spans()) {
+		if (span.Name == "jobs.drain") {
+			drains++;
+			CHECK(span.Category == ProfileCategory::Cloth);
+		}
+		if (span.Name != "jobs.helpers") continue;
+		helpers++;
+		CHECK(span.Reported);
+		CHECK(span.Category == ProfileCategory::Cloth);
+		CHECK(span.Milliseconds >= 2.0f);
+		CHECK(FrameGraph::Spans()[span.Parent].Name == "solve");
+	}
+	CHECK(drains == 2);
+	CHECK(helpers == 1);
+}
+
+TEST_CASE("work a trace recorded is not reported again as a worker's body", "[jobs][profiling]") {
+	using engine::core::FrameGraph;
+	using engine::core::ProfileCategory;
+	Pool pool{2};
+	if (Jobs::PinnedWorkerCount() < 1) {
+		SUCCEED("this platform exposes no pinned worker");
+		return;
+	}
+	struct Collecting {
+		Collecting() {
+			FrameGraph::SetEnabled(true);
+		}
+		~Collecting() {
+			FrameGraph::SetEnabled(false);
+		}
+	} collecting;
+
+	FrameGraph::Trace trace;
+	const unsigned assignments[]{0};
+	FrameGraph::BeginFrame();
+	Jobs::ForWorkers(assignments, [&](size_t, size_t) {
+		const FrameGraph::TraceRecording recording(trace);
+		const FrameGraph::Scope scope("tick", ProfileCategory::Cloth);
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	});
+	CHECK(Jobs::LastBatch().BusyMilliseconds >= 20.0f);
+	FrameGraph::Splice(trace);
+	FrameGraph::EndFrame();
+
+	CHECK(FrameGraph::CategoryMilliseconds(ProfileCategory::Cloth) >= 20.0f);
+	for (const auto &span : FrameGraph::Spans())
+		if (span.Name == "jobs.assigned.body") CHECK(span.Milliseconds < 20.0f);
+}
+
 TEST_CASE("private wake gates alternate range and repeated pinned mappings", "[jobs]") {
 	Pool pool{4};
 	const unsigned pinned = Jobs::PinnedWorkerCount();
