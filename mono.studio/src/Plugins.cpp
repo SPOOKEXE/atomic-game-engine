@@ -2102,10 +2102,13 @@ namespace studio {
 		}
 		Universe->Enter(script->World, [&](Store &store) {
 			for (PluginWidget &widget : plugin.Widgets) {
-				engine::gui::Layer *layer = store.GetMutable<engine::gui::Layer>(widget.Gui);
+				const auto *layer = store.Get<engine::gui::Layer>(widget.Gui);
 				if (layer == nullptr) continue;
 				if (widget.Open != widget.SynchronizedOpen) {
-					layer->Enabled = widget.Open;
+					// Taken as mutable only for a real write. `GetMutable` counts
+					// as one, and a world written every frame never lets the
+					// static collider index or the interface compile rest.
+					store.GetMutable<engine::gui::Layer>(widget.Gui)->Enabled = widget.Open;
 				} else {
 					widget.Open = layer->Enabled;
 				}
@@ -2873,8 +2876,9 @@ namespace studio {
 					widgetIndex < plugin.Widgets.size()) {
 					Universe->Enter(script->World, [&](Store &store) {
 						PluginWidget &current = plugin.Widgets[widgetIndex];
-						if (engine::gui::Layer *layer = store.GetMutable<engine::gui::Layer>(current.Gui)) {
-							layer->Enabled = current.Open;
+						if (const auto *layer = store.Get<engine::gui::Layer>(current.Gui)) {
+							if (layer->Enabled != current.Open)
+								store.GetMutable<engine::gui::Layer>(current.Gui)->Enabled = current.Open;
 							current.SynchronizedOpen = current.Open;
 						}
 					});
