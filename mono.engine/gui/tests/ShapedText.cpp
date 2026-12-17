@@ -370,6 +370,22 @@ TEST_CASE("canonical layout wraps at Unicode break boundaries and maps carets", 
 	CHECK(selection[1].Line == 1);
 	CHECK(selection[0].EndX > selection[0].BeginX);
 	CHECK(selection[1].EndX > selection[1].BeginX);
+
+	// A word wider than the line starts its own and fills each before it breaks.
+	const auto ten = ShapeText(package, TextShapeRequest{.Text = "aaaaaaaaaa", .PixelSize = 18.0f});
+	const auto broken = LayoutText(
+		package,
+		TextShapeRequest{.Text = "to aaaaaaaaaaaaaaaaaaaaaaaaa", .PixelSize = 18.0f},
+		ten.Advance + 0.5f,
+		true,
+		TextTruncate::None,
+		1.25f
+	);
+	REQUIRE(broken.Lines.size() == 4);
+	CHECK(broken.Lines[0].SourceEnd == 3);
+	CHECK(broken.Lines[1].SourceEnd == 13);
+	CHECK(broken.Lines[2].SourceEnd == 23);
+	CHECK(broken.Lines[3].SourceEnd == 28);
 }
 
 TEST_CASE("selection returns one island per visual run and per wrapped line", "[gui][text]") {

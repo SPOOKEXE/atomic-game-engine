@@ -1118,12 +1118,17 @@ namespace engine::gui {
 						if (lineWidth(begin, *boundary) > available) break;
 						fit = *boundary;
 					}
+					// A word longer than a line breaks where the line is full, and one
+					// grapheme too wide for any line still owns one.
 					if (fit == begin)
-						for (uint32_t boundary : out.GraphemeBoundaries)
-							if (boundary > begin) {
-								fit = std::min(boundary, end);
-								break;
-							}
+						for (auto boundary = std::upper_bound(
+								 out.GraphemeBoundaries.begin(), out.GraphemeBoundaries.end(), begin
+							 );
+							 boundary != out.GraphemeBoundaries.end() && *boundary <= end;
+							 ++boundary) {
+							if (fit != begin && lineWidth(begin, *boundary) > available) break;
+							fit = *boundary;
+						}
 					if (fit == begin || !append(begin, fit)) break;
 					begin = fit;
 				}
