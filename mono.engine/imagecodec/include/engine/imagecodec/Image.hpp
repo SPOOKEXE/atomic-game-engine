@@ -50,7 +50,9 @@ namespace engine::imagecodec {
 
 	// grug write 8-bit RGBA PNG from exactly width * height * 4 straight alpha
 	// bytes, top row first. each row take cheapest standard filter, then zlib
-	// deflate at `level` (0 store, 9 smallest). Decode read it back exact.
+	// deflate at `level` (0 store, 9 smallest). the default is the fast one:
+	// 6 makes files about a tenth smaller and takes three times as long.
+	// Decode read it back exact.
 	// failure leave out alone.
 	bool EncodePng(
 		uint32_t width,
@@ -58,7 +60,7 @@ namespace engine::imagecodec {
 		std::span<const std::byte> pixels,
 		std::vector<std::byte> &out,
 		std::string &failure,
-		int level = 6,
+		int level = 3,
 		const Limits &limits = {}
 	);
 

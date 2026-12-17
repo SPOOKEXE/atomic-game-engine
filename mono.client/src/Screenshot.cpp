@@ -93,7 +93,7 @@ namespace client {
 		limits.MaximumPixelBytes = bytes;
 		limits.MaximumEncodedBytes = bytes * 2 + 4096;
 		std::vector<std::byte> encoded;
-		if (!engine::imagecodec::EncodePng(shot.Width, shot.Height, pixels, encoded, failure, 6, limits))
+		if (!engine::imagecodec::EncodePng(shot.Width, shot.Height, pixels, encoded, failure, 3, limits))
 			return false;
 
 		std::error_code error;

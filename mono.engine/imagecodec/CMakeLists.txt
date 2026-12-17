@@ -2,5 +2,5 @@
 mono_add_library(imagecodec
 	TIER shared
 	DEPS Engine::core
-	VENDOR Vendor::cryptopp
+	VENDOR Vendor::cryptopp Vendor::miniz
 )

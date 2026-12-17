@@ -539,13 +539,50 @@ TEST_CASE("JPEG restart intervals require the next ordered marker without scanni
 	}
 }
 
+TEST_CASE("every PNG row filter is undone, on the first row and below it", "[imagecodec][png]") {
+	using namespace engine::imagecodec;
+	// Two rows of two RGB pixels, all filtered the same way. The expected
+	// bytes are Pillow's reading of the same files.
+	const std::array<std::array<uint8_t, 12>, 5> expected{{
+		{10, 20, 250, 1, 2, 3, 5, 6, 7, 8, 9, 250},
+		{10, 20, 250, 11, 22, 253, 5, 6, 7, 13, 15, 1},
+		{10, 20, 250, 1, 2, 3, 15, 26, 1, 9, 11, 253},
+		{10, 20, 250, 6, 12, 128, 10, 16, 132, 16, 23, 124},
+		{10, 20, 250, 11, 22, 253, 15, 26, 1, 23, 35, 251},
+	}};
+	const std::array<uint8_t, 12> residuals{10, 20, 250, 1, 2, 3, 5, 6, 7, 8, 9, 250};
+	for (uint8_t filter = 0; filter < 5; filter++) {
+		std::vector<std::byte> raw;
+		for (size_t row = 0; row < 2; row++) {
+			raw.push_back(std::byte{filter});
+			for (size_t index = 0; index < 6; index++)
+				raw.push_back(std::byte{residuals[row * 6 + index]});
+		}
+		Image image;
+		std::string failure;
+		REQUIRE(Decode(fixtures::StoredPng(2, 2, 2, raw), Format::Png, image, failure));
+		for (size_t pixel = 0; pixel < 4; pixel++) {
+			for (size_t channel = 0; channel < 3; channel++) {
+				INFO("filter " << int(filter) << " pixel " << pixel << " channel " << channel);
+				CHECK(uint8_t(image.Pixels[pixel * 4 + channel]) == expected[filter][pixel * 3 + channel]);
+			}
+			CHECK(image.Pixels[pixel * 4 + 3] == std::byte{255});
+		}
+	}
+	const std::vector<std::byte> unknown(14, std::byte{5});
+	Image image;
+	std::string failure;
+	CHECK_FALSE(Decode(fixtures::StoredPng(2, 2, 2, unknown), Format::Png, image, failure));
+	CHECK(failure == "png: unknown scanline filter");
+}
+
 TEST_CASE("an encoded PNG decodes back to the same pixels", "[imagecodec][png]") {
 	using namespace engine::imagecodec;
 	const uint32_t width = 37, height = 23;
 	std::vector<std::byte> pixels(size_t(width) * height * 4);
 	for (size_t i = 0; i < pixels.size(); ++i)
 		pixels[i] = std::byte((i * 7 + (i / 148) * 13) & 0xFF);
-	for (const int level : {0, 6, 9}) {
+	for (const int level : {0, 1, 3, 6, 9}) {
 		std::vector<std::byte> encoded;
 		std::string failure;
 		REQUIRE(EncodePng(width, height, pixels, encoded, failure, level));

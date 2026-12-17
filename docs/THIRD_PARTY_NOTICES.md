@@ -31,11 +31,11 @@ or the short commit where upstream has no tag at that commit.
 | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | `vulkan-sdk-1.4.357.0` | Apache-2.0 | SPIR-V to MSL: `mono.tools/shadercross` at build time, `Engine::msl` at runtime | client, if `nm` finds it (below) |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `v1.92.9b-docking-106-g3bae66c` | MIT | Studio UI, the client debug panel (`Engine::ui`); built from a patched copy | client and Studio |
 | [asio](https://github.com/chriskohlhoff/asio) | `asio-1-38-2` | BSL-1.0 | sockets under `net` | yes, where `net` is linked |
-| [Crypto++](https://github.com/weidai11/cryptopp) | `7824259` | BSL-1.0 (files public domain) | X25519, HKDF-SHA256, ChaCha20-Poly1305, HMAC-SHA256 in `net`; Ed25519 and HMAC in `assets`; CRC/DEFLATE in `bake`; deterministic hashing | yes |
+| [Crypto++](https://github.com/weidai11/cryptopp) | `7824259` | BSL-1.0 (files public domain) | X25519, HKDF-SHA256, ChaCha20-Poly1305, HMAC-SHA256 in `net`; Ed25519 and HMAC in `assets`; CRC in `imagecodec`; deterministic hashing | yes |
 | [cryptopp-cmake](https://github.com/abdes/cryptopp-cmake) | `bc994d9` | BSD-3-Clause | the CMake build for Crypto++ | no, build system only |
 | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | `1.8.7-2-g6aab490` | CC0-1.0, or Apache-2.0, or Apache-2.0 with LLVM exception | content hash under `assets` | yes |
 | [Zstandard](https://github.com/facebook/zstd) | `v1.5.7` | **BSD-3-Clause** (dual-licensed; we do not take GPLv2) | content-delivery compression | yes |
-| [miniz](https://github.com/richgel999/miniz) | `3.1.2` | MIT | ZIP project-package reading and deterministic writing | client, server and Studio through `Engine::game` |
+| [miniz](https://github.com/richgel999/miniz) | `3.1.2` | MIT | ZIP project-package reading and deterministic writing; DEFLATE of PNG in `imagecodec` | client, server and Studio through `Engine::game` and `Engine::imagecodec` |
 | [doxygen-awesome-css](https://github.com/jothepro/doxygen-awesome-css) | `v2.5.0` | MIT | the API reference stylesheet | no, `just docs` only |
 | [Luau](https://github.com/luau-lang/luau) | `0.740` | MIT (and MIT for the Lua 5.1 it forks) | Luau VM and compiler; analysis behind `mono.tools/scriptcheck` | yes, where the Luau runtime is linked |
 | [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | `1.70.1` | MIT | the editor's Luau language server; built from a patched copy | no, `just luau-lsp` builds it separately |
