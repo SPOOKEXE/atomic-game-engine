@@ -417,15 +417,12 @@ namespace engine::gui {
 		Border = 1,
 	};
 
-	// How a `UIStroke` turns the corner of the element it outlines.
+	// How a `UIStroke` turns the square corners of the element it outlines.
 	//
-	// **All three are the same ring with its corner points moved**, which is
-	// what `InterfaceMesh::PushRoundedOutline` does with this: `Round` walks the
-	// arc, `Bevel` cuts straight across it and `Miter` runs out to the corner
-	// the arc was hiding. So a join costs no vertices and no second code path.
-	//
-	// A `UICorner` radius of zero is already a sharp corner, and all three
-	// members draw the same thing there.
+	// The inner edge follows the element. `Round` gives the outer edge an arc as
+	// wide as the stroke, `Bevel` cuts straight across that arc and `Miter`
+	// leaves the corner sharp. An element a `UICorner` rounds has no corner to
+	// turn, so its stroke follows the arc whichever is set.
 	//
 	// @since v0.17
 	enum class LineJoin : uint8_t {

@@ -36,7 +36,10 @@ namespace engine::render {
 		using core::Vector2;
 
 		constexpr float PI = 3.14159265358979323846f;
-		constexpr size_t CORNER_STEPS = 4;
+
+		// How far past a softened edge its triangles reach, in canvas pixels. A
+		// whole one leaves the fade its room on a surface seen at half size.
+		constexpr float EDGE_FRINGE = 1.0f;
 
 		uint32_t Packed(const core::Color3 &tint, float transparency) {
 			const auto channel = [](float value) {
@@ -322,8 +325,13 @@ namespace engine::render {
 	}
 
 	void InterfaceMesh::PushVertex(
-		const Vector2 &point, const Rect &bounds, const Rect &uv, uint32_t colour, const Rotation &turn
+		const gui::ShapeVertex &vertex,
+		const Rect &bounds,
+		const Rect &uv,
+		uint32_t colour,
+		const Rotation &turn
 	) {
+		const Vector2 &point = vertex.Point;
 		float x = point.X;
 		float y = point.Y;
 		if (turn.Sine != 0.0f || turn.Cosine != 1.0f) {
@@ -333,8 +341,13 @@ namespace engine::render {
 			y = turn.Pivot.Y + localX * turn.Sine + localY * turn.Cosine;
 		}
 
-		const float across = bounds.Width() > 0.0f ? (point.X - bounds.Min.X) / bounds.Width() : 0.0f;
-		const float down = bounds.Height() > 0.0f ? (point.Y - bounds.Min.Y) / bounds.Height() : 0.0f;
+		// Held to the rectangle, because a softened edge reaches past it and an
+		// atlas entry has a neighbour there.
+		const float across =
+			bounds.Width() > 0.0f ? std::clamp((point.X - bounds.Min.X) / bounds.Width(), 0.0f, 1.0f) : 0.0f;
+		const float down = bounds.Height() > 0.0f
+							   ? std::clamp((point.Y - bounds.Min.Y) / bounds.Height(), 0.0f, 1.0f)
+							   : 0.0f;
 
 		const uint32_t shaded = Shade(colour, point);
 
@@ -347,115 +360,38 @@ namespace engine::render {
 		made.G = static_cast<uint8_t>((shaded >> 8) & 0xFFu);
 		made.B = static_cast<uint8_t>((shaded >> 16) & 0xFFu);
 		made.A = static_cast<uint8_t>((shaded >> 24) & 0xFFu);
+		made.Inside = vertex.Inside;
 		VertexData.push_back(made);
 	}
 
 	void InterfaceMesh::PushShaded(
-		std::span<const Vector2> polygon,
+		std::span<const gui::ShapeVertex> polygon,
 		const Rect &bounds,
 		const Rect &uv,
 		uint32_t colour,
 		const Rotation &turn
 	) {
-		if (polygon.size() < 3) {
-			return;
+		if (Ramp == nullptr) return;
+		Pieces.Clear();
+		gui::SplitAtGradient(polygon, *Ramp, Pieces);
+		if (VertexData.size() + Pieces.Vertices.size() > MAXIMUM_INTERFACE_VERTICES) return;
+
+		const auto base = static_cast<uint32_t>(VertexData.size());
+		for (const gui::ShapeVertex &vertex : Pieces.Vertices) {
+			PushVertex(vertex, bounds, uv, colour, turn);
 		}
-
-		// Where the ramp changes slope, which is where the shape has to be cut.
-		// Both sequences contribute, because a colour stop and a transparency
-		// stop are equally a corner in the function being interpolated.
-		RampStops.clear();
-		RampStops.push_back(0.0f);
-		RampStops.push_back(1.0f);
-		if (Ramp != nullptr) {
-			for (uint32_t index = 0; index < Ramp->Color.Count; index++) {
-				RampStops.push_back(std::clamp(Ramp->Color.Keypoints[index].Time, 0.0f, 1.0f));
-			}
-			for (uint32_t index = 0; index < Ramp->Transparency.Count; index++) {
-				RampStops.push_back(std::clamp(Ramp->Transparency.Keypoints[index].Time, 0.0f, 1.0f));
-			}
-		}
-		std::sort(RampStops.begin(), RampStops.end());
-		RampStops.erase(std::unique(RampStops.begin(), RampStops.end()), RampStops.end());
-
-		const float span = Ramp != nullptr ? Ramp->Axis.X * Ramp->Axis.X + Ramp->Axis.Y * Ramp->Axis.Y : 0.0f;
-
-		// Where a point falls on the ramp, unclamped - the clamp belongs in
-		// `Shade`, and clamping here would collapse every point beyond the ends
-		// into one band and cut the shape in the wrong place.
-		const auto along = [&](const Vector2 &point) {
-			if (!(span > 0.0f)) {
-				return 0.0f;
-			}
-			return ((point.X - Ramp->Origin.X) * Ramp->Axis.X + (point.Y - Ramp->Origin.Y) * Ramp->Axis.Y) /
-				   span;
-		};
-
-		// Sutherland-Hodgman against one half-plane of the ramp's parameter.
-		// Convex in, convex out, which is what lets each piece be a fan.
-		const auto clip = [&](std::vector<Vector2> &shape, float limit, bool keepBelow) {
-			ClipBack.clear();
-			for (size_t index = 0; index < shape.size(); index++) {
-				const Vector2 &current = shape[index];
-				const Vector2 &next = shape[(index + 1) % shape.size()];
-				const float here = along(current) - limit;
-				const float there = along(next) - limit;
-				const bool insideHere = keepBelow ? here <= 0.0f : here >= 0.0f;
-				const bool insideThere = keepBelow ? there <= 0.0f : there >= 0.0f;
-
-				if (insideHere) {
-					ClipBack.push_back(current);
-				}
-				if (insideHere != insideThere) {
-					const float denominator = here - there;
-					const float alpha = denominator != 0.0f ? here / denominator : 0.0f;
-					ClipBack.push_back(
-						Vector2{
-							current.X + (next.X - current.X) * alpha,
-							current.Y + (next.Y - current.Y) * alpha,
-						}
-					);
-				}
-			}
-			shape.swap(ClipBack);
-		};
-
-		for (size_t stop = 0; stop + 1 < RampStops.size(); stop++) {
-			ClipFront.assign(polygon.begin(), polygon.end());
-
-			// The first band keeps everything before the ramp starts and the last
-			// keeps everything after it ends, because the ramp is clamped outside
-			// `[0, 1]` and the shape may well reach past both.
-			if (stop > 0) {
-				clip(ClipFront, RampStops[stop], false);
-			}
-			if (stop + 2 < RampStops.size()) {
-				clip(ClipFront, RampStops[stop + 1], true);
-			}
-
-			if (ClipFront.size() < 3 || VertexData.size() + ClipFront.size() > MAXIMUM_INTERFACE_VERTICES) {
-				continue;
-			}
-
-			const auto base = static_cast<uint32_t>(VertexData.size());
-			for (const Vector2 &point : ClipFront) {
-				PushVertex(point, bounds, uv, colour, turn);
-			}
-			for (size_t index = 1; index + 1 < ClipFront.size(); index++) {
-				IndexData.push_back(base);
-				IndexData.push_back(static_cast<uint32_t>(base + index));
-				IndexData.push_back(static_cast<uint32_t>(base + index + 1));
-			}
+		for (const uint32_t index : Pieces.Indices) {
+			IndexData.push_back(base + index);
 		}
 	}
 
 	void InterfaceMesh::Push(const Rect &bounds, const Rect &uv, uint32_t colour, const Rotation &turn) {
 		if (Ramp != nullptr) {
-			const std::array<Vector2, 4> corners{
-				Vector2{bounds.Min.X, bounds.Min.Y},
-				Vector2{bounds.Max.X, bounds.Min.Y},
-				Vector2{bounds.Max.X, bounds.Max.Y},
-				Vector2{bounds.Min.X, bounds.Max.Y},
+			const std::array<gui::ShapeVertex, 4> corners{
+				gui::ShapeVertex{{bounds.Min.X, bounds.Min.Y}},
+				gui::ShapeVertex{{bounds.Max.X, bounds.Min.Y}},
+				gui::ShapeVertex{{bounds.Max.X, bounds.Max.Y}},
+				gui::ShapeVertex{{bounds.Min.X, bounds.Max.Y}},
 			};
 			PushShaded(corners, bounds, uv, colour, turn);
 			return;
@@ -497,221 +433,55 @@ namespace engine::render {
 		}
 	}
 
-	void InterfaceMesh::PushRounded(
-		const Rect &bounds, const Rect &uv, float radius, uint32_t colour, const Rotation &turn
-	) {
-		radius = std::clamp(radius, 0.0f, std::min(bounds.Width(), bounds.Height()) * 0.5f);
-		if (!(radius > 0.0f)) {
-			Push(bounds, uv, colour, turn);
-			return;
-		}
-
-		constexpr size_t boundaryCount = CORNER_STEPS * 4 + 4;
-		if (VertexData.size() + boundaryCount + 1 > MAXIMUM_INTERFACE_VERTICES) {
-			return;
-		}
-
-		std::array<Vector2, boundaryCount> boundary{};
-		size_t at = 0;
-		const Vector2 centres[4]{
-			{bounds.Min.X + radius, bounds.Min.Y + radius},
-			{bounds.Max.X - radius, bounds.Min.Y + radius},
-			{bounds.Max.X - radius, bounds.Max.Y - radius},
-			{bounds.Min.X + radius, bounds.Max.Y - radius},
-		};
-		const float starts[4]{PI, PI * 1.5f, 0.0f, PI * 0.5f};
-		for (size_t corner = 0; corner < 4; corner++) {
-			for (size_t step = 0; step <= CORNER_STEPS; step++) {
-				const float angle =
-					starts[corner] + PI * 0.5f * static_cast<float>(step) / static_cast<float>(CORNER_STEPS);
-				boundary[at++] = Vector2{
-					centres[corner].X + std::cos(angle) * radius,
-					centres[corner].Y + std::sin(angle) * radius,
-				};
-			}
-		}
-
-		// **The rounded boundary is convex, so a ramped one goes through the
-		// clipper rather than through the fan below.** A fan from the centre
-		// interpolates each triangle between the middle and two edge points,
-		// which is exact for one linear segment and wrong across a keypoint -
-		// and a rounded panel with a three-stop gradient is an ordinary thing to
-		// author.
-		if (Ramp != nullptr) {
-			PushShaded(boundary, bounds, uv, colour, turn);
-			return;
-		}
-
-		const auto base = static_cast<uint32_t>(VertexData.size());
-		const auto put = [&](const Vector2 &point) { PushVertex(point, bounds, uv, colour, turn); };
-
-		put(Vector2{(bounds.Min.X + bounds.Max.X) * 0.5f, (bounds.Min.Y + bounds.Max.Y) * 0.5f});
-		for (const Vector2 &point : boundary) {
-			put(point);
-		}
-
-		for (size_t index = 0; index < boundaryCount; index++) {
-			IndexData.push_back(base);
-			IndexData.push_back(static_cast<uint32_t>(base + 1 + index));
-			IndexData.push_back(static_cast<uint32_t>(base + 1 + (index + 1) % boundaryCount));
-		}
-	}
-
-	void InterfaceMesh::PushRoundedOutline(
+	void InterfaceMesh::PushShape(
+		const gui::ShapeRequest &shape,
 		const Rect &bounds,
-		float radius,
-		float thickness,
-		gui::LineJoin join,
-		const Vector2 &uv,
+		const Rect &uv,
 		uint32_t colour,
-		const Rotation &turn
+		const Rotation &turn,
+		bool fades
 	) {
-		thickness = std::max(thickness, 1.0f);
-		if (!(radius > 0.0f)) {
-			Push(Rect{bounds.Min, {bounds.Max.X, bounds.Min.Y + thickness}}, Rect{uv, uv}, colour, turn);
-			Push(Rect{{bounds.Min.X, bounds.Max.Y - thickness}, bounds.Max}, Rect{uv, uv}, colour, turn);
-			Push(
-				Rect{
-					{bounds.Min.X, bounds.Min.Y + thickness},
-					{bounds.Min.X + thickness, bounds.Max.Y - thickness}
-				},
-				Rect{uv, uv},
-				colour,
-				turn
-			);
-			Push(
-				Rect{
-					{bounds.Max.X - thickness, bounds.Min.Y + thickness},
-					{bounds.Max.X, bounds.Max.Y - thickness}
-				},
-				Rect{uv, uv},
-				colour,
-				turn
-			);
-			return;
-		}
-		// **A stroke at least half the smaller side has no hole left in it**, so
-		// it is a filled shape rather than a ring. `Miter` fills a *sharp* one,
-		// which is what a mitred corner at full thickness is - and passing the
-		// radius here instead would round the very corner the mode exists to
-		// keep. `Bevel` is the one approximation: its chamfer is not a shape
-		// `PushRounded` can draw, and it fills round rather than growing a
-		// second filled path for a stroke nobody can see the inside of.
-		const float maxThickness = std::min(bounds.Width(), bounds.Height()) * 0.5f;
-		if (thickness >= maxThickness) {
-			const float filled = join == gui::LineJoin::Miter ? 0.0f : radius;
-			PushRounded(bounds, Rect{uv, uv}, filled, colour, turn);
-			return;
-		}
-
-		const Rect inner{
-			Vector2{bounds.Min.X + thickness, bounds.Min.Y + thickness},
-			Vector2{bounds.Max.X - thickness, bounds.Max.Y - thickness},
-		};
-		const float outerRadius = std::clamp(radius, 0.0f, std::min(bounds.Width(), bounds.Height()) * 0.5f);
-		const float innerRadius = std::max(outerRadius - thickness, 0.0f);
-
-		constexpr size_t count = CORNER_STEPS * 4 + 4;
-		if (VertexData.size() + count * 2 > MAXIMUM_INTERFACE_VERTICES) {
-			return;
-		}
-
-		// **The three joins are one ring with its corner points moved**, which
-		// is what makes a join cost nothing. Every mode emits the same
-		// `CORNER_STEPS + 1` points per corner between the same two tangent
-		// points, so the vertex budget, the index loop and the stitching below
-		// are identical whichever was asked for - only where the points sit
-		// changes.
-		//
-		// `Round` walks the arc. `Bevel` runs straight across it, which is the
-		// chord. `Miter` runs out to the corner the arc was hiding and back,
-		// which is the sharp corner a radius removed.
-		const auto ring = [&](const Rect &box, float arc, std::array<Vector2, count> &points) {
-			const Vector2 centres[4]{
-				{box.Min.X + arc, box.Min.Y + arc},
-				{box.Max.X - arc, box.Min.Y + arc},
-				{box.Max.X - arc, box.Max.Y - arc},
-				{box.Min.X + arc, box.Max.Y - arc},
-			};
-
-			// Where the arc was hiding a corner, per corner, in the same order.
-			const Vector2 corners[4]{
-				{box.Min.X, box.Min.Y},
-				{box.Max.X, box.Min.Y},
-				{box.Max.X, box.Max.Y},
-				{box.Min.X, box.Max.Y},
-			};
-
-			const float starts[4]{PI, PI * 1.5f, 0.0f, PI * 0.5f};
-			const auto lerp = [](const Vector2 &from, const Vector2 &to, float at) {
-				return Vector2{from.X + (to.X - from.X) * at, from.Y + (to.Y - from.Y) * at};
-			};
-
-			size_t out = 0;
-			for (size_t corner = 0; corner < 4; corner++) {
-				const auto onArc = [&](size_t step) {
-					const float angle = starts[corner] + PI * 0.5f * static_cast<float>(step) /
-															 static_cast<float>(CORNER_STEPS);
-					return Vector2{
-						centres[corner].X + std::cos(angle) * arc,
-						centres[corner].Y + std::sin(angle) * arc,
-					};
-				};
-
-				const Vector2 from = onArc(0);
-				const Vector2 to = onArc(CORNER_STEPS);
-
-				for (size_t step = 0; step <= CORNER_STEPS; step++) {
-					const float at = static_cast<float>(step) / static_cast<float>(CORNER_STEPS);
-					switch (join) {
-					case gui::LineJoin::Bevel:
-						points[out++] = lerp(from, to, at);
-						break;
-					case gui::LineJoin::Miter:
-						// Out along one straight edge and back along the other,
-						// so the run has a real vertex *at* the corner rather
-						// than a fold between two segments that miss it.
-						points[out++] = at <= 0.5f ? lerp(from, corners[corner], at * 2.0f)
-												   : lerp(corners[corner], to, (at - 0.5f) * 2.0f);
-						break;
-					case gui::LineJoin::Round:
-						points[out++] = onArc(step);
-						break;
-					}
-				}
+		const gui::ShapeEdges edges = gui::ResolveShapeEdges(shape);
+		if (!edges.SoftOuter && !edges.SoftInner) {
+			if (!edges.Hollow) {
+				Push(shape.Bounds, uv, colour, turn);
+				return;
 			}
-		};
-
-		std::array<Vector2, count> outer{};
-		std::array<Vector2, count> inside{};
-		ring(bounds, outerRadius, outer);
-		ring(inner, innerRadius, inside);
-
-		const auto base = static_cast<uint32_t>(VertexData.size());
-
-		// **A ring is not convex, so a ramp on one is shaded per vertex rather
-		// than clipped.** Every other shape here goes through `PushShaded`,
-		// which is exact; this one cannot, because Sutherland-Hodgman needs a
-		// convex input and an outline has a hole in it. The ring carries four
-		// arcs' worth of vertices, so a ramp with a hard stop between two of them
-		// blends across one segment instead of stepping - the one approximation
-		// in this file's gradient path, and it is stated rather than discovered.
-		const auto put = [&](const Vector2 &point) {
-			const Rect flat{uv, uv};
-			PushVertex(point, flat, flat, colour, turn);
-		};
-		for (size_t index = 0; index < count; index++) {
-			put(outer[index]);
-			put(inside[index]);
+			// A square band is four quads, the two long ones holding the corners.
+			const Rect &outer = edges.Outer;
+			const Rect &inner = edges.Inner;
+			Push(Rect{outer.Min, {outer.Max.X, inner.Min.Y}}, uv, colour, turn);
+			Push(Rect{{outer.Min.X, inner.Max.Y}, outer.Max}, uv, colour, turn);
+			Push(Rect{{outer.Min.X, inner.Min.Y}, {inner.Min.X, inner.Max.Y}}, uv, colour, turn);
+			Push(Rect{{inner.Max.X, inner.Min.Y}, {outer.Max.X, inner.Max.Y}}, uv, colour, turn);
+			return;
 		}
 
-		for (size_t index = 0; index < count; index++) {
-			const uint32_t outerA = static_cast<uint32_t>(base + index * 2);
-			const uint32_t innerA = static_cast<uint32_t>(outerA + 1);
-			const uint32_t outerB = static_cast<uint32_t>(base + ((index + 1) % count) * 2);
-			const uint32_t innerB = static_cast<uint32_t>(outerB + 1);
-			const uint32_t order[6]{outerA, outerB, innerB, outerA, innerB, innerA};
-			IndexData.insert(IndexData.end(), std::begin(order), std::end(order));
+		Shape.Clear();
+		gui::TessellateShape(edges, fades ? EDGE_FRINGE : 0.0f, Shape);
+		if (!fades) {
+			for (gui::ShapeVertex &vertex : Shape.Vertices) {
+				vertex.Inside = EDGE_FRINGE;
+			}
+		}
+		if (Ramp != nullptr) {
+			for (size_t index = 0; index + 2 < Shape.Indices.size(); index += 3) {
+				const std::array<gui::ShapeVertex, 3> triangle{
+					Shape.Vertices[Shape.Indices[index]],
+					Shape.Vertices[Shape.Indices[index + 1]],
+					Shape.Vertices[Shape.Indices[index + 2]],
+				};
+				PushShaded(triangle, bounds, uv, colour, turn);
+			}
+			return;
+		}
+		if (VertexData.size() + Shape.Vertices.size() > MAXIMUM_INTERFACE_VERTICES) return;
+		const auto base = static_cast<uint32_t>(VertexData.size());
+		for (const gui::ShapeVertex &vertex : Shape.Vertices) {
+			PushVertex(vertex, bounds, uv, colour, turn);
+		}
+		for (const uint32_t index : Shape.Indices) {
+			IndexData.push_back(base + index);
 		}
 	}
 
@@ -722,7 +492,8 @@ namespace engine::render {
 		const std::function<InterfaceImageInfo(ecs::Entity)> &viewports,
 		ShapedGlyphAtlas *shapedAtlas,
 		const gui::FontPackage *fonts,
-		uint64_t shapedUse
+		uint64_t shapedUse,
+		bool snaps
 	) {
 		VertexData.clear();
 		IndexData.clear();
@@ -736,6 +507,13 @@ namespace engine::render {
 				if (command >= range.First && command < range.First + range.Count) return range.First;
 			}
 			return noRange;
+		};
+		// Whether a collector's canvas pixel is a pixel of the target.
+		const auto unscaled = [&](ecs::Entity collector) {
+			for (const gui::CollectorTransform &transform : list.Transforms) {
+				if (transform.Collector == collector) return transform.Scale == Vector2{1.0f, 1.0f};
+			}
+			return true;
 		};
 		struct ActiveMask {
 			ecs::Entity Source;
@@ -828,16 +606,26 @@ namespace engine::render {
 					   ? &list.Gradients[static_cast<size_t>(command.Gradient)]
 					   : nullptr;
 
+			const gui::ShapeRequest shape{
+				.Bounds = command.Bounds,
+				.Radius = command.CornerRadius,
+				.Underlap = command.Underlap,
+				.Turned = command.Rotation != 0.0f,
+				.Snap = snaps && !command.Spatial && unscaled(command.Collector),
+			};
+
 			switch (command.Kind) {
 			case gui::DrawKind::Rectangle:
-				PushRounded(command.Bounds, solid, command.CornerRadius, colour, turn);
+				PushShape(shape, command.Bounds, solid, colour, turn, true);
 				break;
 
-			case gui::DrawKind::Outline:
-				PushRoundedOutline(
-					command.Bounds, command.CornerRadius, command.Thickness, command.Join, white, colour, turn
-				);
+			case gui::DrawKind::Outline: {
+				gui::ShapeRequest band = shape;
+				band.Thickness = std::max(command.Thickness, 1.0f);
+				band.Join = command.Join;
+				PushShape(band, command.Bounds, solid, colour, turn, true);
 				break;
+			}
 
 			case gui::DrawKind::Image:
 			case gui::DrawKind::Viewport: {
@@ -968,7 +756,10 @@ namespace engine::render {
 					}
 				}
 
-				PushRounded(placed, uv, command.CornerRadius, colour, turn);
+				gui::ShapeRequest picture = shape;
+				picture.Bounds = placed;
+				if (!(placed == command.Bounds)) picture.Underlap = 0.0f;
+				PushShape(picture, placed, uv, colour, turn, !command.Shader.IsValid());
 				break;
 			}
 

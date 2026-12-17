@@ -1,4 +1,5 @@
 #include <engine/gui/ReferenceRaster.hpp>
+#include <engine/gui/ShapeGeometry.hpp>
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -156,6 +157,16 @@ namespace engine::gui {
 			return {
 				transform->Origin + rect.Min * transform->Scale,
 				transform->Origin + rect.Max * transform->Scale,
+			};
+		}
+
+		Vector2 Untransform(const Vector2 &point, const CollectorTransform *transform) {
+			if (transform == nullptr || transform->Scale.X == 0.0f || transform->Scale.Y == 0.0f) {
+				return point;
+			}
+			return {
+				(point.X - transform->Origin.X) / transform->Scale.X,
+				(point.Y - transform->Origin.Y) / transform->Scale.Y
 			};
 		}
 
@@ -442,12 +453,6 @@ namespace engine::gui {
 			const CollectorTransform *transform = FindTransform(list, command.Collector);
 			const Rect bounds = Transform(command.Bounds, transform);
 			const Rect clip = Transform(command.Clip, transform);
-			const int firstX = std::max(0, static_cast<int>(std::floor(bounds.Min.X)));
-			const int firstY = std::max(0, static_cast<int>(std::floor(bounds.Min.Y)));
-			const int lastX =
-				std::min(static_cast<int>(target.Width), static_cast<int>(std::ceil(bounds.Max.X)));
-			const int lastY =
-				std::min(static_cast<int>(target.Height), static_cast<int>(std::ceil(bounds.Max.Y)));
 			const ReferenceImage *image =
 				command.Kind == DrawKind::Image ? FindAsset(assets, command.Image) : nullptr;
 			if (command.Kind == DrawKind::Text) {
@@ -526,25 +531,52 @@ namespace engine::gui {
 				return true;
 			}
 
+			// The shape is measured in the raster's own pixels, and each of those is
+			// turned back into it.
+			const float scale =
+				transform != nullptr ? std::min(transform->Scale.X, transform->Scale.Y) : 1.0f;
+			const bool outlined = command.Kind == DrawKind::Outline;
+			const ShapeEdges edges = ResolveShapeEdges(
+				{.Bounds = bounds,
+				 .Radius = command.CornerRadius * scale,
+				 .Thickness = outlined ? std::max(command.Thickness * scale, 1.0f) : 0.0f,
+				 .Underlap = command.Underlap * scale,
+				 .Join = outlined ? command.Join : LineJoin::Round,
+				 .Turned = command.Rotation != 0.0f}
+			);
+			const float radians = command.Rotation * 3.14159265358979323846f / 180.0f;
+			const float cosine = std::cos(radians);
+			const float sine = std::sin(radians);
+			const Vector2 centre = bounds.Center();
+			const Vector2 half{edges.Outer.Width() * 0.5f + 1.0f, edges.Outer.Height() * 0.5f + 1.0f};
+			const Vector2 reach{
+				std::abs(cosine) * half.X + std::abs(sine) * half.Y,
+				std::abs(sine) * half.X + std::abs(cosine) * half.Y
+			};
+			const int firstX = std::max(0, static_cast<int>(std::floor(centre.X - reach.X)));
+			const int firstY = std::max(0, static_cast<int>(std::floor(centre.Y - reach.Y)));
+			const int lastX =
+				std::min(static_cast<int>(target.Width), static_cast<int>(std::ceil(centre.X + reach.X)));
+			const int lastY =
+				std::min(static_cast<int>(target.Height), static_cast<int>(std::ceil(centre.Y + reach.Y)));
 			for (int y = firstY; y < lastY; y++) {
 				for (int x = firstX; x < lastX; x++) {
-					const Vector2 point{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
-					if (!Allowed(clip, masks, point) || !InsideRounded(bounds, command.CornerRadius, point)) {
+					const Vector2 pixel{static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f};
+					if (!Allowed(clip, masks, pixel)) {
 						continue;
 					}
-					if (command.Kind == DrawKind::Outline) {
-						const Rect inside{
-							bounds.Min.X + command.Thickness,
-							bounds.Min.Y + command.Thickness,
-							bounds.Max.X - command.Thickness,
-							bounds.Max.Y - command.Thickness
-						};
-						if (InsideRounded(
-								inside, std::max(0.0f, command.CornerRadius - command.Thickness), point
-							)) {
-							continue;
-						}
+					const Vector2 away = pixel - centre;
+					const Vector2 shaped =
+						command.Rotation == 0.0f
+							? pixel
+							: centre +
+								  Vector2{away.X * cosine + away.Y * sine, away.Y * cosine - away.X * sine};
+					const float coverage = ShapeCoverage(edges, shaped);
+					if (coverage <= 0.0f) {
+						continue;
 					}
+					// Images and ramps are placed in canvas pixels.
+					const Vector2 point = Untransform(shaped, transform);
 					Color3 colour;
 					float alpha;
 					if (command.Kind == DrawKind::Image && image != nullptr) {
@@ -562,7 +594,7 @@ namespace engine::gui {
 					Blend(
 						target.Pixels[static_cast<size_t>(y) * target.Width + static_cast<size_t>(x)],
 						colour,
-						alpha
+						alpha * coverage
 					);
 				}
 			}
@@ -618,7 +650,11 @@ namespace engine::gui {
 				const DrawOperation &entry = list.Operations[operation++];
 				const CollectorTransform *transform = FindTransform(list, entry.Collector);
 				if (entry.Kind == DrawOperationKind::BeginMask) {
-					masks.push_back({Transform(entry.Bounds, transform), entry.CornerRadius});
+					masks.push_back(
+						{Transform(entry.Bounds, transform),
+						 entry.CornerRadius *
+							 (transform != nullptr ? std::min(transform->Scale.X, transform->Scale.Y) : 1.0f)}
+					);
 				} else if (entry.Kind == DrawOperationKind::EndMask && !masks.empty()) {
 					masks.pop_back();
 				} else if (entry.Kind == DrawOperationKind::BeginGroup) {

@@ -44,7 +44,8 @@ namespace engine::gui {
 		// A filled rectangle, optionally with rounded corners.
 		Rectangle,
 
-		// An unfilled rectangle of `Thickness` pixels - a border or a stroke.
+		// An unfilled rectangle - a border or a stroke. `Bounds` is its outer edge
+		// and the band reaches `Thickness` pixels inwards from there.
 		Outline,
 
 		// A sampled image, stretched, sliced, tiled, fitted or cropped.
@@ -171,14 +172,25 @@ namespace engine::gui {
 		// so a fraction is resolved in the compile - see `StrokeThickness`.
 		float Thickness = 0.0f;
 
-		// How an `Outline` turns its corners. Ignored by every other kind, and
-		// ignored at a zero `CornerRadius`, which is already a sharp corner.
+		// How an `Outline` turns its outer corners: an arc or a straight cut of
+		// `CornerRadius`, or sharp. Ignored by every other kind. An outline that
+		// goes round a rounded element is always `Round`.
 		//
 		// @since v0.17
 		LineJoin Join = LineJoin::Round;
 
-		// The corner radius, in pixels. Zero is a square corner.
+		// The radius of the outer edge, in pixels, never more than half the
+		// shorter side. Zero is a square corner. An outline's inner edge has this
+		// less `Thickness`.
 		float CornerRadius = 0.0f;
+
+		// How far a rounded fill runs on under the outline drawn round it, in
+		// pixels. Both edges fade over the pixels they share, and without this
+		// what is behind the element shows through there. Zero when nothing
+		// opaque covers the edge.
+		//
+		// @since v0.27
+		float Underlap = 0.0f;
 
 		// --- `Image` ---------------------------------------------------------
 

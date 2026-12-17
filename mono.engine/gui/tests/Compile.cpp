@@ -346,12 +346,12 @@ TEST_CASE(
 		const Compiled::DamageRegion first = world.List.Damage().front();
 		CHECK(first.Collector == screen);
 		CHECK_FALSE(first.Spatial);
-		// The stroke expands its own command, then the tracker includes the
-		// centred backend stroke before taking the ninety-degree AABB.
-		CHECK(first.Bounds.Min.X == Approx(106.0f));
-		CHECK(first.Bounds.Min.Y == Approx(36.0f));
-		CHECK(first.Bounds.Max.X == Approx(134.0f));
-		CHECK(first.Bounds.Max.Y == Approx(84.0f));
+		// The stroke lies four pixels outside the frame, and its edge fades into
+		// the pixel past that, before the ninety-degree AABB is taken.
+		CHECK(first.Bounds.Min.X == Approx(105.0f));
+		CHECK(first.Bounds.Min.Y == Approx(35.0f));
+		CHECK(first.Bounds.Max.X == Approx(135.0f));
+		CHECK(first.Bounds.Max.Y == Approx(85.0f));
 
 		CHECK_FALSE(world.Rebuild());
 		CHECK(world.List.DamageValid());
@@ -364,10 +364,10 @@ TEST_CASE(
 		const Compiled::DamageRegion moved = world.List.Damage().front();
 		// The dirty rectangle includes where the old pixels were as well as the
 		// new placement, so a retained target clears the vacated area too.
-		CHECK(moved.Bounds.Min.X == Approx(106.0f));
-		CHECK(moved.Bounds.Max.X == Approx(234.0f));
-		CHECK(moved.Bounds.Min.Y == Approx(36.0f));
-		CHECK(moved.Bounds.Max.Y == Approx(84.0f));
+		CHECK(moved.Bounds.Min.X == Approx(105.0f));
+		CHECK(moved.Bounds.Max.X == Approx(235.0f));
+		CHECK(moved.Bounds.Min.Y == Approx(35.0f));
+		CHECK(moved.Bounds.Max.Y == Approx(85.0f));
 	}
 
 	SECTION("compiled UI damage leaves an unchanged collector alone") {
@@ -422,8 +422,8 @@ TEST_CASE(
 		// scissor only after that turn.
 		CHECK(damage.Min.X == Approx(0.0f));
 		CHECK(damage.Min.Y == Approx(0.0f));
-		CHECK(damage.Max.X == Approx(14.0f));
-		CHECK(damage.Max.Y == Approx(34.0f));
+		CHECK(damage.Max.X == Approx(15.0f));
+		CHECK(damage.Max.Y == Approx(35.0f));
 	}
 
 	SECTION("failed UI damage extraction keeps the last usable baseline") {
@@ -2260,6 +2260,131 @@ TEST_CASE("a scaled stroke resolves to pixels before it reaches a backend", "[gu
 		none.Thickness = 0.0f;
 		world.Data.Set(stroke, none);
 		CHECK(outlines() == withStroke - 1);
+	}
+}
+
+TEST_CASE("an outline goes round the corners its element has", "[gui][compile][stroke]") {
+	World world("gui_compile.strokeshape");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity frame = world.Make("Frame", screen);
+	Element box;
+	box.Position = UDim2{0.0f, 100.0f, 0.0f, 50.0f};
+	box.Size = UDim2{0.0f, 80.0f, 0.0f, 40.0f};
+	world.Data.Set(frame, box);
+	world.Data.GetMutable<Background>(frame)->BorderSizePixel = 0;
+
+	Corner round;
+	round.Radius = {0.0f, 12.0f};
+	Stroke ring;
+	ring.Thickness = 6.0f;
+	ring.Join = LineJoin::Miter;
+
+	const auto drawn = [&](DrawKind kind) -> const DrawCommand * {
+		world.Rebuild();
+		const DrawCommand *found = nullptr;
+		for (const DrawCommand &command : world.List.Commands().Commands) {
+			if (command.Source == frame && command.Kind == kind) found = &command;
+		}
+		return found;
+	};
+	// The outer edge is the element's moved out by the thickness, radius and all,
+	// and a rounded element has no corner left for the join to turn.
+	const auto checkRing = [&](float outset, float radius) {
+		const DrawCommand *outline = drawn(DrawKind::Outline);
+		REQUIRE(outline != nullptr);
+		CHECK(outline->Bounds.Min.X == Approx(100.0f - outset));
+		CHECK(outline->Bounds.Min.Y == Approx(50.0f - outset));
+		CHECK(outline->Bounds.Max.X - outline->Bounds.Min.X >= 80.0f + outset * 2.0f);
+		CHECK(outline->Thickness == Approx(outset));
+		CHECK(outline->CornerRadius == Approx(radius + outset));
+		CHECK(outline->Join == LineJoin::Round);
+	};
+
+	SECTION("from modifier children, at every way a radius is written") {
+		const Entity corner = world.Make("UICorner", frame);
+		const Entity stroke = world.Make("UIStroke", frame);
+		world.Data.Set(corner, round);
+		world.Data.Set(stroke, ring);
+		checkRing(6.0f, 12.0f);
+
+		// A fraction of the shorter side, then far more than half of it.
+		round.Radius = {0.25f, 1.0f};
+		world.Data.Set(corner, round);
+		checkRing(6.0f, 11.0f);
+		round.Radius = {0.0f, 500.0f};
+		world.Data.Set(corner, round);
+		checkRing(6.0f, 20.0f);
+		CHECK(drawn(DrawKind::Rectangle)->CornerRadius == Approx(20.0f));
+
+		// `UIScale` grows the radius and the stroke alike.
+		round.Radius = {0.0f, 12.0f};
+		world.Data.Set(corner, round);
+		const Entity scale = world.Make("UIScale", frame);
+		world.Data.Set(scale, Scale{2.0f});
+		checkRing(12.0f, 24.0f);
+	}
+
+	SECTION("from the element's own modifiers, the same") {
+		ElementModifiers own;
+		own.Corners = CornerMode::Rounded;
+		own.Round = round;
+		own.Outlined = OutlineMode::Border;
+		own.Outline = ring;
+		world.Data.Set(frame, own);
+		checkRing(6.0f, 12.0f);
+
+		own.Corners = CornerMode::Pill;
+		world.Data.Set(frame, own);
+		checkRing(6.0f, 20.0f);
+	}
+
+	SECTION("a square element's join turns the outer corner") {
+		const Entity stroke = world.Make("UIStroke", frame);
+		for (const LineJoin join : {LineJoin::Round, LineJoin::Bevel, LineJoin::Miter}) {
+			ring.Join = join;
+			world.Data.Set(stroke, ring);
+			const DrawCommand *outline = drawn(DrawKind::Outline);
+			REQUIRE(outline != nullptr);
+			CHECK(outline->Join == join);
+			CHECK(outline->CornerRadius == Approx(join == LineJoin::Miter ? 0.0f : 6.0f));
+		}
+	}
+
+	SECTION("a border sits where its mode says, and a rounded element has none") {
+		Background *fill = world.Data.GetMutable<Background>(frame);
+		fill->BorderSizePixel = 4;
+		for (const auto &[mode, outset] :
+			 {std::pair{BorderMode::Outline, 4.0f},
+			  std::pair{BorderMode::Middle, 2.0f},
+			  std::pair{BorderMode::Inset, 0.0f}}) {
+			world.Data.GetMutable<Background>(frame)->Border = mode;
+			const DrawCommand *border = drawn(DrawKind::Outline);
+			REQUIRE(border != nullptr);
+			CHECK(border->Bounds.Min.X == Approx(100.0f - outset));
+			CHECK(border->CornerRadius == 0.0f);
+		}
+		world.Data.Set(world.Make("UICorner", frame), round);
+		CHECK(drawn(DrawKind::Outline) == nullptr);
+	}
+
+	SECTION("a mask and an isolated group leave the outline whole") {
+		world.Data.Set(world.Make("UIStroke", frame), ring);
+		world.Data.Set(world.Make("UIMask", frame), Mask{});
+		REQUIRE(drawn(DrawKind::Outline) != nullptr);
+		const DrawList &masked = world.List.Commands();
+		REQUIRE(masked.Operations.size() == 2);
+		CHECK(masked.Operations[1].Command == masked.Commands.size() - 1);
+		CHECK(masked.Commands.back().Kind == DrawKind::Outline);
+
+		const Entity group = world.Make("CanvasGroup", screen);
+		world.Data.Set(group, box);
+		world.Data.GetMutable<Group>(group)->Transparency = 0.5f;
+		world.Data.Set(world.Make("UIStroke", group), ring);
+		REQUIRE(world.Rebuild());
+		const DrawOperation &begin = world.List.Commands().Operations[2];
+		REQUIRE(begin.Kind == DrawOperationKind::BeginGroup);
+		CHECK(begin.Bounds.Min.X <= 94.0f);
+		CHECK(begin.Bounds.Max.Y >= 96.0f);
 	}
 }
 

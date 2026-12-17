@@ -161,12 +161,12 @@ TEST_CASE("filled shapes become quads with alpha, rotation and rounded corners",
 }
 
 TEST_CASE(
-	"an outline is quads, and a join moves its corners without changing its cost", "[render][interfacemesh]"
+	"an outline is triangles whose edges fade, and a square one is four quads", "[render][interfacemesh]"
 ) {
 	GlyphAtlas atlas;
 	const auto outlineFor = [&](float thickness, float radius, engine::gui::LineJoin join) {
 		engine::gui::DrawList list;
-		auto outline = Rectangle(0.0f, 0.0f, 100.0f, radius > 0.0f ? 60.0f : 40.0f);
+		auto outline = Rectangle(0.0f, 0.0f, 100.0f, 60.0f);
 		outline.Kind = engine::gui::DrawKind::Outline;
 		outline.Thickness = thickness;
 		outline.CornerRadius = radius;
@@ -183,37 +183,28 @@ TEST_CASE(
 	CHECK(square.size() == 16);
 	CHECK(squareIndices == 24);
 	CHECK(outlineFor(0.0f, 0.0f, engine::gui::LineJoin::Round).first.size() == 16);
+	CHECK(outlineFor(2.0f, 12.0f, engine::gui::LineJoin::Miter).first.size() == 16);
 
-	// A square corner reaches the four-rectangle branch, where a join has nothing to decide.
-	const auto squareMiter = outlineFor(2.0f, 0.0f, engine::gui::LineJoin::Miter).first;
-	REQUIRE(square.size() == squareMiter.size());
-	for (size_t index = 0; index < square.size(); index++) {
-		CHECK(square[index].X == Approx(squareMiter[index].X));
-		CHECK(square[index].Y == Approx(squareMiter[index].Y));
-	}
-
-	// The three joins are one ring with its corner points moved, so the counts match.
-	const auto round = outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Round).first;
-	const auto bevel = outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Bevel).first;
-	const auto miter = outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Miter).first;
-	REQUIRE(round.size() == bevel.size());
-	REQUIRE(round.size() == miter.size());
-	CHECK(!round.empty());
-
-	const auto nearestToOrigin = [](const std::vector<engine::render::InterfaceVertex> &vertices) {
-		float best = std::numeric_limits<float>::max();
+	// The closest the edge itself comes to the corner: where the distance inside passes zero,
+	// halfway between a vertex one pixel outside and one a pixel inside.
+	const auto reach = [](const std::vector<engine::render::InterfaceVertex> &vertices) {
+		float outside = std::numeric_limits<float>::max(), inside = outside;
 		for (const engine::render::InterfaceVertex &vertex : vertices) {
-			best = std::min(best, std::hypot(vertex.X, vertex.Y));
+			float &best = vertex.Inside < 0.0f ? outside : inside;
+			best = std::min(best, std::hypot(vertex.X + 1.0f, vertex.Y + 1.0f) - std::sqrt(2.0f));
 		}
-		return best;
+		return (outside + inside) * 0.5f;
 	};
 
-	// Miter reaches the corner. Round is an arc centred at (12, 12) of radius 12, closest at
-	// 12 * sqrt(2) - 12. Bevel's chord from (0, 12) to (12, 0) has its midpoint at 6 * sqrt(2),
-	// further than the arc, which bulges toward the corner.
-	CHECK(nearestToOrigin(miter) == Approx(0.0f).margin(0.001f));
-	CHECK(nearestToOrigin(round) == Approx(12.0f * std::sqrt(2.0f) - 12.0f).margin(0.01f));
-	CHECK(nearestToOrigin(bevel) == Approx(6.0f * std::sqrt(2.0f)).margin(0.01f));
+	// An arc of radius 12 comes within 12 * sqrt(2) - 12 of the corner, its chord 6 * sqrt(2).
+	CHECK(
+		reach(outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Round).first) ==
+		Approx(12.0f * std::sqrt(2.0f) - 12.0f).margin(0.1f)
+	);
+	// The chord's two ends are its only vertices, 12 along either side.
+	for (const auto &vertex : outlineFor(4.0f, 12.0f, engine::gui::LineJoin::Bevel).first) {
+		CHECK(vertex.X + vertex.Y >= 12.0f - 1.5f);
+	}
 }
 
 TEST_CASE(

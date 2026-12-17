@@ -191,7 +191,7 @@ namespace engine::render {
 		buffer.pitch = sizeof(InterfaceVertex);
 		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-		SDL_GPUVertexAttribute attributes[3]{};
+		SDL_GPUVertexAttribute attributes[4]{};
 		attributes[0].location = 0;
 		attributes[0].buffer_slot = 0;
 		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
@@ -210,6 +210,10 @@ namespace engine::render {
 		attributes[2].buffer_slot = 0;
 		attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
 		attributes[2].offset = offsetof(InterfaceVertex, R);
+		attributes[3].location = 3;
+		attributes[3].buffer_slot = 0;
+		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
+		attributes[3].offset = offsetof(InterfaceVertex, Inside);
 
 		SDL_GPUColorTargetDescription target{};
 		target.format = static_cast<SDL_GPUTextureFormat>(swapchainFormat);
@@ -235,7 +239,7 @@ namespace engine::render {
 		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		info.vertex_input_state.num_vertex_buffers = 1;
 		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 3;
+		info.vertex_input_state.num_vertex_attributes = 4;
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
 
@@ -255,7 +259,7 @@ namespace engine::render {
 		spatialInfo.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		spatialInfo.vertex_input_state.num_vertex_buffers = 1;
 		spatialInfo.vertex_input_state.vertex_attributes = attributes;
-		spatialInfo.vertex_input_state.num_vertex_attributes = 3;
+		spatialInfo.vertex_input_state.num_vertex_attributes = 4;
 		spatialInfo.target_info.color_target_descriptions = &target;
 		spatialInfo.target_info.num_color_targets = 1;
 		spatialInfo.target_info.has_depth_stencil_target = true;
@@ -593,7 +597,7 @@ namespace engine::render {
 		buffer.pitch = sizeof(InterfaceVertex);
 		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-		SDL_GPUVertexAttribute attributes[3]{};
+		SDL_GPUVertexAttribute attributes[4]{};
 		attributes[0].location = 0;
 		attributes[0].buffer_slot = 0;
 		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
@@ -606,6 +610,10 @@ namespace engine::render {
 		attributes[2].buffer_slot = 0;
 		attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
 		attributes[2].offset = offsetof(InterfaceVertex, R);
+		attributes[3].location = 3;
+		attributes[3].buffer_slot = 0;
+		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
+		attributes[3].offset = offsetof(InterfaceVertex, Inside);
 
 		SDL_GPUColorTargetDescription target{};
 		target.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
@@ -624,7 +632,7 @@ namespace engine::render {
 		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		info.vertex_input_state.num_vertex_buffers = 1;
 		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 3;
+		info.vertex_input_state.num_vertex_attributes = 4;
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
 		info.target_info.has_depth_stencil_target = false;
@@ -1007,6 +1015,13 @@ namespace engine::render {
 			MeshDirty = true;
 		}
 
+		const bool snaps = TargetPixels.X <= 0.0f || TargetPixels.Y <= 0.0f ||
+						   (TargetPixels.X == Canvas.X && TargetPixels.Y == Canvas.Y);
+		if (snaps != MeshSnaps) {
+			MeshSnaps = snaps;
+			MeshDirty = true;
+		}
+
 		if (!MeshDirty && VertexBuffer != nullptr && IndexBuffer != nullptr) {
 			Reuses++;
 			const bool drawable = !Mesh.Vertices().empty() && !Mesh.Indices().empty();
@@ -1051,7 +1066,8 @@ namespace engine::render {
 			},
 			ShapedGlyphs ? &*ShapedGlyphs : nullptr,
 			Fonts ? &*Fonts : nullptr,
-			++ShapedUse
+			++ShapedUse,
+			MeshSnaps
 		);
 		if (!UploadShapedAtlas(commandBuffer)) {
 			return false;
@@ -1424,6 +1440,7 @@ namespace engine::render {
 		SDL_PushGPUVertexUniformData(command, 0, canvas, sizeof(canvas));
 		FragmentUniforms uniforms = FragmentUniformsFor({{0.0f, 0.0f}, {1.0f, 1.0f}});
 		uniforms.MaskCount[1] = std::clamp(opacity, 0.0f, 1.0f);
+		uniforms.MaskCount[3] = 1.0f;
 		SDL_PushGPUFragmentUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_GPUTextureSamplerBinding binding{};
 		binding.texture = static_cast<SDL_GPUTexture *>(texture);

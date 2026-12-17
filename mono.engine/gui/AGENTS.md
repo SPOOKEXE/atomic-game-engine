@@ -79,6 +79,12 @@ replicates it.
   literally, tags and all.
 - A gradient leaves the compile as a line in canvas pixels, so two backends cannot
   disagree about it.
+- An `Outline` command's `Bounds` is the outside of its band, and `CornerRadius` is
+  the radius there: the element's own plus what lies outside it. `ShapeOutline` in
+  `Compile.cpp` is the only place that adds them.
+- `ShapeGeometry.hpp` says where a rounded fill's or an outline's edge is. The GPU
+  mesh, Studio's painter and the reference raster all ask it. Never work out a
+  corner in a painter.
 
 ## Input
 

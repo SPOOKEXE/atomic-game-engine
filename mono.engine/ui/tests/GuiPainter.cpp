@@ -746,5 +746,34 @@ TEST_CASE("the studio painter carries every compiled primitive and image resampl
 	CHECK(sawLinear);
 
 	// The fill's left and right vertices were tinted by opposite gradient ends.
-	CHECK(target->VtxBuffer[0].col != target->VtxBuffer[1].col);
+	CHECK(target->VtxBuffer[0].pos.x == 10.0f);
+	CHECK(
+		std::any_of(target->VtxBuffer.begin(), target->VtxBuffer.begin() + 8, [&](const ImDrawVert &vertex) {
+			return vertex.pos.x == 210.0f && vertex.col != target->VtxBuffer[0].col;
+		})
+	);
+}
+
+TEST_CASE(
+	"the studio painter draws a rounded outline inside its bounds and fades its edges", "[ui][guipainter]"
+) {
+	const ImGuiContextScope context;
+	ImDrawList *target = ImGui::GetBackgroundDrawList();
+	engine::gui::DrawList list;
+	auto outline = Command(engine::gui::DrawKind::Outline);
+	outline.CornerRadius = 22.0f;
+	outline.Thickness = 6.0f;
+	list.Commands.push_back(outline);
+	REQUIRE(engine::ui::PaintGui(list, target, {}, {}) == 1);
+
+	size_t solid = 0;
+	for (const ImDrawVert &vertex : target->VtxBuffer) {
+		const ImU32 alpha = vertex.col >> IM_COL32_A_SHIFT & 0xFFu;
+		CHECK((alpha == 0u || alpha == 255u));
+		if (alpha == 0u) continue;
+		solid++;
+		CHECK(InRoundedBounds(vertex.pos, 10.0f, 20.0f, 210.0f, 80.0f, 22.0f));
+		CHECK_FALSE(InRoundedBounds(vertex.pos, 16.2f, 26.2f, 203.8f, 73.8f, 15.8f));
+	}
+	CHECK(solid > 16);
 }

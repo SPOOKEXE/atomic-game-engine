@@ -438,14 +438,15 @@ namespace engine::gui {
 
 			Rect painted = command.Bounds;
 			// Text strokes are emitted one pixel in each direction by both current
-			// painters. Outlines may be handed to a backend as centred strokes, so
-			// include their half-width even though the built-in compiler already
-			// expands its own outline bounds.
+			// painters. A softened edge reaches into the pixel past its bounds, and
+			// a fill under an outline runs on by its underlap.
 			float outset = 0.0f;
 			if (command.Kind == DrawKind::Text && command.StrokeTransparency < 1.0f) {
 				outset = 1.0f;
 			} else if (command.Kind == DrawKind::Outline) {
-				outset = std::max(command.Thickness, 1.0f) * 0.5f;
+				outset = 1.0f;
+			} else if (command.CornerRadius > 0.0f || command.Underlap > 0.0f) {
+				outset = 1.0f + command.Underlap;
 			}
 			painted.Min.X -= outset;
 			painted.Min.Y -= outset;
@@ -1253,11 +1254,6 @@ namespace engine::gui {
 			return luminance > 0.5f ? -1.0f : 1.0f;
 		}
 
-		// The border rectangle for a `BorderMode`.
-		//
-		// Three answers rather than one because the choice decides whether two
-		// elements sized to touch overlap by a pixel - which is the difference
-		// between a table with hairlines and a table with double rules.
 		// A stroke's thickness in pixels, whatever it was authored in.
 		//
 		// **`ScaledSize` measures against the smaller side rather than the
@@ -1277,23 +1273,58 @@ namespace engine::gui {
 			return std::max(stroke.Thickness, 0.0f) * std::max(reference, 0.0f);
 		}
 
-		Rect BorderRect(const Rect &bounds, BorderMode mode, float thickness) {
-			const float half = thickness * 0.5f;
+		// How much of a border's thickness lies outside the element, for a
+		// `BorderMode`.
+		//
+		// Three answers rather than one because the choice decides whether two
+		// elements sized to touch overlap by a pixel - which is the difference
+		// between a table with hairlines and a table with double rules.
+		float BorderOutset(BorderMode mode, float thickness) {
 			switch (mode) {
 			case BorderMode::Outline:
-				return Rect{
-					Vector2{bounds.Min.X - half, bounds.Min.Y - half},
-					Vector2{bounds.Max.X + half, bounds.Max.Y + half}
-				};
-			case BorderMode::Inset:
-				return Rect{
-					Vector2{bounds.Min.X + half, bounds.Min.Y + half},
-					Vector2{bounds.Max.X - half, bounds.Max.Y - half}
-				};
+				return thickness;
 			case BorderMode::Middle:
-				return bounds;
+				return thickness * 0.5f;
+			case BorderMode::Inset:
+				return 0.0f;
 			}
-			return bounds;
+			return thickness;
+		}
+
+		// Shapes an outline round an element. The outer edge is the element's
+		// moved out, its radius with it, so the band is as wide in a corner as on
+		// a side and its inner edge is the element's own.
+		//
+		// @param element   The element's fill: its bounds and held corner radius.
+		// @param thickness The whole band, in pixels.
+		// @param outset    How much of it lies outside the element.
+		// @param join      How a square corner turns. A rounded one has none.
+		// @param out       Takes the shape.
+		void ShapeOutline(
+			const DrawCommand &element, float thickness, float outset, LineJoin join, DrawCommand &out
+		) {
+			const bool rounded = element.CornerRadius > 0.0f;
+			out.Kind = DrawKind::Outline;
+			out.Thickness = thickness;
+			out.Underlap = 0.0f;
+			out.Bounds = Rect{
+				Vector2{element.Bounds.Min.X - outset, element.Bounds.Min.Y - outset},
+				Vector2{element.Bounds.Max.X + outset, element.Bounds.Max.Y + outset}
+			};
+			out.Join = rounded ? LineJoin::Round : join;
+			out.CornerRadius = rounded || join != LineJoin::Miter ? element.CornerRadius + outset : 0.0f;
+		}
+
+		// How far a fill may run on under an outline that starts at its edge.
+		//
+		// Both edges fade over the same pixels, and two half-covered layers leave
+		// a quarter of what is behind them showing. Only an outline that hides the
+		// run-on gets one, which is what the fourth power says: at half opacity it
+		// is next to nothing. It stays half a pixel short of the outline's far
+		// side, so a hairline has none of the fill beyond it.
+		float UnderlapFor(float thickness, float transparency) {
+			const float opacity = 1.0f - std::clamp(transparency, 0.0f, 1.0f);
+			return opacity * opacity * opacity * opacity * std::clamp(thickness - 0.5f, 0.0f, 1.0f);
 		}
 
 		// Turns an authored ramp into the two ends of the line it runs along.
@@ -1444,7 +1475,11 @@ namespace engine::gui {
 			std::erase_if(shaping.CaretStops, [&](const ShapedCaretStop &stop) { return stop.Line >= kept; });
 		}
 
-		void Emit(
+		// Everything one element draws for itself, back to front.
+		//
+		// @return How many of the last commands are `UIStroke` outlines, which lie
+		//         wholly outside the element.
+		size_t Emit(
 			const Store &store,
 			Entity instance,
 			Entity collector,
@@ -1459,7 +1494,7 @@ namespace engine::gui {
 		) {
 			const Element *element = store.Get<Element>(instance);
 			if (element == nullptr) {
-				return;
+				return 0;
 			}
 			const ResolvedStyle *style = store.Get<ResolvedStyle>(instance);
 
@@ -1475,7 +1510,7 @@ namespace engine::gui {
 			// commands a backend will scissor away, and it makes the command
 			// count mean "what is on screen".
 			if (resolved.Clip.Intersection(bounds).Empty()) {
-				return;
+				return 0;
 			}
 
 			// **And an element wholly off the canvas emits nothing either, even
@@ -1489,7 +1524,7 @@ namespace engine::gui {
 			// collector's area is not where it looks; the canvas culls its nodes.
 			if (const Canvas *area = store.Get<Canvas>(collector);
 				area != nullptr && ActiveNodeCanvas == nullptr && area->Area.Intersection(bounds).Empty()) {
-				return;
+				return 0;
 			}
 
 			out.Elements++;
@@ -1593,12 +1628,54 @@ namespace engine::gui {
 				rotation != nullptr && rotation->Type == PresentationValueType::Number) {
 				base.Rotation += rotation->Number;
 			}
-			base.CornerRadius = radius;
 			if (turnedPort) {
 				const Vector2 middle = bounds.Center();
 				const Vector2 half = (bounds.Max - bounds.Min) * (0.5f * 0.78f);
 				base.Bounds = Rect{middle - half, middle + half};
 				base.Rotation += 45.0f;
+			}
+
+			// What every outline goes round, with the radius held to half the
+			// shorter side so that adding a thickness to it keeps a band even.
+			DrawCommand edge;
+			edge.Bounds = AtLeastAPixel(base.Bounds, base.Rotation != 0.0f);
+			edge.CornerRadius = std::clamp(
+				radius, 0.0f, std::max(std::min(edge.Bounds.Width(), edge.Bounds.Height()) * 0.5f, 0.0f)
+			);
+			base.CornerRadius = edge.CornerRadius;
+
+			const Label *content = store.Get<Label>(instance);
+			const bool hasText = content != nullptr && !content->Text.empty();
+
+			// The band a stroke draws round the element, or zero when it draws
+			// none. Held to a pixel, which is the thinnest a painter draws.
+			const auto ringThickness = [&](const Stroke &stroke) {
+				if (hasText && stroke.Apply == StrokeMode::Contextual) return 0.0f;
+				const float thickness =
+					StrokeThickness(stroke, std::min(bounds.Width(), bounds.Height()), resolved.Scale);
+				return thickness > 0.0f ? std::max(thickness, 1.0f) : 0.0f;
+			};
+			const auto strokeRamp = [&](const StrokeChild &child) {
+				const Gradient *found = nullptr;
+				if (child.Instance == ecs::NULL_ENTITY) return found;
+				store.EachChild(child.Instance, [&](Entity ramping) {
+					if (found == nullptr) found = store.Get<Gradient>(ramping);
+				});
+				return found;
+			};
+			// A square fill that is not turned has hard edges, which need none.
+			if (edge.CornerRadius > 0.0f || base.Rotation != 0.0f) {
+				for (const StrokeChild &child : strokes) {
+					const float thickness = ringThickness(*child.Value);
+					const Gradient *over = thickness > 0.0f ? strokeRamp(child) : nullptr;
+					// A ramp that clears the outline anywhere would show the run-on.
+					const bool clears = over != nullptr && over->Enabled &&
+										!(over->Transparency == core::NumberSequence{0.0f});
+					if (thickness > 0.0f && !clears) {
+						base.Underlap =
+							std::max(base.Underlap, UnderlapFor(thickness, child.Value->Transparency));
+					}
+				}
 			}
 
 			const auto tintByGroup = [&](const Color3 &colour) {
@@ -1670,18 +1747,22 @@ namespace engine::gui {
 				// all, which keeps visibility and transparency distinct.
 				DrawCommand rectangle = base;
 				rectangle.Kind = DrawKind::Rectangle;
-				rectangle.Bounds = AtLeastAPixel(base.Bounds, base.Rotation != 0.0f);
+				rectangle.Bounds = edge.Bounds;
 				rectangle.Tint = tintByGroup(fill);
 				rectangle.Transparency = fadeByGroup(transparency);
 				out.Commands.push_back(rectangle);
 
-				if (background->BorderSizePixel > 0 && transparency < 1.0f) {
+				// A `UICorner` takes the border away, as on Roblox: the outline of
+				// a rounded element is a `UIStroke`. A node keeps its border, which
+				// is how it is outlined whatever rounds it.
+				const bool bordered =
+					!cornered || edge.CornerRadius <= 0.0f || store.Get<NodeCanvasNode>(instance) != nullptr;
+				if (background->BorderSizePixel > 0 && transparency < 1.0f && bordered) {
+					const float thickness = static_cast<float>(background->BorderSizePixel);
 					DrawCommand border = base;
-					border.Kind = DrawKind::Outline;
-					border.Bounds = BorderRect(
-						bounds, background->Border, static_cast<float>(background->BorderSizePixel)
+					ShapeOutline(
+						edge, thickness, BorderOutset(background->Border, thickness), LineJoin::Miter, border
 					);
-					border.Thickness = static_cast<float>(background->BorderSizePixel);
 					border.Tint = tintByGroup(background->BorderColor);
 
 					// Roblox's border fades with the *background*'s
@@ -2041,37 +2122,27 @@ namespace engine::gui {
 			// word. An element with no `Label` has no content to be contextual
 			// about, so `Contextual` falls back to the rectangle there, which is
 			// Roblox's rule and the reason the default member is the one it is.
-			const Label *content = store.Get<Label>(instance);
-			const bool hasText = content != nullptr && !content->Text.empty();
+			size_t outlines = 0;
 			for (const StrokeChild &child : strokes) {
 				const Stroke *stroke = child.Value;
-				const float ringStroke =
-					StrokeThickness(*stroke, std::min(bounds.Width(), bounds.Height()), resolved.Scale);
-				if ((hasText && stroke->Apply == StrokeMode::Contextual) || ringStroke <= 0.0f) {
+				const float thickness = ringThickness(*stroke);
+				if (thickness <= 0.0f) {
 					continue;
 				}
 
 				DrawCommand outline = base;
-				outline.Kind = DrawKind::Outline;
-				outline.Bounds = BorderRect(bounds, BorderMode::Outline, ringStroke);
-				outline.Thickness = ringStroke;
-				outline.Join = stroke->Join;
+				ShapeOutline(edge, thickness, thickness, stroke->Join, outline);
 				outline.Tint = tintByGroup(stroke->Color);
 				outline.Transparency = fadeByGroup(stroke->Transparency);
 
 				// The stroke's own ramp, and *only* its own: an outline is a
 				// separate thing an author gave a separate colour, so inheriting
 				// the fill's gradient would tint it with a ramp nobody asked for.
-				const Gradient *own = nullptr;
-				if (child.Instance != ecs::NULL_ENTITY)
-					store.EachChild(child.Instance, [&](Entity ramping) {
-						if (own == nullptr) {
-							own = store.Get<Gradient>(ramping);
-						}
-					});
-				outline.Gradient = ResolveGradient(own, outline.Bounds, out);
+				outline.Gradient = ResolveGradient(strokeRamp(child), outline.Bounds, out);
 				out.Commands.push_back(outline);
+				outlines++;
 			}
+			return outlines;
 		}
 
 		// The thumbs a scrolling frame draws.
@@ -2469,7 +2540,8 @@ namespace engine::gui {
 					out
 				);
 			}
-			Emit(
+			const size_t ownCommands = out.Commands.size();
+			const size_t outlines = Emit(
 				store,
 				instance,
 				collector,
@@ -2482,6 +2554,34 @@ namespace engine::gui {
 				virtualKey,
 				virtualIndex
 			);
+
+			// A mask cuts at the element's edge, where its outlines begin, so they
+			// are held back and drawn once it has ended. Inside an isolated group
+			// they stay, or the group's opacity would miss them.
+			std::vector<DrawCommand> heldOutlines;
+			if (masks && !isolatesGroup && outlines > 0) {
+				const auto first = out.Commands.end() - static_cast<std::ptrdiff_t>(outlines);
+				heldOutlines.assign(
+					std::make_move_iterator(first), std::make_move_iterator(out.Commands.end())
+				);
+				out.Commands.erase(first, out.Commands.end());
+			}
+			// The group's target is as large as what it draws, and its outlines
+			// reach past its bounds.
+			if (isolatesGroup) {
+				Rect &target = out.Operations.back().Bounds;
+				for (size_t index = ownCommands; index < out.Commands.size(); index++) {
+					Rect painted;
+					if (out.Commands[index].Kind != DrawKind::Outline ||
+						!VisualBounds(out.Commands[index], painted) || painted.Empty()) {
+						continue;
+					}
+					target.Min =
+						Vector2{std::min(target.Min.X, painted.Min.X), std::min(target.Min.Y, painted.Min.Y)};
+					target.Max =
+						Vector2{std::max(target.Max.X, painted.Max.X), std::max(target.Max.Y, painted.Max.Y)};
+				}
+			}
 			detail::NodeCanvasViewport nodeCanvasView;
 			const NodeCanvas *nodeCanvas = store.Get<NodeCanvas>(instance);
 			const bool transformsNodeCanvasContent =
@@ -2768,6 +2868,10 @@ namespace engine::gui {
 					command.Bounds = Rect{command.Bounds.Min + offset, command.Bounds.Max + offset};
 					command.Clip = Rect{command.Clip.Min + offset, command.Clip.Max + offset};
 				}
+				for (DrawCommand &command : heldOutlines) {
+					command.Bounds = Rect{command.Bounds.Min + offset, command.Bounds.Max + offset};
+					command.Clip = Rect{command.Clip.Min + offset, command.Clip.Max + offset};
+				}
 				for (size_t index = draggedGradients; index < out.Gradients.size(); index++) {
 					out.Gradients[index].Origin = out.Gradients[index].Origin + offset;
 				}
@@ -2803,6 +2907,7 @@ namespace engine::gui {
 			}
 			if (isolatesGroup) endOperation(DrawOperationKind::EndGroup);
 			if (masks) endOperation(DrawOperationKind::EndMask);
+			std::move(heldOutlines.begin(), heldOutlines.end(), std::back_inserter(out.Commands));
 		}
 
 		uint64_t FoldRequest(Store &store, const CompileRequest &request, Entity collector) {
