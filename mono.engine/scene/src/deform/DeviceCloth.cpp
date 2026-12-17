@@ -23,8 +23,10 @@ namespace engine::scene {
 			return lock;
 		}
 
+		// Never destroyed, since a world in a static outlives statics made after
+		// it and forgets itself here as it goes.
 		std::map<uint64_t, Board> &Boards() {
-			static std::map<uint64_t, Board> boards;
+			static auto &boards = *new std::map<uint64_t, Board>;
 			return boards;
 		}
 	}

@@ -83,8 +83,10 @@ namespace engine::deform {
 			return lock;
 		}
 
+		// Never destroyed, since a world in a static outlives statics made after
+		// it and forgets itself here as it goes.
 		std::map<uint64_t, StrandWorld> &StrandWorlds() {
-			static std::map<uint64_t, StrandWorld> worlds;
+			static auto &worlds = *new std::map<uint64_t, StrandWorld>;
 			return worlds;
 		}
 
