@@ -83,7 +83,15 @@ camera.CameraType = Enum.CameraType.Scriptable
 local owned = Instance.new("ObjectValue", script)
 owned.Name = "PublishedCamera"
 owned.Value = camera
-)" << heartbeat;
+)"
+			   << heartbeat
+			   // The capture shows the screen interface, and the chat bar would cover the parts.
+			   << R"(
+task.spawn(function()
+    local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+    gui:WaitForChild("Chat", 5).Enabled = false
+end)
+)";
 		REQUIRE(output.good());
 	}
 }

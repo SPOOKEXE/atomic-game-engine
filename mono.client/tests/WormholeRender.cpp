@@ -162,7 +162,14 @@ namespace {
 			   << "workspace.CurrentCamera = view\n"
 			   << "view.CameraType = Enum.CameraType.Scriptable\n"
 			   << ShotTable(shots) << ShotClock()
-			   << "onShot(function(shot) view.CFrame = VIEWS[shot[2]] end)\n";
+			   << "onShot(function(shot) view.CFrame = VIEWS[shot[2]] end)\n"
+			   // The capture shows the screen interface, and the chat bar would cover the mouth.
+			   << R"(
+task.spawn(function()
+    local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui", 5)
+    gui:WaitForChild("Chat", 5).Enabled = false
+end)
+)";
 		return script.str();
 	}
 

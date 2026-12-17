@@ -526,6 +526,7 @@ TEST_CASE("a world may move the ear off the camera", "[client][sounds]") {
 }
 
 TEST_CASE("a part or an attachment places a sound and a model does not", "[client][sounds]") {
+	engine::scene::RegisterSceneClasses();
 	Store store("sounds_test.place");
 	const auto under = [&](std::string_view klass, Entity parent) {
 		const Entity made = store.CreateInstance(engine::ecs::Classes::Find(Name(klass)), klass);
