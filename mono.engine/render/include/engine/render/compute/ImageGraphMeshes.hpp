@@ -40,7 +40,8 @@ namespace engine::render {
 	imagegraph::MeshResolver EditableMeshResolver(const ecs::Store &);
 
 	// Names, rasterizes and uploads mesh attribute tiles for graph evaluations. Large
-	// tiles rasterize on a worker; resident tiles past BUDGET leave least recent first.
+	// tiles rasterize on a worker. A tile leaves when a newer revision of its mesh replaces it;
+	// past BUDGET the least recent leave first.
 	class ImageGraphMeshUploader {
 	  public:
 		// Resident tile bytes kept for graphs that may be edited and evaluated again.
@@ -82,15 +83,19 @@ namespace engine::render {
 			core::Name Owner;
 			core::Name Texture;
 			size_t Bytes = 0;
+			// The tile this is one mesh revision of.
+			uint64_t Slot = 0;
 		};
 		struct Raster {
 			core::Name Owner;
 			core::Name Texture;
+			uint64_t Slot = 0;
 			parallel::Arrival<RasterResult> Result;
 		};
 		struct Finished {
 			core::Name Owner;
 			core::Name Texture;
+			uint64_t Slot = 0;
 			RasterResult Result;
 		};
 		// Uploads the next band of a finished raster; false with a diagnostic on refusal.

@@ -1095,6 +1095,7 @@ TEST_CASE(
 
 		const core::Name owner("gpu-imagegraph-anatomy"), graph("anatomy"), output("albedo.png");
 		render::ImageGraphMeshUploader meshes;
+		core::Name tile;
 		const auto cook = [&] {
 			Document lowered = document;
 			INFO(diagnostic.Message);
@@ -1110,6 +1111,7 @@ TEST_CASE(
 			);
 			const core::Name needed = render::ImageGraphNeededSource(fixture.Render, owner, graph);
 			REQUIRE(needed.IsValid());
+			tile = needed;
 			REQUIRE(meshes.Provide(store, fixture.Render, owner, needed, diagnostic));
 			REQUIRE(
 				render::EvaluateImageGraph(fixture.Render, owner, graph, "albedo", output, diagnostic) ==
@@ -1148,6 +1150,15 @@ TEST_CASE(
 		// A fresh cook of the same seed reproduces the GPU bytes exactly.
 		REQUIRE(render::DropImageGraph(fixture.Render, owner, graph));
 		CHECK(cook().Bytes == gpu.Bytes);
+		// An edited mesh makes a new tile, and the one of the old revision leaves the GPU.
+		const core::Name stale = tile;
+		REQUIRE(fixture.Render.TextureHandle(stale, owner) != nullptr);
+		quad.Attributes[1][2] = {0.5f, 0.5f, 0, 0};
+		REQUIRE(scene::ReplaceEditableMesh(store, entity, quad) == scene::EditableMeshCommit::Applied);
+		CHECK(cook().Bytes != gpu.Bytes);
+		CHECK(tile != stale);
+		CHECK(fixture.Render.TextureHandle(tile, owner) != nullptr);
+		CHECK(fixture.Render.TextureHandle(stale, owner) == nullptr);
 		meshes.Forget(fixture.Render, owner);
 	}
 }

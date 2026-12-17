@@ -97,16 +97,20 @@ namespace engine::render {
 	}
 
 	namespace {
-		// Identifies a tile's pixels: node properties, mesh entity and revision.
+		// Identifies a tile across edits of its mesh: node properties and mesh entity.
+		uint64_t SlotKey(const imagegraph::Operation &node, core::Name owner, bool wide) {
+			const uint64_t key = FoldMeshWord(imagegraph::Fingerprint(node), owner.Id());
+			return FoldMeshWord(
+				FoldMeshWord(key, std::hash<std::string>{}(*imagegraph::MeshReference(node))), wide
+			);
+		}
+		// Identifies a tile's pixels: its slot and the mesh revision.
 		core::Name TileName(
 			const imagegraph::Operation &node, const scene::EditableMesh &mesh, core::Name owner, bool wide
 		) {
-			uint64_t key =
-				FoldMeshWord(FoldMeshWord(imagegraph::Fingerprint(node), mesh.Revision), owner.Id());
-			key = FoldMeshWord(
-				FoldMeshWord(key, std::hash<std::string>{}(*imagegraph::MeshReference(node))), wide
+			return core::Name(
+				"imagegraph-mesh-attribute/" + Hex(FoldMeshWord(SlotKey(node, owner, wide), mesh.Revision))
 			);
-			return core::Name("imagegraph-mesh-attribute/" + Hex(key));
 		}
 		uint64_t UploadKey(core::Name owner, core::Name tile) {
 			return (uint64_t(owner.Id()) << 32) | tile.Id();
@@ -188,9 +192,15 @@ namespace engine::render {
 		const auto status = AddTextureBand(renderer, job.Texture, job.Result.Texture, BAND_BYTES, job.Owner);
 		if (status == TextureBandStatus::Partial) return true;
 		const bool added = status == TextureBandStatus::Added;
-		if (added)
-			Uploads.push_back({job.Owner, job.Texture, bytes});
-		else if (renderer.TextureHandle(job.Texture, job.Owner) == nullptr)
+		if (added) {
+			// A mesh never returns to an earlier revision, so the tiles of those are done.
+			std::erase_if(Uploads, [&](const Upload &upload) {
+				if (upload.Slot != job.Slot) return false;
+				renderer.DropTexture(upload.Texture, upload.Owner);
+				return true;
+			});
+			Uploads.push_back({job.Owner, job.Texture, bytes, job.Slot});
+		} else if (renderer.TextureHandle(job.Texture, job.Owner) == nullptr)
 			diagnostic = {std::string(job.Texture.Text()), "mesh attribute tile upload refused"};
 		(void)Work.Start("render.mesh-tile.free", [pixels = std::move(job.Result)] {});
 		Uploading.reset();
@@ -204,6 +214,7 @@ namespace engine::render {
 		core::Name tile,
 		imagegraph::Diagnostic &diagnostic
 	) {
+		ENGINE_PROFILE("imagegraph mesh tile");
 		Work.Poll();
 		if (renderer.TextureHandle(tile, owner) != nullptr) return true;
 		diagnostic = {};
@@ -211,7 +222,9 @@ namespace engine::render {
 		if (Uploading) return Advance(renderer, diagnostic);
 		if (Running) {
 			if (!Running->Result.Ready()) return true;
-			Uploading.emplace(Finished{Running->Owner, Running->Texture, Running->Result.Take()});
+			Uploading.emplace(
+				Finished{Running->Owner, Running->Texture, Running->Slot, Running->Result.Take()}
+			);
 			Running.reset();
 			return Advance(renderer, diagnostic);
 		}
@@ -227,6 +240,7 @@ namespace engine::render {
 			diagnostic = {std::string(tile.Text()), "mesh attribute channel is out of range"};
 			return false;
 		}
+		const uint64_t slot = SlotKey(tileNode.Node, owner, tileNode.Wide);
 		auto rasterise = [tileNode, request, data = std::move(data)] {
 			RasterResult result;
 			try {
@@ -239,10 +253,12 @@ namespace engine::render {
 			return result;
 		};
 		if (size_t(request.Width) * request.Height <= INLINE_PIXELS) {
-			Uploading.emplace(Finished{owner, tile, rasterise()});
+			Uploading.emplace(Finished{owner, tile, slot, rasterise()});
 			return Advance(renderer, diagnostic);
 		}
-		Running.emplace(Raster{owner, tile, Work.Start("render.mesh-tile.raster", std::move(rasterise))});
+		Running.emplace(
+			Raster{owner, tile, slot, Work.Start("render.mesh-tile.raster", std::move(rasterise))}
+		);
 		diagnostic = {};
 		return true;
 	}

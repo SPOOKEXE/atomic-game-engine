@@ -138,6 +138,7 @@ namespace engine::imagegraph {
 		}
 	}
 	bool Compile(const Document &document, Plan &out, Diagnostic &diagnostic) {
+		ENGINE_PROFILE("imagegraph compile");
 		if (document.Parameters.empty() && document.Bindings.empty())
 			return detail::CompileResolved(document, out, diagnostic);
 		Document resolved;

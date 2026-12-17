@@ -530,6 +530,7 @@ namespace engine::render {
 	) {
 		auto &State = RendererAccess::State(renderer);
 		RendererAccess::RequireOwningThread(renderer, "SetImageGraph");
+		ENGINE_PROFILE_CAT("imagegraph install", core::ProfileCategory::Render);
 		using namespace imagegraph_gpu_detail;
 		if (!State || !State->Device || !name.IsValid())
 			return Refuse(diagnostic, {}, "renderer or graph name unavailable");
