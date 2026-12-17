@@ -1,8 +1,10 @@
 // Both solvers, XPBD and VBD: links hold their length, anchors pin, colliders
 // push out, volumes hold, tearing happens past its stretch, friction holds on
-// a gentle slope, fast shapes are met, tethers hold, what lies near a shape is
+// a gentle slope, fast shapes are met, tethers hold, links solved together
+// answer as they do alone, what lies near a shape is
 // listed whole, and two runs agree.
 
+#include "../src/LinkBatches.hpp"
 #include "../src/LinkSearch.hpp"
 #include "../src/NearLists.hpp"
 
@@ -710,4 +712,86 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 	// Lists are short, and kept while little has moved.
 	CHECK(listed < asked * sheet.Faces.size() / 4);
 	CHECK(lists.Builds < asked / 2);
+}
+
+TEST_CASE("links solved four at a time answer as one after another, to the bit", "[deform]") {
+	std::mt19937 random(5);
+	auto between = [&](float low, float high) {
+		return low + (high - low) * float(random() % 100001) / 100000.0f;
+	};
+	constexpr uint32_t COUNT = 200;
+	std::vector<Vector3> start(COUNT);
+	std::vector<float> weights(COUNT);
+	for (uint32_t i = 0; i < COUNT; ++i) {
+		start[i] = Vector3(between(-2, 2), between(-2, 2), between(-2, 2));
+		weights[i] = random() % 8 == 0 ? 0.0f : between(0.5f, 4.0f);
+	}
+	start[7] = start[8];
+	std::vector<Link> links;
+	for (int l = 0; l < 900; ++l) {
+		const uint32_t a = random() % COUNT, b = (a + 1 + random() % (COUNT - 1)) % COUNT;
+		const LinkKind kind = l % 5 == 0 ? LinkKind::Tether : l % 2 == 0 ? LinkKind::Stretch : LinkKind::Bend;
+		links.push_back({a, b, between(0.2f, 3.0f), l % 3 == 0 ? 0.0f : between(0.0f, 1e-3f), kind});
+		links.back().Torn = random() % 10 == 0;
+	}
+	links.push_back({7, 8, 0.5f, 0.0f, LinkKind::Stretch});
+	constexpr float H2 = 1e-4f, RELAX = 1.85f;
+
+	auto batched = [&](bool stretchOnly, auto &&pass) {
+		detail::LinkBatches batches;
+		batches.Follow(links, stretchOnly);
+		REQUIRE(batches.Ready(weights));
+		batches.Begin(H2);
+		std::vector<detail::Place4> places;
+		detail::ToPlaces(start, places);
+		pass(batches, places);
+		std::vector<Vector3> out(COUNT);
+		detail::FromPlaces(places, out);
+		return out;
+	};
+	auto alone = [&](bool stretchOnly, auto &&change) {
+		std::vector<Vector3> p = start;
+		std::vector<float> lambdas(links.size(), 0.0f);
+		for (int pass = 0; pass < 4; ++pass)
+			for (size_t l = 0; l < links.size(); ++l) {
+				const Link &link = links[l];
+				const float wa = weights[link.A], wb = weights[link.B];
+				if (link.Torn || wa + wb == 0.0f || (stretchOnly && link.Kind != LinkKind::Stretch)) continue;
+				const Vector3 d = p[link.B] - p[link.A];
+				const float length = detail::ParticleLength(d);
+				if (length < 1e-9f) continue;
+				const float by = change(link, length, wa + wb, lambdas[l]);
+				p[link.A] = p[link.A] - d * by * wa;
+				p[link.B] = p[link.B] + d * by * wb;
+			}
+		return p;
+	};
+
+	CHECK(batched(false, [](detail::LinkBatches &batches, std::vector<detail::Place4> &places) {
+			  for (int pass = 0; pass < 4; ++pass)
+				  batches.Pull(places);
+		  }) == alone(false, [&](const Link &link, float length, float w, float &lambda) {
+			  const float alpha = link.Compliance / H2;
+			  float by = (-(length - link.Rest) - alpha * lambda) / (w + alpha);
+			  if (link.Kind == LinkKind::Tether) by = std::min(lambda + by, 0.0f) - lambda;
+			  lambda += by;
+			  return by / length;
+		  }));
+	CHECK(batched(false, [](detail::LinkBatches &batches, std::vector<detail::Place4> &places) {
+			  for (int pass = 0; pass < 4; ++pass)
+				  batches.Tether(places);
+		  }) == alone(false, [](const Link &link, float length, float w, float &lambda) {
+			  const float by = std::min(lambda + (-(length - link.Rest)) / w, 0.0f) - lambda;
+			  lambda += by;
+			  return by / length;
+		  }));
+	CHECK(batched(true, [&](detail::LinkBatches &batches, std::vector<detail::Place4> &places) {
+			  batches.BeginLimit(0.0f);
+			  for (int pass = 0; pass < 4; ++pass)
+				  batches.Limit(places, RELAX, 0.0f);
+		  }) == alone(true, [&](const Link &link, float length, float w, float &pull) {
+			  const float before = pull;
+			  pull = std::max(0.0f, before + RELAX * (length - link.Rest));
+			  return (before - pull) / (length * w);
+		  }));
 }

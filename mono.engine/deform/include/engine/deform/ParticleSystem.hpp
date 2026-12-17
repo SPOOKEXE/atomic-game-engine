@@ -54,6 +54,7 @@ namespace engine::deform {
 
 	namespace detail {
 		struct Descent;
+		struct LinkOrder;
 		struct FrameMath;
 		class NearLists;
 		struct StepProfile;
@@ -382,6 +383,8 @@ namespace engine::deform {
 			float to,
 			const PlaneSource &planes
 		);
+		// One XPBD pass over links, then tethers.
+		void PullLinks(float h2);
 		void Retether();
 		// Ends a substep with no link past `StretchLimit` and every pushable
 		// shape clear of the cloth, which stays where the limit left it.
@@ -511,6 +514,8 @@ namespace engine::deform {
 		size_t NeighbourLinks = SIZE_MAX;
 		// What lies near each collider; made on the first step.
 		std::unique_ptr<detail::NearLists> Near;
+		// Which links go together; made on the first step.
+		std::unique_ptr<detail::LinkOrder> Order;
 		// What the VBD solver keeps between substeps; made on its first substep.
 		std::unique_ptr<detail::Descent> Descent;
 	};

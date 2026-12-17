@@ -1,6 +1,7 @@
 // See `engine/deform/ParticleSystem.hpp`.
 
 #include "Descent.hpp"
+#include "LinkBatches.hpp"
 #include "LinkSearch.hpp"
 #include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
@@ -305,6 +306,13 @@ namespace engine::deform {
 		const uint64_t listsBefore = Near->Builds;
 		Near->Reset(*this, colliders.size(), settings.EdgeCollision, settings.Solver == SolverKind::VBD);
 
+		if (!Order) Order = std::make_unique<detail::LinkOrder>();
+		if (settings.Solver != SolverKind::VBD) {
+			Order->Links.Follow(Links, false);
+			Order->Tethers.Follow(Tethers, false);
+		}
+		if (settings.StretchLimit > 0.0f) Order->Limited.Follow(Links, true);
+
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
 		std::vector<Collider> moving(colliders.begin(), colliders.end());
@@ -404,51 +412,13 @@ namespace engine::deform {
 		const float h2 = h * h;
 		Pushes.assign(n * colliders.size(), 0.0f);
 		ResetMultipliers();
+		Order->LinksReady = Order->Links.Ready(Weights);
+		Order->TethersReady = Order->Tethers.Ready(Weights);
+		if (Order->LinksReady) Order->Links.Begin(h2);
+		if (Order->TethersReady) Order->Tethers.Begin(h2);
 		predicting.reset();
 		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
-			std::optional<PhaseTimer> pulling(std::in_place, Profile, StepPhase::Links);
-			for (size_t l = 0; l < Links.size(); ++l) {
-				const Link &link = Links[l];
-				if (link.Torn) continue;
-				const float wa = Weights[link.A], wb = Weights[link.B];
-				const float w = wa + wb;
-				if (w == 0.0f) continue;
-				const Vector3 d = Positions[link.B] - Positions[link.A];
-				const float length = ParticleLength(d);
-				if (length < 1e-9f) continue;
-				const float c = length - link.Rest;
-				const float alpha = link.Compliance / h2;
-				float &lambda = LinkLambdas[l];
-				float dl = (-c - alpha * lambda) / (w + alpha);
-				if (link.Kind == LinkKind::Tether) {
-					// Only pulls: the multiplier never pushes the ends apart.
-					const float total = std::min(lambda + dl, 0.0f);
-					dl = total - lambda;
-				}
-				lambda += dl;
-				const Vector3 correction = d * (dl / length);
-				Positions[link.A] = Positions[link.A] - correction * wa;
-				Positions[link.B] = Positions[link.B] + correction * wb;
-			}
-			pulling.emplace(Profile, StepPhase::Tethers);
-			for (size_t l = 0; l < Tethers.size(); ++l) {
-				const Link &tether = Tethers[l];
-				const float wa = Weights[tether.A], wb = Weights[tether.B];
-				const float w = wa + wb;
-				if (w == 0.0f) continue;
-				const Vector3 d = Positions[tether.B] - Positions[tether.A];
-				const float length = ParticleLength(d);
-				if (length <= tether.Rest && TetherLambdas[l] == 0.0f) continue;
-				if (length < 1e-9f) continue;
-				float &lambda = TetherLambdas[l];
-				const float total = std::min(lambda + (-(length - tether.Rest)) / w, 0.0f);
-				const float dl = total - lambda;
-				lambda = total;
-				const Vector3 correction = d * (dl / length);
-				Positions[tether.A] = Positions[tether.A] - correction * wa;
-				Positions[tether.B] = Positions[tether.B] + correction * wb;
-			}
-			pulling.reset();
+			PullLinks(h2);
 			ProjectShapes(h2);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
@@ -483,6 +453,66 @@ namespace engine::deform {
 			std::any_of(Anchors.begin(), Anchors.end(), [](const Anchor &a) { return a.Strength < 1.0f; }))
 			Collide(settings, colliders, from, to, true);
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
+	}
+
+	void ParticleSystem::PullLinks(float h2) {
+		// Four at a time where the order allows it, else one after another: the
+		// same answer either way.
+		std::optional<PhaseTimer> pulling(std::in_place, Profile, StepPhase::Links);
+		std::vector<detail::Place4> &places = Order->Places;
+		const bool together = Order->LinksReady, tethered = Order->TethersReady && !Tethers.empty();
+		if (together) {
+			detail::ToPlaces(Positions, places);
+			Order->Links.Pull(places);
+		} else {
+			for (size_t l = 0; l < Links.size(); ++l) {
+				const Link &link = Links[l];
+				if (link.Torn) continue;
+				const float wa = Weights[link.A], wb = Weights[link.B];
+				const float w = wa + wb;
+				if (w == 0.0f) continue;
+				const Vector3 d = Positions[link.B] - Positions[link.A];
+				const float length = ParticleLength(d);
+				if (length < 1e-9f) continue;
+				const float c = length - link.Rest;
+				const float alpha = link.Compliance / h2;
+				float &lambda = LinkLambdas[l];
+				float dl = (-c - alpha * lambda) / (w + alpha);
+				if (link.Kind == LinkKind::Tether) {
+					// Only pulls: the multiplier never pushes the ends apart.
+					const float total = std::min(lambda + dl, 0.0f);
+					dl = total - lambda;
+				}
+				lambda += dl;
+				const Vector3 correction = d * (dl / length);
+				Positions[link.A] = Positions[link.A] - correction * wa;
+				Positions[link.B] = Positions[link.B] + correction * wb;
+			}
+		}
+		pulling.emplace(Profile, StepPhase::Tethers);
+		if (tethered) {
+			if (!together) detail::ToPlaces(Positions, places);
+			Order->Tethers.Tether(places);
+		}
+		if (together || tethered) detail::FromPlaces(places, Positions);
+		if (tethered) return;
+		for (size_t l = 0; l < Tethers.size(); ++l) {
+			const Link &tether = Tethers[l];
+			const float wa = Weights[tether.A], wb = Weights[tether.B];
+			const float w = wa + wb;
+			if (w == 0.0f) continue;
+			const Vector3 d = Positions[tether.B] - Positions[tether.A];
+			const float length = ParticleLength(d);
+			if (length <= tether.Rest && TetherLambdas[l] == 0.0f) continue;
+			if (length < 1e-9f) continue;
+			float &lambda = TetherLambdas[l];
+			const float total = std::min(lambda + (-(length - tether.Rest)) / w, 0.0f);
+			const float dl = total - lambda;
+			lambda = total;
+			const Vector3 correction = d * (dl / length);
+			Positions[tether.A] = Positions[tether.A] - correction * wa;
+			Positions[tether.B] = Positions[tether.B] + correction * wb;
+		}
 	}
 
 	uint32_t ParticleSystem::NextLocalPass() {
@@ -524,6 +554,17 @@ namespace engine::deform {
 		// pulled link at its longest and no other past it, to TOLERANCE.
 		constexpr int PASSES = 80;
 		constexpr float RELAX = 1.85f, TOLERANCE = 0.002f;
+		if (Order->Limited.Ready(Weights)) {
+			detail::ToPlaces(Positions, Order->Places);
+			Order->Limited.BeginLimit(limit);
+			for (int pass = 0; pass < PASSES; ++pass) {
+				if (Profile != nullptr) [[unlikely]]
+					++Profile->Counts.LimitPasses;
+				if (Order->Limited.Limit(Order->Places, RELAX, TOLERANCE)) break;
+			}
+			detail::FromPlaces(Order->Places, Positions);
+			return;
+		}
 		Limited.clear();
 		for (const Link &link : Links)
 			if (!link.Torn && link.Kind == LinkKind::Stretch && Weights[link.A] + Weights[link.B] > 0.0f)
