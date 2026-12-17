@@ -20,6 +20,32 @@ namespace engine::script {
 		using core::Color3;
 		using core::Vector3;
 
+		// --- methods of a value type -----------------------------------------
+		//
+		// **Held in one table in the registry rather than pushed as a fresh
+		// closure per lookup.** `v:Dot(other)` or `frame:Inverse()` in a loop
+		// would otherwise allocate a C closure on every call, and vector maths is
+		// exactly the thing scripts do in loops. `OpenValues` builds each table
+		// once, under a registry key of its type.
+
+		void OpenMethods(lua_State *state, const char *table, const luaL_Reg *methods) {
+			lua_newtable(state);
+			RegisterProfiledFunctions(state, methods);
+			lua_setfield(state, LUA_REGISTRYINDEX, table);
+		}
+
+		// Pushes the method `name`, or nothing when the type has none. The caller
+		// raises then, so `frame:Inverze()` is an error with a line number instead
+		// of "attempt to call a nil value".
+		bool PushMethod(lua_State *state, const char *table, const char *name) {
+			lua_getfield(state, LUA_REGISTRYINDEX, table);
+			lua_getfield(state, -1, name);
+			lua_remove(state, -2);
+			if (!lua_isnil(state, -1)) return true;
+			lua_pop(state, 1);
+			return false;
+		}
+
 		// --- Vector3 ---------------------------------------------------------
 
 		int Vector3New(lua_State *state) {
@@ -156,6 +182,22 @@ namespace engine::script {
 			return 1;
 		}
 
+		const luaL_Reg VECTOR3_METHODS[] = {
+			{"Abs", Vector3Abs},
+			{"Ceil", Vector3Ceil},
+			{"Floor", Vector3Floor},
+			{"Sign", Vector3Sign},
+			{"Cross", Vector3Cross},
+			{"Dot", Vector3Dot},
+			{"Angle", Vector3Angle},
+			{"FuzzyEq", Vector3FuzzyEq},
+			{"Lerp", Vector3Lerp},
+			{"Max", Vector3Max},
+			{"Min", Vector3Min},
+			{nullptr, nullptr},
+		};
+		constexpr const char *VECTOR3_METHOD_TABLE = "engine.vector3.methods";
+
 		int Vector3Index(lua_State *state) {
 			const Vector3 &value = CheckVector3(state, 1);
 			const char *field = luaL_checkstring(state, 2);
@@ -204,32 +246,7 @@ namespace engine::script {
 				return 1;
 			}
 
-			// **`__index` is a function, so a method has to be handed back as a
-			// closure** - there is no table behind it for Luau to find one in.
-			// `RayIndex` does the same for `PointAt`. A fresh closure per access
-			// is what Luau's `lua_pushcfunction` costs, and a table cached in the
-			// registry would trade that for a second place the member list
-			// lives; this list is short and read once per call site in practice.
-			static const luaL_Reg METHODS[] = {
-				{"Abs", Vector3Abs},
-				{"Ceil", Vector3Ceil},
-				{"Floor", Vector3Floor},
-				{"Sign", Vector3Sign},
-				{"Cross", Vector3Cross},
-				{"Dot", Vector3Dot},
-				{"Angle", Vector3Angle},
-				{"FuzzyEq", Vector3FuzzyEq},
-				{"Lerp", Vector3Lerp},
-				{"Max", Vector3Max},
-				{"Min", Vector3Min},
-			};
-
-			for (const luaL_Reg &method : METHODS) {
-				if (std::strcmp(field, method.name) == 0) {
-					lua_pushcfunction(state, method.func, method.name);
-					return 1;
-				}
-			}
+			if (PushMethod(state, VECTOR3_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "Vector3 has no member '%s'", field);
 		}
@@ -305,6 +322,14 @@ namespace engine::script {
 			return 1;
 		}
 
+		const luaL_Reg COLOR3_METHODS[] = {
+			{"ToHSV", Color3ToHsv},
+			{"ToHex", Color3ToHex},
+			{"Lerp", Color3Lerp},
+			{nullptr, nullptr},
+		};
+		constexpr const char *COLOR3_METHOD_TABLE = "engine.color3.methods";
+
 		int Color3Index(lua_State *state) {
 			const Color3 &value = CheckColor3(state, 1);
 			const char *field = luaL_checkstring(state, 2);
@@ -327,17 +352,7 @@ namespace engine::script {
 				break;
 			}
 
-			static const luaL_Reg METHODS[] = {
-				{"ToHSV", Color3ToHsv},
-				{"ToHex", Color3ToHex},
-				{"Lerp", Color3Lerp},
-			};
-			for (const luaL_Reg &method : METHODS) {
-				if (std::strcmp(field, method.name) == 0) {
-					lua_pushcfunction(state, method.func, method.name);
-					return 1;
-				}
-			}
+			if (PushMethod(state, COLOR3_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "Color3 has no member '%s'", field);
 		}
@@ -555,12 +570,6 @@ namespace engine::script {
 		}
 
 		// --- CFrame methods ---------------------------------------------------
-		//
-		// **Held in one table in the registry rather than pushed as a fresh
-		// closure per lookup.** `frame:Inverse()` in a per-frame loop would
-		// otherwise allocate a C closure on every call, and CFrame maths is
-		// exactly the thing scripts do in loops. `CFrameIndex` reads the table;
-		// `OpenValues` builds it once.
 
 		int CFrameInverse(lua_State *state) {
 			*PushCFrame(state) = CheckCFrame(state, 1).Inverse();
@@ -693,7 +702,6 @@ namespace engine::script {
 			{nullptr, nullptr},
 		};
 
-		// The registry key the table above is parked under.
 		constexpr const char *CFRAME_METHOD_TABLE = "engine.cframe.methods";
 
 		// The fields `CFrameIndex` answers before it looks for a method.
@@ -780,17 +788,7 @@ namespace engine::script {
 				return 1;
 			}
 
-			// A method, from the one table built at open time. Missing keys fall
-			// through to the error below rather than returning nil, which is
-			// what turns `frame:Inverze()` into a line number instead of
-			// "attempt to call a nil value".
-			lua_getfield(state, LUA_REGISTRYINDEX, CFRAME_METHOD_TABLE);
-			lua_getfield(state, -1, field);
-			if (!lua_isnil(state, -1)) {
-				lua_remove(state, -2);
-				return 1;
-			}
-			lua_pop(state, 2);
+			if (PushMethod(state, CFRAME_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "CFrame has no member '%s'", field);
 		}
@@ -1246,15 +1244,10 @@ namespace engine::script {
 			Vector3Idiv
 		);
 		InstallValueType(state, "Color3", Color3Index, nullptr, colorConstructors, nullptr, Color3Equal);
-		// The method table, parked in the registry before anything can index a
-		// CFrame. `CFrameIndex` reads it; building it once is what keeps
-		// `frame:Inverse()` in a loop from allocating a closure per call.
-		lua_newtable(state);
-		for (const luaL_Reg *entry = CFRAME_METHODS; entry->name != nullptr; entry++) {
-			lua_pushcfunction(state, entry->func, entry->name);
-			lua_setfield(state, -2, entry->name);
-		}
-		lua_setfield(state, LUA_REGISTRYINDEX, CFRAME_METHOD_TABLE);
+		// Before anything can index a value of these types.
+		OpenMethods(state, VECTOR3_METHOD_TABLE, VECTOR3_METHODS);
+		OpenMethods(state, COLOR3_METHOD_TABLE, COLOR3_METHODS);
+		OpenMethods(state, CFRAME_METHOD_TABLE, CFRAME_METHODS);
 
 		InstallValueType(
 			state,
