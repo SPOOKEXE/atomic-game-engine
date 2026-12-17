@@ -3208,8 +3208,8 @@ TEST_CASE(
 	studio::PluginPresentation defaults = DefaultPresentation();
 	studio::PluginPresentation panels = Present(studio::MakeExplorerPropertiesPlugin());
 	std::vector<studio::PluginPresentation *> presented = {&defaults, &panels, &plugin};
-	const studio::ToolbarTabView *view =
-		TabWithId(ComposeToolbar(presented, {}), studio::PluginTabKey("atomic.default-studio/view"));
+	const auto tabs = ComposeToolbar(presented, {});
+	const studio::ToolbarTabView *view = TabWithId(tabs, studio::PluginTabKey("atomic.default-studio/view"));
 	REQUIRE(view != nullptr);
 	const std::string tagsKey =
 		studio::PluginToolKey(plugin, plugin.Toolbars[0], 0, plugin.Toolbars[0].Buttons[0], 0);
