@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -562,6 +563,31 @@ TEST_CASE("catch-up is capped rather than unbounded", "[world]") {
 
 	REQUIRE(universe.StatisticsOf(id).Ticks == 4);
 	CHECK(universe.StatisticsOf(id).DroppedTicks > 500);
+}
+
+TEST_CASE("catching up spends only its share of the frame", "[world]") {
+	UniverseSettings settings;
+	settings.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
+	Universe universe(settings);
+	const WorldId world = universe.Create(Named("main", 60.0));
+	bool slow = false;
+	universe.Enter(world, [&](Store &, engine::ecs::Scheduler &systems) {
+		systems.Add("slow", engine::ecs::Phase::Simulation, [&](Store &) {
+			if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(40));
+		});
+	});
+	const auto ticks = [&](float seconds) {
+		const uint64_t before = universe.StatisticsOf(world).Ticks;
+		universe.Tick(seconds);
+		return universe.StatisticsOf(world).Ticks - before;
+	};
+	// A tenth of a second owes six ticks, and cheap ones all run.
+	(void)ticks(0.1f);
+	CHECK(ticks(0.1f) == 6);
+	// A tick dearer than the share runs alone, so the next frame is not slower.
+	slow = true;
+	(void)ticks(1.0f / 60.0f);
+	CHECK(ticks(0.1f) == 1);
 }
 
 TEST_CASE("universe tuning can change between driver ticks", "[world]") {

@@ -984,7 +984,7 @@ namespace studio {
 		engine::physics::RegisterPhysicsComponents();
 
 		engine::world::UniverseSettings interactiveWorlds;
-		interactiveWorlds.MaximumCatchUpTicks = engine::world::INTERACTIVE_CATCH_UP_TICKS;
+		interactiveWorlds.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
 		Universe = std::make_unique<engine::world::Universe>(interactiveWorlds);
 		(void)Universe->OnState([](WorldId, engine::ecs::Store &store, engine::world::WorldState state) {
 			(void)engine::weather::SetWeatherWorldPaused(
@@ -5090,7 +5090,7 @@ namespace studio {
 
 		const engine::world::UniverseSettings defaults;
 		Universe->SetMode(defaults.Mode);
-		Universe->SetMaximumCatchUpTicks(engine::world::INTERACTIVE_CATCH_UP_TICKS);
+		Universe->SetMaximumCatchUpTicks(defaults.MaximumCatchUpTicks);
 		Universe->SetBusBudgetPerTick(defaults.BusBudgetPerTick);
 		Universe->SetChannelQueueLimit(defaults.ChannelQueueLimit);
 		Universe->SetChannelsPerWorld(defaults.ChannelsPerWorld);

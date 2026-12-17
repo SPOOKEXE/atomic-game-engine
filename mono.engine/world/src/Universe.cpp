@@ -643,6 +643,25 @@ namespace engine::world {
 		Settings_.Mode = mode;
 	}
 
+	void Universe::BudgetCatchUp(float frameSeconds) {
+		const size_t lanes = LaneLoads.size();
+		CatchUpByLane.assign(lanes + 1, Settings_.MaximumCatchUpTicks);
+		if (!(Settings_.CatchUpShare > 0.0f)) return;
+		std::vector<float> cost(lanes + 1);
+		for (size_t index = 0; index < Registry.size(); index++)
+			if (Registry[index] != nullptr)
+				cost[std::min<size_t>(LaneByWorld[index], lanes)] +=
+					Registry[index]->Statistics().LastTickMilliseconds;
+		const float budget = std::max(frameSeconds, 0.0f) * 1000.0f * Settings_.CatchUpShare;
+		for (size_t lane = 0; lane <= lanes; lane++)
+			if (cost[lane] * static_cast<float>(Settings_.MaximumCatchUpTicks) > budget)
+				CatchUpByLane[lane] = std::max(static_cast<int>(budget / cost[lane]), 1);
+	}
+
+	int Universe::CatchUpLimit(size_t index) const {
+		return CatchUpByLane[std::min<size_t>(LaneByWorld[index], CatchUpByLane.size() - 1)];
+	}
+
 	void Universe::SetMaximumCatchUpTicks(int ticks) {
 		RequireDriverThread("SetMaximumCatchUpTicks");
 		NoteGlobalMutation();
@@ -1207,6 +1226,7 @@ namespace engine::world {
 		// parser and rehydration check has accepted the checkpoint.
 		using std::swap;
 		swap(PresentationMessages, candidate.PresentationMessages);
+		candidate.Settings_.CatchUpShare = Settings_.CatchUpShare;
 		swap(Settings_, candidate.Settings_);
 		swap(Stats, candidate.Stats);
 		swap(Registry, candidate.Registry);
@@ -1295,6 +1315,7 @@ namespace engine::world {
 		{
 			ENGINE_PROFILE_CAT("schedule worlds", engine::core::ProfileCategory::Simulation);
 			RefreshLanes(parallel::Jobs::PinnedWorkerCount());
+			BudgetCatchUp(frameSeconds);
 			ActiveList.clear();
 			OwedList.clear();
 			ActiveLanes.clear();
@@ -1305,7 +1326,7 @@ namespace engine::world {
 					continue;
 				}
 
-				const int owed = world->Owed(frameSeconds, Settings_.MaximumCatchUpTicks);
+				const int owed = world->Owed(frameSeconds, CatchUpLimit(index));
 				if (owed <= 0) {
 					continue;
 				}

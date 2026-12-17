@@ -166,6 +166,7 @@ namespace engine::world {
 		DrainControls();
 		RouteBarrier();
 		RefreshLanes(parallel::Jobs::PinnedWorkerCount());
+		BudgetCatchUp(frameSeconds);
 		ActiveList.clear();
 		ActiveLanes.clear();
 		OwedList.clear();
@@ -175,7 +176,7 @@ namespace engine::world {
 		// They incur no Input, integration or clock advance merely for answering.
 		for (size_t at = 0; at < Registry.size(); ++at) {
 			if (!Registry[at] || IsRemote(WorldId(static_cast<uint32_t>(at)))) continue;
-			const int owed = Registry[at]->Owed(frameSeconds, Settings_.MaximumCatchUpTicks);
+			const int owed = Registry[at]->Owed(frameSeconds, CatchUpLimit(at));
 			ActiveList.push_back(Registry[at].get());
 			ActiveLanes.push_back(LaneByWorld[at]);
 			OwedList.push_back(owed);

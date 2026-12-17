@@ -600,7 +600,7 @@ namespace client {
 		ENGINE_INFO("simulation at {:.0f} Hz, rendering unlocked from it", Settings.TickRate);
 
 		engine::world::UniverseSettings interactiveWorlds;
-		interactiveWorlds.MaximumCatchUpTicks = engine::world::INTERACTIVE_CATCH_UP_TICKS;
+		interactiveWorlds.CatchUpShare = engine::world::INTERACTIVE_CATCH_UP_SHARE;
 		Universe_ = std::make_unique<engine::world::Universe>(interactiveWorlds);
 		(void)Universe_->OnState([](engine::world::WorldId,
 									engine::ecs::Store &store,

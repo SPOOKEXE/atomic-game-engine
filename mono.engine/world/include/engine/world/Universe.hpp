@@ -49,14 +49,11 @@
 
 namespace engine::world {
 
-	// The catch-up ceiling for a host that must keep presenting frames.
+	// `UniverseSettings::CatchUpShare` for a host that must keep presenting.
 	//
-	// One slow simulation tick already consumed more than its interval. Running
-	// several more before presentation multiplies the stall and feeds the next
-	// frame an even larger elapsed time. Interactive hosts therefore advance at
-	// most one owed tick per driver iteration and count the rest as dropped. A
-	// headless host keeps `UniverseSettings`' wider default for transient stalls.
-	inline constexpr int INTERACTIVE_CATCH_UP_TICKS = 1;
+	// A world whose tick is cheap keeps real time below 60 frames a second, and
+	// one whose tick is dear cannot stretch a slow frame into a slower one.
+	inline constexpr float INTERACTIVE_CATCH_UP_SHARE = 1.0f / 3.0f;
 
 	// How a universe spends its host's workers.
 	//
@@ -71,6 +68,13 @@ namespace engine::world {
 		// that fell far behind will not recover by trying to run a hundred
 		// ticks in one frame - it will only fall further behind.
 		int MaximumCatchUpTicks = 8;
+
+		// The part of a driver tick's elapsed time that catching up may spend,
+		// judged by what the last tick of every world on the same worker cost.
+		// An overdue world always gets one tick; the rest are dropped when they
+		// would cost more than this. Zero spends whatever the ticks take, which
+		// suits a host with no frame to present. Host policy, so never saved.
+		float CatchUpShare = 0.0f;
 
 		// Estimated handover cost of one lane. Active worlds take ownership of
 		// the worker pool only when overlapping them saves at least this much
@@ -1111,6 +1115,11 @@ namespace engine::world {
 		void RouteBarrier();
 		void RefreshLanes(unsigned laneCount);
 
+		// How many ticks each lane's worlds may run this driver tick, into
+		// `CatchUpByLane`. Read after `RefreshLanes`.
+		void BudgetCatchUp(float frameSeconds);
+		int CatchUpLimit(size_t index) const;
+
 		// Whether spreading `total` milliseconds of world work over `lanes`
 		// saves more than the per-lane floor costs. Lanes finish no sooner than
 		// `heaviest`, the most expensive single world, or an even share.
@@ -1181,6 +1190,8 @@ namespace engine::world {
 		std::vector<unsigned> LaneByWorld;
 		// Driver-only scratch, rebuilt from current local worlds on every refresh.
 		std::vector<size_t> LaneLoads;
+		// The tick ceiling of each lane, then of worlds on no lane.
+		std::vector<int> CatchUpByLane;
 		unsigned LaneCount = 0;
 
 		std::vector<Control> Pending;
