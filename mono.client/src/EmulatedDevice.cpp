@@ -57,7 +57,8 @@ namespace client {
 		}
 		const DevicePreset &preset = DevicePresets()[*found];
 		if (preset.Family == DeviceFamily::Headset) {
-			failure = "the client has no tracked pose for '" + std::string(id) + "'; Studio emulates headsets";
+			failure =
+				"the client has no tracked pose for '" + std::string(id) + "'; Studio emulates headsets";
 			return false;
 		}
 		Preset = *found;
@@ -106,9 +107,9 @@ namespace client {
 
 		for (const EmulatedFinger &finger : StepTouchDrag(Mouse, MouseHeld, pinch, point)) {
 			SDL_Event touch{};
-			touch.type = finger.Kind == EmulatedFinger::Phase::Down	 ? SDL_EVENT_FINGER_DOWN
+			touch.type = finger.Kind == EmulatedFinger::Phase::Down ? SDL_EVENT_FINGER_DOWN
 						 : finger.Kind == EmulatedFinger::Phase::Up ? SDL_EVENT_FINGER_UP
-																	 : SDL_EVENT_FINGER_MOTION;
+																	: SDL_EVENT_FINGER_MOTION;
 			touch.common.timestamp = event.common.timestamp;
 			touch.tfinger.touchID = 1;
 			touch.tfinger.fingerID = MOUSE_FINGER_BASE + finger.Id;

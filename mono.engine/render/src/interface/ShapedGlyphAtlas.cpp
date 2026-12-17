@@ -144,10 +144,9 @@ namespace engine::render {
 				resolved.push_back({});
 				continue;
 			}
-			const float dense =
-				glyphSize > 0.0f && std::isfinite(density)
-					? std::max(std::min(density, MAXIMUM_DENSE_SIZE / glyphSize), 1.0f)
-					: 1.0f;
+			const float dense = glyphSize > 0.0f && std::isfinite(density)
+									? std::max(std::min(density, MAXIMUM_DENSE_SIZE / glyphSize), 1.0f)
+									: 1.0f;
 			const uint16_t rasterSize = static_cast<uint16_t>(std::lround(glyphSize * dense));
 			if (rasterSize == 0) {
 				resolved.push_back({});

@@ -3522,7 +3522,8 @@ namespace studio {
 				pointers.push_back(0);
 				for (const uint32_t finger : pointers) {
 					cancelled.Finger = finger;
-					const auto emitted = GuiRouters[index].Update(store, GuiLists[index].Commands(), cancelled);
+					const auto emitted =
+						GuiRouters[index].Update(store, GuiLists[index].Commands(), cancelled);
 					events.insert(events.end(), emitted.begin(), emitted.end());
 				}
 			});

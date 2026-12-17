@@ -2734,7 +2734,8 @@ namespace engine::scene {
 		 true},
 		{"scene.TouchState",
 		 "Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, "
-		 "tap, long press, pan, swipe, pinch, rotate) with a write count each script runtime reads up to, plus whether touch is present. "
+		 "tap, long press, pan, swipe, pinch, rotate) with a write count each script runtime reads up to, "
+		 "plus whether touch is present. "
 		 "It is a machine's own input, never another's.",
 		 true},
 		{"scene.ImageGraph",

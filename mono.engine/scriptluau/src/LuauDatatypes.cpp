@@ -992,7 +992,14 @@ namespace engine::script {
 			{"UDim", UDimIndex, nullptr, UDimEqual, nullptr, nullptr, nullptr, udim},
 			{"UDim2", UDim2Index, nullptr, UDim2Equal, UDim2Add, UDim2Sub, nullptr, udim2},
 			{"Rect", RectIndex, nullptr, RectEqual, nullptr, nullptr, nullptr, rect},
-			{"Region3", Region3Index, nullptr, SameValue<AABB, TAG_REGION3>, nullptr, nullptr, nullptr, region3},
+			{"Region3",
+			 Region3Index,
+			 nullptr,
+			 SameValue<AABB, TAG_REGION3>,
+			 nullptr,
+			 nullptr,
+			 nullptr,
+			 region3},
 			{"NumberRange",
 			 NumberRangeIndex,
 			 nullptr,
@@ -1099,14 +1106,20 @@ namespace engine::script {
 	void PushDataValue(lua_State *state, const DataValue &value) {
 		std::visit(
 			[&]<class T>(const T &held) {
-				if constexpr (std::is_same_v<T, EnumMember>) PushEnumItem(state, held.Enum, held.Member);
+				if constexpr (std::is_same_v<T, EnumMember>)
+					PushEnumItem(state, held.Enum, held.Member);
 				else if constexpr (std::is_same_v<T, Vector2>)
 					*Push<T, TAG_VECTOR2>(state, "Vector2") = held;
-				else if constexpr (std::is_same_v<T, UDim>) *Push<T, TAG_UDIM>(state, "UDim") = held;
-				else if constexpr (std::is_same_v<T, UDim2>) *Push<T, TAG_UDIM2>(state, "UDim2") = held;
-				else if constexpr (std::is_same_v<T, Rect>) *Push<T, TAG_RECT>(state, "Rect") = held;
-				else if constexpr (std::is_same_v<T, AABB>) *Push<T, TAG_REGION3>(state, "Region3") = held;
-				else if constexpr (std::is_same_v<T, Ray>) *Push<T, TAG_RAY>(state, "Ray") = held;
+				else if constexpr (std::is_same_v<T, UDim>)
+					*Push<T, TAG_UDIM>(state, "UDim") = held;
+				else if constexpr (std::is_same_v<T, UDim2>)
+					*Push<T, TAG_UDIM2>(state, "UDim2") = held;
+				else if constexpr (std::is_same_v<T, Rect>)
+					*Push<T, TAG_RECT>(state, "Rect") = held;
+				else if constexpr (std::is_same_v<T, AABB>)
+					*Push<T, TAG_REGION3>(state, "Region3") = held;
+				else if constexpr (std::is_same_v<T, Ray>)
+					*Push<T, TAG_RAY>(state, "Ray") = held;
 				else if constexpr (std::is_same_v<T, NumberRange>)
 					*Push<T, TAG_NUMBER_RANGE>(state, "NumberRange") = held;
 				else if constexpr (std::is_same_v<T, NumberKeypoint>)

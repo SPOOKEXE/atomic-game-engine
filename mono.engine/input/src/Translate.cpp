@@ -814,14 +814,13 @@ namespace engine::input {
 		// held key as *released* rather than as never having been down. A listener
 		// waiting for a key-up gets one, which is what makes the state consistent
 		// rather than merely empty.
-		const bool mouseHeld =
-			PrimaryHeld() || std::any_of(
-								 PresentationPending.PrimarySamples.begin(),
-								 PresentationPending.PrimarySamples.end(),
-								 [](const PrimaryPointerSample &sample) {
-									 return sample.Cancelled && sample.Finger == 0;
-								 }
-							 );
+		const bool mouseHeld = PrimaryHeld() || std::any_of(
+													PresentationPending.PrimarySamples.begin(),
+													PresentationPending.PrimarySamples.end(),
+													[](const PrimaryPointerSample &sample) {
+														return sample.Cancelled && sample.Finger == 0;
+													}
+												);
 		// Every finger ends too: SDL sends no finger-up for a touch the window
 		// lost, and a thumbstick left held would walk the character forever.
 		for (size_t slot = 0; slot < Contacts.size(); slot++) {
@@ -978,11 +977,10 @@ namespace engine::input {
 		event.Fingers = listed;
 		if (kind == scene::TouchEventKind::Swipe) {
 			event.Fingers = Pan.Fingers;
-			event.Direction = std::abs(Pan.Total.X) >= std::abs(Pan.Total.Y)
-								  ? (Pan.Total.X > 0.0f ? scene::SwipeDirection::Right
-														: scene::SwipeDirection::Left)
-								  : (Pan.Total.Y > 0.0f ? scene::SwipeDirection::Down
-														: scene::SwipeDirection::Up);
+			event.Direction =
+				std::abs(Pan.Total.X) >= std::abs(Pan.Total.Y)
+					? (Pan.Total.X > 0.0f ? scene::SwipeDirection::Right : scene::SwipeDirection::Left)
+					: (Pan.Total.Y > 0.0f ? scene::SwipeDirection::Down : scene::SwipeDirection::Up);
 		}
 		TouchCurrent.Push(event);
 	}

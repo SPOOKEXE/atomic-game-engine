@@ -16,10 +16,8 @@ namespace engine::script {
 	}
 
 	const char *WhyNotAssignable(InvokeKind kind, const HostRole &role) {
-		if (kind == InvokeKind::Server && !role.Server)
-			return "OnServerInvoke can only be set on the server";
-		if (kind == InvokeKind::Client && !role.Client)
-			return "OnClientInvoke can only be set on a client";
+		if (kind == InvokeKind::Server && !role.Server) return "OnServerInvoke can only be set on the server";
+		if (kind == InvokeKind::Client && !role.Client) return "OnClientInvoke can only be set on a client";
 		return nullptr;
 	}
 
@@ -27,8 +25,10 @@ namespace engine::script {
 	InvokeCallbacks::Set(ecs::Entity instance, InvokeKind kind, std::optional<CallbackRef> callback) {
 		const std::pair key{instance.Id, kind};
 		const std::optional<CallbackRef> previous = Find(instance, kind);
-		if (callback.has_value()) Held.insert_or_assign(key, *callback);
-		else Held.erase(key);
+		if (callback.has_value())
+			Held.insert_or_assign(key, *callback);
+		else
+			Held.erase(key);
 		return previous;
 	}
 

@@ -3944,7 +3944,8 @@ namespace studio {
 			if (screenshotFrame) {
 				ScreenshotViewport.reset();
 				// A panel already at this size has no other shape to keep.
-				const engine::render::SceneExtent image = engine::render::SceneTextureExtent(Renderer, viewport);
+				const engine::render::SceneExtent image =
+					engine::render::SceneTextureExtent(Renderer, viewport);
 				if (image.DrawnWidth > 0 && image.DrawnHeight > 0 &&
 					(image.DrawnWidth != target.Width || image.DrawnHeight != target.Height)) {
 					ScreenshotImageViewport = viewport;

@@ -128,7 +128,6 @@ namespace engine::script {
 		return false;
 	}
 
-
 	core::Name EnumAttributeOf(const EnumMember &item) {
 		return core::Name(std::string(item.Enum.Text()) + "." + std::string(item.Member.Text()));
 	}

@@ -432,8 +432,10 @@ TEST_CASE("every datatype round-trips and any damage to one is refused or still 
 			for (const uint8_t written : {0x00, 0x01, 0x7F, 0xFF}) {
 				auto damaged = bytes;
 				damaged[index] = static_cast<std::byte>(written);
-				if (Decode(damaged, back) == CodecStatus::Ok) CHECK(Encode(back, damaged) == CodecStatus::Ok);
-				else CHECK(back.Tag == ValueTag::Nil);
+				if (Decode(damaged, back) == CodecStatus::Ok)
+					CHECK(Encode(back, damaged) == CodecStatus::Ok);
+				else
+					CHECK(back.Tag == ValueTag::Nil);
 			}
 	}
 }

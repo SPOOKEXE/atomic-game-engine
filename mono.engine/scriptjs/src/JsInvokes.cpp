@@ -121,7 +121,8 @@ namespace engine::script {
 		}
 
 		// Settles one waiting caller, and lets its settlers go.
-		void SettlePromise(JSContext *context, const JsContext::HostAwait &await, bool ok, JSValueConst value) {
+		void
+		SettlePromise(JSContext *context, const JsContext::HostAwait &await, bool ok, JSValueConst value) {
 			JSValue argument = JS_DupValue(context, value);
 			JSValue result = InvokeJsCallback(context, ok ? await.Resolve : await.Reject, 1, &argument);
 			if (JS_IsException(result)) JS_FreeValue(context, JS_GetException(context));
@@ -171,8 +172,9 @@ namespace engine::script {
 			AnswerRemoteFunction(*bound.World, *invocation.Question, ok, values);
 		}
 
-		JSValue
-		CallbackSettled(JSContext *context, JSValueConst, int argc, JSValueConst *argv, int ok, JSValueConst *data) {
+		JSValue CallbackSettled(
+			JSContext *context, JSValueConst, int argc, JSValueConst *argv, int ok, JSValueConst *data
+		) {
 			int64_t token = 0;
 			JS_ToInt64(context, &token, data[0]);
 			Settle(context, static_cast<uint64_t>(token), ok != 0, argc > 0 ? argv[0] : JS_UNDEFINED);
@@ -235,7 +237,9 @@ namespace engine::script {
 			const ecs::Entity instance = JsEntityOf(context, self);
 			const auto member = InvokeKindNamed(*bound.World, instance, CALLBACK_NAMES[kind]);
 			if (!member.has_value())
-				return JS_ThrowTypeError(context, "%s is not a member of this instance", CALLBACK_NAMES[kind]);
+				return JS_ThrowTypeError(
+					context, "%s is not a member of this instance", CALLBACK_NAMES[kind]
+				);
 			if (const char *why = WhyNotAssignable(*member, JsExecutionRole(context)))
 				return JS_ThrowTypeError(context, "%s", why);
 			const bool clears = JS_IsNull(value) || JS_IsUndefined(value);
@@ -245,7 +249,8 @@ namespace engine::script {
 			bound.InvokeHandlers.Sweep(*bound.World, release);
 			std::optional<CallbackRef> callback;
 			if (!clears) callback = Retain(context, value);
-			if (const auto previous = bound.InvokeHandlers.Set(instance, *member, callback)) release(*previous);
+			if (const auto previous = bound.InvokeHandlers.Set(instance, *member, callback))
+				release(*previous);
 			return JS_UNDEFINED;
 		}
 
@@ -306,9 +311,7 @@ namespace engine::script {
 		const auto callback = bound.InvokeHandlers.Find(function, InvokeKind::Bindable);
 		if (!callback.has_value())
 			return JS_ThrowTypeError(
-				context,
-				"Invoke: '%s' has no OnInvoke callback",
-				bound.World->GetFullName(function).c_str()
+				context, "Invoke: '%s' has no OnInvoke callback", bound.World->GetFullName(function).c_str()
 			);
 		std::vector<JSValue> arguments;
 		if (!CopyArguments(context, "Invoke", count, values, arguments)) return JS_EXCEPTION;
@@ -349,15 +352,15 @@ namespace engine::script {
 		const std::vector<ScriptValue> &items = answer.Arguments.Items;
 		const bool ok = answer.Kind == RemoteCallKind::Answer;
 		// A promise settles with one value, so several results arrive as an array.
-		JSValue value = !ok ? ErrorOf(
-								  context,
-								  items.empty() || items[0].Tag != ValueTag::String
-									  ? "the RemoteFunction gave no answer"
-									  : items[0].Text
-							  )
-						: items.empty()		? JS_UNDEFINED
-						: items.size() == 1 ? FromScriptValue(context, items[0])
-											: FromScriptValue(context, answer.Arguments);
+		JSValue value =
+			!ok ? ErrorOf(
+					  context,
+					  items.empty() || items[0].Tag != ValueTag::String ? "the RemoteFunction gave no answer"
+																		: items[0].Text
+				  )
+			: items.empty()		? JS_UNDEFINED
+			: items.size() == 1 ? FromScriptValue(context, items[0])
+								: FromScriptValue(context, answer.Arguments);
 		SettlePromise(context, await, ok, value);
 		JS_FreeValue(context, value);
 	}

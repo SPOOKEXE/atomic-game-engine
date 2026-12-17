@@ -1070,7 +1070,9 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Time", NumberKeypointGet, nullptr, static_cast<int>(KeypointField::Time)),
+				JS_CGETSET_MAGIC_DEF(
+					"Time", NumberKeypointGet, nullptr, static_cast<int>(KeypointField::Time)
+				),
 				JS_CGETSET_MAGIC_DEF(
 					"Value", NumberKeypointGet, nullptr, static_cast<int>(KeypointField::Value)
 				),
@@ -1092,14 +1094,23 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CGETSET_MAGIC_DEF("Time", ColorKeypointGet, nullptr, static_cast<int>(KeypointField::Time)),
+				JS_CGETSET_MAGIC_DEF(
+					"Time", ColorKeypointGet, nullptr, static_cast<int>(KeypointField::Time)
+				),
 				JS_CGETSET_MAGIC_DEF(
 					"Value", ColorKeypointGet, nullptr, static_cast<int>(KeypointField::Value)
 				),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, ColorKeypointNew)};
 			Install<ColorKeypoint>(
-				context, global, bound.ColorKeypointClass, "ColorSequenceKeypoint", members, 2, constructors, 1
+				context,
+				global,
+				bound.ColorKeypointClass,
+				"ColorSequenceKeypoint",
+				members,
+				2,
+				constructors,
+				1
 			);
 		}
 		{
@@ -1182,12 +1193,18 @@ namespace engine::script {
 			[&]<class T>(const T &held) -> JSValue {
 				if constexpr (std::is_same_v<T, EnumMember>)
 					return MakeJsEnumItem(context, held.Enum, held.Member);
-				else if constexpr (std::is_same_v<T, Vector2>) return Wrap(context, bound.Vector2Class, held);
-				else if constexpr (std::is_same_v<T, UDim>) return Wrap(context, bound.UDimClass, held);
-				else if constexpr (std::is_same_v<T, UDim2>) return Wrap(context, bound.UDim2Class, held);
-				else if constexpr (std::is_same_v<T, Rect>) return Wrap(context, bound.RectClass, held);
-				else if constexpr (std::is_same_v<T, AABB>) return Wrap(context, bound.Region3Class, held);
-				else if constexpr (std::is_same_v<T, Ray>) return Wrap(context, bound.RayClass, held);
+				else if constexpr (std::is_same_v<T, Vector2>)
+					return Wrap(context, bound.Vector2Class, held);
+				else if constexpr (std::is_same_v<T, UDim>)
+					return Wrap(context, bound.UDimClass, held);
+				else if constexpr (std::is_same_v<T, UDim2>)
+					return Wrap(context, bound.UDim2Class, held);
+				else if constexpr (std::is_same_v<T, Rect>)
+					return Wrap(context, bound.RectClass, held);
+				else if constexpr (std::is_same_v<T, AABB>)
+					return Wrap(context, bound.Region3Class, held);
+				else if constexpr (std::is_same_v<T, Ray>)
+					return Wrap(context, bound.RayClass, held);
 				else if constexpr (std::is_same_v<T, NumberRange>)
 					return Wrap(context, bound.NumberRangeClass, held);
 				else if constexpr (std::is_same_v<T, NumberKeypoint>)

@@ -437,14 +437,18 @@ check(refused(() => target.insert(staged(), 1, "parse", "load")), "wrong order")
 
 TEST_CASE("an uncaught traceback and a failed thread's labels reach the report", "[script][debug]") {
 	World luau(script::Language::Luau);
-	CHECK_FALSE(luau.Runtime->Run("local function deep() error(debug.traceback('late')) end deep()", "game/Bad.luau"));
+	CHECK_FALSE(
+		luau.Runtime->Run("local function deep() error(debug.traceback('late')) end deep()", "game/Bad.luau")
+	);
 	CHECK(luau.Runtime->LastError().starts_with("late\n"));
 	CHECK(luau.Runtime->LastError().find("function deep") != std::string::npos);
 	CHECK_FALSE(luau.Runtime->Run("debug.addlabel('loading') error('gone')", "game/Bad.luau"));
 	CHECK(luau.Runtime->LastError().find("label loading") != std::string::npos);
 
 	World javascript(script::Language::JavaScript);
-	CHECK_FALSE(javascript.Runtime->Run("function deep() { throw debug.traceback('late'); } deep();", "game/Bad.js"));
+	CHECK_FALSE(
+		javascript.Runtime->Run("function deep() { throw debug.traceback('late'); } deep();", "game/Bad.js")
+	);
 	CHECK(javascript.Runtime->LastError().starts_with("late\n    at deep (game/Bad.js:1:"));
 }
 

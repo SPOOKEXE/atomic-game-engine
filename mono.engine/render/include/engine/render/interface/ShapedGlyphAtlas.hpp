@@ -42,7 +42,7 @@ namespace engine::render {
 	class ShapedGlyphAtlas {
 	  public:
 		static constexpr uint16_t PAGE_EXTENT = 1024; // Page width and height in pixels.
-		static constexpr uint16_t MAXIMUM_PAGES = 4; // Maximum resident pages.
+		static constexpr uint16_t MAXIMUM_PAGES = 4;  // Maximum resident pages.
 
 		// The em size past which a dense screen's text is enlarged rather than
 		// rasterised at its own pixels, so a title does not fill the atlas.

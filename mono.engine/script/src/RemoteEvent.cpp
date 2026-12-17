@@ -114,7 +114,9 @@ namespace engine::script {
 			}
 			ScriptValue why(ValueTag::Array);
 			why.Items.emplace_back(ValueTag::String).Text = "too many calls were waiting";
-			const RemoteEventArrival question{call.Kind, call.Question, call.Event, call.Sender, call.ToServer};
+			const RemoteEventArrival question{
+				call.Kind, call.Question, call.Event, call.Sender, call.ToServer
+			};
 			AnswerRemoteFunction(store, question, false, why);
 		}
 
@@ -208,7 +210,10 @@ namespace engine::script {
 			traffic.Open.emplace(question.Question, OpenQuestion{question.Event, peer});
 			if (peer == ecs::NULL_ENTITY)
 				Push(call.World(), traffic.ToServer, std::move(question), "the queue to the server");
-			else Push(call.World(), traffic.ToPlayers[peer.Id], std::move(question), "the queue to one player");
+			else
+				Push(
+					call.World(), traffic.ToPlayers[peer.Id], std::move(question), "the queue to one player"
+				);
 		}
 
 		// Matches an answer to the question it names. False drops it: nobody asked,
@@ -235,7 +240,7 @@ namespace engine::script {
 				RemoteEventArrival failure{RemoteCallKind::Failure, question, open.Function, open.Peer};
 				failure.Arguments = ScriptValue(ValueTag::Array);
 				failure.Arguments.Items.emplace_back(ValueTag::String).Text =
-					open.Dropped					 ? "too many calls were waiting"
+					open.Dropped				 ? "too many calls were waiting"
 					: store.Alive(open.Function) ? "the player left before answering"
 												 : "the RemoteFunction was destroyed before it answered";
 				taken.push_back(std::move(failure));
@@ -291,11 +296,9 @@ namespace engine::script {
 		const Entity player = call.AsInstance(0);
 		if (!call.World().Alive(player) || !call.World().IsA(player, scene::PlayerClass()))
 			call.Raise("InvokeClient needs a Player as its first argument");
-		Ask(
-			call,
+		Ask(call,
 			ReadCall(call, "InvokeClient", 1, REMOTE_EVENT_MAXIMUM_PUSH_BYTES, RemoteCallKind::Ask),
-			player
-		);
+			player);
 	}
 
 	void AnswerRemoteFunction(
@@ -320,14 +323,10 @@ namespace engine::script {
 			);
 		}
 		RemoteTraffic &traffic = Reach(store);
-		if (answer.ToServer) Push(store, traffic.ToServer, std::move(answer), "the queue to the server");
+		if (answer.ToServer)
+			Push(store, traffic.ToServer, std::move(answer), "the queue to the server");
 		else if (question.Sender == ecs::NULL_ENTITY || store.Alive(question.Sender))
-			Push(
-				store,
-				traffic.ToPlayers[question.Sender.Id],
-				std::move(answer),
-				"the queue to one player"
-			);
+			Push(store, traffic.ToPlayers[question.Sender.Id], std::move(answer), "the queue to one player");
 	}
 
 	void ForgetRemoteQuestion(Store &store, uint64_t question) {
@@ -469,9 +468,7 @@ namespace engine::script {
 				held.push_back(std::move(call));
 				continue;
 			}
-			RemoteEventArrival arrival{
-				call.Kind, call.Question, call.Event, call.Sender, call.ToServer, {}
-			};
+			RemoteEventArrival arrival{call.Kind, call.Question, call.Event, call.Sender, call.ToServer, {}};
 			if (Decode(*call.Arguments, arrival.Arguments, true) != CodecStatus::Ok ||
 				arrival.Arguments.Tag != ValueTag::Array) {
 				ENGINE_WARN("remote events: malformed arguments for '{}'", store.GetFullName(call.Event));

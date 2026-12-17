@@ -282,8 +282,10 @@ namespace engine::script {
 			}
 
 			case HostTag::Data:
-				if (value.Data != nullptr) PushScriptValue(state, *value.Data);
-				else lua_pushnil(state);
+				if (value.Data != nullptr)
+					PushScriptValue(state, *value.Data);
+				else
+					lua_pushnil(state);
 				return;
 
 			case HostTag::Array: {

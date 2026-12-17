@@ -408,7 +408,8 @@ namespace engine::script {
 		}
 		std::string firstError;
 		InputEdges &edges = ContextOf(state).ReportedInput;
-		for (const core::Name changed : edges.TakeChangedProperties(ReadInputDevices(*ContextOf(state).World)))
+		for (const core::Name changed :
+			 edges.TakeChangedProperties(ReadInputDevices(*ContextOf(state).World)))
 			FireInputSignal(state, changed, [] { return 0; }, firstError);
 		if (input != nullptr) edges.PrimeFocus(*input);
 		const bool touched = touches != nullptr && edges.TouchPending(*touches);

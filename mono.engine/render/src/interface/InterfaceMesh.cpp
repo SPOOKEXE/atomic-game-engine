@@ -611,7 +611,8 @@ namespace engine::render {
 				.Radius = command.CornerRadius,
 				.Underlap = command.Underlap,
 				.Turned = command.Rotation != 0.0f,
-				.Snap = density == 1.0f && !command.Spatial && scaleOf(command.Collector) == Vector2{1.0f, 1.0f},
+				.Snap =
+					density == 1.0f && !command.Spatial && scaleOf(command.Collector) == Vector2{1.0f, 1.0f},
 			};
 
 			switch (command.Kind) {

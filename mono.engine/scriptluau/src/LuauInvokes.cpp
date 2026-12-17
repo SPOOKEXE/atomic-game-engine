@@ -37,7 +37,8 @@ namespace engine::script {
 			lua_pushnil(state);
 			while (lua_next(state, index) != 0) {
 				if (!PushCopy(state, lua_gettop(state), depth + 1, why)) {
-					if (lua_type(state, -2) == LUA_TSTRING) why.Under(std::string_view(lua_tostring(state, -2)));
+					if (lua_type(state, -2) == LUA_TSTRING)
+						why.Under(std::string_view(lua_tostring(state, -2)));
 					lua_pop(state, 3);
 					return false;
 				}
@@ -116,7 +117,8 @@ namespace engine::script {
 			if (invocation.Question.has_value()) {
 				ScriptValue values;
 				bool answered = ok;
-				if (ok) answered = ReadAnswer(thread, 2, values);
+				if (ok)
+					answered = ReadAnswer(thread, 2, values);
 				else {
 					const std::string why = ReasonAt(thread, 2);
 					ENGINE_ERROR("a RemoteFunction callback failed: {}", why);
@@ -189,8 +191,8 @@ namespace engine::script {
 			const int status = lua_resume(thread, state, count + 1);
 			if (status == LUA_OK) return LUA_OK;
 			if (status == LUA_YIELD && ThreadIsScheduled(context, thread)) return LUA_YIELD;
-			const std::string why = status == LUA_YIELD ? "the callback yielded with nothing to resume it"
-														: ReasonAt(thread, -1);
+			const std::string why =
+				status == LUA_YIELD ? "the callback yielded with nothing to resume it" : ReasonAt(thread, -1);
 			// A thread that ended this way runs nothing more, so its answer is put
 			// on a fresh one.
 			lua_settop(state, base);
@@ -266,7 +268,8 @@ namespace engine::script {
 		invocation.Question->Arguments = {};
 		if (StartCallback(state, *callback, count, thread) == LUA_YIELD)
 			context.Invocations.insert_or_assign(thread, std::move(invocation));
-		else Deliver(thread, invocation);
+		else
+			Deliver(thread, invocation);
 		lua_pop(state, 1);
 	}
 

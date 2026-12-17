@@ -401,8 +401,10 @@ namespace engine::script {
 			return;
 		}
 		default:
-			if (value.Data != nullptr) PushDataValue(state, *value.Data);
-			else lua_pushnil(state);
+			if (value.Data != nullptr)
+				PushDataValue(state, *value.Data);
+			else
+				lua_pushnil(state);
 			return;
 		}
 	}

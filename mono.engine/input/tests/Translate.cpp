@@ -13,9 +13,10 @@
 #include <engine/testing/Suite.hpp>
 
 #include <SDL3/SDL_events.h>
-#include <algorithm>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
 
 TEST_SUITE_ID("engine.input.translate")
 TEST_DEPENDS("engine.scene.input")
@@ -724,7 +725,8 @@ namespace {
 		return found;
 	}
 
-	void Finger(Translator &translator, SDL_EventType type, SDL_FingerID finger, float x, float y, uint64_t ms) {
+	void
+	Finger(Translator &translator, SDL_EventType type, SDL_FingerID finger, float x, float y, uint64_t ms) {
 		REQUIRE(translator.HandleEvent(FingerEvent(type, finger, x, y, ms * 1'000'000)));
 	}
 }

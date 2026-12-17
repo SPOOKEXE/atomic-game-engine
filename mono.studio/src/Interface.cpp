@@ -36,10 +36,10 @@
 #include <studio/Config.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
-#include <utility>
 #include <studio/PlayLink.hpp>
 #include <studio/Presentation.hpp>
 #include <studio/Widgets.hpp>
+#include <utility>
 #include <vector>
 
 namespace studio {

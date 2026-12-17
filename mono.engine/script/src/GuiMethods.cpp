@@ -238,9 +238,7 @@ namespace engine::script {
 			const gui::ScreenAreas areas = ScreenOf(call, "GetGuiInset");
 			const core::Rect &whole = areas.Of(gui::ScreenInsets::None);
 			const core::Rect &kept = areas.Of(gui::ScreenInsets::CoreUISafeInsets);
-			call.ReturnVector2s(
-				std::array<core::Vector2, 2>{kept.Min - whole.Min, whole.Max - kept.Max}
-			);
+			call.ReturnVector2s(std::array<core::Vector2, 2>{kept.Min - whole.Min, whole.Max - kept.Max});
 		}
 
 		void EmulateClick(ScriptCall &call) {

@@ -268,9 +268,11 @@ TEST_CASE(
 		return script::AcceptRemoteEvent(server.Store, message, server.Player);
 	});
 	server.Beat();
-	CHECK(server.Made("Vector2 Vector3 CFrame Color3 UDim UDim2 Rect Region3 Ray NumberRange NumberSequence "
-					  "ColorSequence NumberSequenceKeypoint ColorSequenceKeypoint EnumItem TweenInfo DateTime "
-					  "buffer Instance"));
+	CHECK(server.Made(
+		"Vector2 Vector3 CFrame Color3 UDim UDim2 Rect Region3 Ray NumberRange NumberSequence "
+		"ColorSequence NumberSequenceKeypoint ColorSequenceKeypoint EnumItem TweenInfo DateTime "
+		"buffer Instance"
+	));
 	script::DeliverRemoteEvents(server.Store, server.Player, [&](std::span<const std::byte> message) {
 		return script::AcceptRemoteEvent(client.Store, message);
 	});

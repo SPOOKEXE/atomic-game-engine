@@ -3051,8 +3051,7 @@ namespace engine::gui {
 	Rect InsetArea(const Screen &screen, ScreenInsets insets) {
 		if (!ValidDisplay(screen)) return {};
 		const Screen logical = CollectorProfile(screen);
-		if (insets == ScreenInsets::None)
-			return Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+		if (insets == ScreenInsets::None) return Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
 
 		float left = logical.SafeArea.Left;
 		float top = logical.SafeArea.Top;

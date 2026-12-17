@@ -572,7 +572,9 @@ TEST_CASE(
 	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(zoomed).margin(0.05f));
 	client.Touch(scene::TouchEventKind::Ended, 7, {1100.0f, 400.0f}, {1200.0f, 400.0f});
 	client.Frames(1);
-	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == Approx(1.0f).margin(1e-3f));
+	CHECK(
+		game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == Approx(1.0f).margin(1e-3f)
+	);
 	client.Touch(scene::TouchEventKind::Ended, 6, {200.0f, 540.0f}, {200.0f, 600.0f});
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);

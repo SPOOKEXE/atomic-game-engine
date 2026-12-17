@@ -527,8 +527,8 @@ namespace engine::script {
 		// A touch screen was found, or a finger has landed.
 		devices.Touch = offers(scene::DeviceInput::Touch, touches != nullptr && touches->Enabled);
 		// A pad plugged into the desk works on an emulated phone too.
-		devices.Gamepad =
-			offers(scene::DeviceInput::Gamepad, false) || (controllers != nullptr && controllers->AnyConnected());
+		devices.Gamepad = offers(scene::DeviceInput::Gamepad, false) ||
+						  (controllers != nullptr && controllers->AnyConnected());
 		devices.Headset =
 			offers(scene::DeviceInput::Headset, true) && store.Resource<scene::HeadsetState>() != nullptr;
 		if (input != nullptr) {

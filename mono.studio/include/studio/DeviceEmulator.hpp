@@ -26,9 +26,9 @@
 #include <engine/scene/characters/Controller.hpp>
 #include <engine/scene/characters/Device.hpp>
 
-#include <client/DevicePresets.hpp>
 #include <glm/glm.hpp>
 
+#include <client/DevicePresets.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <optional>

@@ -250,7 +250,10 @@ TEST_CASE(
 		CHECK(world.Where(above).Clip == whole);
 		// Placed above its canvas, an element shows under the top bar and stops
 		// only at the cutout.
-		CHECK(covers(ScreenInsets::CoreUISafeInsets, true) == engine::core::Rect{Vector2{20.0f, 70.0f}, Vector2{760.0f, 550.0f}});
+		CHECK(
+			covers(ScreenInsets::CoreUISafeInsets, true) ==
+			engine::core::Rect{Vector2{20.0f, 70.0f}, Vector2{760.0f, 550.0f}}
+		);
 		CHECK(world.Where(above).AbsolutePosition.Y == Approx(50.0f));
 		CHECK(world.Where(above).Clip == device);
 	}

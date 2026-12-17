@@ -62,9 +62,7 @@ namespace engine::script {
 			CodecStatus why = CodecStatus::Ok;
 
 			if (!call.ReadValue(index, value, why)) {
-				call.Raise(
-					("the value cannot cross a world boundary: " + call.Refused(why)).c_str()
-				);
+				call.Raise(("the value cannot cross a world boundary: " + call.Refused(why)).c_str());
 			}
 
 			std::vector<std::byte> bytes;

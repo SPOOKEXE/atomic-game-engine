@@ -751,9 +751,12 @@ namespace engine::script {
 				bool marked = false;
 				bool typed = false;
 				for (const auto &[key, value] : object.Entries) {
-					if (key == "m") marked = value.Tag == ValueTag::Nil;
-					else if (key == "t") typed = value.Tag == ValueTag::String && value.Text == "buffer";
-					else if (key == "base64" && value.Tag == ValueTag::String) encoded = &value.Text;
+					if (key == "m")
+						marked = value.Tag == ValueTag::Nil;
+					else if (key == "t")
+						typed = value.Tag == ValueTag::String && value.Text == "buffer";
+					else if (key == "base64" && value.Tag == ValueTag::String)
+						encoded = &value.Text;
 				}
 				std::vector<std::byte> bytes;
 				if (!marked || !typed || encoded == nullptr || !core::DecodeBase64(*encoded, bytes)) return;

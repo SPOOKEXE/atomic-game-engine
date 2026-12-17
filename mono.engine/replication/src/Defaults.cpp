@@ -305,8 +305,7 @@ namespace engine::replication {
 		// on the client whole", which is the case that exists to catch exactly
 		// this. An authored `Camera` instance is scene content like any other.
 		if (component == "scene.ActiveCamera" || component == "scene.ViewportPoints" ||
-			component == "scene.LocalMoveIntent" ||
-			component == "scene.RenderPose") {
+			component == "scene.LocalMoveIntent" || component == "scene.RenderPose") {
 			return true;
 		}
 

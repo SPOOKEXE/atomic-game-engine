@@ -728,7 +728,9 @@ TEST_CASE("a tween refuses a property with no midpoint, in both languages", "[sc
 	}
 }
 
-TEST_CASE("a script reads the screen's insets and picks which area a ScreenGui covers", "[scripting][guisurface]") {
+TEST_CASE(
+	"a script reads the screen's insets and picks which area a ScreenGui covers", "[scripting][guisurface]"
+) {
 	for (const Language language : LANGUAGES) {
 		INFO((language == Language::Luau ? "luau" : "javascript"));
 		Interface world("guisurface.insets");
@@ -741,9 +743,7 @@ TEST_CASE("a script reads the screen's insets and picks which area a ScreenGui c
 
 		const auto runtime = MakeRuntime(world.Data, language);
 		REQUIRE(runtime != nullptr);
-		const std::string source =
-			Note(language) +
-			(language == Language::Luau ? R"(
+		const std::string source = Note(language) + (language == Language::Luau ? R"(
 			local service = game:GetService('GuiService')
 			local gui = game:GetService('Players').LocalPlayer.PlayerGui
 			local near, far = service:GetGuiInset()
@@ -764,7 +764,7 @@ TEST_CASE("a script reads the screen's insets and picks which area a ScreenGui c
 			note(near.X .. ' ' .. far.Y .. ' ' .. safe.Min.X .. ' ' .. safe.Max.X .. ' ' .. safe.Max.Y .. ' '
 				.. whole.Max.X .. ' ' .. bar.Max.Y)
 		)"
-									: R"(
+																				: R"(
 			const service = game.GetService('GuiService');
 			const gui = game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui');
 			const [near, far] = service.GetGuiInset();

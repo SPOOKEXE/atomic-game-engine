@@ -230,7 +230,8 @@ namespace studio {
 		const size_t focused = FocusedIsViewport ? FocusedViewport : 0;
 		if (IsReplicaWorld(ViewportWorld(focused)) && ViewportOpen(focused)) return focused;
 		for (size_t index = 0; index <= Extras.size(); index++) {
-			if (ViewportOpen(index) && IsReplicaWorld(ViewportWorld(index)) && EmulatesTouch(index)) return index;
+			if (ViewportOpen(index) && IsReplicaWorld(ViewportWorld(index)) && EmulatesTouch(index))
+				return index;
 		}
 		return focused;
 	}
@@ -270,9 +271,7 @@ namespace studio {
 	void Editor::PlayQueuedTouches(size_t index) {
 		std::vector<engine::control::TouchAutomationEvent> touches;
 		touches.swap(PlayedInput->PendingLifts);
-		touches.insert(
-			touches.end(), PlayedInput->PendingTouches.begin(), PlayedInput->PendingTouches.end()
-		);
+		touches.insert(touches.end(), PlayedInput->PendingTouches.begin(), PlayedInput->PendingTouches.end());
 		PlayedInput->PendingTouches.clear();
 		if (EmulatesTouch(index)) {
 			const engine::core::Vector2 canvas = DeviceCanvas(index);

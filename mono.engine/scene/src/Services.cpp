@@ -1097,11 +1097,10 @@ namespace engine::scene {
 			{"Terrain", "Read-only: the world's Terrain instance."},
 		};
 
-		constexpr ecs::PropertyDoc SOUND_SERVICE_PROPERTY_DOCS[] =
-			{
-				{"Volume",
-				 "Linear level of every sound in the world, over each sound's and group's own; 1 is as "
-				 "authored."},
+		constexpr ecs::PropertyDoc SOUND_SERVICE_PROPERTY_DOCS[] = {
+			{"Volume",
+			 "Linear level of every sound in the world, over each sound's and group's own; 1 is as "
+			 "authored."},
 		};
 
 		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {

@@ -160,7 +160,8 @@ namespace engine::script {
 			if (lift.Kind != scene::TouchEventKind::Ended) continue;
 			for (uint64_t landed = from; landed < index; landed++) {
 				const scene::TouchEvent &event = touches.At(landed);
-				if (event.Kind == scene::TouchEventKind::Started && event.Contact == lift.Contact) return index;
+				if (event.Kind == scene::TouchEventKind::Started && event.Contact == lift.Contact)
+					return index;
 			}
 		}
 		return touches.Written;
@@ -292,11 +293,12 @@ namespace engine::script {
 
 	bool ActionStack::Admit(const InputReport &report, bool taken) {
 		const auto held = std::find_if(Held.begin(), Held.end(), [&report](const InputClaim &claim) {
-			return claim.Key == report.Key && claim.Source == report.Source && claim.Contact == report.Contact;
+			return claim.Key == report.Key && claim.Source == report.Source &&
+				   claim.Contact == report.Contact;
 		});
 		const bool heard = held != Held.end();
 		if (report.State == core::Name("Begin")) {
-			if (!taken && !heard) 
+			if (!taken && !heard)
 				Held.push_back({.Key = report.Key, .Source = report.Source, .Contact = report.Contact});
 			return !taken;
 		}

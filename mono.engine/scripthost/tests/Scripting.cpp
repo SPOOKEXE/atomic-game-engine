@@ -2437,7 +2437,9 @@ TEST_CASE("a button and the service hand over one InputObject per finger", "[scr
 		const Entity trace = MakeLog(store);
 		const Entity button = store.CreateInstance(engine::gui::GuiClass("TextButton"), "Attack");
 		REQUIRE(store.SetParent(button, engine::scene::WorkspaceOf(store)));
-		MustRun(*runtime, language == Language::Luau ? R"(
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
 			local UIS = game:GetService('UserInputService')
 			local button = workspace:FindFirstChild('Attack')
 			local active, log = nil, ''
@@ -2447,7 +2449,8 @@ TEST_CASE("a button and the service hand over one InputObject per finger", "[scr
 				log ..= if input == active then 'mine;' else 'other;'
 				trace.Name = log
 			end)
-		)" : R"(
+		)"
+									   : R"(
 			const UIS = game.GetService('UserInputService');
 			const button = workspace.FindFirstChild('Attack');
 			let active = null, log = '';
@@ -2457,7 +2460,8 @@ TEST_CASE("a button and the service hand over one InputObject per finger", "[scr
 				log += input === active ? 'mine;' : 'other;';
 				trace.Name = log;
 			});
-		)");
+		)"
+		);
 		REQUIRE(runtime->Heartbeat(0.016f));
 		const auto touch = [&](TouchEventKind kind, uint32_t contact) {
 			TouchEvent event;
@@ -2516,7 +2520,9 @@ TEST_CASE("touch gestures carry Roblox's arguments, and a changed device is hear
 		const auto runtime = MakeRuntime(store, language);
 		REQUIRE(runtime != nullptr);
 		const Entity trace = MakeLog(store);
-		MustRun(*runtime, language == Language::Luau ? R"(
+		MustRun(
+			*runtime,
+			language == Language::Luau ? R"(
 			local UIS = game:GetService('UserInputService')
 			local log = ''
 			local trace = workspace:FindFirstChild('Log')
@@ -2548,7 +2554,8 @@ TEST_CASE("touch gestures carry Roblox's arguments, and a changed device is hear
 				end)
 			end
 			note(UIS.PreferredInput.Name, pcall(UIS.GetPropertyChangedSignal, UIS, 'Nothing') == false)
-		)" : R"(
+		)"
+									   : R"(
 			const UIS = game.GetService('UserInputService');
 			let log = '';
 			const trace = workspace.FindFirstChild('Log');
@@ -2578,7 +2585,8 @@ TEST_CASE("touch gestures carry Roblox's arguments, and a changed device is hear
 			let refused = false;
 			try { UIS.GetPropertyChangedSignal('Nothing'); } catch { refused = true; }
 			note(UIS.PreferredInput.Name, refused);
-		)");
+		)"
+		);
 		REQUIRE(runtime->Heartbeat(0.016f));
 
 		auto *ring = store.ResourceMutable<engine::scene::TouchState>();
@@ -2617,7 +2625,9 @@ TEST_CASE("touch gestures carry Roblox's arguments, and a changed device is hear
 		REQUIRE(runtime->Heartbeat(0.016f));
 		REQUIRE(runtime->Heartbeat(0.016f));
 		const std::string heard(store.InstanceNameOf(trace).Text());
-		CHECK(heard.ends_with("world 40 false;KeyboardEnabled false;TouchEnabled true;PreferredInput Touch;"));
+		CHECK(
+			heard.ends_with("world 40 false;KeyboardEnabled false;TouchEnabled true;PreferredInput Touch;")
+		);
 	}
 }
 

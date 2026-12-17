@@ -559,7 +559,9 @@ TEST_CASE(
 	CHECK(PickScreen(world.Data, world.List.Commands(), Vector2{40.0f, 60.0f}) == button);
 }
 
-TEST_CASE("a backdrop over the safe area draws under the cutouts, and nothing else does", "[gui][compile][display]") {
+TEST_CASE(
+	"a backdrop over the safe area draws under the cutouts, and nothing else does", "[gui][compile][display]"
+) {
 	World world("gui_compile.fullscreen_extension");
 	world.Request.Display.SafeArea = DisplayInsets{47.0f, 0.0f, 47.0f, 21.0f};
 	const Entity screen = world.Make("ScreenGui");

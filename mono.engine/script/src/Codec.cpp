@@ -120,9 +120,12 @@ namespace engine::script {
 			const auto udim = [&](auto &dimension) {
 				return visit(dimension.Scale) && visit(dimension.Offset);
 			};
-			if constexpr (std::is_same_v<Plain, core::Vector2>) return vector2(value);
-			else if constexpr (std::is_same_v<Plain, core::UDim>) return udim(value);
-			else if constexpr (std::is_same_v<Plain, core::UDim2>) return udim(value.X) && udim(value.Y);
+			if constexpr (std::is_same_v<Plain, core::Vector2>)
+				return vector2(value);
+			else if constexpr (std::is_same_v<Plain, core::UDim>)
+				return udim(value);
+			else if constexpr (std::is_same_v<Plain, core::UDim2>)
+				return udim(value.X) && udim(value.Y);
 			else if constexpr (std::is_same_v<Plain, core::Rect>)
 				return vector2(value.Min) && vector2(value.Max);
 			else if constexpr (std::is_same_v<Plain, core::AABB>)
@@ -226,8 +229,7 @@ namespace engine::script {
 		constexpr auto FIRST_DATA_TAG = static_cast<size_t>(ValueTag::Vector2);
 
 		static_assert(
-			std::variant_size_v<DataValue> ==
-			static_cast<size_t>(ValueTag::EnumItem) - FIRST_DATA_TAG + 1
+			std::variant_size_v<DataValue> == static_cast<size_t>(ValueTag::EnumItem) - FIRST_DATA_TAG + 1
 		);
 
 		// Reads the datatype `tag` names.
@@ -459,8 +461,7 @@ namespace engine::script {
 				}
 
 				for (uint32_t index = 0; index < count; index++) {
-					const CodecStatus status =
-						Read(cursor, out.Items.emplace_back(), depth + 1, instances);
+					const CodecStatus status = Read(cursor, out.Items.emplace_back(), depth + 1, instances);
 					if (status != CodecStatus::Ok) {
 						return status;
 					}

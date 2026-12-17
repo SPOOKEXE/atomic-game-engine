@@ -784,11 +784,12 @@ TEST_CASE(
 		replica.Tick();
 		replica.Tick();
 		REQUIRE(scripts->Run(
-			javascript ? "game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui').FindFirstChild('Chat')"
-						 ".FindFirstChild('Window').FindFirstChild('Channels').FindFirstChild('System')"
-						 ".VirtualLeftClick();\n"
-					   : "game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Channels.System:"
-						 "VirtualLeftClick()\n",
+			javascript
+				? "game.GetService('Players').LocalPlayer.FindFirstChild('PlayerGui').FindFirstChild('Chat')"
+				  ".FindFirstChild('Window').FindFirstChild('Channels').FindFirstChild('System')"
+				  ".VirtualLeftClick();\n"
+				: "game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Channels.System:"
+				  "VirtualLeftClick()\n",
 			"tab"
 		));
 		replica.Tick();

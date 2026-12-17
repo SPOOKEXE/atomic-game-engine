@@ -495,8 +495,7 @@ namespace engine::scene {
 			}
 			ecs::EnumTable::Register("SwipeDirection", swipes);
 			ecs::EnumTable::Register(
-				"PreferredInput",
-				std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
+				"PreferredInput", std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
 			);
 
 			ecs::EnumTable::Register(

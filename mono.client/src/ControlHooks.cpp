@@ -281,8 +281,10 @@ namespace client {
 						engine::control::Tool{
 							"screenshot",
 							"Queues one PNG of the shown world and its interface, as F2 does, without "
-							"pressing a key the game would see: 1920x1080, or an emulated device's own pixels. "
-							"Answers the folder it is written to; the newest file there is the picture once the "
+							"pressing a key the game would see: 1920x1080, or an emulated device's own "
+							"pixels. "
+							"Answers the folder it is written to; the newest file there is the picture once "
+							"the "
 							"log says it was saved.",
 							[] { return nlohmann::json{{"type", "object"}}; },
 							[this](const nlohmann::json &, std::string &failure) -> nlohmann::json {
@@ -327,8 +329,11 @@ namespace client {
 							[this](const nlohmann::json &arguments, std::string &failure) -> nlohmann::json {
 								using nlohmann::json;
 								if (arguments.contains("device") || arguments.contains("landscape")) {
-									const std::string id = arguments.value("device", std::string(Device.Selected().Id));
-									if (!EmulateDevice(id, arguments.value("landscape", Device.Landscape), failure))
+									const std::string id =
+										arguments.value("device", std::string(Device.Selected().Id));
+									if (!EmulateDevice(
+											id, arguments.value("landscape", Device.Landscape), failure
+										))
 										return nullptr;
 								}
 								json presets = json::array();
