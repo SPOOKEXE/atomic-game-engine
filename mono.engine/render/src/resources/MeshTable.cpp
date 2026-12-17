@@ -390,7 +390,14 @@ namespace engine::render {
 				Release(FreeIndices, indexAt, mesh.Indices.size(), Generation);
 			}
 			if (carrying && !growAttributes) Release(FreeAttributes, attributeAt, records, Generation);
-			ENGINE_WARN("mesh table: full, refusing {}", name.Text());
+			ENGINE_WARN(
+				"mesh table: full, refusing {} of {} vertices and {} indices beside {} and {}",
+				name.Text(),
+				mesh.Vertices.size(),
+				mesh.Indices.size(),
+				HostVertices.size(),
+				HostIndices.size()
+			);
 			return false;
 		}
 

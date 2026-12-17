@@ -238,10 +238,13 @@ namespace engine::render {
 		// reasoning `assets::Mesh::MAXIMUM_VERTICES` carries one level down:
 		// this one bounds the *sum*, because a game fetching a thousand valid
 		// meshes is a thousand valid allocations.
-		static constexpr size_t MAXIMUM_VERTICES = 8u * 1024u * 1024u;
+		//
+		// Four of the largest mesh `assets::Mesh` reads, because Studio Play
+		// holds a world three times: as edited, as served and as joined.
+		static constexpr size_t MAXIMUM_VERTICES = 16u * 1024u * 1024u;
 
 		// The same, for indices.
-		static constexpr size_t MAXIMUM_INDICES = 32u * 1024u * 1024u;
+		static constexpr size_t MAXIMUM_INDICES = 64u * 1024u * 1024u;
 
 		// How many flushes a freed run waits before it may be handed out again.
 		//
