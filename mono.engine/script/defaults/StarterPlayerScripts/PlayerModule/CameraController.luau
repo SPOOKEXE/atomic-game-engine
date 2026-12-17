@@ -78,6 +78,8 @@ local BODY_FADE_END = 0.5
 local OCCLUSION_CASTS = 16
 -- The tag a part wears to be looked straight through.
 local IGNORE_TAG = "IgnorePoppercam"
+-- From this much Transparency on, a part hides nothing and the arm passes it.
+local SEE_THROUGH = 0.25
 -- Radians per pixel of a one-finger touch drag.
 local TOUCH_RADIANS_PER_PIXEL = 0.006
 
@@ -277,6 +279,8 @@ local function followTransit(root: BasePart)
 	scale = crossed
 end
 
+-- Whether the arm looks through `part`: the subject, any player's character,
+-- anything tagged IgnorePoppercam, and what is see-through or does not collide.
 local function isIgnored(part: Instance, character: Instance?): boolean
 	if character ~= nil and part:IsDescendantOf(character) then
 		return true
@@ -284,7 +288,19 @@ local function isIgnored(part: Instance, character: Instance?): boolean
 	if part:HasTag(IGNORE_TAG) then
 		return true
 	end
-	return part:IsA("BasePart") and not (part :: BasePart).CanCollide
+	if part:IsA("BasePart") then
+		local base = part :: BasePart
+		if not base.CanCollide or base.Transparency >= SEE_THROUGH then
+			return true
+		end
+	end
+	for _, player in Players:GetPlayers() do
+		local other = player.Character
+		if other ~= nil and part:IsDescendantOf(other) then
+			return true
+		end
+	end
+	return false
 end
 
 -- How far along a unit `direction` from `at` the ray leaves `part`'s box. A
@@ -307,8 +323,7 @@ local function exitAlong(part: BasePart, at: Vector3, direction: Vector3): numbe
 end
 
 -- How far along a unit `direction` from `from` the arm may reach, at most
--- `length`, and the first blocker. Ignorable parts (the character, anything
--- tagged IgnorePoppercam, anything that does not collide) are looked through.
+-- `length`, and the first blocker. Parts `isIgnored` names are looked through.
 local function clearReach(from: Vector3, direction: Vector3, length: number, character: Instance?): (number, BasePart?)
 	local travelled = 0
 	for _ = 1, OCCLUSION_CASTS do

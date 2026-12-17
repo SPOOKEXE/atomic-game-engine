@@ -287,6 +287,17 @@ TEST_CASE("a wall between the head and the eye pulls the eye in front of it", "[
 	CHECK(pulled < 3.0f);
 	CHECK(scene::LocalTransparencyOf(client.Store, wall) > 0.0f);
 
+	// Another player standing behind the first does not: the arm reaches past
+	// whatever is in a player's character.
+	const Entity other = scene::AddPlayer(client.Store, "Other", false, 2);
+	const Entity body = scene::LoadCharacter(client.Store, other, CFrame(Vector3{40.0f, 3.0f, 0.0f}));
+	REQUIRE(client.Store.SetParent(wall, body));
+	client.Frames(120);
+	CHECK((client.Eye().Position - client.Head()).Magnitude() == Approx(clear).margin(0.05f));
+	REQUIRE(client.Store.SetParent(wall, scene::WorkspaceOf(client.Store)));
+	client.Frames(2);
+	REQUIRE((client.Eye().Position - client.Head()).Magnitude() < clear / 2.0f);
+
 	// Gone, and the arm eases back out to the player's own zoom.
 	client.Store.DestroyInstance(wall);
 	physics::SyncBroadphase(client.Store);

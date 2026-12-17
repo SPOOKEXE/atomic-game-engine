@@ -97,8 +97,9 @@ Inside the orbit:
   heading every frame, so the authority turns the body. Leaving them restores
   `Default` and sends a zero facing.
 - **Occlusion** casts `workspace:Raycast` from the head toward the eye. It
-  looks through the character, parts tagged `IgnorePoppercam` and parts with
-  `CanCollide` off (stepping out of each part's box, at most 16 casts). A wall
+  looks through every player's character, parts tagged `IgnorePoppercam`,
+  parts with `CanCollide` off and parts with `Transparency` of 0.25 or more
+  (stepping out of each part's box, at most 16 casts). A wall
   pulls the eye in front of it at once and is faded with
   `SetLocalTransparency(0.6)`; when it clears, the eye eases back out.
 - **Wormholes.** `workspace:GetWormholeArm(head, -look * length)`
