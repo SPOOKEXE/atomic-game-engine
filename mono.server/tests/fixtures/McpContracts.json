@@ -324,11 +324,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -4369,7 +4382,7 @@
         "name": "host_players"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -4383,11 +4396,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"
@@ -5669,11 +5695,24 @@
               "world": {
                 "description": "Which scene, by name.",
                 "type": "string"
+              },
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "maxItems": 256,
+                "description": "Entity ids, in place of `id`."
+              },
+              "properties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Names of the properties to read. One a class lacks is left out."
               }
             },
-            "required": [
-              "id"
-            ],
             "type": "object"
           },
           "name": "instance_get"
@@ -6901,7 +6940,7 @@
         "name": "host_players"
       },
       "instance_get": {
-        "description": "Every property of one instance, by the id world_tree reported.",
+        "description": "Every property of one instance, by the id world_tree reported. Give `properties` to read only those. Give `ids` instead of `id` to read up to 256 instances at once: `instances` then has one answer for each, in order, with null for an id that is gone.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -6915,11 +6954,24 @@
             "world": {
               "description": "Which scene, by name.",
               "type": "string"
+            },
+            "ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "maxItems": 256,
+              "description": "Entity ids, in place of `id`."
+            },
+            "properties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Names of the properties to read. One a class lacks is left out."
             }
           },
-          "required": [
-            "id"
-          ],
           "type": "object"
         },
         "name": "instance_get"

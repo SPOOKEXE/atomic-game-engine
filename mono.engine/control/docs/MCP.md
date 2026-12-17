@@ -146,7 +146,8 @@ Every row is described by the running program and is callable only when listed.
 `engine_components`, `component_list`, and `instance_get` answer different
 questions. `engine_components` is the sealed process-wide storage catalogue.
 `component_list` is what one world declares and how many entities use each
-component. `instance_get` is the class and property projection for one entity.
+component. `instance_get` is the class and property projection for one entity, or
+for up to 256 with `ids`; `properties` names the ones to read.
 
 `entity_create`, `entity_destroy`, `instance_set`, and `component_set` change
 only an authoritative world. A replicated world refuses those writes. Use
