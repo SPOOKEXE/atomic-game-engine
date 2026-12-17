@@ -776,6 +776,68 @@ TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and 
 	CHECK(at.Position.Y < 5.5f);
 }
 
+TEST_CASE("sheets that push bricks of their own come out together as each does alone", "[deform]") {
+	// Where each sheet's particles and its brick are after the sheets of
+	// `places` have stood in one world.
+	auto run = [](const std::vector<float> &places) {
+		ecs::Store store{"apart"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		std::vector<ecs::Entity> sheets, bricks;
+		for (const float x : places) {
+			const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+			REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+			store.GetMutable<scene::ClothGroup>(group)->PushParts = true;
+			const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+			store.SetParent(sheet, group);
+			auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+			lattice->Columns = lattice->Rows = 10;
+			lattice->Width = lattice->Height = 4;
+			lattice->Origin = core::CFrame(core::Vector3(x, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+			for (const scene::ClothEdge edge : {scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+				const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+				store.SetParent(anchor, sheet);
+				store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+			}
+			const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+			REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+			const core::Vector3 size(0.6f, 0.4f, 0.5f);
+			const core::CFrame placed(core::Vector3(x + 0.2f, 5.6f, 0));
+			const bool anchored = false;
+			REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
+			REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &placed, sizeof(placed)));
+			REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
+			sheets.push_back(sheet);
+			bricks.push_back(brick);
+		}
+		for (int tick = 0; tick < 60; ++tick)
+			scheduler.Tick(store, 1.0f / 60.0f);
+		std::vector<std::vector<core::Vector3>> ends;
+		for (size_t i = 0; i < places.size(); ++i) {
+			const auto particles = deform::ParticlesOf(store, sheets[i]);
+			std::vector<core::Vector3> &end =
+				ends.emplace_back(particles->Positions.begin(), particles->Positions.end());
+			end.push_back(store.Get<scene::Transform>(bricks[i])->Frame.Position);
+		}
+		return ends;
+	};
+	// The first two within a sweep of one another, the third far off.
+	const std::vector<float> places{0.0f, 16.0f, 80.0f};
+	const auto together = run(places);
+	for (size_t i = 0; i < places.size(); ++i) {
+		INFO(i);
+		const std::vector<core::Vector3> alone = run({places[i]})[0];
+		CHECK(together[i] == alone);
+		// The sheet holds its brick up.
+		CHECK(alone.back().Y > 2.0f);
+	}
+}
+
 TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
 	// all four sides, meeting parts with its faces and links, fired at with

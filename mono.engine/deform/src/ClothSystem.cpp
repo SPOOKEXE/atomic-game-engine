@@ -45,6 +45,13 @@ namespace engine::deform {
 		// collider may move in a step and still be swept (Settings::SweepLimit).
 		constexpr float SWEEP_REACH = 20.0f;
 
+		// How far past the cloth and its thickness parts are gathered.
+		constexpr float PART_REACH = 2.0f;
+
+		// How far in a step one cloth may shove a part toward another that is
+		// solved beside it. One shoved further is met a step late.
+		constexpr float SHOVE_REACH = 4.0f;
+
 		struct LatticeSlot {
 			ecs::Entity Entity;
 			deform::Lattice Grid;
@@ -761,9 +768,64 @@ namespace engine::deform {
 			pending.Torn = system.Step(dt, pending.Solve, pending.Colliders, damp);
 		}
 
+		// A part a group not yet finished may push, as a sphere round it.
+		struct PushablePart {
+			ecs::Entity Part;
+			Vector3 Position;
+			float Radius = 0.0f;
+		};
+
+		// Whether a push on one of `pushed` could reach the group: a part it
+		// may gather as a collider, one its anchors follow, or any part at all
+		// that may carry a collider of its ColliderGroup.
+		bool MeetsPushed(
+			const ecs::Store &store,
+			ecs::Entity group,
+			const GroupState &state,
+			const scene::ClothGroup &row,
+			std::span<const PushablePart> pushed
+		) {
+			if (pushed.empty()) return false;
+			if (const auto *colliders = store.Get<scene::DeformColliderGroup>(group);
+				colliders != nullptr && colliders->Group.IsValid())
+				return true;
+			auto among = [&](ecs::Entity e) {
+				return std::any_of(pushed.begin(), pushed.end(), [&](const PushablePart &part) {
+					return part.Part == e;
+				});
+			};
+			for (const AnchorSlot &anchor : state.Anchors)
+				for (ecs::Entity e = anchor.Target; e != ecs::NULL_ENTITY; e = store.ParentOf(e))
+					if (among(e)) return true;
+			if (!row.CollideWithParts) return false;
+			const std::vector<Vector3> &positions = state.System.Positions;
+			Vector3 low = positions[0], high = low;
+			for (const Vector3 &p : positions) {
+				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+			}
+			const float margin = PART_REACH + row.Thickness + SHOVE_REACH;
+			return std::any_of(pushed.begin(), pushed.end(), [&](const PushablePart &part) {
+				const auto last = state.LastFrames.find(part.Part.Id);
+				const Vector3 &a = part.Position;
+				const Vector3 &b = last != state.LastFrames.end() ? last->second.Position : a;
+				const float r = part.Radius + margin;
+				// Written so that a NaN counts as near.
+				auto apart = [&](float low, float high, float from, float to) {
+					return std::max(from, to) + r < low || std::min(from, to) - r > high;
+				};
+				return !(
+					apart(low.X, high.X, a.X, b.X) || apart(low.Y, high.Y, a.Y, b.Y) ||
+					apart(low.Z, high.Z, a.Z, b.Z)
+				);
+			});
+		}
+
 		// Gives a solved group's results to the scene: the parts it pushed are
-		// pushed back, and with `present` its lattices are drawn.
-		void Finish(ecs::Store &store, PendingStep &pending, bool present) {
+		// pushed back, and with `present` its lattices are drawn. The groups of
+		// `later`, readied before this one finished, remember those parts where
+		// they are now.
+		void Finish(ecs::Store &store, PendingStep &pending, std::span<PendingStep> later, bool present) {
 			GroupState &state = *pending.State;
 			// A tear rebuilds the tethers inside the solver, sewn paths included.
 			if (pending.Torn > 0) UntetherSprings(state);
@@ -793,6 +855,10 @@ namespace engine::deform {
 					CFrame moved = placed->Frame;
 					shift(moved);
 					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
+					for (const PendingStep &other : later)
+						if (const auto seen = other.State->LastFrames.find(part.Id);
+							seen != other.State->LastFrames.end())
+							seen->second = store.Get<scene::Transform>(part)->Frame;
 				}
 				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
 					shift(last->second);
@@ -948,8 +1014,8 @@ namespace engine::deform {
 		}
 
 		// Groups are readied in turn and solved side by side, then finished in
-		// turn. A group that can push parts is solved and finished before the
-		// next is readied, since the parts it moves are what later groups meet.
+		// turn. A group that the parts an earlier one pushes might meet is
+		// readied only once that one has finished (`MeetsPushed`).
 		const bool together = !FollowsDrawnCloth(store);
 		const bool offered = present && scene::TakeDeviceClothOffer(store);
 		std::map<uint64_t, scene::DeviceClothPart> deviceParts;
@@ -961,8 +1027,10 @@ namespace engine::deform {
 				found->second.Device.Accept(found->second.System, std::move(moved));
 		std::vector<PendingStep> pending;
 		pending.reserve(groups.size());
+		std::vector<PushablePart> pushed;
 		size_t finished = 0;
 		auto flush = [&] {
+			pushed.clear();
 			const size_t first = finished;
 			if (first == pending.size()) return;
 			{
@@ -979,7 +1047,7 @@ namespace engine::deform {
 			}
 			ENGINE_PROFILE_CAT("cloth finish", core::ProfileCategory::Cloth);
 			for (; finished < pending.size(); ++finished)
-				Finish(store, pending[finished], present);
+				Finish(store, pending[finished], std::span(pending).subspan(finished + 1), present);
 		};
 		for (const ecs::Entity group : groups) {
 			const scene::ClothGroup settingsRow = *store.Get<scene::ClothGroup>(group);
@@ -988,6 +1056,8 @@ namespace engine::deform {
 			GroupState &state = world.Groups[group.Id];
 			const uint64_t signature = SignatureOf(store, group, lattices, seams, anchors);
 			if (signature != state.Signature) {
+				// Anchors are measured off their targets as it is built.
+				if (!pushed.empty()) flush();
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
 				Build(store, state, lattices, seams, anchors);
 				state.Signature = signature;
@@ -1002,6 +1072,8 @@ namespace engine::deform {
 				}
 				continue;
 			}
+
+			if (MeetsPushed(store, group, state, settingsRow, pushed)) flush();
 
 			// Anchors follow their targets, from where they were last step.
 			state.System.Anchors.clear();
@@ -1065,7 +1137,7 @@ namespace engine::deform {
 				Collect(
 					store,
 					state,
-					2.0f + settingsRow.Thickness,
+					PART_REACH + settingsRow.Thickness,
 					settingsRow.PushParts,
 					settingsRow.Friction,
 					colliders,
@@ -1113,9 +1185,15 @@ namespace engine::deform {
 				continue;
 			}
 			state.Device = {};
-			const bool pushes = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
-				return c.Mass > 0.0f;
-			});
+			for (size_t c = 0; c < colliderParts.size(); ++c)
+				if (colliders[c].Mass > 0.0f) {
+					const auto *bounds = store.Get<scene::Bounds>(colliderParts[c]);
+					pushed.push_back(
+						{colliderParts[c],
+						 colliders[c].Frame.Position,
+						 bounds ? bounds->HalfExtent.Magnitude() : INFINITY}
+					);
+				}
 			detail::OfferStep(store, group, state.System, settings, colliders, dt);
 			PendingStep &step = pending.emplace_back();
 			step.State = &state;
@@ -1125,7 +1203,7 @@ namespace engine::deform {
 			step.Dampers = SpringDampers(store, state);
 			step.ShowParticles = settingsRow.ShowParticles;
 			step.Thickness = settingsRow.Thickness;
-			if (pushes || !together) flush();
+			if (!together) flush();
 		}
 		flush();
 		world.Solvable = solvable;
