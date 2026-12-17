@@ -42,6 +42,7 @@ namespace engine::script {
 	//
 	// A side's own, as on Roblox: a client is not sent the server's.
 	struct DataModelAttributes {
+		// One attribute, by name.
 		struct Entry {
 			core::Name Name;
 

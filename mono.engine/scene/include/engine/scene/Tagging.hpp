@@ -240,6 +240,7 @@ namespace engine::scene {
 	// along it; only a row out of place is looked up by id.
 	class HeldTags {
 	  public:
+		// One instance the reader knows, and the tags it carries.
 		struct Row {
 			uint64_t Id = 0;
 			TagBits Mask = 0;

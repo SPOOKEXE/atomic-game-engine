@@ -28,6 +28,7 @@ namespace engine::scene {
 	// The offsets this client's `WeldConstraint`s hold, as a store resource. A
 	// `Weld` states its own, so it has no entry.
 	struct LocalWeldOffsets {
+		// The pair a constraint joins, and how they sat when it was first seen.
 		struct Offset {
 			ecs::Entity Part0;
 			ecs::Entity Part1;

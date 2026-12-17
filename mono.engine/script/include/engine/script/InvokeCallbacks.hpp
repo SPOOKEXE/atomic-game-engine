@@ -28,6 +28,9 @@ namespace engine::script {
 	// Why this side may not assign the member, or null when it may.
 	const char *WhyNotAssignable(InvokeKind kind, const HostRole &role);
 
+	// The `OnInvoke` family of callbacks scripts assigned, by instance and member.
+	//
+	// Holds references only. The VM that made a function releases it.
 	class InvokeCallbacks {
 	  public:
 		// Holds one callback, replacing the last.

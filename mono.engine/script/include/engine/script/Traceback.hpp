@@ -122,6 +122,7 @@ namespace engine::script {
 	// call runs there, when the thread goes, or when the table is full.
 	class FrameLabels {
 	  public:
+		// One label a script put on a frame, and the line it did so from.
 		struct Label {
 			std::string Name;
 			int32_t Line = 0;

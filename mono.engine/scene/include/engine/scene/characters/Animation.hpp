@@ -517,6 +517,7 @@ namespace engine::scene {
 	// `render::EvaluateAnimations` installs it, so a world that draws nothing
 	// tracks nothing. A write lasts until the tick after it, unless repeated.
 	struct ScriptedPoses {
+		// What one scripted bone needs to give way to its animation again.
 		struct Pose {
 			// What the animation says, once `Evaluated`.
 			core::CFrame Animated;
