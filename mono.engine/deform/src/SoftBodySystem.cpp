@@ -1183,6 +1183,23 @@ namespace engine::deform {
 			);
 		}
 
+		// The cloths under this one on the same Body, finished this step.
+		void FindUnder(WorldState &world, BodyStep &step) {
+			const Job &job = *step.Work;
+			BodyState &state = *step.State;
+			auto &under = step.Under;
+			if (step.Surface != nullptr)
+				for (const auto &[layer, cloth, thickness] : world.Finished.at(job.Contact.Id))
+					if (layer < job.Limits.Layer)
+						if (const auto found = world.Layers.find(cloth); found != world.Layers.end())
+							under.push_back({&found->second, {cloth, thickness}});
+			std::erase_if(state.Under, [&](const auto &held) {
+				return std::none_of(under.begin(), under.end(), [&](const auto &u) {
+					return u.second.first == held.first;
+				});
+			});
+		}
+
 		// Makes a finished cloth on a Body a surface for the layers over it.
 		void PublishLayer(WorldState &world, const BodyStep &step) {
 			const Job &job = *step.Work;
@@ -1214,13 +1231,14 @@ namespace engine::deform {
 			if (*state.FacesBody)
 				for (size_t t = 0; t + 2 < indices.size(); t += 3)
 					std::swap(indices[t + 1], indices[t + 2]);
-			world.Layers[job.Body.Id].Update(drawn, indices, {});
-			world.Finished[job.Contact.Id].push_back({job.Limits.Layer, job.Body.Id, row.Thickness});
+			world.Layers.at(job.Body.Id).Update(drawn, indices, {});
+			world.Finished.at(job.Contact.Id).push_back({job.Limits.Layer, job.Body.Id, row.Thickness});
 			state.ParticleMass = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
 		}
 
 		// Whether a body could read what another body's step writes besides
-		// the parts it pushes: two bodies on one Mesh, or a deform collider
+		// the parts it pushes: two bodies on one Mesh, two whose Meshes show
+		// one EditableMesh that a body deforms in place, or a deform collider
 		// riding a drawn body, lattice or tracked point. Bodies are then
 		// readied only after the bodies before them have finished.
 		bool ReadsOtherBodies(ecs::Store &store, std::span<const Job> jobs) {
@@ -1229,6 +1247,17 @@ namespace engine::deform {
 				meshes.push_back(job.Row.Mesh.Id);
 			std::sort(meshes.begin(), meshes.end());
 			if (std::adjacent_find(meshes.begin(), meshes.end()) != meshes.end()) return true;
+			std::map<core::Name, std::pair<size_t, bool>> shown;
+			for (const Job &job : jobs) {
+				const scene::Visual *visual = store.Get<scene::Visual>(job.Row.Mesh);
+				const core::Name name = store.Get<scene::EditableMesh>(job.Row.Mesh) != nullptr
+											? scene::EditableMeshContentName(store, job.Row.Mesh)
+											: (visual != nullptr ? visual->Mesh : core::Name());
+				auto &[bodies, written] = shown[name];
+				++bodies;
+				written = written || job.Row.DeformInPlace;
+				if (bodies > 1 && written) return true;
+			}
 			bool reads = false;
 			store.Query<const scene::DeformCollider>().Each([&](ecs::Entity e,
 																const scene::DeformCollider &) {
@@ -1414,22 +1443,37 @@ namespace engine::deform {
 
 		// Bodies are readied in turn and solved side by side, then finished in
 		// turn. A body that can push parts is finished before the next is
-		// readied, and cloths on one Body go one after another: each meets the
-		// layers under it, and a surface answers one thread at a time.
+		// readied. Cloths on one Body go one after another on one worker: each
+		// meets the layers under it, and a surface answers one thread at a time.
 		const bool together = !ReadsOtherBodies(store, jobs);
 		std::vector<BodyStep> pending;
 		pending.reserve(jobs.size());
 		size_t solved = 0, finished = 0;
 		auto flush = [&] {
-			const size_t first = solved;
-			if (first < pending.size()) {
+			if (solved < pending.size()) {
 				ENGINE_PROFILE_CAT("soft body solve", core::ProfileCategory::Cloth);
+				std::vector<std::vector<size_t>> runs;
+				std::map<uint64_t, size_t> onBody;
+				for (size_t k = solved; k < pending.size(); ++k) {
+					const ecs::Entity contact = pending[k].Work->Contact;
+					const auto [run, added] = contact != ecs::NULL_ENTITY
+												  ? onBody.try_emplace(contact.Id, runs.size())
+												  : std::pair(onBody.end(), true);
+					if (added)
+						runs.push_back({k});
+					else
+						runs[run->second].push_back(k);
+				}
 				parallel::Jobs::For(
-					pending.size() - first,
+					runs.size(),
 					1,
 					[&](size_t begin, size_t end) {
-						for (size_t k = begin; k < end; ++k)
-							SolveBody(world, pending[first + k], dt);
+						for (size_t at = begin; at < end; ++at)
+							for (const size_t k : runs[at]) {
+								FindUnder(world, pending[k]);
+								SolveBody(world, pending[k], dt);
+								PublishLayer(world, pending[k]);
+							}
 					},
 					2
 				);
@@ -1439,7 +1483,6 @@ namespace engine::deform {
 			ENGINE_PROFILE_CAT("soft body finish", core::ProfileCategory::Cloth);
 			for (; finished < pending.size(); ++finished) {
 				GiveBack(store, pending[finished]);
-				PublishLayer(world, pending[finished]);
 				if (present) Draw(store, pending[finished]);
 			}
 		};
@@ -1447,11 +1490,6 @@ namespace engine::deform {
 		for (const Job &job : jobs) {
 			const ecs::Entity body = job.Body;
 			const scene::SoftBody &row = job.Row;
-			if (job.Contact != ecs::NULL_ENTITY &&
-				std::any_of(pending.begin() + long(solved), pending.end(), [&](const BodyStep &step) {
-					return step.Work->Contact == job.Contact;
-				}))
-				flush();
 			BodyState &state = world.Bodies[body.Id];
 			state.Rigidity = job.Rigidity;
 			// Leaving in place, or switched off: the Mesh gets its shape back.
@@ -1833,20 +1871,12 @@ namespace engine::deform {
 				}
 				state.SewnKnown = true;
 			}
-			// The cloths under this one on the same Body, finished this step.
-			std::vector<std::pair<const BodySurface *, std::pair<uint64_t, float>>> under;
-			if (bodySurface != nullptr)
-				for (const auto &[layer, cloth, thickness] : world.Finished[job.Contact.Id])
-					if (layer < job.Limits.Layer)
-						if (const auto found = world.Layers.find(cloth); found != world.Layers.end())
-							under.push_back({&found->second, {cloth, thickness}});
-			for (auto it = state.Under.begin(); it != state.Under.end();)
-				it =
-					std::any_of(
-						under.begin(), under.end(), [&](const auto &u) { return u.second.first == it->first; }
-					)
-						? std::next(it)
-						: state.Under.erase(it);
+			// Its place among the layers is made here: the cloths of one Body are
+			// finished on a worker, and only a thread alone may add to the maps.
+			if (bodySurface != nullptr) {
+				(void)world.Finished[job.Contact.Id];
+				if (job.Cloth) (void)world.Layers[body.Id];
+			}
 			const bool pushes = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
 				return c.Mass > 0.0f;
 			});
@@ -1859,7 +1889,6 @@ namespace engine::deform {
 			step.Parts = std::move(colliderParts);
 			step.Regions = std::move(regionInputs);
 			step.Surface = bodySurface;
-			step.Under = std::move(under);
 			step.Limited = limited;
 			if (limited) {
 				step.LastPlaces = lastPlaces;
