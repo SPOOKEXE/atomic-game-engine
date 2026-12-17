@@ -487,22 +487,29 @@ namespace engine::deform {
 			state.ShapeStart.push_back(Standing(colliders[c], SubstepTurns, c, from));
 			state.ShapeEnd.push_back(Standing(colliders[c], ColliderTurns, c, to));
 		}
-		std::vector<Vector3> before = state.StartShoves;
+		// A shape goes on as fast as the last substep's solve left it. What
+		// the stretch limit then moved it only put it clear of the cloth: a
+		// millimetre of that kept as speed throws a resting brick for the rest
+		// of the step.
+		std::vector<Vector3> gained(colliders.size());
+		if (from > 0.0f)
+			for (size_t c = 0; c < colliders.size(); ++c)
+				gained[c] = state.Shoves[c] - state.StartShoves[c];
 		state.StartShoves = SubstepShoves;
 		state.Shoves = ColliderShoves;
 		state.StartShoves.resize(colliders.size());
 		state.Shoves.resize(colliders.size());
-		before.resize(colliders.size());
 		state.ShoveAims = state.StartShoves;
 		if (from > 0.0f)
 			for (size_t c = 0; c < colliders.size(); ++c)
-				state.ShoveAims[c] = state.StartShoves[c] + (state.StartShoves[c] - before[c]);
+				state.ShoveAims[c] = state.StartShoves[c] + gained[c];
 		// The same for how far contacts turned each, as axes times radians.
 		state.TurnAims.assign(colliders.size(), Vector3());
 		state.StartTurns.resize(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 		if (from > 0.0f)
 			for (size_t c = 0; c < colliders.size(); ++c)
-				if (colliders[c].Turns) state.TurnAims[c] = TurnBetween(state.StartTurns[c], SubstepTurns[c]);
+				if (colliders[c].Turns)
+					state.TurnAims[c] = TurnBetween(state.StartTurns[c], state.SolvedTurns[c]);
 		state.StartTurns = SubstepTurns;
 		// Whether particle i meets the colliders at all.
 		auto collides = [&](uint32_t i) { return i >= Collides.size() || Collides[i] != 0; };
@@ -1492,5 +1499,6 @@ namespace engine::deform {
 		// What the contacts moved each shape with a mass.
 		for (size_t c = 0; c < colliders.size() && c < ColliderShoves.size(); ++c)
 			ColliderShoves[c] = state.Shoves[c];
+		state.SolvedTurns = ColliderTurns;
 	}
 }

@@ -161,13 +161,15 @@ namespace engine::deform::detail {
 		std::vector<Vector3> StartShoves;
 		std::vector<Vector3> Shoves;
 		// Where each such shape is headed with no contact: its shove carried
-		// on at the speed contacts gave it over the substeps before (none at
-		// a step's start, the scene having given the shape the last step's).
+		// on at the speed the last substep's solve left it (none at a step's
+		// start, the scene having given the shape the last step's).
 		std::vector<Vector3> ShoveAims;
 		// Both again for how contacts turned each shape that turns (about its
 		// centre, after its frame's own rotation), the aim as an axis times
 		// radians from `StartTurns`.
 		std::vector<glm::quat> StartTurns;
+		// `ColliderTurns` as the last substep's solve left it.
+		std::vector<glm::quat> SolvedTurns;
 		std::vector<Vector3> TurnAims;
 
 		// Contacts, and each particle's (in the same layout as links).
