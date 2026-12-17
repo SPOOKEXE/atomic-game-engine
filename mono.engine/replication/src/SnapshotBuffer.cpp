@@ -45,14 +45,15 @@ namespace engine::replication {
 		// that was destroyed, forgotten, or left this client's interest. Without
 		// this the map grows for the life of the connection.
 		const uint64_t horizon = Settings_.HistoryTicks;
-		if (Newest_ <= horizon) {
+		if (Newest_ <= horizon || Newest_ - PrunedAt < horizon / 2) {
 			return;
 		}
+		PrunedAt = Newest_;
 
 		const uint64_t cutoff = Newest_ - horizon;
 		for (auto entry = Tracks.begin(); entry != Tracks.end();) {
 			const Track &track = entry->second;
-			if (track.Count > 0 && Oldest(track, track.Count - 1).Tick < cutoff) {
+			if (track.Count > 0 && Oldest(track, track.Count - 1).Last < cutoff) {
 				entry = Tracks.erase(entry);
 			} else {
 				++entry;
@@ -122,25 +123,44 @@ namespace engine::replication {
 		if (!Started || tick > Newest_) RecordTick(tick);
 
 		Track &track = Tracks[entity];
-		if (track.Ring.empty()) {
-			track.Ring.resize(Settings_.HistoryTicks);
-		}
-
-		// Same-tick editor publications replace the endpoint without consuming
-		// history or moving the interpolation clock.
 		if (track.Count > 0) {
-			const size_t newest = (track.Head + track.Ring.size() - 1) % track.Ring.size();
-			if (track.Ring[newest].Tick > tick) return;
-			if (track.Ring[newest].Tick == tick) {
-				if (tick == Newest_ && Publication_ > track.Publication) {
-					track.Ring[newest] = Pose{tick, frame, chart};
-					track.Publication = Publication_;
+			Pose &newest = track.Ring[(track.Head + track.Ring.size() - 1) % track.Ring.size()];
+			if (newest.Last > tick) return;
+			const bool same = !chart && !newest.CoordinateChart && newest.Frame.Position == frame.Position &&
+							  newest.Frame.Rotation() == frame.Rotation();
+			if (newest.Last == tick) {
+				// Same-tick editor publications replace the endpoint without
+				// consuming history or moving the interpolation clock.
+				if (tick != Newest_ || Publication_ <= track.Publication) return;
+				track.Publication = Publication_;
+				if (same) return;
+				if (newest.Tick == tick) {
+					newest = Pose{tick, tick, frame, chart};
+					return;
 				}
+				// The pose it rested at still stands up to the tick before.
+				newest.Last = track.Prior;
+			} else if (tick - newest.Last > Settings_.HistoryTicks) {
+				// Nothing recorded it for a whole history, so it left and came back.
+				track.Head = 0;
+				track.Count = 0;
+			} else if (same) {
+				track.Prior = newest.Last;
+				newest.Last = tick;
+				track.Publication = Publication_;
 				return;
 			}
 		}
 
-		track.Ring[track.Head] = Pose{tick, frame, chart};
+		if (track.Count == track.Ring.size() && track.Count < Settings_.HistoryTicks) {
+			// A full ring's oldest pose is at its head.
+			std::rotate(
+				track.Ring.begin(), track.Ring.begin() + static_cast<ptrdiff_t>(track.Head), track.Ring.end()
+			);
+			track.Head = track.Count;
+			track.Ring.resize(std::clamp<size_t>(track.Count * 2, 1, Settings_.HistoryTicks));
+		}
+		track.Ring[track.Head] = Pose{tick, tick, frame, chart};
 		track.Publication = Publication_;
 		track.Head = (track.Head + 1) % track.Ring.size();
 		track.Count = std::min(track.Count + 1, track.Ring.size());
@@ -255,8 +275,14 @@ namespace engine::replication {
 		}
 
 		const Pose &newest = Oldest(track, track.Count - 1);
-		if (RenderTicks >= static_cast<double>(newest.Tick)) {
+		if (RenderTicks >= static_cast<double>(newest.Last)) {
 			Stats_.Held++;
+			return newest.Frame;
+		}
+
+		// Resting since before the render position, or up to it.
+		if (RenderTicks >= static_cast<double>(newest.Tick)) {
+			Stats_.Interpolated++;
 			return newest.Frame;
 		}
 
@@ -269,12 +295,16 @@ namespace engine::replication {
 			if (RenderTicks < static_cast<double>(before.Tick)) {
 				continue;
 			}
+			if (RenderTicks <= static_cast<double>(before.Last)) {
+				Stats_.Interpolated++;
+				return before.Frame;
+			}
 
 			// The span is whatever arrived, not one tick: a lost or late tick
 			// leaves a gap and the two either side of it are still the right
 			// pair to interpolate between.
-			const double span = static_cast<double>(after.Tick) - static_cast<double>(before.Tick);
-			const double alpha = (RenderTicks - static_cast<double>(before.Tick)) / span;
+			const double span = static_cast<double>(after.Tick) - static_cast<double>(before.Last);
+			const double alpha = (RenderTicks - static_cast<double>(before.Last)) / span;
 
 			core::CFrame mapped = before.Frame;
 			const Chart beforeChart = before.CoordinateChart.value_or(Chart{});
@@ -341,6 +371,7 @@ namespace engine::replication {
 		ObservedSeconds = 0.0;
 		Elapsed = 0.0;
 		ElapsedAtTick = 0.0;
+		PrunedAt = 0;
 	}
 
 	double SnapshotBuffer::MeasuredTickRate() const {
