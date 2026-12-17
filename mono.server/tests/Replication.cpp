@@ -155,6 +155,13 @@ TEST_CASE("a client joins a separate server and receives its live Part stream", 
 	REQUIRE(streamed);
 	CHECK(remote.Link->Applied() > joinedAt);
 	CHECK(latestDeltaTick > joinedAt);
+
+	// A server with no content answers a request for some, so the client does
+	// not wait for it.
+	REQUIRE(remote.Link->SendUser(
+		engine::game::EncodeContentRequest({.Ticket = 7, .Route = "/manifest"}), remote.Now
+	));
+	CHECK(remote.Wait([&] { return remote.ContentRefused == std::vector<uint64_t>{7}; }, 120));
 }
 
 TEST_CASE("a replication rate thins the stream without slowing the world", "[server][replication]") {

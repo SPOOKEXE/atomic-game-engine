@@ -2469,6 +2469,15 @@ namespace server {
 
 			if (ContentLink != nullptr) {
 				ContentLink->Receive(client, payload, PollNow);
+			} else if (engine::game::ContentRouteRequest asked;
+					   engine::game::DecodeContentRequest(payload, asked)) {
+				// With nothing to relay the answer is no, rather than a silence the
+				// client waits out and reads as a server that is down.
+				(void)Replication->SendTo(
+					client,
+					engine::game::EncodeContentRefusal(engine::game::ContentRefusal{.Ticket = asked.Ticket}),
+					PollNow
+				);
 			}
 		});
 
