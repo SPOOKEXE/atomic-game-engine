@@ -3,6 +3,7 @@
 #include "ContactResponseInternal.hpp"
 #include "FaceManifold.hpp"
 #include "ObservationInternal.hpp"
+#include "OnWorkers.hpp"
 #include "PipelineInternals.hpp"
 #include "RootScope.hpp"
 #include "ShapeSupport.hpp"
@@ -283,17 +284,19 @@ namespace engine::physics {
 
 		// Geometry traversal can visit a full hierarchy even when few triangles
 		// survive. Reserve that work before any pair is sent to a worker.
-		for (const auto &source : sources) {
-			const auto &firstTable = source.FirstIsStatic() ? staticShapes : dynamicShapes;
-			const auto &secondTable = source.SecondIsStatic() ? staticShapes : dynamicShapes;
-			if (source.FirstIndex() >= firstTable.size() || source.SecondIndex() >= secondTable.size())
-				continue;
-			ChargePhysicsPairWork(
-				scope,
-				PhysicsWorkStage::Narrowphase,
-				firstTable[source.FirstIndex()].Shape,
-				secondTable[source.SecondIndex()].Shape
-			);
+		if (PhysicsWorkActive(scope)) {
+			ENGINE_PROFILE_CAT("physics.contact-charge", core::ProfileCategory::Physics);
+			const uint64_t work = SumOnWorkers(sources.size(), NARROW_GRAIN, [&](size_t at) -> uint64_t {
+				const CandidateSource &source = sources[at];
+				const auto &firstTable = source.FirstIsStatic() ? staticShapes : dynamicShapes;
+				const auto &secondTable = source.SecondIsStatic() ? staticShapes : dynamicShapes;
+				if (source.FirstIndex() >= firstTable.size() || source.SecondIndex() >= secondTable.size())
+					return 0;
+				return PhysicsPairWork(
+					firstTable[source.FirstIndex()].Shape, secondTable[source.SecondIndex()].Shape
+				);
+			});
+			ChargePhysicsWork(scope, PhysicsWorkStage::Narrowphase, work);
 		}
 
 		std::vector<std::vector<ContactManifold>> &batches = PipelineInternals::ManifoldBatches(*world);
@@ -598,19 +601,24 @@ namespace engine::physics {
 			observed.Set(PhysicsField::PassedManifolds, touching - manifolds.size() - speculative.size());
 
 			std::vector<SolverManifoldIndex> &order = PipelineInternals::SolverManifoldOrder(*world);
-			order.clear();
-			order.reserve(manifolds.size() + speculative.size());
+			order.resize(manifolds.size() + speculative.size());
+			// Predictions are few, so each looks for its place among the rest.
 			size_t realAt = 0;
-			size_t speculativeAt = 0;
-			while (realAt < manifolds.size() || speculativeAt < speculative.size()) {
-				const bool takeSpeculative =
-					realAt == manifolds.size() || (speculativeAt < speculative.size() &&
-												   Before(speculative[speculativeAt], manifolds[realAt]));
-				if (takeSpeculative) {
-					order.push_back(SolverManifoldIndex{speculativeAt++, true});
-				} else {
-					order.push_back(SolverManifoldIndex{realAt++, false});
-				}
+			for (size_t speculativeAt = 0; speculativeAt <= speculative.size(); speculativeAt++) {
+				const auto until = speculativeAt == speculative.size()
+									   ? manifolds.end()
+									   : std::upper_bound(
+											 manifolds.begin() + static_cast<std::ptrdiff_t>(realAt),
+											 manifolds.end(),
+											 speculative[speculativeAt],
+											 [](const ContactManifold &left, const ContactManifold &right) {
+												 return Before(left, right);
+											 }
+										 );
+				for (; realAt < static_cast<size_t>(until - manifolds.begin()); realAt++)
+					order[realAt + speculativeAt] = SolverManifoldIndex{realAt, false};
+				if (speculativeAt < speculative.size())
+					order[realAt + speculativeAt] = SolverManifoldIndex{speculativeAt, true};
 			}
 			PipelineInternals::PersistentManifolds(*world).swap(next);
 			PipelineInternals::PersistentCandidates(*world).swap(candidateNext);

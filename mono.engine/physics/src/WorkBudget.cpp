@@ -723,15 +723,6 @@ namespace engine::physics {
 		if (PhysicsWorkBudget *status = scope.Budget; status && status->InProgress)
 			status->GridEntriesUsed += budget.GeneratedEntries;
 	}
-	void ChargePhysicsPairWork(
-		const PhysicsScope &scope,
-		PhysicsWorkStage stage,
-		const ShapeInstance &first,
-		const ShapeInstance &second
-	) {
-		ChargePhysicsWork(scope, stage, PhysicsPairWork(first, second));
-	}
-
 	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach) {
 		// All the hulls of both would be many times what a pair costs: a heap of
 		// bowls would spend a tick's share on hulls that are nowhere near.

@@ -200,13 +200,11 @@ namespace engine::physics {
 		RefreshPairExclusions(store, scope);
 		RefreshContactRules(store, scope);
 
-		// Cleared, never freed. A steady scene stops allocating a pair list
-		// after its first tick.
+		// Never freed. A steady scene stops allocating a pair list after its
+		// first tick.
 		std::vector<CandidatePair> &pairs = PipelineInternals::Pairs(*world);
 		std::vector<CandidateSource> &sources = PipelineInternals::PairSources(*world);
 		std::vector<SourcedPair> &sourced = PipelineInternals::SourcedPairs(*world);
-		pairs.clear();
-		sources.clear();
 		sourced.clear();
 
 		const std::vector<core::AABB> &dynamicBounds = PipelineInternals::DynamicBounds(*world);
@@ -368,62 +366,34 @@ namespace engine::physics {
 			ChargePhysicsWork(
 				scope, PhysicsWorkStage::Broadphase, leasedInitial - reservoir.load(std::memory_order_relaxed)
 			);
-			size_t pairCount = sourced.size();
-			for (const std::vector<SourcedPair> &batch : batches) {
-				pairCount += batch.size();
-			}
-			sourced.reserve(pairCount);
-			for (const std::vector<SourcedPair> &batch : batches) {
-				sourced.insert(sourced.end(), batch.begin(), batch.end());
-			}
 		}
 
-		{
-			ENGINE_PROFILE_CAT("physics.pair-order", core::ProfileCategory::Physics);
-
-			// **The sort is the determinism requirement.** Sequential impulse is
-			// order-dependent, so a solver visiting contacts in grid-walk order
-			// gives one answer on a scene built one way and another on the same
-			// scene built another way - and `just determinism` reports it a long
-			// way from here.
-			std::vector<SourcedPair> &sortScratch = PipelineInternals::SourcedPairSortScratch(*world);
-			{
-				ENGINE_PROFILE_CAT("physics.pair-sort-b", core::ProfileCategory::Physics);
-				RadixSortPairMember(sourced, sortScratch, [](const SourcedPair &pair) {
-					return pair.Pair.B.Id;
-				});
-			}
-			{
-				ENGINE_PROFILE_CAT("physics.pair-sort-a", core::ProfileCategory::Physics);
-				RadixSortPairMember(sourced, sortScratch, [](const SourcedPair &pair) {
-					return pair.Pair.A.Id;
-				});
-			}
-
-			// Each pair once. The generation above already reports each one once;
-			// this is what makes "once" a property of the list the solver reads
-			// rather than a property of how it was filled, and applying one contact
-			// twice doubles its impulse.
-			{
-				ENGINE_PROFILE_CAT("physics.pair-deduplicate", core::ProfileCategory::Physics);
-				sourced.erase(std::unique(sourced.begin(), sourced.end()), sourced.end());
-			}
-		}
-
-		// **Split into the public list and the private one, after the sort.**
-		// The pair list is what a manifold, a contact event and every consumer
-		// outside this module reads, and it names entities; the indices beside it
-		// are into `PhysicsWorld`'s own arrays and are nobody else's business -
+		// **The sort is the determinism requirement.** The solver's answer depends
+		// on the order it visits contacts in, so contacts in grid-walk order would
+		// give one answer on a scene built one way and another on the same scene
+		// built another way - and `just determinism` reports it a long way from
+		// here.
+		//
+		// Each pair comes out once. The walk above already reports each one once
+		// when its boxes overlap; this is what makes "once" a property of the list
+		// the solver reads rather than a property of how it was filled, and
+		// applying one contact twice doubles its impulse.
+		//
+		// **The public list and the private one are split here.** The pair list is
+		// what a manifold, a contact event and every consumer outside this module
+		// reads, and it names entities; the indices beside it are into
+		// `PhysicsWorld`'s own arrays and are nobody else's business.
 		// `CandidateSource` says why publishing one would hand a caller a number
 		// that is plausible and wrong.
 		{
-			ENGINE_PROFILE_CAT("physics.pair-publish", core::ProfileCategory::Physics);
-			pairs.reserve(sourced.size());
-			sources.reserve(sourced.size());
-			for (const SourcedPair &row : sourced) {
-				pairs.push_back(row.Pair);
-				sources.push_back(row.Source);
-			}
+			ENGINE_PROFILE_CAT("physics.pair-order", core::ProfileCategory::Physics);
+			OrderPairs(
+				sourced,
+				PipelineInternals::SourcedPairBatches(*world),
+				PipelineInternals::SourcedPairSortScratch(*world),
+				pairs,
+				sources
+			);
 		}
 	}
 }

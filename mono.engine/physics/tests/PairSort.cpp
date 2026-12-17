@@ -92,3 +92,44 @@ TEST_CASE("pair radix sorts secondary ids and accepts one row", "[physics][pair-
 	CHECK(pairs.front().Pair == singleton.Pair);
 	CHECK(pairs.front().Source.First == singleton.Source.First);
 }
+
+TEST_CASE("a long pair list comes out as the plain sort orders it, each pair once", "[physics][pair-sort]") {
+	using namespace engine;
+	uint64_t state = 0x9e3779b97f4a7c15ULL;
+	const auto random = [&state] {
+		state ^= state << 13;
+		state ^= state >> 7;
+		state ^= state << 17;
+		return state;
+	};
+	// `heads` different first ids: many, few, and one that fills whole parts.
+	for (const uint64_t heads : {uint64_t{50'000}, uint64_t{3}, uint64_t{1}}) {
+		CAPTURE(heads);
+		std::vector<physics::SourcedPair> found;
+		std::vector<std::vector<physics::SourcedPair>> batches(40);
+		std::vector<physics::SourcedPair> expected;
+		for (uint32_t index = 0; index < 60'000; index++) {
+			const physics::SourcedPair row{
+				{ecs::Entity(random() % heads), ecs::Entity(random() % 40'000)}, {index, index}
+			};
+			// Every seventh pair is found twice, and the first batch stays empty.
+			for (uint32_t copy = 0; copy < (index % 7 == 0 ? 2u : 1u); copy++)
+				(index % 5 == 0 ? found : batches[1 + random() % 39]).push_back(row);
+			expected.push_back(row);
+		}
+		std::stable_sort(expected.begin(), expected.end());
+		expected.erase(std::unique(expected.begin(), expected.end()), expected.end());
+
+		std::vector<physics::SourcedPair> scratch;
+		std::vector<physics::CandidatePair> pairs;
+		std::vector<physics::CandidateSource> sources;
+		physics::OrderPairs(found, batches, scratch, pairs, sources);
+		REQUIRE(pairs.size() == expected.size());
+		REQUIRE(sources.size() == expected.size());
+		size_t wrong = 0;
+		for (size_t index = 0; index < pairs.size(); index++)
+			wrong += !(pairs[index] == expected[index].Pair) ||
+					 sources[index].First != expected[index].Source.First;
+		CHECK(wrong == 0);
+	}
+}

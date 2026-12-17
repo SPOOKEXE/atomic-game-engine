@@ -51,4 +51,20 @@ namespace engine::physics {
 			pairs.swap(scratch);
 		}
 	}
+
+	// Puts every pair the broad phase found in entity order, each one once, and
+	// splits it into the pair list and the sources beside it.
+	//
+	// @param found   Pairs found outside a batch. Used as scratch.
+	// @param batches Pairs found by each batch of queries.
+	// @param scratch Kept between ticks so the sort does not allocate.
+	// @param pairs   Overwritten.
+	// @param sources Overwritten, parallel to `pairs`.
+	void OrderPairs(
+		std::vector<SourcedPair> &found,
+		const std::vector<std::vector<SourcedPair>> &batches,
+		std::vector<SourcedPair> &scratch,
+		std::vector<CandidatePair> &pairs,
+		std::vector<CandidateSource> &sources
+	);
 }

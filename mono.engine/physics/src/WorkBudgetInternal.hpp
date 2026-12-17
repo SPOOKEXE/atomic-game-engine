@@ -78,14 +78,8 @@ namespace engine::physics {
 		size_t initial
 	);
 	uint64_t PhysicsShapeWork(const ShapeInstance &shape);
-	void ChargePhysicsPairWork(
-		const PhysicsScope &scope,
-		PhysicsWorkStage stage,
-		const ShapeInstance &first,
-		const ShapeInstance &second
-	);
-	// The units `ChargePhysicsPairWork` would charge, saturating, without touching a
-	// store. Worker threads total this and the owner charges the sum.
+	// The units one pair's contact test costs, without touching a store. Worker
+	// threads total this and the owner charges the sum.
 	//
 	// @param reach How far the two may move towards each other, in metres.
 	uint64_t PhysicsPairWork(const ShapeInstance &first, const ShapeInstance &second, float reach = 0.0f);

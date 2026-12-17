@@ -14,6 +14,7 @@
 #include <engine/scene/Components.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <tuple>
 
@@ -25,6 +26,9 @@ namespace engine::physics {
 		// Colliders and manifolds per worker. A collider costs three component
 		// reads and a manifold two square roots and a search.
 		constexpr size_t SURFACE_GRAIN = 512;
+
+		// Manifolds per worker of the walks that find their colliders.
+		constexpr size_t SOURCE_GRAIN = 1024;
 
 		// How close to a platform's up axis a contact must point to land on it:
 		// sixty degrees, so a capsule's round foot on an edge still lands.
@@ -124,17 +128,27 @@ namespace engine::physics {
 		}
 
 		// Walks manifolds and the broad phase's pairs together, both in pair
-		// order, and calls `visit(manifold index, source)`.
+		// order, and calls `visit(manifold index, source)` on workers.
 		template <class Visit>
 		void EachSource(PhysicsWorld &world, const std::vector<ContactManifold> &manifolds, Visit &&visit) {
 			const std::vector<CandidatePair> &pairs = PipelineInternals::Pairs(world);
 			const std::vector<CandidateSource> &sources = PipelineInternals::PairSources(world);
-			size_t pair = 0;
-			for (size_t at = 0; at < manifolds.size(); at++) {
-				while (pairs[pair].A != manifolds[at].A || pairs[pair].B != manifolds[at].B)
-					pair++;
-				visit(at, sources[pair]);
-			}
+			parallel::Jobs::For(
+				manifolds.size(),
+				SOURCE_GRAIN,
+				[&](size_t begin, size_t end) {
+					const CandidatePair first{manifolds[begin].A, manifolds[begin].B};
+					auto pair = static_cast<size_t>(
+						std::lower_bound(pairs.begin(), pairs.end(), first) - pairs.begin()
+					);
+					for (size_t at = begin; at < end; at++) {
+						while (pairs[pair].A != manifolds[at].A || pairs[pair].B != manifolds[at].B)
+							pair++;
+						visit(at, sources[pair]);
+					}
+				},
+				SOURCE_GRAIN * 2
+			);
 		}
 
 		// Takes out the rows `passing` marks from a list parallel to it.
@@ -367,33 +381,54 @@ namespace engine::physics {
 		ContactSurfaceState &state = PipelineInternals::SurfaceState(world);
 		const CompiledContactRules &rules = state.Rules;
 
-		// Each collider once, in the order the pairs first name it.
-		const auto slotOf = [&](uint32_t source) {
+		// Each collider a pair names once, in proxy order: the pairs mark the ones
+		// they name and keep the proxies, the marked ones are numbered, and then the
+		// proxies become those numbers.
+		const auto slotOf = [&](uint32_t source) -> uint32_t & {
 			const bool fixed = (source & CandidateSource::STATIC) != 0;
-			uint32_t &slot =
-				(fixed ? state.StaticSlots : state.DynamicSlots)[source & ~CandidateSource::STATIC];
-			if (slot == 0) {
-				state.Loaded.push_back(source);
-				slot = static_cast<uint32_t>(state.Loaded.size());
+			return (fixed ? state.StaticSlots : state.DynamicSlots)[source & ~CandidateSource::STATIC];
+		};
+		const auto name = [&](const std::vector<ContactManifold> &list,
+							  std::vector<ContactSurfaceState::Sides> &sides) {
+			sides.resize(list.size());
+			EachSource(world, list, [&](size_t at, const CandidateSource &source) {
+				sides[at] = {source.First, source.Second};
+				for (const uint32_t side : {source.First, source.Second}) {
+					const std::atomic_ref<uint32_t> mark(slotOf(side));
+					if (mark.load(std::memory_order_relaxed) == 0) mark.store(1, std::memory_order_relaxed);
+				}
+			});
+		};
+		const auto number = [&](std::vector<uint32_t> &slots, uint32_t fixed) {
+			for (uint32_t at = 0; at < slots.size(); at++) {
+				if (slots[at] == 0) continue;
+				state.Loaded.push_back(at | fixed);
+				slots[at] = static_cast<uint32_t>(state.Loaded.size());
 			}
-			return slot - 1;
+		};
+		const auto place = [&](std::vector<ContactSurfaceState::Sides> &sides) {
+			parallel::Jobs::For(
+				sides.size(),
+				SOURCE_GRAIN,
+				[&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; at++)
+						sides[at] = {slotOf(sides[at].First) - 1, slotOf(sides[at].Second) - 1};
+				},
+				SOURCE_GRAIN * 2
+			);
 		};
 		state.DynamicSlots.resize(PipelineInternals::DynamicRecords(world).size(), 0);
 		state.StaticSlots.resize(PipelineInternals::StaticRecords(world).size(), 0);
 		state.Loaded.clear();
-		state.ManifoldSides.resize(manifolds.size());
-		EachSource(world, manifolds, [&](size_t at, const CandidateSource &source) {
-			state.ManifoldSides[at] = {slotOf(source.First), slotOf(source.Second)};
-		});
 		// A speculative contact has no friction, so its surfaces matter only to
 		// a rule that may let it pass.
 		std::vector<ContactSurfaceState::Sides> speculativeSides;
-		if (rules.CanPass) {
-			speculativeSides.resize(speculative.size());
-			EachSource(world, speculative, [&](size_t at, const CandidateSource &source) {
-				speculativeSides[at] = {slotOf(source.First), slotOf(source.Second)};
-			});
-		}
+		name(manifolds, state.ManifoldSides);
+		if (rules.CanPass) name(speculative, speculativeSides);
+		number(state.DynamicSlots, 0);
+		number(state.StaticSlots, CandidateSource::STATIC);
+		place(state.ManifoldSides);
+		place(speculativeSides);
 
 		state.Surfaces.resize(state.Loaded.size());
 		parallel::Jobs::For(
@@ -491,9 +526,7 @@ namespace engine::physics {
 			SURFACE_GRAIN
 		);
 
-		for (const uint32_t source : state.Loaded) {
-			const bool fixed = (source & CandidateSource::STATIC) != 0;
-			(fixed ? state.StaticSlots : state.DynamicSlots)[source & ~CandidateSource::STATIC] = 0;
-		}
+		for (const uint32_t source : state.Loaded)
+			slotOf(source) = 0;
 	}
 }
