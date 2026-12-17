@@ -161,6 +161,22 @@ namespace engine::gui {
 		double Seconds = 0.0;
 	};
 
+	namespace detail {
+		// Which steps of the signature scan can meet a row in one store. Good
+		// while `Store::Identity` and `Store::LayoutRevision` both repeat.
+		struct SignaturePlan {
+			// What the plan was read from.
+			//@{
+			uint64_t Store = 0;
+			uint64_t Layout = 0;
+			bool Known = false;
+			//@}
+
+			// Indices into the scan's pass table, in fold order.
+			std::vector<uint8_t> Passes;
+		};
+	}
+
 	// A compiled draw list and the signature that says whether it is still
 	// good.
 	//
@@ -184,6 +200,9 @@ namespace engine::gui {
 			size_t VirtualAnchorReconciliations = 0;
 			// Layout passes performed by the latest rebuild.
 			size_t Layouts = 0;
+			// Signature scans that asked about every component family, because
+			// rows had moved since the last one.
+			size_t SignaturePlans = 0;
 		};
 
 		// One conservative changed rectangle for a collector. It contains both
@@ -303,6 +322,7 @@ namespace engine::gui {
 		size_t Built = 0;
 		size_t Asked = 0;
 		WorkCounters WorkDone;
+		detail::SignaturePlan Plan;
 		uint64_t DynamicEpoch = 0;
 		bool DynamicFresh = false;
 

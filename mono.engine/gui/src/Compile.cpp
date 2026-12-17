@@ -1137,6 +1137,7 @@ namespace engine::gui {
 			template <class T> void Rows() {
 				Source.Each<const T, const Hierarchy>(
 					[&](Entity entity, const T &component, const Hierarchy &node) {
+						Met = true;
 						if (SourceRow(Source, entity)) return;
 						Owners(entity, [&](size_t index) {
 							Values[index] = FoldRow(Values[index], entity, component, node);
@@ -1149,6 +1150,8 @@ namespace engine::gui {
 			std::span<const Entity> Collectors;
 			std::vector<uint64_t> Values;
 			std::vector<uint8_t> Moving;
+			// Set by a pass that met any row, a hidden source row included.
+			bool Met = false;
 
 		  private:
 			static constexpr int32_t NONE = -1;
@@ -3012,15 +3015,14 @@ namespace engine::gui {
 			return stamp;
 		}
 
-		// What each collector would paint, folded to one number apiece. `moving`
-		// says whether anything under the collector is mid-animation, in which
-		// case the clock is part of the number.
-		void ScanSignatures(CollectorStamps &stamps, const CompileRequest &request) {
+		// One step of `ScanSignatures`: a query and what it folds. A step sets
+		// `CollectorStamps::Met` for every row it is handed.
+		using ScanPass = void (*)(CollectorStamps &);
+
+		void ScanThemes(CollectorStamps &stamps) {
 			Store &store = stamps.Source;
-			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
-				stamps.Values[index] = FoldRequest(store, request, stamps.Collectors[index]);
-			}
 			store.Each<const ThemeBinding>([&](Entity entity, const ThemeBinding &binding) {
+				stamps.Met = true;
 				if (SourceRow(store, entity)) return;
 				const UITheme *theme =
 					store.Alive(binding.Theme) ? store.Get<UITheme>(binding.Theme) : nullptr;
@@ -3030,86 +3032,150 @@ namespace engine::gui {
 					if (theme != nullptr) stamp = FoldStyleSet(stamp, theme->Tokens);
 				});
 			});
+		}
+
+		void ScanNames(CollectorStamps &stamps) {
+			Store &store = stamps.Source;
 			store.Each<const Element, const InstanceName>(
 				[&](Entity entity, const Element &, const InstanceName &label) {
+					stamps.Met = true;
 					if (SourceRow(store, entity)) return;
 					stamps.Owners(entity, [&](size_t index) {
 						stamps.Values[index] = Fold(Fold(stamps.Values[index], entity), label.Value);
 					});
 				}
 			);
+		}
 
-			stamps.Rows<Element>();
-			stamps.Rows<Background>();
-			stamps.Rows<Label>();
-			stamps.Rows<LabelPresentation>();
-			stamps.Rows<LabelShaping>();
-			stamps.Rows<LabelLocalizationArguments>();
-			stamps.Rows<LocalizationScope>();
-			stamps.Rows<StyleClass>();
-			stamps.Rows<UIStyle>();
-			stamps.Rows<ThemeBinding>();
-			stamps.Rows<Picture>();
-			stamps.Rows<VideoSource>();
-			stamps.Rows<Button>();
-			stamps.Rows<Scrolling>();
-			stamps.Rows<NodeCanvas>();
-			stamps.Rows<NodeCanvasNode>();
-			stamps.Rows<NodeCanvasNodeStatus>();
-			stamps.Rows<NodeCanvasGroup>();
-			stamps.Rows<NodeCanvasPort>();
-			stamps.Rows<NodeCanvasLink>();
-			stamps.Rows<NodeCanvasStyle>();
-			stamps.Rows<NodeCanvasNodeStyle>();
-			stamps.Rows<NodeCanvasPortStyle>();
-			stamps.Rows<NodeCanvasLinkStyle>();
-			stamps.Rows<NodeCanvasWaypoint>();
-			stamps.Rows<NodeCanvasWidget>();
-			stamps.Rows<Entry>();
-			stamps.Rows<BindingOutput>();
-			stamps.Rows<VirtualCollection>();
-			stamps.Rows<Layer>();
-			stamps.Rows<Surface>();
-			stamps.Rows<Billboard>();
-			stamps.Rows<Group>();
-			stamps.Rows<Mask>();
-			stamps.Rows<Viewport>();
-			stamps.Rows<Padding>();
-			stamps.Rows<ListLayout>();
-			stamps.Rows<GridLayout>();
-			stamps.Rows<TableLayout>();
-			stamps.Rows<PageLayout>();
-			stamps.Rows<PageMotion>();
-			stamps.Rows<ScrollMotion>();
-			stamps.Rows<AnimationPlayback>();
-			stamps.Rows<PresentationState>();
-			stamps.Rows<DragDetector>();
-			stamps.Rows<AspectRatio>();
-			stamps.Rows<SizeLimits>();
-			stamps.Rows<TextSizeLimits>();
-			stamps.Rows<Corner>();
-			stamps.Rows<Stroke>();
-			stamps.Rows<Scale>();
-			stamps.Rows<ElementModifiers>();
-			stamps.Rows<FlexItem>();
-			stamps.Rows<Gradient>();
-			stamps.Rows<Selection>();
-			stamps.Rows<GuiServiceState>();
-			stamps.Rows<TextCompositionState>();
+		bool InFlight(const PageMotion &motion) {
+			return motion.From != motion.To;
+		}
+		bool InFlight(const ScrollMotion &motion) {
+			return motion.Held || motion.ReleasedAt >= 0.0;
+		}
+		bool InFlight(const PresentationState &state) {
+			return state.Moving;
+		}
 
-			const auto move = [&](Entity entity, bool moving) {
-				if (!moving || SourceRow(store, entity)) return;
+		// Marks the collectors over a row that is still moving.
+		template <class T> void ScanMotion(CollectorStamps &stamps) {
+			Store &store = stamps.Source;
+			store.Each<const T>([&](Entity entity, const T &motion) {
+				stamps.Met = true;
+				if (!InFlight(motion) || SourceRow(store, entity)) return;
 				stamps.Owners(entity, [&](size_t index) { stamps.Moving[index] = 1; });
-			};
-			store.Each<const PageMotion>([&](Entity entity, const PageMotion &motion) {
-				move(entity, motion.From != motion.To);
 			});
-			store.Each<const ScrollMotion>([&](Entity entity, const ScrollMotion &motion) {
-				move(entity, motion.Held || motion.ReleasedAt >= 0.0);
-			});
-			store.Each<const PresentationState>([&](Entity entity, const PresentationState &state) {
-				move(entity, state.Moving);
-			});
+		}
+
+		template <class T> void ScanRows(CollectorStamps &stamps) {
+			stamps.Rows<T>();
+		}
+
+		// Every pass, in fold order.
+		constexpr ScanPass SCAN_PASSES[] = {
+			ScanThemes,
+			ScanNames,
+			ScanRows<Element>,
+			ScanRows<Background>,
+			ScanRows<Label>,
+			ScanRows<LabelPresentation>,
+			ScanRows<LabelShaping>,
+			ScanRows<LabelLocalizationArguments>,
+			ScanRows<LocalizationScope>,
+			ScanRows<StyleClass>,
+			ScanRows<UIStyle>,
+			ScanRows<ThemeBinding>,
+			ScanRows<Picture>,
+			ScanRows<VideoSource>,
+			ScanRows<Button>,
+			ScanRows<Scrolling>,
+			ScanRows<NodeCanvas>,
+			ScanRows<NodeCanvasNode>,
+			ScanRows<NodeCanvasNodeStatus>,
+			ScanRows<NodeCanvasGroup>,
+			ScanRows<NodeCanvasPort>,
+			ScanRows<NodeCanvasLink>,
+			ScanRows<NodeCanvasStyle>,
+			ScanRows<NodeCanvasNodeStyle>,
+			ScanRows<NodeCanvasPortStyle>,
+			ScanRows<NodeCanvasLinkStyle>,
+			ScanRows<NodeCanvasWaypoint>,
+			ScanRows<NodeCanvasWidget>,
+			ScanRows<Entry>,
+			ScanRows<BindingOutput>,
+			ScanRows<VirtualCollection>,
+			ScanRows<Layer>,
+			ScanRows<Surface>,
+			ScanRows<Billboard>,
+			ScanRows<Group>,
+			ScanRows<Mask>,
+			ScanRows<Viewport>,
+			ScanRows<Padding>,
+			ScanRows<ListLayout>,
+			ScanRows<GridLayout>,
+			ScanRows<TableLayout>,
+			ScanRows<PageLayout>,
+			ScanRows<PageMotion>,
+			ScanRows<ScrollMotion>,
+			ScanRows<AnimationPlayback>,
+			ScanRows<PresentationState>,
+			ScanRows<DragDetector>,
+			ScanRows<AspectRatio>,
+			ScanRows<SizeLimits>,
+			ScanRows<TextSizeLimits>,
+			ScanRows<Corner>,
+			ScanRows<Stroke>,
+			ScanRows<Scale>,
+			ScanRows<ElementModifiers>,
+			ScanRows<FlexItem>,
+			ScanRows<Gradient>,
+			ScanRows<Selection>,
+			ScanRows<GuiServiceState>,
+			ScanRows<TextCompositionState>,
+			ScanMotion<PageMotion>,
+			ScanMotion<ScrollMotion>,
+			ScanMotion<PresentationState>,
+		};
+		static_assert(std::size(SCAN_PASSES) <= UINT8_MAX);
+
+		// What each collector would paint, folded to one number apiece. `moving`
+		// says whether anything under the collector is mid-animation, in which
+		// case the clock is part of the number.
+		//
+		// @param plan Which passes can meet a row, kept by the caller between
+		//             scans and refreshed here when the store's rows moved.
+		void ScanSignatures(
+			CollectorStamps &stamps,
+			const CompileRequest &request,
+			detail::SignaturePlan &plan,
+			Compiled::WorkCounters &work
+		) {
+			Store &store = stamps.Source;
+			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
+				stamps.Values[index] = FoldRequest(store, request, stamps.Collectors[index]);
+			}
+
+			// Most families have no row in most worlds, and asking the store about
+			// each is most of what an unchanged frame would spend here. A family
+			// gains its first row only by a row moving, which `LayoutRevision`
+			// counts.
+			if (plan.Known && plan.Store == store.Identity() && plan.Layout == store.LayoutRevision()) {
+				for (const uint8_t pass : plan.Passes) {
+					SCAN_PASSES[pass](stamps);
+				}
+			} else {
+				plan.Passes.clear();
+				for (size_t pass = 0; pass < std::size(SCAN_PASSES); pass++) {
+					stamps.Met = false;
+					SCAN_PASSES[pass](stamps);
+					if (stamps.Met) plan.Passes.push_back(static_cast<uint8_t>(pass));
+				}
+				plan.Store = store.Identity();
+				plan.Layout = store.LayoutRevision();
+				plan.Known = true;
+				work.SignaturePlans++;
+			}
+
 			for (size_t index = 0; index < stamps.Values.size(); index++) {
 				if (stamps.Moving[index] != 0) {
 					stamps.Values[index] = Fold(stamps.Values[index], static_cast<float>(request.Seconds));
@@ -3118,9 +3184,16 @@ namespace engine::gui {
 		}
 
 		// One collector, or the whole world for a null one.
-		uint64_t ScanSignature(Store &store, const CompileRequest &request, Entity collector, bool &moving) {
+		uint64_t ScanSignature(
+			Store &store,
+			const CompileRequest &request,
+			Entity collector,
+			bool &moving,
+			detail::SignaturePlan &plan,
+			Compiled::WorkCounters &work
+		) {
 			CollectorStamps stamps(store, std::span<const Entity>(&collector, 1));
-			ScanSignatures(stamps, request);
+			ScanSignatures(stamps, request, plan, work);
 			moving = stamps.Moving[0] != 0;
 			return stamps.Values[0];
 		}
@@ -3214,7 +3287,7 @@ namespace engine::gui {
 						}
 					}
 					CollectorStamps stamps(store, collectors);
-					ScanSignatures(stamps, request);
+					ScanSignatures(stamps, request, Plan, WorkDone);
 					for (DamageBaseline &region : painted) {
 						const auto at = std::ranges::find(collectors, region.Collector);
 						region.Signature = stamps.Values[static_cast<size_t>(at - collectors.begin())];
@@ -3318,7 +3391,7 @@ namespace engine::gui {
 		// the last one.
 
 		bool moving = false;
-		const uint64_t stamp = ScanSignature(store, request, ecs::NULL_ENTITY, moving);
+		const uint64_t stamp = ScanSignature(store, request, ecs::NULL_ENTITY, moving, Plan, WorkDone);
 
 		core::Metrics::Count("gui.compile.asked", 1.0);
 
@@ -3566,7 +3639,8 @@ namespace engine::gui {
 			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
 					for (DamageBaseline &region : painted) {
 						bool moving = false;
-						region.Signature = ScanSignature(store, request, region.Collector, moving);
+						region.Signature =
+							ScanSignature(store, request, region.Collector, moving, Plan, WorkDone);
 					}
 				})) {
 				DamagePrevious = std::move(next);
@@ -3611,7 +3685,7 @@ namespace engine::gui {
 		const SourceRowsScope sourceRows(store);
 
 		bool moving = false;
-		const uint64_t stamp = ScanSignature(store, request, collector, moving);
+		const uint64_t stamp = ScanSignature(store, request, collector, moving, Plan, WorkDone);
 		core::Metrics::Count("gui.compile.asked", 1.0);
 		if (Fresh && stamp == Stamp) {
 			DamageRegions.clear();

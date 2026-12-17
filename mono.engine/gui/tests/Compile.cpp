@@ -1001,6 +1001,37 @@ TEST_CASE("every input that changes the picture moves the signature", "[gui][com
 		CHECK(world.List.Signature() != before);
 	}
 
+	SECTION("a component family with no rows is skipped until it gains one") {
+		World world("gui_compile.families");
+		const Entity screen = world.Make("ScreenGui");
+		const Entity frame = world.Make("Frame", screen);
+		REQUIRE(world.Rebuild());
+		world.Rebuild();
+
+		const size_t plans = world.List.Work().SignaturePlans;
+		CHECK_FALSE(world.Rebuild());
+		world.Data.GetMutable<engine::gui::Background>(frame)->Transparency = 0.25f;
+		CHECK(world.Rebuild());
+		CHECK(world.List.Work().SignaturePlans == plans);
+
+		// The first corner in the world, and then an edit to it.
+		const Entity corner = world.Make("UICorner", frame);
+		CHECK(world.Rebuild());
+		CHECK_FALSE(world.Rebuild());
+		world.Data.GetMutable<engine::gui::Corner>(corner)->Radius = engine::core::UDim{0.0f, 9.0f};
+		CHECK(world.Rebuild());
+
+		// A component added to a row that was already there.
+		world.Data.Set(frame, engine::gui::Gradient{});
+		CHECK(world.Rebuild());
+
+		// Another store, which shares nothing with the plan of the first.
+		World other("gui_compile.families.other");
+		other.Make("TextLabel", other.Make("ScreenGui"));
+		CHECK(world.List.Rebuild(other.Data, other.Request));
+		CHECK_FALSE(world.List.Rebuild(other.Data, other.Request));
+	}
+
 	SECTION("the hovered element is an input to the compile") {
 		World world("gui_compile.hover");
 		const Entity screen = world.Make("ScreenGui");
