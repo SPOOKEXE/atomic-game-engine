@@ -488,7 +488,7 @@ local function step(delta: number)
 		fadeBody(nil, 0)
 	else
 		local wanted = distance * scale
-		local character = if subject ~= nil and subject:IsA("Humanoid") then subject.Parent else root
+		local character: Instance? = if subject ~= nil and subject:IsA("Humanoid") then subject.Parent else root
 		local reach, blocker = armReach(focus, -look, wanted, character)
 		if reach < arm * scale then
 			arm = reach / scale
@@ -506,7 +506,7 @@ local function step(delta: number)
 		if shiftLock then
 			eye += orientation.RightVector * SHOULDER_OFFSET * scale
 		end
-		if character ~= root then
+		if character ~= nil and character ~= root :: Instance then
 			local near = (eye - focus).Magnitude / scale
 			fadeBody(character, math.clamp((BODY_FADE_START - near) / (BODY_FADE_START - BODY_FADE_END), 0, 1))
 		end
