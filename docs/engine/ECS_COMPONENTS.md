@@ -81,7 +81,7 @@ state until v0.19.
 | `gui.BindingOutput` | 56 | 8 | yes | . | . | . | yes | The local derived string and validity result of evaluating a `gui.Binding`. |
 | `gui.BoxHandleShape` | 12 | 4 | yes | yes | . | . | . | The three-dimensional size of a `BoxHandleAdornment`. |
 | `gui.Button` | 4 | 1 | yes | yes | . | . | . | What makes a `GuiButton` a button: whether the fill shifts under the pointer and further on press, plus two reserved flags. |
-| `gui.Canvas` | 16 | 4 | yes | . | . | . | yes | The screen-sized rectangle a `ScreenGui` collects onto, in pixels. Derived, because a screen gui authors no canvas: its canvas is the viewport. |
+| `gui.Canvas` | 48 | 4 | yes | . | . | . | yes | The screen-sized rectangle a `ScreenGui` collects onto, in pixels. Derived, because a screen gui authors no canvas: its canvas is the viewport. |
 | `gui.CanvasTransform` | 16 | 4 | yes | . | . | . | yes | The derived scale and origin mapping a collector's logical canvas into presentation pixels. |
 | `gui.ConeHandleShape` | 12 | 4 | yes | yes | . | . | . | The height, radius and hollow-base choice of a `ConeHandleAdornment`. |
 | `gui.Corner` | 8 | 4 | yes | yes | . | . | . | `UICorner`: the radius the parent element's corners are rounded by, resolved against the parent's smaller axis. |
@@ -102,7 +102,7 @@ state until v0.19.
 | `gui.LabelLocalizationArguments` | 456 | 8 | yes | . | . | . | . | Named string, number and date values substituted into a localized label message. |
 | `gui.LabelPresentation` | 4 | 4 | yes | . | . | . | . | Optional text presentation metadata: a stable localization key and style class, plus the explicit choice to use the style text colour. |
 | `gui.LabelShaping` | 40 | 8 | yes | . | . | . | . | The paragraph direction and OpenType feature list a text is shaped with. |
-| `gui.Layer` | 20 | 4 | yes | yes | . | . | . | What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, whether it resets on spawn, and the top-bar inset. |
+| `gui.Layer` | 20 | 4 | yes | yes | . | . | . | What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, whether it resets on spawn, and which part of the screen a `ScreenGui` covers. |
 | `gui.LayoutMemory` | 160 | 8 | yes | . | . | . | yes | Resource: the display, fonts and language the last layout used, so a script can read a size between two layouts. |
 | `gui.LineHandleShape` | 8 | 4 | yes | yes | . | . | . | The length and overlay thickness of a `LineHandleAdornment`. |
 | `gui.ListLayout` | 16 | 4 | yes | yes | . | . | . | `UIListLayout`: stacks the parent's children along one axis, with padding, alignment, sort order, flex behaviour and wrapping. |
@@ -549,4 +549,4 @@ state until v0.19.
 
 ---
 
-451 components registered by the engine, 0 without a description.
+460 components registered by the engine, 0 without a description.

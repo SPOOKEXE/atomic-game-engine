@@ -646,6 +646,18 @@ namespace engine::gui {
 		TopbarSafeInsets = 3,
 	};
 
+	// Whether a `ScreenGui` hides the strips beside a screen's cutouts, Roblox's
+	// `Enum.SafeAreaCompatibility`.
+	//
+	// @since v0.27
+	enum class SafeAreaCompatibility : uint8_t {
+		// Every element draws where it is laid out.
+		None = 0,
+		// An element covering the device's safe area draws its background, image or
+		// video over the whole screen. Its size and its children stay where they are.
+		FullscreenExtension = 1,
+	};
+
 	// How a collector's authored reference canvas reaches its presentation area.
 	// `Stretch` preserves the existing independent X and Y scaling; the other
 	// policies retain aspect ratio except `None`, which presents authored pixels
@@ -780,6 +792,7 @@ namespace engine::gui {
 	const char *Describe(TextFitMode value);
 	const char *Describe(ZIndexBehavior value);
 	const char *Describe(ScreenInsets value);
+	const char *Describe(SafeAreaCompatibility value);
 	const char *Describe(CollectorScaleMode value);
 	const char *Describe(SurfaceSizingMode value);
 	const char *Describe(ViewportUpdateMode value);

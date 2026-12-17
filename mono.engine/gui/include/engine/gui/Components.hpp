@@ -1023,22 +1023,19 @@ namespace engine::gui {
 		// Whether the tree is rebuilt when the player respawns.
 		bool ResetOnSpawn = true;
 
-		// Whether the canvas covers the whole screen. Wins over `SafeInsets`.
-		bool IgnoreGuiInset = false;
+		// The part of the screen a `ScreenGui` covers. `IgnoreGuiInset` is an older
+		// spelling of it and has no field.
+		ScreenInsets SafeInsets = ScreenInsets::CoreUISafeInsets;
 
-		// The area the canvas keeps to otherwise. Zero, which is
-		// `ScreenInsets::None`, reads as `CoreUISafeInsets`; see `Insets`.
-		ScreenInsets SafeInsets = ScreenInsets::None;
+		// Whether a `ScreenGui` is cut to the device's safe area rather than to the
+		// screen. Nothing is cut when `SafeInsets` is `None`.
+		bool ClipToDeviceSafeArea = true;
+
+		// What a full-screen element of a `ScreenGui` does beside a cutout.
+		SafeAreaCompatibility Compatibility = SafeAreaCompatibility::FullscreenExtension;
 
 		// Keeps object-representation serialization deterministic.
-		uint8_t Reserved[2] = {};
-
-		// The area the canvas covers: `IgnoreGuiInset` and `ScreenInsets` are two
-		// spellings of this one answer.
-		ScreenInsets Insets() const {
-			if (IgnoreGuiInset) return ScreenInsets::None;
-			return SafeInsets == ScreenInsets::None ? ScreenInsets::CoreUISafeInsets : SafeInsets;
-		}
+		uint8_t Reserved[1] = {};
 	};
 
 	// The one affine map from a collector's logical canvas into the presentation
@@ -1075,6 +1072,15 @@ namespace engine::gui {
 	struct Canvas {
 		// The rectangle this collector's roots lay out inside, in pixels.
 		core::Rect Area;
+
+		// The whole screen in the same pixels, and empty for any collector but a
+		// `ScreenGui`.
+		core::Rect Screen;
+
+		// The device's safe area in the same pixels. An element covering it draws
+		// its background over `Screen`. Empty when none does: there is no cutout,
+		// or `Layer::Compatibility` says not to.
+		core::Rect Covered;
 	};
 
 	// The pixel canvas a spatial collector was resolved to.

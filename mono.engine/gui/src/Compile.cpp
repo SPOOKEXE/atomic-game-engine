@@ -698,7 +698,9 @@ namespace engine::gui {
 			running = Fold(running, value.ReferenceResolution);
 			running = Fold(running, value.Behavior);
 			running = Fold(running, value.ResetOnSpawn);
-			running = Fold(running, static_cast<int>(value.Insets()));
+			running = Fold(running, static_cast<int>(value.SafeInsets));
+			running = Fold(running, value.ClipToDeviceSafeArea);
+			running = Fold(running, static_cast<int>(value.Compatibility));
 			return Fold(running, value.ScaleMode);
 		}
 
@@ -1475,6 +1477,21 @@ namespace engine::gui {
 			std::erase_if(shaping.CaretStops, [&](const ShapedCaretStop &stop) { return stop.Line >= kept; });
 		}
 
+		// Whether one rectangle holds all of another, give or take a rounding.
+		bool Covers(const Rect &outer, const Rect &inner) {
+			constexpr float SLACK = 0.5f;
+			return outer.Min.X <= inner.Min.X + SLACK && outer.Min.Y <= inner.Min.Y + SLACK &&
+				   outer.Max.X >= inner.Max.X - SLACK && outer.Max.Y >= inner.Max.Y - SLACK;
+		}
+
+		// The smallest rectangle holding both.
+		Rect Around(const Rect &left, const Rect &right) {
+			return Rect{
+				Vector2{std::min(left.Min.X, right.Min.X), std::min(left.Min.Y, right.Min.Y)},
+				Vector2{std::max(left.Max.X, right.Max.X), std::max(left.Max.Y, right.Max.Y)},
+			};
+		}
+
 		// Everything one element draws for itself, back to front.
 		//
 		// @return How many of the last commands are `UIStroke` outlines, which lie
@@ -1522,10 +1539,23 @@ namespace engine::gui {
 			// which is one lookup on a path that already makes several.
 			// NodeCanvas content is in the canvas's own space, where the
 			// collector's area is not where it looks; the canvas culls its nodes.
-			if (const Canvas *area = store.Get<Canvas>(collector);
-				area != nullptr && ActiveNodeCanvas == nullptr && area->Area.Intersection(bounds).Empty()) {
+			// A `ScreenGui`'s clip is the screen, so it has already answered.
+			const Canvas *area = store.Get<Canvas>(collector);
+			if (area != nullptr && ActiveNodeCanvas == nullptr && area->Screen.Width() <= 0.0f &&
+				area->Area.Intersection(bounds).Empty()) {
 				return 0;
 			}
+
+			// An element over the whole safe area draws its background, image or
+			// video under the cutouts too. Nothing else about it moves.
+			const bool extended = area != nullptr && area->Covered.Width() > 0.0f &&
+								  resolved.AbsoluteRotation == 0.0f && Covers(bounds, area->Covered) &&
+								  Covers(resolved.Clip, area->Covered);
+			const auto extend = [&](DrawCommand &command) {
+				if (!extended) return;
+				command.Bounds = Around(command.Bounds, area->Screen);
+				command.Clip = Around(command.Clip, area->Screen);
+			};
 
 			out.Elements++;
 
@@ -1750,6 +1780,7 @@ namespace engine::gui {
 				rectangle.Bounds = edge.Bounds;
 				rectangle.Tint = tintByGroup(fill);
 				rectangle.Transparency = fadeByGroup(transparency);
+				extend(rectangle);
 				out.Commands.push_back(rectangle);
 
 				// A `UICorner` takes the border away, as on Roblox: the outline of
@@ -1862,6 +1893,7 @@ namespace engine::gui {
 					};
 					image.Tile = picture->TileSize.Resolve(resolved.AbsoluteSize);
 					image.Shader = picture->Shader;
+					extend(image);
 					out.Commands.push_back(image);
 				}
 			}
@@ -1873,6 +1905,7 @@ namespace engine::gui {
 				picture.Image = VideoTextureName(instance);
 				picture.Tint = tintByGroup(Color3{1.0f, 1.0f, 1.0f});
 				picture.Transparency = fadeByGroup(0.0f);
+				extend(picture);
 				out.Commands.push_back(picture);
 			}
 

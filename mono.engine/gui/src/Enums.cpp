@@ -658,6 +658,16 @@ namespace engine::gui {
 		return "CoreUISafeInsets";
 	}
 
+	const char *Describe(SafeAreaCompatibility value) {
+		switch (value) {
+		case SafeAreaCompatibility::None:
+			return "None";
+		case SafeAreaCompatibility::FullscreenExtension:
+			return "FullscreenExtension";
+		}
+		return "FullscreenExtension";
+	}
+
 	const char *Describe(CollectorScaleMode value) {
 		switch (value) {
 		case CollectorScaleMode::Stretch:

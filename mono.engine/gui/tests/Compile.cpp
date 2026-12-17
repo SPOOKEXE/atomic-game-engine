@@ -559,6 +559,39 @@ TEST_CASE(
 	CHECK(PickScreen(world.Data, world.List.Commands(), Vector2{40.0f, 60.0f}) == button);
 }
 
+TEST_CASE("a backdrop over the safe area draws under the cutouts, and nothing else does", "[gui][compile][display]") {
+	World world("gui_compile.fullscreen_extension");
+	world.Request.Display.SafeArea = DisplayInsets{47.0f, 0.0f, 47.0f, 21.0f};
+	const Entity screen = world.Make("ScreenGui");
+	const Entity backdrop = world.Make("Frame", screen);
+	const Entity panel = world.Make("Frame", backdrop);
+	Element fill;
+	fill.Size = UDim2{1.0f, 0.0f, 1.0f, 0.0f};
+	world.Data.Set(backdrop, fill);
+	Element half;
+	half.Size = UDim2{0.5f, 0.0f, 1.0f, 0.0f};
+	world.Data.Set(panel, half);
+
+	const auto drawn = [&](Entity instance) {
+		(void)world.Rebuild();
+		for (const DrawCommand &command : world.List.Commands().Commands)
+			if (command.Source == instance) return command;
+		return DrawCommand{};
+	};
+	const engine::core::Rect whole{0.0f, 0.0f, 800.0f, 600.0f};
+	const engine::core::Rect safe{47.0f, 0.0f, 753.0f, 579.0f};
+	CHECK(drawn(backdrop).Bounds == whole);
+	CHECK(drawn(backdrop).Clip == whole);
+	CHECK(drawn(panel).Bounds == engine::core::Rect{47.0f, 0.0f, 400.0f, 579.0f});
+	// What a script reads is the size it was laid out at.
+	CHECK(world.Data.Get<Resolved>(backdrop)->AbsoluteSize == safe.Size());
+
+	Layer layer;
+	layer.Compatibility = SafeAreaCompatibility::None;
+	world.Data.Set(screen, layer);
+	CHECK(drawn(backdrop).Bounds == safe);
+}
+
 TEST_CASE("collector reference modes map one logical canvas into presentation", "[gui][compile][display]") {
 	World world("gui_compile.reference_resolution");
 	const Entity screen = world.Make("ScreenGui");

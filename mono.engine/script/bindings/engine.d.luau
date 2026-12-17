@@ -1156,6 +1156,9 @@ end
 declare extern type Enum_RibbonTool extends EnumItem with
 end
 
+declare extern type Enum_SafeAreaCompatibility extends EnumItem with
+end
+
 declare extern type Enum_ScaleType extends EnumItem with
 end
 
@@ -1924,6 +1927,10 @@ declare Enum: {
 		MaterialPicker: Enum_RibbonTool,
 		Group: Enum_RibbonTool,
 		Ungroup: Enum_RibbonTool,
+	},
+	SafeAreaCompatibility: {
+		None: Enum_SafeAreaCompatibility,
+		FullscreenExtension: Enum_SafeAreaCompatibility,
 	},
 	ScaleType: {
 		Stretch: Enum_ScaleType,
@@ -5149,7 +5156,9 @@ declare extern type LayerCollector extends GuiBase2d with
 end
 
 declare extern type ScreenGui extends LayerCollector with
+	ClipToDeviceSafeArea: boolean
 	IgnoreGuiInset: boolean
+	SafeAreaCompatibility: Enum_SafeAreaCompatibility
 	ScreenInsets: Enum_ScreenInsets
 end
 

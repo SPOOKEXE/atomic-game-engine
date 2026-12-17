@@ -1026,6 +1026,7 @@ declare namespace Enum {
 	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
+	interface SafeAreaCompatibility extends EnumItem { readonly __enum: "SafeAreaCompatibility"; }
 	interface ScaleType extends EnumItem { readonly __enum: "ScaleType"; }
 	interface ScreenInsets extends EnumItem { readonly __enum: "ScreenInsets"; }
 	interface ScreenSpaceReflectionsQuality extends EnumItem { readonly __enum: "ScreenSpaceReflectionsQuality"; }
@@ -1692,6 +1693,10 @@ declare namespace Enum {
 		readonly MaterialPicker: RibbonTool;
 		readonly Group: RibbonTool;
 		readonly Ungroup: RibbonTool;
+	};
+	const SafeAreaCompatibility: {
+		readonly None: SafeAreaCompatibility;
+		readonly FullscreenExtension: SafeAreaCompatibility;
 	};
 	const ScaleType: {
 		readonly Stretch: ScaleType;
@@ -4837,7 +4842,9 @@ declare interface LayerCollector extends GuiBase2d {
 }
 
 declare interface ScreenGui extends LayerCollector {
+	ClipToDeviceSafeArea: boolean;
 	IgnoreGuiInset: boolean;
+	SafeAreaCompatibility: Enum.SafeAreaCompatibility;
 	ScreenInsets: Enum.ScreenInsets;
 }
 

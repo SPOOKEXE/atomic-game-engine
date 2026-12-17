@@ -220,23 +220,39 @@ TEST_CASE(
 		CHECK(world.Where(fill).AbsoluteSize.Y == Approx(440.0f));
 	}
 
-	SECTION("IgnoreGuiInset lets a screen gui bleed to the complete display") {
-		World world("gui_layout.display_bleed");
+	SECTION("each ScreenInsets covers its own part of the display and cuts at the cutouts") {
+		World world("gui_layout.display_areas");
 		const Entity screen = world.Make("ScreenGui");
-		Layer layer;
-		layer.IgnoreGuiInset = true;
-		world.Data.Set(screen, layer);
+		const Entity above = world.Make("Frame", screen);
+		Element element;
+		element.Position = UDim2{0.0f, 0.0f, 0.0f, -20.0f};
+		element.Size = UDim2{0.0f, 10.0f, 0.0f, 10.0f};
+		world.Data.Set(above, element);
+		world.Display.TopInset = 70.0f;
 		world.Display.SafeArea = DisplayInsets{20.0f, 30.0f, 40.0f, 50.0f};
-		world.Display.Occluded = DisplayInsets{60.0f, 70.0f, 80.0f, 90.0f};
 
-		Layout(world.Data, world.Display);
+		const auto covers = [&](ScreenInsets insets, bool clip) {
+			Layer layer;
+			layer.SafeInsets = insets;
+			layer.ClipToDeviceSafeArea = clip;
+			world.Data.Set(screen, layer);
+			Layout(world.Data, world.Display);
+			return world.Data.Get<Canvas>(screen)->Area;
+		};
+		const engine::core::Rect whole{Vector2{0.0f, 0.0f}, Vector2{800.0f, 600.0f}};
+		const engine::core::Rect device{Vector2{20.0f, 30.0f}, Vector2{760.0f, 550.0f}};
 
-		const Canvas *canvas = world.Data.Get<Canvas>(screen);
-		REQUIRE(canvas != nullptr);
-		CHECK(canvas->Area.Min.X == Approx(0.0f));
-		CHECK(canvas->Area.Min.Y == Approx(0.0f));
-		CHECK(canvas->Area.Width() == Approx(800.0f));
-		CHECK(canvas->Area.Height() == Approx(600.0f));
+		CHECK(covers(ScreenInsets::None, true) == whole);
+		CHECK(world.Where(above).Clip == whole);
+		CHECK(covers(ScreenInsets::DeviceSafeInsets, true) == device);
+		CHECK(world.Where(above).Clip == device);
+		CHECK(covers(ScreenInsets::DeviceSafeInsets, false) == device);
+		CHECK(world.Where(above).Clip == whole);
+		// Placed above its canvas, an element shows under the top bar and stops
+		// only at the cutout.
+		CHECK(covers(ScreenInsets::CoreUISafeInsets, true) == engine::core::Rect{Vector2{20.0f, 70.0f}, Vector2{760.0f, 550.0f}});
+		CHECK(world.Where(above).AbsolutePosition.Y == Approx(50.0f));
+		CHECK(world.Where(above).Clip == device);
 	}
 
 	SECTION("oversized display reservations collapse rather than invert the canvas") {

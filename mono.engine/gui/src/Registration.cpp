@@ -1081,7 +1081,7 @@ namespace engine::gui {
 		{"gui.LabelShaping", "The paragraph direction and OpenType feature list a text is shaped with."},
 		{"gui.Layer",
 		 "What every `LayerCollector` shares: display order, whether it is enabled, `ZIndex` behaviour, "
-		 "whether it resets on spawn, and the top-bar inset."},
+		 "whether it resets on spawn, and which part of the screen a `ScreenGui` covers."},
 		{"gui.LayoutMemory",
 		 "Resource: the display, fonts and language the last layout used, so a script can read a size "
 		 "between two layouts.",

@@ -133,7 +133,9 @@ namespace engine::replication {
 	// and `PlatformStand`, and the same fields of `scene.Humanoid`.
 	// Version 27 sends where a sound is in its clip as `scene.SoundPlayback`, and
 	// a sound's group.
-	inline constexpr uint16_t PROTOCOL_VERSION = 27;
+	// Version 28 sends `gui.Layer`'s `ScreenInsets`, `ClipToDeviceSafeArea` and
+	// `SafeAreaCompatibility` in place of `IgnoreGuiInset`.
+	inline constexpr uint16_t PROTOCOL_VERSION = 28;
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.

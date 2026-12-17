@@ -569,7 +569,9 @@
 			"name": "SoundGroup",
 			"superclass": "Instance",
 			"tags": [],
-			"members": []
+			"members": [
+				{"kind":"property","name":"Volume","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
 		},
 		{
 			"name": "Attachment",
@@ -2910,8 +2912,10 @@
 			"superclass": "LayerCollector",
 			"tags": [],
 			"members": [
-				{"kind":"property","name":"IgnoreGuiInset","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"property","name":"ScreenInsets","type":"Enum.ScreenInsets","writable":true,"valueType":"Enum.ScreenInsets","storage":"computed"}
+				{"kind":"property","name":"ClipToDeviceSafeArea","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"IgnoreGuiInset","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"SafeAreaCompatibility","type":"Enum.SafeAreaCompatibility","writable":true,"valueType":"Enum.SafeAreaCompatibility","storage":"field"},
+				{"kind":"property","name":"ScreenInsets","type":"Enum.ScreenInsets","writable":true,"valueType":"Enum.ScreenInsets","storage":"field"}
 			]
 		},
 		{
@@ -5989,6 +5993,13 @@
 				{"name":"MaterialPicker","value":7},
 				{"name":"Group","value":8},
 				{"name":"Ungroup","value":9}
+			]
+		},
+		{
+			"name": "SafeAreaCompatibility",
+			"items": [
+				{"name":"None","value":0},
+				{"name":"FullscreenExtension","value":1}
 			]
 		},
 		{

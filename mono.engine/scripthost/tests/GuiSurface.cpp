@@ -756,6 +756,10 @@ TEST_CASE("a script reads the screen's insets and picks which area a ScreenGui c
 			gui.Full.IgnoreGuiInset = false
 			assert(gui.Full.ScreenInsets == Enum.ScreenInsets.CoreUISafeInsets)
 			gui.Full.IgnoreGuiInset = true
+			assert(gui.Full.ScreenInsets == Enum.ScreenInsets.DeviceSafeInsets)
+			assert(gui.Full.ClipToDeviceSafeArea)
+			assert(gui.Full.SafeAreaCompatibility == Enum.SafeAreaCompatibility.FullscreenExtension)
+			gui.Full.ScreenInsets = Enum.ScreenInsets.None
 			service:GetPropertyChangedSignal('TopbarInset'):Connect(function() note('turned') end)
 			note(near.X .. ' ' .. far.Y .. ' ' .. safe.Min.X .. ' ' .. safe.Max.X .. ' ' .. safe.Max.Y .. ' '
 				.. whole.Max.X .. ' ' .. bar.Max.Y)
@@ -774,6 +778,10 @@ TEST_CASE("a script reads the screen's insets and picks which area a ScreenGui c
 			full.IgnoreGuiInset = false;
 			check(full.ScreenInsets === Enum.ScreenInsets.CoreUISafeInsets);
 			full.IgnoreGuiInset = true;
+			check(full.ScreenInsets === Enum.ScreenInsets.DeviceSafeInsets);
+			check(full.ClipToDeviceSafeArea);
+			check(full.SafeAreaCompatibility === Enum.SafeAreaCompatibility.FullscreenExtension);
+			full.ScreenInsets = Enum.ScreenInsets.None;
 			service.GetPropertyChangedSignal('TopbarInset').Connect(() => note('turned'));
 			note([near.X, far.Y, safe.Min.X, safe.Max.X, safe.Max.Y, whole.Max.X, bar.Max.Y].join(' '));
 		)");

@@ -120,6 +120,7 @@ namespace engine::gui {
 		GUI_ENUM_NAME(FlexMode, "UIFlexMode")
 		GUI_ENUM_NAME(ZIndexBehavior, "ZIndexBehavior")
 		GUI_ENUM_NAME(ScreenInsets, "ScreenInsets")
+		GUI_ENUM_NAME(SafeAreaCompatibility, "SafeAreaCompatibility")
 		GUI_ENUM_NAME(CollectorScaleMode, "CollectorScaleMode")
 		GUI_ENUM_NAME(SurfaceSizingMode, "SurfaceSizingMode")
 		GUI_ENUM_NAME(ViewportUpdateMode, "ViewportUpdateMode")
@@ -198,6 +199,7 @@ namespace engine::gui {
 		GUI_ENUM_COUNT(FlexMode, 5)
 		GUI_ENUM_COUNT(ZIndexBehavior, 2)
 		GUI_ENUM_COUNT(ScreenInsets, 4)
+		GUI_ENUM_COUNT(SafeAreaCompatibility, 2)
 		GUI_ENUM_COUNT(CollectorScaleMode, 5)
 		GUI_ENUM_COUNT(SurfaceSizingMode, 2)
 		GUI_ENUM_COUNT(ViewportUpdateMode, 4)
@@ -1147,7 +1149,13 @@ namespace engine::gui {
 		};
 
 		constexpr ecs::PropertyDoc SCREEN_GUI_PROPERTY_DOCS[] = {
-			{"IgnoreGuiInset", "Covers the whole screen; the same as ScreenInsets = None."},
+			{"ClipToDeviceSafeArea",
+			 "Cuts contents at the device's safe area. Without it they may run under a cutout."},
+			{"IgnoreGuiInset",
+			 "Reaches under a host's top bar: writing true turns ScreenInsets from CoreUISafeInsets to "
+			 "DeviceSafeInsets, and false turns it back."},
+			{"SafeAreaCompatibility",
+			 "Whether an element covering the safe area draws its background over the whole screen."},
 			{"ScreenInsets", "Which part of the screen it covers: all of it, or clear of cutouts and bars."},
 		};
 
@@ -1525,6 +1533,7 @@ namespace engine::gui {
 			RegisterEnum<FlexMode>();
 			RegisterEnum<ZIndexBehavior>();
 			RegisterEnum<ScreenInsets>();
+			RegisterEnum<SafeAreaCompatibility>();
 			RegisterEnum<CollectorScaleMode>();
 			RegisterEnum<SurfaceSizingMode>();
 			RegisterEnum<ViewportUpdateMode>();
@@ -2181,30 +2190,34 @@ namespace engine::gui {
 
 			// On `ScreenGui` alone, because the inset is the *screen*'s top bar
 			// and a surface gui projected onto a wall has no such thing.
-			Classes::Property<&Layer::IgnoreGuiInset>(screenGui, "IgnoreGuiInset");
-			PropertyDescriptor screenInsets = EnumField<&Layer::SafeInsets>("ScreenInsets");
-			screenInsets.Kind = PropertyKind::Computed;
-			screenInsets.Get = [](const ecs::Store &store, ecs::Entity subject, void *out) {
+			Classes::Computed(screenGui, EnumField<&Layer::SafeInsets>("ScreenInsets"));
+			Classes::Computed(screenGui, EnumField<&Layer::Compatibility>("SafeAreaCompatibility"));
+			Classes::Property<&Layer::ClipToDeviceSafeArea>(screenGui, "ClipToDeviceSafeArea");
+
+			// Roblox's older spelling of `ScreenInsets`. Files keep only the newer one.
+			PropertyDescriptor ignoreInset = EnumField<&Layer::SafeInsets>("IgnoreGuiInset");
+			ignoreInset.Type = PropertyType::Bool;
+			ignoreInset.Size = sizeof(bool);
+			ignoreInset.Kind = PropertyKind::Computed;
+			ignoreInset.EnumName = {};
+			ignoreInset.DocumentWritable = false;
+			ignoreInset.Get = [](const ecs::Store &store, ecs::Entity subject, void *out) {
 				const auto *layer = store.Get<Layer>(subject);
 				if (layer == nullptr) return false;
-				*static_cast<core::Name *>(out) = ecs::EnumTable::MemberAt(
-					EnumNameOf<ScreenInsets>(), static_cast<size_t>(layer->Insets())
-				);
+				*static_cast<bool *>(out) = layer->SafeInsets != ScreenInsets::CoreUISafeInsets;
 				return true;
 			};
-			screenInsets.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
-				size_t ordinal = 0;
-				if (!ecs::EnumTable::OrdinalOf(
-						EnumNameOf<ScreenInsets>(), *static_cast<const core::Name *>(value), ordinal
-					))
-					return false;
+			ignoreInset.Set = [](ecs::Store &store, ecs::Entity subject, const void *value) {
 				auto *layer = store.GetMutable<Layer>(subject);
 				if (layer == nullptr) return false;
-				layer->SafeInsets = static_cast<ScreenInsets>(ordinal);
-				layer->IgnoreGuiInset = layer->SafeInsets == ScreenInsets::None;
+				const bool ignore = *static_cast<const bool *>(value);
+				if (!ignore)
+					layer->SafeInsets = ScreenInsets::CoreUISafeInsets;
+				else if (layer->SafeInsets == ScreenInsets::CoreUISafeInsets)
+					layer->SafeInsets = ScreenInsets::DeviceSafeInsets;
 				return true;
 			};
-			Classes::Computed(screenGui, screenInsets);
+			Classes::Computed(screenGui, ignoreInset);
 
 			Classes::Property<&Surface::Adornee>(surfaceGui, "Adornee");
 			Classes::Property<&Surface::PixelsPerStud>(surfaceGui, "PixelsPerStud");
@@ -2550,6 +2563,8 @@ namespace engine::gui {
 				 {"Enabled", "DisplayOrder", "ResetOnSpawn", "ZIndexBehavior"})
 				TagProperty(layerCollector, property, "Behavior");
 			TagProperty(screenGui, "IgnoreGuiInset", "Layout");
+			TagProperty(screenGui, "ClipToDeviceSafeArea", "Layout");
+			TagProperty(screenGui, "SafeAreaCompatibility", "Layout");
 			TagProperty(screenGui, "ScreenInsets", "Layout");
 			TagProperty(uiMask, "CornerRadius", "Geometry");
 			TagProperty(uiMask, "Enabled", "Behavior");

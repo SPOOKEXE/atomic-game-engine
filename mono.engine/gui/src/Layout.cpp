@@ -2656,11 +2656,13 @@ namespace engine::gui {
 			const Store &store,
 			Entity collector,
 			const Screen &screen,
-			Rect &out,
+			Canvas &canvas,
 			Rect &clip,
 			CanvasTransform &transform
 		) {
 			const LayoutIds &ids = LayoutClasses();
+			Rect &out = canvas.Area;
+			canvas = {};
 
 			const auto unclipped = [](const Rect &canvas) {
 				const Vector2 centre{
@@ -2678,13 +2680,31 @@ namespace engine::gui {
 					return false;
 				}
 				const Layer *layer = store.Get<Layer>(collector);
-				out = InsetArea(screen, layer != nullptr ? layer->Insets() : ScreenInsets::CoreUISafeInsets);
+				const Layer authored = layer != nullptr ? *layer : Layer{};
+				out = InsetArea(screen, authored.SafeInsets);
 
-				// **A screen gui always clips and has no property saying so**,
-				// which is Roblox's shape: the canvas *is* the display, so there
-				// is nowhere past it for anything to be drawn.
-				clip = out;
-				return ApplyCollectorScale(layer, true, screen, out, clip, transform);
+				// **A screen gui always clips**, to the screen or to the part of it
+				// no cutout covers, and not to its own canvas: an element placed past
+				// the canvas's edge shows under a top bar, as on Roblox.
+				const Rect whole = InsetArea(screen, ScreenInsets::None);
+				const Rect safe = InsetArea(screen, ScreenInsets::DeviceSafeInsets);
+				const bool cut = authored.ClipToDeviceSafeArea && authored.SafeInsets != ScreenInsets::None;
+				clip = cut ? safe : whole;
+				if (!ApplyCollectorScale(layer, true, screen, out, clip, transform)) return false;
+
+				const auto inCanvas = [&](const Rect &rect) {
+					const auto point = [&](Vector2 at) {
+						return Vector2{
+							(at.X * screen.InterfaceScale - transform.Origin.X) / transform.Scale.X,
+							(at.Y * screen.InterfaceScale - transform.Origin.Y) / transform.Scale.Y,
+						};
+					};
+					return Rect{point(rect.Min), point(rect.Max)};
+				};
+				canvas.Screen = inCanvas(whole);
+				if (authored.Compatibility == SafeAreaCompatibility::FullscreenExtension && !(safe == whole))
+					canvas.Covered = inCanvas(safe);
+				return true;
 			}
 
 			// **What a host resolved wins, and its absence is not a failure.**
@@ -2729,11 +2749,12 @@ namespace engine::gui {
 		size_t PlaceCollector(
 			const Store &store,
 			Entity collector,
-			const Rect &canvas,
+			const Canvas &placement,
 			const Rect &clip,
 			const CanvasTransform &transform,
 			const Pass &walk
 		) {
+			const Rect &canvas = placement.Area;
 			// The collector's own child run stays on the arena while its tree is
 			// placed, and every handle is released on return or throw.
 			std::vector<Entity> &arena = ChildArena();
@@ -2744,7 +2765,7 @@ namespace engine::gui {
 			const Insets insets = InsetsOf(scan.Mods.Inset, canvas.Size(), scan.Scale);
 
 			if (walk.Output != nullptr) {
-				walk.Output->Set(collector, Canvas{canvas});
+				walk.Output->Set(collector, placement);
 				walk.Output->Set(collector, transform);
 
 				Resolved value;
@@ -2927,14 +2948,16 @@ namespace engine::gui {
 				});
 			const Screen &screen = panel != memory.Panels.end() ? panel->second : memory.Display;
 			if (!ValidDisplay(screen)) return false;
-			Rect canvas;
+			Canvas canvas;
 			Rect clip;
 			CanvasTransform transform;
 			if (panel != memory.Panels.end()) {
 				const Screen logical = CollectorProfile(screen);
-				canvas = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
-				clip = canvas;
-				if (!ApplyCollectorScale(store.Get<Layer>(collector), true, screen, canvas, clip, transform))
+				canvas.Area = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+				clip = canvas.Area;
+				if (!ApplyCollectorScale(
+						store.Get<Layer>(collector), true, screen, canvas.Area, clip, transform
+					))
 					return false;
 			} else {
 				const bool spatial =
@@ -2944,8 +2967,8 @@ namespace engine::gui {
 					return false;
 			}
 			if (path.empty()) {
-				reading.Answer.AbsolutePosition = canvas.Min;
-				reading.Answer.AbsoluteSize = canvas.Size();
+				reading.Answer.AbsolutePosition = canvas.Area.Min;
+				reading.Answer.AbsoluteSize = canvas.Area.Size();
 				return true;
 			}
 
@@ -3167,7 +3190,7 @@ namespace engine::gui {
 
 		for (const Entity collector : collectors) {
 			const Layer *layer = store.Get<Layer>(collector);
-			Rect canvas;
+			Canvas canvas;
 			Rect clip;
 			CanvasTransform transform;
 
@@ -3242,10 +3265,11 @@ namespace engine::gui {
 		const Screen logical = CollectorProfile(screen);
 		TextResolutionRequest scaledText = text;
 		scaledText.LayoutScale *= screen.TextScale;
-		Rect canvas{Vector2::Zero, Vector2{logical.Width, logical.Height}};
-		Rect clip = canvas;
+		Canvas canvas;
+		canvas.Area = Rect{Vector2::Zero, Vector2{logical.Width, logical.Height}};
+		Rect clip = canvas.Area;
 		CanvasTransform transform;
-		if (!ApplyCollectorScale(layer, true, screen, canvas, clip, transform)) return 0;
+		if (!ApplyCollectorScale(layer, true, screen, canvas.Area, clip, transform)) return 0;
 		const Pass walk{.Text = scaledText, .Output = &store};
 		const size_t placed = PlaceCollector(store, collector, canvas, clip, transform, walk);
 		RefreshVirtualCollectionAnchors(store, collector);
