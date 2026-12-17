@@ -21,6 +21,7 @@
 // @tier L9 · shared
 
 #include "ParticleGeometry.hpp"
+#include "ShapeCodes.hpp"
 
 #include <engine/core/types/Vector3.hpp>
 
@@ -57,13 +58,7 @@ namespace engine::deform::detail {
 			if (!(d.MagnitudeSquared() <= Give * Give) && !Loose[i]) Stale = true;
 		}
 
-		// Where a collider is and where it began the substep.
-		struct Place {
-			const FrameMath &End;
-			const Vector3 &Shove;
-			const FrameMath &Start;
-			const Vector3 &StartShove;
-		};
+		using Place = ShapePlace;
 
 		// What lies near `collider`, the `c`th, as it stands at `place`, when
 		// nothing further than `grow` from its surface can be touched.

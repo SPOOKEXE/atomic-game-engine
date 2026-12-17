@@ -8,6 +8,7 @@
 #include "../src/LinkSearch.hpp"
 #include "../src/NearLists.hpp"
 #include "../src/SelfGrid.hpp"
+#include "../src/ShapeCodes.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/testing/Suite.hpp>
@@ -608,6 +609,80 @@ TEST_CASE("links searched together against a box answer as each does alone, to t
 	// The links covered both sides of the reach and the level ones at it.
 	CHECK(reached > 1000);
 	CHECK(level > 1000);
+}
+
+TEST_CASE("links and faces a shape's codes pass over are clear of it wherever the codes hold", "[deform]") {
+	std::mt19937 random(5);
+	auto between = [&](float low, float high) {
+		return low + (high - low) * float(random() % 100001) / 100000.0f;
+	};
+	auto anywhere = [&](float most) {
+		return Vector3(between(-most, most), between(-most, most), between(-most, most));
+	};
+	using Past = detail::ShapeCodes::Past;
+	constexpr float SKIN = 0.2f;
+	constexpr size_t COUNT = 61;
+	detail::ShapeCodes codes;
+	size_t passed = 0, touched = 0, held = 0, crossed = 0;
+	for (int round = 0; round < 300; ++round) {
+		Collider box;
+		box.Shape = ColliderShape::Box;
+		box.Size = Vector3(between(0.2f, 2.0f), between(0.2f, 2.0f), between(0.2f, 2.0f));
+		box.Mass = round % 2 == 0 ? 1.0f : 0.0f;
+		const CFrame placed =
+			CFrame(anywhere(40.0f)) * CFrame::FromAxisAngle(Vector3(0, 1, 0), between(0, 3));
+		const detail::FrameMath end(placed), start(placed * CFrame(anywhere(0.3f)));
+		const Vector3 still;
+		std::vector<Vector3> now(COUNT), before(COUNT);
+		std::vector<uint32_t> list(COUNT);
+		for (uint32_t i = 0; i < COUNT; ++i) {
+			list[i] = COUNT - 1 - i;
+			now[i] = placed.Position + anywhere(4.0f);
+			// One in flight, the rest hardly moving.
+			before[i] = now[i] + anywhere(i == 7 ? 9.0f : 0.05f);
+		}
+		const detail::ShapePlace place{end, still, start, still};
+		const Vector3 half = detail::HalfBox(box);
+		const Past past = std::array{Past::Now, Past::Throughout, Past::Crossing}[round % 3];
+		codes.Around(box, place, list, now, before, half, SKIN, past);
+		const Vector3 shove = anywhere(0.07f);
+		const bool holds = codes.Hold(end, shove);
+		held += holds;
+		auto within = [&](const Vector3 &p, const detail::FrameMath &frame, const Vector3 &by, float room) {
+			const Vector3 q = frame.PointToObjectSpace(p - by);
+			return std::abs(q.X) < half.X + room && std::abs(q.Y) < half.Y + room &&
+				   std::abs(q.Z) < half.Z + room;
+		};
+		for (uint32_t a = 0; a + 1 < COUNT; ++a) {
+			if ((codes[a] & codes[a + 1]) == 0) continue;
+			++passed;
+			float room = SKIN;
+			if (past == Past::Crossing) {
+				for (const uint32_t i : {a, a + 1})
+					room = std::max(
+						room,
+						detail::FaceCrossing(
+							detail::ParticleLength(
+								end.PointToObjectSpace(now[i]) - start.PointToObjectSpace(before[i])
+							)
+						)
+					);
+				crossed += room > SKIN;
+			}
+			for (int step = 0; step <= 20; ++step) {
+				const float t = float(step) / 20.0f;
+				touched += within(now[a] + (now[a + 1] - now[a]) * t, end, holds ? shove : still, room);
+				if (past == Past::Throughout)
+					touched += within(before[a] + (before[a + 1] - before[a]) * t, start, still, room);
+			}
+		}
+	}
+	CHECK(touched == 0);
+	// The rounds passed over plenty, some held through a push, and some of
+	// the faces could have crossed the box further out than its skin.
+	CHECK(passed > 3000);
+	CHECK(held > 20);
+	CHECK(crossed > 100);
 }
 
 TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {

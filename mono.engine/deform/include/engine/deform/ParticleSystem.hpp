@@ -57,6 +57,7 @@ namespace engine::deform {
 		struct LinkOrder;
 		struct FrameMath;
 		class NearLists;
+		class ShapeCodes;
 		class SelfGrid;
 		struct StepProfile;
 	}
@@ -362,8 +363,7 @@ namespace engine::deform {
 		);
 		void
 		CollideEdges(const Settings &settings, std::span<const Collider> colliders, float from, float to);
-		// Whether it moved any particle.
-		bool CollideEdgesWithBox(
+		void CollideEdgesWithBox(
 			const Settings &settings, const Collider &collider, size_t index, float from, float to
 		);
 		void
@@ -460,26 +460,6 @@ namespace engine::deform {
 		uint32_t LocalPass = 0;
 		// Starts a pass over `FaceLocal`, returning its number.
 		uint32_t NextLocalPass();
-		// Each face as the face pass last measured it in the world: its
-		// middle, how far its corners lie from that and from the origin, the
-		// `FaceMove` it was measured at, and once judged, how far past it a
-		// point may have crossed it this substep (NaN if it is thin).
-		struct FaceSeen {
-			Vector3 Centre;
-			float Span = 0.0f;
-			float Far = 0.0f;
-			float Growth = 0.0f;
-			uint32_t Move = 0;
-			// The face pass it was measured in, counted by `FacePass`.
-			uint32_t Pass = 0;
-			bool Judged = false;
-		};
-		std::vector<FaceSeen> FacesSeen;
-		uint32_t FacePass = 0;
-		// The face pass's moves of particles, counted, and the last that
-		// moved each particle (0 is none).
-		std::vector<uint32_t> FaceMoved;
-		uint32_t FaceMove = 0;
 		// The part of a move `d` that would press particle `i` into the fixed
 		// shape under it.
 		Vector3 Held(uint32_t i, const Vector3 &d) const {
@@ -507,6 +487,8 @@ namespace engine::deform {
 		// that asks, and whether it has read this step's links.
 		std::unique_ptr<detail::SelfGrid> Grid;
 		bool GridFollows = false;
+		// Which particles are clear of the shape a contact pass is at.
+		std::unique_ptr<detail::ShapeCodes> Codes;
 		// What lies near each collider; made on the first step.
 		std::unique_ptr<detail::NearLists> Near;
 		// Which links go together; made on the first step.

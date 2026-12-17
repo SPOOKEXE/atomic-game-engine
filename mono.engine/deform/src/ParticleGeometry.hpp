@@ -95,38 +95,6 @@ namespace engine::deform::detail {
 		return a + (b - a) * t;
 	}
 
-	// Whether the segment from `a` to `b` passes surely clear of a shape that
-	// reaches `reach` from the origin, so a contact pass can skip it without
-	// running its own tests. Only twice the reach away counts, so rounding in
-	// those tests could not have found a touch, and only with both ends
-	// within 256 reaches of the origin: further out the tests lose so much
-	// precision that they can find touches that are not there, and they are
-	// left to decide as they always have.
-	inline bool SegmentBeyond(const Vector3 &a, const Vector3 &b, float reach) {
-		if (!(reach > 0.0f)) return false;
-		const float near = 256.0f * reach;
-		for (const float c : {a.X, a.Y, a.Z, b.X, b.Y, b.Z})
-			if (!(std::abs(c) < near)) return false;
-		const Vector3 d = b - a;
-		const float dd = d.Dot(d);
-		const float t = dd > 0.0f ? std::clamp(-a.Dot(d) / dd, 0.0f, 1.0f) : 0.0f;
-		return (a + d * t).MagnitudeSquared() > 4.0f * reach * reach;
-	}
-
-	// SegmentBeyond for a segment measured from a shape's centre in the
-	// world, for a shape that is still and never pushed, whose frame then
-	// only turns the segment: with room for the turn's rounding, and both
-	// ends within 255 reaches so every turned coordinate is within 256.
-	inline bool TurnedSegmentBeyond(const Vector3 &a, const Vector3 &b, float reach) {
-		if (!(reach > 0.0f)) return false;
-		const float near = 255.0f * reach;
-		if (!(a.MagnitudeSquared() < near * near && b.MagnitudeSquared() < near * near)) return false;
-		const Vector3 d = b - a;
-		const float dd = d.Dot(d);
-		const float t = dd > 0.0f ? std::clamp(-a.Dot(d) / dd, 0.0f, 1.0f) : 0.0f;
-		return (a + d * t).MagnitudeSquared() > 4.1f * reach * reach;
-	}
-
 	// How far from the origin of its own frame a shape grown by `grow` (as
 	// `Enter` grows it, a box by its faces) reaches; a plane reaches
 	// everywhere.
@@ -143,23 +111,6 @@ namespace engine::deform::detail {
 			break;
 		}
 		return INFINITY;
-	}
-
-	// Whether a particle's path from `a` to `b` (in a shape's own frame)
-	// surely stays clear of the shape grown by `grow`, so the particle
-	// contact pass can skip it. A box is cleared by a face: both ends past
-	// one face's plane by the growth and a margin, which no rounding in the
-	// box's own tests can cross. Rounder shapes are cleared by SegmentBeyond.
-	inline bool
-	PathClear(ColliderShape shape, const Vector3 &size, float grow, const Vector3 &a, const Vector3 &b) {
-		if (shape != ColliderShape::Box) return SegmentBeyond(a, b, ShapeReach(shape, size, grow));
-		const float g = std::max(grow, 0.0f);
-		auto past = [&](float u, float v, float half) {
-			const float face = std::abs(half) + g;
-			const float margin = 1e-4f * (std::abs(u) + std::abs(v) + face) + 1e-6f;
-			return (u > face + margin && v > face + margin) || (u < -face - margin && v < -face - margin);
-		};
-		return past(a.X, b.X, size.X) || past(a.Y, b.Y, size.Y) || past(a.Z, b.Z, size.Z);
 	}
 
 	// Whether points lie outside the prism of the triangle `p0`, `p0 + v0`,

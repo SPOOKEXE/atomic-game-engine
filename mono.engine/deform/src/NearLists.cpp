@@ -32,25 +32,6 @@ namespace engine::deform::detail {
 			return 2.0f * std::sqrt(by.x * by.x + by.y * by.y + by.z * by.z);
 		}
 
-		// Half the box round a shape in its own frame; a plane's is all that
-		// lies under it.
-		Vector3 HalfOf(const Collider &collider) {
-			const Vector3 size(
-				std::abs(collider.Size.X), std::abs(collider.Size.Y), std::abs(collider.Size.Z)
-			);
-			switch (collider.Shape) {
-			case ColliderShape::Sphere:
-				return {size.X, size.X, size.X};
-			case ColliderShape::Capsule:
-				return {size.X, size.X + size.Y, size.X};
-			case ColliderShape::Box:
-				return size;
-			case ColliderShape::Plane:
-				break;
-			}
-			return {INFINITY, 0.0f, INFINITY};
-		}
-
 		float FurthestAxis(const Vector3 &v) {
 			return std::max({std::abs(v.X), std::abs(v.Y), std::abs(v.Z)});
 		}
@@ -293,7 +274,7 @@ namespace engine::deform::detail {
 			const glm::mat3 turn = glm::mat3_cast(place.End.Turn);
 			for (int c = 0; c < 3; ++c)
 				frame.Axes[c] = Vector3(turn[c].x, turn[c].y, turn[c].z);
-			frame.Half = HalfOf(collider);
+			frame.Half = HalfBox(collider);
 			frame.Open = collider.Shape == ColliderShape::Plane;
 		} else {
 			// A path d from the centre is at most 2 give + Turn d long in the

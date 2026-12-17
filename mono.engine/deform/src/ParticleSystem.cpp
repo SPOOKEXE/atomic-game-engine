@@ -6,6 +6,7 @@
 #include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
 #include "SelfGrid.hpp"
+#include "ShapeCodes.hpp"
 #include "StepProfile.hpp"
 
 #include <engine/core/math/Segments.hpp>
@@ -31,100 +32,19 @@ namespace engine::deform {
 		using detail::FaceCrossing;
 		using detail::FacePoints;
 		using detail::FrameMath;
+		using detail::HalfBox;
 		using detail::LevelBeyond;
 		using detail::LinkSearch;
 		using detail::NearestAlong;
-		using detail::NearPoints;
 		using detail::ParticleLength;
 		using detail::ParticleLerp;
-		using detail::PathClear;
 		using detail::PhaseTimer;
 		using detail::PrismTest;
-		using detail::SegmentBeyond;
-		using detail::ShapeReach;
+		using detail::ShapeCodes;
 		using detail::ShapeWeightAt;
 		using detail::ShareContact;
 		using detail::SixVolume;
 		using detail::StepPhase;
-		using detail::TurnedSegmentBeyond;
-
-		// A box around every particle, for the link and face passes to skip a
-		// shape that no link or face comes near: refitted after a shape moves
-		// particles.
-		struct ParticleBox {
-			Vector3 Low, High;
-			// The furthest any corner is from the origin on an axis.
-			float Reach = 0.0f;
-
-			void Fit(std::span<const Vector3> points) {
-				if (points.empty()) return;
-				Low = High = points[0];
-				for (const Vector3 &p : points) {
-					Low = Vector3(std::min(Low.X, p.X), std::min(Low.Y, p.Y), std::min(Low.Z, p.Z));
-					High = Vector3(std::max(High.X, p.X), std::max(High.Y, p.Y), std::max(High.Z, p.Z));
-				}
-				Reach = std::max(
-					{std::abs(Low.X),
-					 std::abs(Low.Y),
-					 std::abs(Low.Z),
-					 std::abs(High.X),
-					 std::abs(High.Y),
-					 std::abs(High.Z)}
-				);
-			}
-
-			// Whether every particle is further than `clear` from `centre`, by
-			// more than a pass could round off a distance it measures in the
-			// shape's frame. A NaN particle never counts as far.
-			bool Beyond(const Vector3 &centre, float clear) const {
-				const float dx = std::max({Low.X - centre.X, 0.0f, centre.X - High.X});
-				const float dy = std::max({Low.Y - centre.Y, 0.0f, centre.Y - High.Y});
-				const float dz = std::max({Low.Z - centre.Z, 0.0f, centre.Z - High.Z});
-				const float margin =
-					1e-4f * (Reach + std::max({std::abs(centre.X), std::abs(centre.Y), std::abs(centre.Z)}) +
-							 std::abs(clear)) +
-					1e-6f;
-				const float far = clear + margin;
-				return far >= 0.0f && dx * dx + dy * dy + dz * dz > far * far;
-			}
-
-			// Whether every particle, taken into `frame` less `shove`, lies past
-			// one face of the box of half size `half` grown by `clear` (all on
-			// the same side), by more than the box link pass rounds off a
-			// distance. The box's corners are taken into the frame; every
-			// particle lies within theirs.
-			bool Past(const FrameMath &frame, const Vector3 &shove, const Vector3 &half, float clear) const {
-				Vector3 low, high;
-				for (int k = 0; k < 8; ++k) {
-					const Vector3 corner(
-						k & 1 ? High.X : Low.X, k & 2 ? High.Y : Low.Y, k & 4 ? High.Z : Low.Z
-					);
-					const Vector3 p = frame.PointToObjectSpace(corner - shove);
-					low = k == 0 ? p
-								 : Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-					high = k == 0
-							   ? p
-							   : Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-				}
-				const float far = std::max(
-					{std::abs(low.X),
-					 std::abs(low.Y),
-					 std::abs(low.Z),
-					 std::abs(high.X),
-					 std::abs(high.Y),
-					 std::abs(high.Z)}
-				);
-				const float size =
-					std::max({std::abs(half.X), std::abs(half.Y), std::abs(half.Z)}) + std::abs(clear);
-				const float margin = 2e-4f * (far + size) + 2e-6f;
-				auto past = [&](float l, float h, float face) {
-					const float edge = std::abs(face) + clear + margin;
-					return l > edge || h < -edge;
-				};
-				return clear >= 0.0f && (past(low.X, high.X, half.X) || past(low.Y, high.Y, half.Y) ||
-										 past(low.Z, high.Z, half.Z));
-			}
-		};
 
 		// Where in the ascending `list` the first entry past `index` is.
 		size_t After(const std::vector<uint32_t> &list, uint32_t index) {
@@ -304,6 +224,7 @@ namespace engine::deform {
 		Grounds.assign(Positions.size(), Vector3());
 		GridFollows = false;
 		MarkWholeFaces();
+		if (!Codes) Codes = std::make_unique<detail::ShapeCodes>();
 		if (!Near) Near = std::make_unique<detail::NearLists>();
 		const uint64_t listsBefore = Near->Builds;
 		Near->Reset(*this, colliders.size(), settings.EdgeCollision, settings.Solver == SolverKind::VBD);
@@ -804,30 +725,35 @@ namespace engine::deform {
 			const FrameMath start = Standing(collider, SubstepTurns, ci, from);
 			const float friction = collider.Friction >= 0.0f ? collider.Friction : mu;
 			const float shoveWeight = ShoveWeight(collider);
-			const float reach = ShapeReach(collider.Shape, collider.Size, grow);
-			// A still shape that is never pushed is met where it stands, so a
-			// path far from it is known clear before turning into its frame.
-			const bool still = !collider.From && shoveWeight == 0.0f;
 			const std::span<const float> rubbed(&Pushes[ci * n], n);
 			const detail::NearLists::Place place{end, ColliderShoves[ci], start, SubstepShoves[ci]};
 			const std::vector<uint32_t> *near = &Near->Of(ci, collider, place, grow, rubbed).Particles;
+			if (near->empty()) continue;
 			if (Profile != nullptr) [[unlikely]]
 				Profile->Counts.ParticlesTried += near->size();
+			auto read = [&] {
+				Codes->Around(
+					collider,
+					place,
+					*near,
+					Positions,
+					Previous,
+					HalfBox(collider),
+					grow,
+					ShapeCodes::Past::Throughout
+				);
+			};
+			read();
 			for (size_t at = 0; at < near->size(); ++at) {
 				const size_t i = (*near)[at];
 				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
 				if (i < Collides.size() && !Collides[i]) continue;
-				if (still && (!last || Pushes[ci * n + i] == 0.0f) &&
-					TurnedSegmentBeyond(Previous[i] - end.Position, Positions[i] - end.Position, reach))
-					continue;
+				// A path that never comes near the shape is left where it is,
+				// unless this pass rubs what the substep pushed.
+				if ((*Codes)[uint32_t(i)] != 0 && (!last || Pushes[ci * n + i] == 0.0f)) continue;
 				const Vector3 shove = ColliderShoves[ci];
 				const Vector3 a = start.PointToObjectSpace(Previous[i] - SubstepShoves[ci]);
 				const Vector3 b = end.PointToObjectSpace(Positions[i] - shove);
-				// A path that never comes near the shape is left where it is,
-				// unless this pass rubs what the substep pushed.
-				if ((!last || Pushes[ci * n + i] == 0.0f) &&
-					PathClear(collider.Shape, collider.Size, grow, a, b))
-					continue;
 				Vector3 surface, normal;
 				float depth = 0.0f;
 				ClosestLocal(collider.Shape, collider.Size, a, surface, normal, depth);
@@ -954,6 +880,7 @@ namespace engine::deform {
 				const uint64_t builds = Near->Builds;
 				near = &Near->Of(ci, collider, place, grow, rubbed).Particles;
 				if (Near->Builds != builds) at = After(*near, uint32_t(i)) - 1;
+				if (Near->Builds != builds || !Codes->Hold(end, ColliderShoves[ci])) read();
 			}
 		}
 	}
@@ -966,11 +893,7 @@ namespace engine::deform {
 		// ends move out by their weights, the nearer end more. Out means back to
 		// the side of the core the link was on when the substep began, so a link
 		// pulled across the core is put back, not pushed on through.
-		// A shape as large as the cloth is met with every link, unless it is
-		// clear of the box round the particles.
 		const PhaseTimer timer(Profile, StepPhase::Edges);
-		ParticleBox box;
-		bool fitted = false;
 		Near->Follow(Positions, Previous);
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
@@ -978,34 +901,35 @@ namespace engine::deform {
 			FrameMath end = Standing(collider, ColliderTurns, ci, to);
 			const FrameMath start = Standing(collider, SubstepTurns, ci, from);
 			const detail::NearLists::Place place{end, ColliderShoves[ci], start, SubstepShoves[ci]};
-			const std::vector<uint32_t> *near = &Near->Of(ci, collider, place, settings.Thickness, {}).Links;
+			const detail::Near *nearby = &Near->Of(ci, collider, place, settings.Thickness, {});
+			const std::vector<uint32_t> *near = &nearby->Links;
 			if (near->empty()) continue;
 			if (Profile != nullptr) [[unlikely]]
 				Profile->Counts.LinksTried += near->size();
-			const bool every = near->size() == Links.size();
-			if (every && !fitted) {
-				box.Fit(Positions);
-				fitted = true;
-			}
-			const Vector3 centre = end.Position + ColliderShoves[ci];
 			if (collider.Shape == ColliderShape::Box) {
-				if (every &&
-					(box.Beyond(centre, ParticleLength(collider.Size) + std::abs(settings.Thickness)) ||
-					 box.Past(end, ColliderShoves[ci], collider.Size, settings.Thickness)))
-					continue;
-				if (CollideEdgesWithBox(settings, collider, ci, from, to)) fitted = false;
+				CollideEdgesWithBox(settings, collider, ci, from, to);
 				continue;
 			}
 			const float shoveWeight = ShoveWeight(collider);
 			const float reach = collider.Size.X + settings.Thickness;
 			const Vector3 top(0, collider.Shape == ColliderShape::Capsule ? collider.Size.Y : 0.0f, 0);
 			const Vector3 bottom = top * -1.0f;
-			if (every && box.Beyond(centre, std::abs(reach) + std::abs(top.Y))) continue;
-			// Each end in the shape's frame, turned once a pass and again when
-			// this pass moves it or the shape (a pushed shape moves itself as
-			// links act). The frame only turns an end once it is measured from
-			// the shape's centre, so a far link is known far before either is
-			// turned.
+			auto read = [&] {
+				Codes->Around(
+					collider,
+					place,
+					nearby->Particles,
+					Positions,
+					Previous,
+					HalfBox(collider),
+					settings.Thickness,
+					ShapeCodes::Past::Now
+				);
+			};
+			read();
+			// Each end in the shape's frame, turned when a link first needs it
+			// and again when this pass moves it or the shape (a pushed shape
+			// moves itself as links act).
 			uint32_t pass = NextLocalPass();
 			auto local = [&](uint32_t p, const Vector3 &shove) {
 				if (LocalPasses[p] != pass) {
@@ -1017,22 +941,15 @@ namespace engine::deform {
 			for (size_t at = 0; at < near->size(); ++at) {
 				const uint32_t l = (*near)[at];
 				const Link &link = Links[l];
+				if (((*Codes)[link.A] & (*Codes)[link.B]) != 0) continue;
 				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 				if ((link.A < Collides.size() && !Collides[link.A]) ||
 					(link.B < Collides.size() && !Collides[link.B]))
 					continue;
 				if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
-				// A link further from the core than the reach is clear of it.
 				const Vector3 shove = ColliderShoves[ci];
-				if (TurnedSegmentBeyond(
-						(Positions[link.A] - shove) - end.Position,
-						(Positions[link.B] - shove) - end.Position,
-						reach + std::abs(top.Y)
-					))
-					continue;
 				const Vector3 a = local(link.A, shove);
 				const Vector3 b = local(link.B, shove);
-				if (SegmentBeyond(a, b, reach + std::abs(top.Y))) continue;
 				const auto [s, u] = segments::ClosestBetween({a, b}, {bottom, top});
 				// The ends are tested as particles already.
 				if (s <= 0.0f || s >= 1.0f) continue;
@@ -1083,17 +1000,20 @@ namespace engine::deform {
 				Pushes[ci * Positions.size() + link.B] += gap * split.Pushes[1];
 				ColliderShoves[ci] = ColliderShoves[ci] - end.VectorToWorldSpace(push) * split.Shape;
 				Touching[link.A] = Touching[link.B] = 1;
-				fitted = false;
+				Codes->Moved(link.A);
+				Codes->Moved(link.B);
 				Near->Moved(link.A, Positions[link.A]);
 				Near->Moved(link.B, Positions[link.B]);
 				const uint64_t builds = Near->Builds;
-				near = &Near->Of(ci, collider, place, settings.Thickness, {}).Links;
+				nearby = &Near->Of(ci, collider, place, settings.Thickness, {});
+				near = &nearby->Links;
 				if (Near->Builds != builds) at = After(*near, l) - 1;
+				if (Near->Builds != builds || !Codes->Hold(end, ColliderShoves[ci])) read();
 			}
 		}
 	}
 
-	bool ParticleSystem::CollideEdgesWithBox(
+	void ParticleSystem::CollideEdgesWithBox(
 		const Settings &settings, const Collider &collider, size_t index, float from, float to
 	) {
 		// A box smaller than the particle spacing (a brick) slips between two
@@ -1117,10 +1037,6 @@ namespace engine::deform {
 			}
 			return FaceLocal[p];
 		};
-		// How far the box reaches round its centre. A pushed box turns every end
-		// again after each move, so a link far from it is passed over untouched.
-		const float round = ShapeReach(collider.Shape, h, reach);
-		bool moved = false;
 		// Links that need the search are taken a batch at a time and then acted
 		// on in order. Where one moves anything, the links after it start
 		// afresh from where it left things, in a batch of one that grows again
@@ -1129,20 +1045,29 @@ namespace engine::deform {
 		std::array<size_t, LinkSearch::LANES> lanes{};
 		size_t most = LinkSearch::LANES;
 		const detail::NearLists::Place place{end, ColliderShoves[index], start, SubstepShoves[index]};
-		const std::vector<uint32_t> *near = &Near->Of(index, collider, place, reach, {}).Links;
+		const detail::Near *nearby = &Near->Of(index, collider, place, reach, {});
+		const std::vector<uint32_t> *near = &nearby->Links;
+		auto read = [&] {
+			Codes->Around(
+				collider,
+				place,
+				nearby->Particles,
+				Positions,
+				Previous,
+				HalfBox(collider),
+				reach,
+				ShapeCodes::Past::Now
+			);
+		};
+		read();
 		for (size_t next = 0; next < near->size();) {
 			const Vector3 shove = ColliderShoves[index];
 			search.Clear();
 			for (; next < near->size() && search.Count() < most; ++next) {
 				const Link &link = Links[(*near)[next]];
+				if (((*Codes)[link.A] & (*Codes)[link.B]) != 0) continue;
 				if (link.Torn || link.Kind != LinkKind::Stretch) continue;
 				if (Weights[link.A] + Weights[link.B] == 0.0f) continue;
-				if (shoveWeight > 0.0f && TurnedSegmentBeyond(
-											  (Positions[link.A] - shove) - end.Position,
-											  (Positions[link.B] - shove) - end.Position,
-											  round
-										  ))
-					continue;
 				const Vector3 a = local(link.A, shove);
 				const Vector3 b = local(link.B, shove);
 				// The two tests that follow the search are tried on the floor
@@ -1206,19 +1131,21 @@ namespace engine::deform {
 					ColliderShoves[index] =
 						ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
 				Touching[link.A] = Touching[link.B] = 1;
-				moved = true;
+				Codes->Moved(link.A);
+				Codes->Moved(link.B);
 				Near->Moved(link.A, Positions[link.A]);
 				Near->Moved(link.B, Positions[link.B]);
 				// The rest of the batch, and what it passed over, again.
 				next = lanes[lane] + 1;
 				const uint64_t builds = Near->Builds;
-				near = &Near->Of(index, collider, place, reach, {}).Links;
+				nearby = &Near->Of(index, collider, place, reach, {});
+				near = &nearby->Links;
 				if (Near->Builds != builds) next = After(*near, l);
+				if (Near->Builds != builds || !Codes->Hold(end, ColliderShoves[index])) read();
 				most = 1;
 				break;
 			}
 		}
-		return moved;
 	}
 
 	void ParticleSystem::CollideFaces(
@@ -1233,59 +1160,7 @@ namespace engine::deform {
 		if (Faces.empty()) return;
 		const PhaseTimer timer(Profile, StepPhase::Faces);
 		const float reach = settings.Thickness;
-		// A shape's frame only turns and moves the cloth, so each face is
-		// measured once a pass in the world (its middle and its size, and how
-		// it moved and turned this substep) and tested against every shape
-		// with room for that frame's rounding: its distance against each, and
-		// its points against a shape that stays put through the substep, is
-		// never pushed and has not been. A face is measured when a shape first
-		// comes near it, and again once this pass moves a corner of it.
-		auto measureFace = [&](size_t f) {
-			const Vector3 &a = Positions[Faces[f][0]], &b = Positions[Faces[f][1]],
-						  &c = Positions[Faces[f][2]];
-			FaceSeen &seen = FacesSeen[f];
-			seen.Centre = (a + b + c) / 3.0f;
-			seen.Span = std::sqrt(
-				std::max(
-					{(a - seen.Centre).MagnitudeSquared(),
-					 (b - seen.Centre).MagnitudeSquared(),
-					 (c - seen.Centre).MagnitudeSquared()}
-				)
-			);
-			seen.Far = 0.0f;
-			for (const Vector3 *v : {&a, &b, &c})
-				seen.Far = std::max({seen.Far, std::abs(v->X), std::abs(v->Y), std::abs(v->Z)});
-			seen.Judged = false;
-			seen.Move = FaceMove;
-			seen.Pass = FacePass;
-		};
-		if (FaceMove > UINT32_MAX / 2 || FacePass == UINT32_MAX) {
-			FaceMove = FacePass = 0;
-			FaceMoved.clear();
-			FacesSeen.clear();
-		}
-		FaceMoved.resize(Positions.size(), 0);
-		FacesSeen.resize(Faces.size());
-		++FacePass;
 		Near->Follow(Positions, Previous);
-		// How far past a face a point may have crossed it this substep,
-		// measured in the world; NaN for a thin face, which only its own frame
-		// can judge.
-		auto growth = [&](size_t f) {
-			const uint32_t i = Faces[f][0], j = Faces[f][1], k = Faces[f][2];
-			const Vector3 v0 = Positions[j] - Positions[i], v1 = Positions[k] - Positions[i];
-			const float area = v0.Cross(v1).MagnitudeSquared();
-			if (!(area >= 4e-4f * v0.MagnitudeSquared() * v1.MagnitudeSquared())) return NAN;
-			float most = 0.0f, far = 0.0f;
-			for (const uint32_t c : {i, j, k}) {
-				most = std::max(most, (Positions[c] - Previous[c]).MagnitudeSquared());
-				far = std::max(
-					{far, std::abs(Previous[c].X), std::abs(Previous[c].Y), std::abs(Previous[c].Z)}
-				);
-			}
-			FacesSeen[f].Far = std::max(FacesSeen[f].Far, far);
-			return FaceCrossing(std::sqrt(most));
-		};
 		for (size_t ci = 0; ci < colliders.size(); ++ci) {
 			const Collider &collider = colliders[ci];
 			if (collider.Shape == ColliderShape::Plane || (ClothHeld && collider.Mass <= 0.0f)) continue;
@@ -1293,7 +1168,8 @@ namespace engine::deform {
 			FrameMath end = Standing(collider, ColliderTurns, ci, to);
 			const FrameMath start = Standing(collider, SubstepTurns, ci, from);
 			const detail::NearLists::Place place{end, ColliderShoves[ci], start, SubstepShoves[ci]};
-			const std::vector<uint32_t> *nearby = &Near->Of(ci, collider, place, reach, {}).Faces;
+			const detail::Near *lists = &Near->Of(ci, collider, place, reach, {});
+			const std::vector<uint32_t> *nearby = &lists->Faces;
 			if (nearby->empty()) continue;
 			if (Profile != nullptr) [[unlikely]]
 				Profile->Counts.FacesTried += nearby->size();
@@ -1331,15 +1207,22 @@ namespace engine::deform {
 			// itself as faces act, so it is met afresh after each face that
 			// moves it.
 			const bool cache = shoveWeight == 0.0f;
-			const uint32_t every = (1u << points.size()) - 1u;
 			const Vector3 *grid = collider.Shape == ColliderShape::Box ? &h : nullptr;
-			const Vector3 zero;
-			const bool placed = reach >= 0.0f;
-			const bool still =
-				placed && cache && !collider.From && ColliderShoves[ci] == zero && SubstepShoves[ci] == zero;
-			auto farthest = [](const Vector3 &v) {
-				return std::max({std::abs(v.X), std::abs(v.Y), std::abs(v.Z)});
+			// A face past the box round the points, by as far as it may have
+			// crossed one, is clear of them all.
+			auto read = [&] {
+				Codes->Around(
+					collider,
+					place,
+					lists->Particles,
+					Positions,
+					Previous,
+					extent,
+					widest + reach,
+					ShapeCodes::Past::Crossing
+				);
 			};
+			read();
 			uint32_t localPass = NextLocalPass();
 			auto local = [&](uint32_t p, const Vector3 &shove) {
 				if (LocalPasses[p] != localPass) {
@@ -1350,50 +1233,11 @@ namespace engine::deform {
 			};
 			for (size_t at = 0; at < nearby->size(); ++at) {
 				const uint32_t f = (*nearby)[at];
-				const auto &face = Faces[f];
+				const uint32_t i = Faces[f][0], j = Faces[f][1], k = Faces[f][2];
+				if (((*Codes)[i] & (*Codes)[j] & (*Codes)[k]) != 0) continue;
 				if (!FaceWhole.empty() && !FaceWhole[f]) continue;
-				const uint32_t i = face[0], j = face[1], k = face[2];
 				if (Weights[i] + Weights[j] + Weights[k] == 0.0f) continue;
 				if (i < Collides.size() && (!Collides[i] || !Collides[j] || !Collides[k])) continue;
-				uint32_t near = every;
-				bool judged = false;
-				if (placed) {
-					// The tests below, from the world: the face further from the
-					// shape than both reach, or (for a shape that stays put
-					// through the substep) its points as FacePoints finds them
-					// with the facing measured in the world.
-					FaceSeen &seen = FacesSeen[f];
-					if (seen.Pass != FacePass || FaceMoved[i] > seen.Move || FaceMoved[j] > seen.Move ||
-						FaceMoved[k] > seen.Move)
-						measureFace(f);
-					const Vector3 &shove = ColliderShoves[ci];
-					const float placeFar = farthest(end.Position) + farthest(shove);
-					const float far = bound + seen.Span + reach +
-									  1e-4f * (seen.Far + placeFar + bound + seen.Span + reach) + 1e-6f;
-					if ((seen.Centre - (end.Position + shove)).MagnitudeSquared() > far * far) continue;
-					if (still) {
-						if (!seen.Judged) {
-							seen.Growth = growth(f);
-							seen.Judged = true;
-						}
-						if (seen.Growth >= 0.0f) {
-							const float scale = std::max(
-								{extent.X, extent.Y, extent.Z, widest + reach, 2.0f * (seen.Far + placeFar)}
-							);
-							const float grown =
-								std::max(widest + reach, seen.Growth) * 1.03f + 2e-3f * scale + 2e-6f;
-							near = NearPoints(
-								{local(i, shove), local(j, shove), local(k, shove)},
-								grown,
-								extent,
-								points,
-								grid
-							);
-							if (near == 0) continue;
-							judged = true;
-						}
-					}
-				}
 				const Vector3 shove = ColliderShoves[ci];
 				const Vector3 p[3] = {local(i, shove), local(j, shove), local(k, shove)};
 				// Far from the shape: nothing to do.
@@ -1414,9 +1258,8 @@ namespace engine::deform {
 				const Vector3 q[3] = {began(i), began(j), began(k)};
 				const Vector3 was = (q[1] - q[0]).Cross(q[2] - q[0]);
 				// Most faces near the shape are clear of all of it, or have
-				// none of its points over them (unless the world has said
-				// which are near).
-				if (!judged) near &= FacePoints(p, q, area, extent, points, grid, widest + reach);
+				// none of its points over them.
+				uint32_t near = FacePoints(p, q, area, extent, points, grid, widest + reach);
 				if (near == 0) continue;
 				// The face's own share of each point's place in it.
 				const Vector3 v0 = p[1] - p[0], v1 = p[2] - p[0];
@@ -1469,11 +1312,10 @@ namespace engine::deform {
 					if (Profile != nullptr) [[unlikely]]
 						++Profile->Counts.FacesMet;
 					const uint32_t ids[3] = {i, j, k};
-					++FaceMove;
 					for (int c = 0; c < 3; ++c) {
 						const Vector3 placed = p[c] - normal * (sign * gap * split.Moves[c]);
 						Positions[ids[c]] = end.PointToWorldSpace(placed) + shove;
-						FaceMoved[ids[c]] = FaceMove;
+						Codes->Moved(ids[c]);
 						Near->Moved(ids[c], Positions[ids[c]]);
 						if (cache) {
 							FaceLocal[ids[c]] = end.PointToObjectSpace(Positions[ids[c]] - shove);
@@ -1489,8 +1331,10 @@ namespace engine::deform {
 							ColliderShoves[ci] + end.VectorToWorldSpace(normal) * (sign * gap * split.Shape);
 					if (!cache) localPass = NextLocalPass();
 					const uint64_t builds = Near->Builds;
-					nearby = &Near->Of(ci, collider, place, reach, {}).Faces;
+					lists = &Near->Of(ci, collider, place, reach, {});
+					nearby = &lists->Faces;
 					if (Near->Builds != builds) at = After(*nearby, f) - 1;
+					if (Near->Builds != builds || !Codes->Hold(end, ColliderShoves[ci])) read();
 					break;
 				}
 			}

@@ -72,6 +72,10 @@ namespace engine::core {
 		static uint32_t MaskUpTo(Four a, Four b) {
 			return uint32_t(_mm_movemask_ps(_mm_cmple_ps(a.V, b.V)));
 		}
+		// The same, set where a > b.
+		static uint32_t MaskOver(Four a, Four b) {
+			return uint32_t(_mm_movemask_ps(_mm_cmpgt_ps(a.V, b.V)));
+		}
 #elif defined(__aarch64__)
 		float32x4_t V;
 		static Four Of(float v) {
@@ -123,6 +127,11 @@ namespace engine::core {
 		static uint32_t MaskUpTo(Four a, Four b) {
 			const uint32_t bits[4] = {1, 2, 4, 8};
 			return vaddvq_u32(vandq_u32(vcleq_f32(a.V, b.V), vld1q_u32(bits)));
+		}
+		// The same, set where a > b.
+		static uint32_t MaskOver(Four a, Four b) {
+			const uint32_t bits[4] = {1, 2, 4, 8};
+			return vaddvq_u32(vandq_u32(vcgtq_f32(a.V, b.V), vld1q_u32(bits)));
 		}
 #else
 		float V[4];
@@ -179,6 +188,13 @@ namespace engine::core {
 			uint32_t mask = 0;
 			for (int k = 0; k < 4; ++k)
 				mask |= a.V[k] <= b.V[k] ? 1u << k : 0u;
+			return mask;
+		}
+		// The same, set where a > b.
+		static uint32_t MaskOver(const Four &a, const Four &b) {
+			uint32_t mask = 0;
+			for (int k = 0; k < 4; ++k)
+				mask |= a.V[k] > b.V[k] ? 1u << k : 0u;
 			return mask;
 		}
 #endif
