@@ -286,8 +286,11 @@ endif()
 #
 # Applied to vendored code too, through the directory's compile options, since
 # vendors take the build type's full `-g` and are linked into every program.
+# So on for every Debug build, `line-tables` or not: `dev` and `ci` then share
+# each vendored object through ccache instead of compiling it once each.
 set(mono_split_dwarf_default OFF)
-if(MONO_DEBUG_INFO STREQUAL "full" AND NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+if((MONO_DEBUG_INFO STREQUAL "full" OR CMAKE_BUILD_TYPE STREQUAL "Debug") AND
+	NOT MSVC AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
 	CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
 	set(mono_split_dwarf_default ON)
 endif()
