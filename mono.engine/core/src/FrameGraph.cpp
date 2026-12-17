@@ -5,11 +5,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <deque>
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,6 +21,54 @@
 #include <utility>
 
 namespace engine::core {
+
+	// One frame, or one worker's part of one: what was recorded, then what was
+	// worked out from it.
+	struct FrameRecord {
+		// Where the calls that filled it were measured from.
+		uint64_t StartNanoseconds = 0;
+		uint64_t EndNanoseconds = 0;
+
+		std::vector<FrameSpan> Spans;
+		std::vector<size_t> Open;
+		// RecordNamed() spans opened past MAXIMUM_RECORDED_SPANS, which
+		// later records of the same name fold into.
+		std::vector<size_t> FoldTargets;
+		// Tracked past MAXIMUM_DEPTH as well as below it, so that a Pop
+		// under the budget still matches the Push that opened it.
+		uint32_t Depth = 0;
+
+		// Names copied for spans whose text does not outlive the call. A
+		// deque because a span keeps a view into the string and a vector
+		// would move a short one out from under it as it grew. Entries are
+		// reused rather than freed, so a steady frame stops allocating.
+		std::deque<std::string> Names;
+		size_t NameCount = 0;
+
+		std::vector<FrameCount> Counts;
+
+		// Worker traces spliced into this frame. Its spans view their names.
+		std::vector<std::unique_ptr<FrameRecord>> Spliced;
+
+		size_t OwnerDropped = 0;
+		size_t OffThreadDropped = 0;
+
+		// What `Analyse` works out from the spans.
+		//@{
+		// Where the next reported child of each span is placed.
+		std::vector<float> ChildEnds;
+		std::vector<float> ChildMilliseconds;
+		float Milliseconds = 0.0f;
+		float UnmarkedMilliseconds = 0.0f;
+		float Categories[static_cast<size_t>(ProfileCategory::Count)] = {};
+		float Owners[static_cast<size_t>(ProfileOwner::Count)] = {};
+		std::optional<FrameTriggerHit> Hit;
+		//@}
+
+		size_t Dropped() const {
+			return OwnerDropped + OffThreadDropped;
+		}
+	};
 
 	namespace {
 
@@ -65,63 +116,55 @@ namespace engine::core {
 			float Milliseconds = 0.0f;
 		};
 
-		struct State {
-			bool Enabled = false;
-			bool Recording = false;
+		// Finished frames on their way to the analysis thread and back.
+		//
+		// The frame thread only ever holds `Guard` to move pointers, so a slow
+		// analysis costs it nothing.
+		struct Pipeline {
+			std::mutex Guard;
+			std::condition_variable Wake;
+			std::condition_variable Settled;
+			std::deque<std::unique_ptr<FrameRecord>> Pending;
+			std::deque<std::unique_ptr<FrameRecord>> Done;
+			// Emptied records, which keep their capacity.
+			std::vector<std::unique_ptr<FrameRecord>> Free;
+			bool Busy = false;
+			bool Stop = false;
+			std::thread Worker;
+		};
 
-			// **Atomic for the reason `ecs::Store`'s owner is**, and the two
-			// should stay the same shape. One thread writes this at
-			// `BeginRecording` and every job worker reads it below to decide
-			// whether a span is theirs; a plain `std::thread::id` read
-			// concurrently with that write is a data race by the letter of the
-			// standard even where it happens to be benign. Relaxed on both
-			// sides: nothing is published through it, and a worker that reads
-			// a stale owner for one span drops a span it would have dropped.
+		struct State {
+			// Both are read by every thread that opens a scope.
+			std::atomic<bool> Enabled{false};
+			std::atomic<bool> Recording{false};
+
+			// One thread writes this in `BeginFrame` and every job worker reads
+			// it below to decide whether a span is theirs. Relaxed on both
+			// sides: nothing is published through it, and a worker that reads a
+			// stale owner for one span drops a span it would have dropped.
 			std::atomic<std::thread::id> Owner;
 
-			uint64_t FrameStartNanoseconds = 0;
+			// The frame being recorded, and the one the readers see. Both belong
+			// to the collecting thread.
+			std::unique_ptr<FrameRecord> Building;
+			std::unique_ptr<FrameRecord> Published = std::make_unique<FrameRecord>();
+			// The rule that fired, from the moment its frame was published until
+			// `ClearTrigger`. Belongs to the collecting thread too.
+			std::optional<FrameTriggerHit> Hit;
 
-			// Built during the frame.
-			std::vector<FrameSpan> Building;
-			std::vector<size_t> Open;
-			// RecordNamed() spans opened past MAXIMUM_RECORDED_SPANS, which
-			// later records of the same name fold into. Cleared every frame.
-			std::vector<size_t> FoldTargets;
-			// Logical placement scratch for reported worker hierarchies. Retained
-			// because EndFrame is part of the profiler and must not allocate every
-			// frame in order to describe allocations elsewhere.
-			std::vector<float> ReportedChildEnds;
-			// Tracked past MAXIMUM_DEPTH as well as below it, so that a Pop
-			// under the budget still matches the Push that opened it.
-			uint32_t Depth = 0;
-
-			// Names copied for spans whose text does not outlive the call. A
-			// deque because a span keeps a view into the string and a vector
-			// would move a short one out from under it as it grew. Entries are
-			// reused rather than freed, so a steady frame stops allocating.
-			std::deque<std::string> BuildingNames;
-			std::deque<std::string> PublishedNames;
-			size_t BuildingNameCount = 0;
-
-			// Handed to the overlay after EndFrame.
-			std::vector<FrameSpan> Published;
-			float PublishedMilliseconds = 0.0f;
-			float PublishedUnmarked = 0.0f;
-			float PublishedCategories[static_cast<size_t>(ProfileCategory::Count)] = {};
-			float PublishedOwners[static_cast<size_t>(ProfileOwner::Count)] = {};
-
-			// **Incremented from worker threads**, which is the whole reason
-			// the counter exists - a span opened off the owning thread is
-			// counted rather than locked for. Concurrent `++` on a plain
-			// `size_t` is a data race, and one that loses counts silently,
-			// which for a counter whose only job is to say "the overlay is
-			// under-reporting" is the worst possible failure.
-			std::atomic<size_t> DroppedThisFrame{0};
-			size_t PublishedDropped = 0;
+			// Counted from worker threads, so a span opened off the owning
+			// thread is counted rather than locked for.
 			std::atomic<size_t> OffThreadDroppedThisFrame{0};
-			size_t OwnerDroppedThisFrame = 0;
-			size_t PublishedOffThreadDropped = 0;
-			size_t PublishedOwnerDropped = 0;
+
+			Pipeline Pipe;
+			size_t Skipped = 0;
+
+			std::mutex SinkGuard;
+			FrameGraph::Sink Sink;
+
+			// Held by whoever reads or writes anything below: the thread that
+			// analyses a frame, and the collecting thread asking about the window.
+			std::mutex WindowGuard;
 
 			// --- history ------------------------------------------------------
 			//
@@ -182,19 +225,35 @@ namespace engine::core {
 			// --- folded stacks ------------------------------------------------
 			bool Folding = false;
 			FoldedStacks Folded;
+			size_t FoldedFrameCount = 0;
 
 			// --- triggers -----------------------------------------------------
-			//
-			// Owned by the collecting thread, the same as everything above:
-			// armed from it, evaluated in `EndFrame`, read from it.
 			std::vector<FrameTrigger> Triggers;
-			FrameTriggerHit Hit;
 			bool Latched = false;
-			size_t FoldedFrameCount = 0;
+
+			~State() {
+				StopWorker(*this);
+			}
+
+			static void StopWorker(State &state) {
+				if (!state.Pipe.Worker.joinable()) return;
+				{
+					const std::lock_guard lock(state.Pipe.Guard);
+					state.Pipe.Stop = true;
+				}
+				state.Pipe.Wake.notify_all();
+				state.Pipe.Worker.join();
+				state.Pipe.Stop = false;
+			}
 		};
 
 		// Scope callbacks must not construct the graph's name pools on an audio thread.
 		constinit std::atomic<State *> publishedState{nullptr};
+
+		// The trace this thread is recording into, which takes every span the
+		// thread opens whoever owns the frame.
+		constinit thread_local FrameRecord *tracing = nullptr;
+		constinit thread_local uint64_t tracedNanoseconds = 0;
 
 		State &Get() {
 			static State state;
@@ -202,8 +261,66 @@ namespace engine::core {
 			return state;
 		}
 
-		float MillisecondsSince(uint64_t start) {
-			return static_cast<float>(static_cast<double>(Clock::Nanoseconds() - start) / 1'000'000.0);
+		float MillisecondsBetween(uint64_t start, uint64_t end) {
+			return static_cast<float>(static_cast<double>(end - start) / 1'000'000.0);
+		}
+
+		void Empty(FrameRecord &record) {
+			record.Spans.clear();
+			record.Open.clear();
+			record.FoldTargets.clear();
+			record.Depth = 0;
+			record.NameCount = 0;
+			record.Counts.clear();
+			record.OwnerDropped = 0;
+			record.OffThreadDropped = 0;
+			record.Hit.reset();
+		}
+
+		std::unique_ptr<FrameRecord> TakeRecord(Pipeline &pipe) {
+			{
+				const std::lock_guard lock(pipe.Guard);
+				if (!pipe.Free.empty()) {
+					std::unique_ptr<FrameRecord> record = std::move(pipe.Free.back());
+					pipe.Free.pop_back();
+					return record;
+				}
+			}
+			return std::make_unique<FrameRecord>();
+		}
+
+		// Gives a record back, with the traces it was holding. `Guard` is held.
+		void Recycle(Pipeline &pipe, std::unique_ptr<FrameRecord> record) {
+			if (record == nullptr) return;
+			for (std::unique_ptr<FrameRecord> &trace : record->Spliced) {
+				Empty(*trace);
+				pipe.Free.push_back(std::move(trace));
+			}
+			record->Spliced.clear();
+			Empty(*record);
+			pipe.Free.push_back(std::move(record));
+		}
+
+		// Where the calling thread records now, or null. A refused thread is
+		// counted, since a partial graph must not look complete.
+		FrameRecord *Recorder() {
+			if (tracing != nullptr) return tracing;
+			State *state = publishedState.load(std::memory_order_acquire);
+			if (state == nullptr || !state->Recording.load(std::memory_order_relaxed)) return nullptr;
+			// Worker threads are Tracy's job, or a `Trace`'s. Counting them here
+			// rather than locking keeps the frame thread's path free of contention.
+			if (std::this_thread::get_id() != state->Owner.load(std::memory_order_relaxed)) {
+				state->OffThreadDroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
+				return nullptr;
+			}
+			return state->Building.get();
+		}
+
+		// Whether a child's time is part of its parent's. A reported child ran
+		// on another thread, so it is part of a parent only where that parent is
+		// itself the total of reported work.
+		bool CountsInParent(const FrameSpan &child, const FrameSpan &parent) {
+			return !child.Concurrent && (!child.Reported || parent.Summary);
 		}
 
 		void ClearHistory(State &state) {
@@ -304,10 +421,8 @@ namespace engine::core {
 			}
 		}
 
-		void RecordHistory(
-			State &state, float frameMilliseconds, float idleMilliseconds, uint64_t nowNanoseconds
-		) {
-			for (const auto &span : state.Building) {
+		void RecordHistory(State &state, const FrameRecord &record) {
+			for (const auto &span : record.Spans) {
 				const uint32_t id = HistoryNameId(state, span.Name);
 				if (id == NO_NAME) {
 					continue;
@@ -351,9 +466,9 @@ namespace engine::core {
 			state.HistoryCount++;
 
 			HistoryFrame &frame = state.History[slot];
-			frame.Seconds = static_cast<double>(nowNanoseconds) / 1'000'000'000.0;
-			frame.Milliseconds = frameMilliseconds;
-			frame.IdleMilliseconds = idleMilliseconds;
+			frame.Seconds = static_cast<double>(record.EndNanoseconds) / 1'000'000'000.0;
+			frame.Milliseconds = record.Milliseconds;
+			frame.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)];
 			frame.FirstReading = static_cast<uint32_t>(state.ReadingsHead);
 			frame.ReadingCount = 0;
 
@@ -389,28 +504,28 @@ namespace engine::core {
 		// Somewhere to keep a runtime name for the rest of the frame. Assigning
 		// into an existing string reuses its buffer; the deque node it lives in
 		// never moves, so the view handed back stays good.
-		std::string_view Intern(State &state, std::string_view name) {
-			if (state.BuildingNameCount == state.BuildingNames.size()) {
-				state.BuildingNames.emplace_back(name);
+		std::string_view Intern(FrameRecord &record, std::string_view name) {
+			if (record.NameCount == record.Names.size()) {
+				record.Names.emplace_back(name);
 			} else {
-				state.BuildingNames[state.BuildingNameCount].assign(name);
+				record.Names[record.NameCount].assign(name);
 			}
-			return state.BuildingNames[state.BuildingNameCount++];
+			return record.Names[record.NameCount++];
 		}
 
 		// Past RecordNamed()'s budget, the span this record repeats: the
 		// earlier record past the budget with the same parent, depth, category
 		// and name. Only the last FOLD_LOOK_BACK targets are searched, which
 		// covers the handful of bindings a script loop alternates between.
-		FrameSpan *FoldTarget(State &state, std::string_view name, ProfileCategory category) {
+		FrameSpan *FoldTarget(FrameRecord &record, std::string_view name, ProfileCategory category) {
 			constexpr size_t FOLD_LOOK_BACK = 256;
 			const uint32_t parent =
-				state.Open.empty() ? FrameGraph::NO_PARENT : static_cast<uint32_t>(state.Open.back());
-			const size_t count = state.FoldTargets.size();
+				record.Open.empty() ? FrameGraph::NO_PARENT : static_cast<uint32_t>(record.Open.back());
+			const size_t count = record.FoldTargets.size();
 			const size_t stop = count > FOLD_LOOK_BACK ? count - FOLD_LOOK_BACK : 0;
 			for (size_t at = count; at > stop; at--) {
-				FrameSpan &span = state.Building[state.FoldTargets[at - 1]];
-				if (span.Parent == parent && span.Depth == state.Depth && span.Category == category &&
+				FrameSpan &span = record.Spans[record.FoldTargets[at - 1]];
+				if (span.Parent == parent && span.Depth == record.Depth && span.Category == category &&
 					span.Name == name) {
 					return &span;
 				}
@@ -487,6 +602,26 @@ namespace engine::core {
 			return "net";
 		case ProfileCategory::Assets:
 			return "assets";
+		case ProfileCategory::Interface:
+			return "gui";
+		case ProfileCategory::Particles:
+			return "particles";
+		case ProfileCategory::Animation:
+			return "animation";
+		case ProfileCategory::Bones:
+			return "bones";
+		case ProfileCategory::Cloth:
+			return "cloth";
+		case ProfileCategory::Audio:
+			return "audio";
+		case ProfileCategory::Weather:
+			return "weather";
+		case ProfileCategory::Terrain:
+			return "terrain";
+		case ProfileCategory::Images:
+			return "images";
+		case ProfileCategory::Portals:
+			return "portals";
 		case ProfileCategory::Count:
 			break;
 		}
@@ -518,12 +653,22 @@ namespace engine::core {
 		case ProfileCategory::Simulation:
 		case ProfileCategory::Script:
 		case ProfileCategory::Network:
+		case ProfileCategory::Animation:
+		case ProfileCategory::Bones:
+		case ProfileCategory::Cloth:
+		case ProfileCategory::Terrain:
 			return ProfileDomain::Simulation;
 		case ProfileCategory::Render:
 		case ProfileCategory::Gpu:
+		case ProfileCategory::Interface:
+		case ProfileCategory::Particles:
+		case ProfileCategory::Weather:
+		case ProfileCategory::Images:
+		case ProfileCategory::Portals:
 			return ProfileDomain::Render;
 		case ProfileCategory::Engine:
 		case ProfileCategory::Assets:
+		case ProfileCategory::Audio:
 		case ProfileCategory::Idle:
 		case ProfileCategory::Count:
 			break;
@@ -549,100 +694,92 @@ namespace engine::core {
 
 	void FrameGraph::SetEnabled(bool enabled) {
 		auto &state = Get();
-		if (state.Enabled == enabled) {
+		if (state.Enabled.load(std::memory_order_relaxed) == enabled) {
 			return;
 		}
 
-		state.Enabled = enabled;
+		Flush();
+		state.Enabled.store(enabled, std::memory_order_relaxed);
 
 		// The window is about what is being watched now. Collection only runs
 		// while the panel is open, so keeping frames from the last time it was
 		// open would put a gap of arbitrary length in the middle of a five
 		// second snapshot and give the recent maximum a reading from a
 		// different scene.
+		const std::lock_guard window(state.WindowGuard);
 		ClearHistory(state);
 
 		if (enabled) {
 			// The retained window's storage, taken when the panel opens rather
-			// than on the first frame it collects.
+			// than on the first frame it collects. Opening a profiler is a
+			// keypress and is allowed to cost something; the frame after it is a
+			// measurement.
 			//
-			// Twenty thousand frames is not a large allocation, but it was
-			// happening inside `EndFrame` - so the first frame anybody watched
-			// was the one frame in the session that paid for it, and the panel
-			// opened onto a spike it had caused. Opening a profiler is a
-			// keypress and is allowed to cost something; the frame after it is
-			// a measurement.
-			//
-			// Not released on the way out. Freeing twenty thousand frames of
-			// span lists would put the same hitch back the next time the panel
-			// opened, in exchange for memory nothing else is contending for.
+			// Not released on the way out. Freeing it would put the same hitch
+			// back the next time the panel opened, in exchange for memory nothing
+			// else is contending for.
 			state.History.resize(FrameGraph::MAXIMUM_HISTORY_FRAMES);
-
-			// The readings the frames above index into. Two allocations for the
-			// whole retained window, taken when the panel opens and never
-			// repeated - where the per-frame vectors this replaced were twenty
-			// thousand, taken over the first twenty thousand frames, and grown
-			// again whenever a slot met a busier frame than it had held before.
 			state.Readings.assign(FrameGraph::MAXIMUM_HISTORY_READINGS, HistoryReading{});
 		} else {
-			state.Published.clear();
-			state.PublishedMilliseconds = 0.0f;
-			state.PublishedUnmarked = 0.0f;
-			state.PublishedDropped = 0;
-			state.PublishedOffThreadDropped = 0;
-			state.PublishedOwnerDropped = 0;
-			for (auto &total : state.PublishedCategories) {
-				total = 0.0f;
-			}
-			for (auto &total : state.PublishedOwners) {
-				total = 0.0f;
-			}
+			const std::lock_guard lock(state.Pipe.Guard);
+			Recycle(state.Pipe, std::exchange(state.Published, std::make_unique<FrameRecord>()));
 		}
 	}
 
 	bool FrameGraph::IsEnabled() {
-		return Get().Enabled;
+		// Asked on the audio thread, so it must not construct the graph.
+		const State *state = publishedState.load(std::memory_order_acquire);
+		return state != nullptr && state->Enabled.load(std::memory_order_relaxed);
 	}
 
 	bool FrameGraph::RecordsOnThisThread() {
+		if (tracing != nullptr) return true;
 		const State *existing = publishedState.load(std::memory_order_acquire);
-		// The owner check comes first: only the owner thread may read `Recording`.
 		return existing != nullptr &&
 			   std::this_thread::get_id() == existing->Owner.load(std::memory_order_relaxed) &&
-			   existing->Recording;
+			   existing->Recording.load(std::memory_order_relaxed);
+	}
+
+	ProfileCategory FrameGraph::OpenCategory() {
+		if (!RecordsOnThisThread()) return ProfileCategory::Engine;
+		const FrameRecord *record = Recorder();
+		return record->Open.empty() ? ProfileCategory::Engine : record->Spans[record->Open.back()].Category;
 	}
 
 	void FrameGraph::BeginFrame() {
 		auto &state = Get();
-		if (!state.Enabled) {
-			state.Recording = false;
+		if (!state.Enabled.load(std::memory_order_relaxed)) {
+			state.Recording.store(false, std::memory_order_relaxed);
 			return;
+		}
+
+		if (state.Building == nullptr) {
+			state.Building = TakeRecord(state.Pipe);
+		}
+		FrameRecord &record = *state.Building;
+		{
+			const std::lock_guard lock(state.Pipe.Guard);
+			for (std::unique_ptr<FrameRecord> &trace : record.Spliced) {
+				Recycle(state.Pipe, std::move(trace));
+			}
+			record.Spliced.clear();
+		}
+		Empty(record);
+
+		// Reserving on a record's first frame keeps the allocation out of every
+		// subsequent measurement.
+		if (record.Spans.capacity() < MAXIMUM_SPANS) {
+			record.Spans.reserve(MAXIMUM_SPANS);
 		}
 
 		// Recording starts at a frame boundary and never partway through one.
 		// A frame that began before the panel opened is missing everything that
 		// ran before the switch, and published it would read as one enormous
 		// frame with three spans in it.
-		state.Recording = true;
-		state.Owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
-		state.FrameStartNanoseconds = Clock::Nanoseconds();
-		state.Building.clear();
-		state.Open.clear();
-		state.FoldTargets.clear();
-		state.Depth = 0;
-		state.BuildingNameCount = 0;
-		state.DroppedThisFrame.store(0, std::memory_order_relaxed);
 		state.OffThreadDroppedThisFrame.store(0, std::memory_order_relaxed);
-		state.OwnerDroppedThisFrame = 0;
-
-		// Reserving once, on the first enabled frame, keeps the allocation out
-		// of every subsequent measurement.
-		if (state.Building.capacity() < MAXIMUM_SPANS) {
-			state.Building.reserve(MAXIMUM_SPANS);
-		}
-		if (state.ReportedChildEnds.capacity() < MAXIMUM_SPANS) {
-			state.ReportedChildEnds.reserve(MAXIMUM_SPANS);
-		}
+		state.Owner.store(std::this_thread::get_id(), std::memory_order_relaxed);
+		record.StartNanoseconds = Clock::Nanoseconds();
+		state.Recording.store(true, std::memory_order_relaxed);
 	}
 
 	void AccumulateIdleMilliseconds(std::span<FrameSpan> spans) {
@@ -663,7 +800,8 @@ namespace engine::core {
 			size_t node = index;
 			for (size_t step = 0; step < spans.size(); step++) {
 				const size_t parent = spans[node].Parent;
-				if (parent == node || parent >= spans.size()) {
+				// A worker's wait is not the wait of the thread that joined it.
+				if (parent == node || parent >= spans.size() || !CountsInParent(spans[node], spans[parent])) {
 					break;
 				}
 				node = parent;
@@ -731,13 +869,8 @@ namespace engine::core {
 		// Reads what one rule asks for out of the frame that has just been
 		// measured.
 		//
-		// `state.Building` is still the frame being described - `EndFrame` calls
-		// this before the publish swap - and the category totals and the idle
-		// accounting are already in it.
-		//
-		// @param state The collector, mid-`EndFrame`.
-		// @param rule  What to read.
-		// @param total The frame's wall clock, which is not published yet.
+		// @param record A frame `Analyse` has finished with.
+		// @param rule   What to read.
 		// @return The reading, in milliseconds or a count for `Dropped`, or
 		//         nothing when the rule names a span this frame did not run.
 		//
@@ -746,7 +879,7 @@ namespace engine::core {
 		// frame that pumped events; answering it with the zero of a frame that
 		// did not would stop the graph on the first frame where nothing
 		// happened, which is every frame before the one somebody is waiting for.
-		std::optional<float> ReadTrigger(const State &state, const FrameTrigger &rule, float total) {
+		std::optional<float> ReadTrigger(const FrameRecord &record, const FrameTrigger &rule) {
 			switch (rule.Subject) {
 			case TriggerSubject::Span:
 			case TriggerSubject::SpanSelf: {
@@ -757,7 +890,7 @@ namespace engine::core {
 				// is one span per event.
 				float found = 0.0f;
 				bool ran = false;
-				for (const FrameSpan &span : state.Building) {
+				for (const FrameSpan &span : record.Spans) {
 					if (span.Name == rule.Name) {
 						found +=
 							rule.Subject == TriggerSubject::Span ? span.Milliseconds : span.SelfMilliseconds;
@@ -771,16 +904,16 @@ namespace engine::core {
 			}
 
 			case TriggerSubject::Category:
-				return state.PublishedCategories[static_cast<size_t>(rule.Category)];
+				return record.Categories[static_cast<size_t>(rule.Category)];
 
 			case TriggerSubject::Frame:
-				return total;
+				return record.Milliseconds;
 
 			case TriggerSubject::Unmarked:
-				return state.PublishedUnmarked;
+				return record.UnmarkedMilliseconds;
 
 			case TriggerSubject::Dropped:
-				return static_cast<float>(state.DroppedThisFrame.load(std::memory_order_relaxed));
+				return static_cast<float>(record.Dropped());
 			}
 			return 0.0f;
 		}
@@ -809,14 +942,14 @@ namespace engine::core {
 		// First rather than worst: the rules are a list somebody wrote in an
 		// order, and a reader who is told two things fired at once has to work
 		// out which one they care about. One rule, one reading, one frame.
-		void EvaluateTriggers(State &state, float total) {
+		void EvaluateTriggers(State &state, FrameRecord &record) {
 			for (size_t index = 0; index < state.Triggers.size(); index++) {
 				const FrameTrigger &rule = state.Triggers[index];
 				if (!rule.Enabled) {
 					continue;
 				}
 
-				const std::optional<float> reading = ReadTrigger(state, rule, total);
+				const std::optional<float> reading = ReadTrigger(record, rule);
 				if (!reading.has_value()) {
 					continue;
 				}
@@ -827,10 +960,12 @@ namespace engine::core {
 					continue;
 				}
 
-				state.Hit.Rule = index;
-				state.Hit.Reading = *reading;
-				state.Hit.Threshold = rule.Threshold;
-				state.Hit.Subject = DescribeTrigger(rule);
+				record.Hit = FrameTriggerHit{
+					.Rule = index,
+					.Reading = *reading,
+					.Threshold = rule.Threshold,
+					.Subject = DescribeTrigger(rule),
+				};
 				state.Latched = true;
 				return;
 			}
@@ -839,20 +974,27 @@ namespace engine::core {
 
 	void FrameGraph::SetTriggers(std::span<const FrameTrigger> triggers) {
 		State &state = Get();
+		const std::lock_guard window(state.WindowGuard);
 		state.Triggers.assign(triggers.begin(), triggers.end());
 	}
 
 	const FrameTriggerHit *FrameGraph::Triggered() {
 		const State &state = Get();
-		return state.Latched ? &state.Hit : nullptr;
+		return state.Hit.has_value() ? &*state.Hit : nullptr;
 	}
 
 	void FrameGraph::ClearTrigger() {
-		Get().Latched = false;
+		State &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		state.Hit.reset();
+		state.Latched = false;
 	}
 
 	void FrameGraph::SetFoldingEnabled(bool enabled) {
 		auto &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
 		if (enabled) {
 			state.Folded.clear();
 			state.FoldedFrameCount = 0;
@@ -861,229 +1003,325 @@ namespace engine::core {
 	}
 
 	bool FrameGraph::IsFolding() {
-		return Get().Folding;
+		auto &state = Get();
+		const std::lock_guard window(state.WindowGuard);
+		return state.Folding;
 	}
 
 	size_t FrameGraph::FoldedFrames() {
-		return Get().FoldedFrameCount;
+		auto &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		return state.FoldedFrameCount;
 	}
 
 	bool FrameGraph::WriteFolded(const std::filesystem::path &path) {
 		auto &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
 		if (state.Folded.empty()) {
 			return false;
 		}
 		return WriteFoldedStacks(path, state.Folded);
 	}
 
-	void FrameGraph::EndFrame() {
-		auto &state = Get();
-		if (!state.Recording) {
+	namespace {
+		// Fills in everything a frame's spans imply: where reported work is
+		// placed, self and idle time, the category and owner totals. Reads no
+		// shared state, so it needs no lock.
+		void Analyse(FrameRecord &record) {
+			std::vector<FrameSpan> &spans = record.Spans;
+			const float total = MillisecondsBetween(record.StartNanoseconds, record.EndNanoseconds);
+			record.Milliseconds = total;
+
+			// Reported worker spans are reconstructed after their join, so place them
+			// after the preceding direct child in the logical CPU tree. Device samples
+			// have duration but no CPU start; keep them on their own time axis and do
+			// not let them move later CPU reports.
+			record.ChildEnds.assign(spans.size(), 0.0f);
+			// The direct children a span's self time excludes. Spans are in open
+			// order, so one pass reaches every child after its parent.
+			record.ChildMilliseconds.assign(spans.size(), 0.0f);
+			for (size_t index = 0; index < spans.size(); index++) {
+				FrameSpan &span = spans[index];
+				if (span.Parent < index && CountsInParent(span, spans[span.Parent])) {
+					record.ChildMilliseconds[span.Parent] += span.Milliseconds;
+				}
+				if (span.Reported && span.Category == ProfileCategory::Gpu) {
+					span.StartMilliseconds = 0.0f;
+					continue;
+				}
+				if (span.Parent < index) {
+					const FrameSpan &parent = spans[span.Parent];
+					float &childEnd = record.ChildEnds[span.Parent];
+					childEnd = std::max(childEnd, parent.StartMilliseconds);
+					if (span.Reported) {
+						span.StartMilliseconds = childEnd;
+					}
+					childEnd = std::max(childEnd, span.StartMilliseconds + span.Milliseconds);
+				}
+				record.ChildEnds[index] = span.StartMilliseconds;
+			}
+			for (size_t index = 0; index < spans.size(); index++) {
+				spans[index].SelfMilliseconds =
+					std::max(spans[index].Milliseconds - record.ChildMilliseconds[index], 0.0f);
+			}
+
+			// Idle inside: what part of each span's inclusive time was waiting.
+			//
+			// Here rather than in a panel because the history needs it too: a
+			// recent maximum taken from wall time beside a share taken from busy
+			// time are two numbers on one row that disagree.
+			AccumulateIdleMilliseconds(spans);
+
+			std::fill(std::begin(record.Categories), std::end(record.Categories), 0.0f);
+			std::fill(std::begin(record.Owners), std::end(record.Owners), 0.0f);
+			// Root spans only. Their durations are inclusive, so adding the deeper
+			// ones would count the same nanoseconds again.
+			float marked = 0.0f;
+			for (const FrameSpan &span : spans) {
+				if (span.Depth == 0) {
+					marked += span.Milliseconds;
+				}
+				// The frame's idle time is its own thread's. A worker waiting
+				// inside a world it ticks is not the frame waiting.
+				if (!span.Reported || span.Category != ProfileCategory::Idle) {
+					record.Categories[static_cast<size_t>(span.Category)] += span.SelfMilliseconds;
+				}
+				record.Owners[static_cast<size_t>(ProfileOwner::All)] += span.SelfMilliseconds;
+				const auto owner = static_cast<size_t>(span.Owner);
+				if (owner > static_cast<size_t>(ProfileOwner::All) &&
+					owner < static_cast<size_t>(ProfileOwner::Count)) {
+					record.Owners[owner] += span.SelfMilliseconds;
+				}
+			}
+
+			// The frame's own self time: what ran inside no scope at all. A panel
+			// that lists 0.3 ms of spans under a heading that says 1.1 ms is
+			// failing to report 0.8 ms of it.
+			//
+			// Clamped, because two readings of one clock either side of a tree of
+			// spans can round apart.
+			record.UnmarkedMilliseconds = total > marked ? total - marked : 0.0f;
+
+			// One row per count and category. A system that ran once per world or
+			// per viewport adds up.
+			std::vector<FrameCount> &counts = record.Counts;
+			size_t kept = 0;
+			for (size_t index = 0; index < counts.size(); index++) {
+				const auto end = counts.begin() + static_cast<std::ptrdiff_t>(kept);
+				const auto same = std::find_if(counts.begin(), end, [&](const FrameCount &other) {
+					return other.Category == counts[index].Category && other.Name == counts[index].Name;
+				});
+				if (same != end) {
+					same->Value += counts[index].Value;
+				} else {
+					counts[kept++] = counts[index];
+				}
+			}
+			counts.resize(kept);
+		}
+
+		// Everything that happens to a frame after it was recorded. Runs on the
+		// analysis thread, or inside `EndFrame` when there is none.
+		void Finish(State &state, FrameRecord &record) {
+			Analyse(record);
+			{
+				const std::lock_guard window(state.WindowGuard);
+				RecordHistory(state, record);
+				state.HistorySpansDropped += record.OwnerDropped;
+				if (state.Folding) {
+					AccumulateFoldedStacks(record.Spans, state.Folded);
+					state.FoldedFrameCount++;
+				}
+				// Every frame passes here, so a rule sees the one bad frame a
+				// panel sampling four times a second would miss.
+				if (!state.Triggers.empty() && !state.Latched) {
+					EvaluateTriggers(state, record);
+				}
+			}
+			const std::lock_guard sink(state.SinkGuard);
+			if (state.Sink) {
+				state.Sink(
+					AnalysedFrame{
+						.Spans = record.Spans,
+						.Counts = record.Counts,
+						.Seconds = static_cast<double>(record.EndNanoseconds) / 1'000'000'000.0,
+						.Milliseconds = record.Milliseconds,
+						.IdleMilliseconds = record.Categories[static_cast<size_t>(ProfileCategory::Idle)],
+						.UnmarkedMilliseconds = record.UnmarkedMilliseconds,
+						.Dropped = record.Dropped(),
+						.Hit = record.Hit.has_value() ? &*record.Hit : nullptr,
+					}
+				);
+			}
+		}
+
+		void AnalyseFrames(State &state) {
+			Pipeline &pipe = state.Pipe;
+			std::unique_lock lock(pipe.Guard);
+			for (;;) {
+				pipe.Wake.wait(lock, [&] { return pipe.Stop || !pipe.Pending.empty(); });
+				if (pipe.Pending.empty()) return;
+				std::unique_ptr<FrameRecord> record = std::move(pipe.Pending.front());
+				pipe.Pending.pop_front();
+				pipe.Busy = true;
+				lock.unlock();
+				Finish(state, *record);
+				lock.lock();
+				pipe.Done.push_back(std::move(record));
+				pipe.Busy = false;
+				pipe.Settled.notify_all();
+			}
+		}
+
+		// `Guard` is held.
+		void Publish(State &state, std::unique_ptr<FrameRecord> record) {
+			if (record->Hit.has_value()) state.Hit = record->Hit;
+			Recycle(state.Pipe, std::exchange(state.Published, std::move(record)));
+		}
+
+		// Publishes the newest analysed frame. One a rule fired on is published
+		// in its turn, so the reader sees that frame and not the one after.
+		// `Guard` is held.
+		void PublishDone(State &state) {
+			Pipeline &pipe = state.Pipe;
+			while (!pipe.Done.empty()) {
+				std::unique_ptr<FrameRecord> record = std::move(pipe.Done.front());
+				pipe.Done.pop_front();
+				Publish(state, std::move(record));
+				if (state.Published->Hit.has_value()) return;
+			}
+		}
+	}
+
+	void FrameGraph::SetBackgroundAnalysis(bool enabled) {
+		State &state = Get();
+		if (enabled == state.Pipe.Worker.joinable()) return;
+		if (enabled) {
+			state.Pipe.Worker = std::thread([&state] { AnalyseFrames(state); });
 			return;
 		}
-		state.Recording = false;
+		State::StopWorker(state);
+		const std::lock_guard lock(state.Pipe.Guard);
+		PublishDone(state);
+	}
 
-		const uint64_t now = Clock::Nanoseconds();
-		const float total = MillisecondsSince(state.FrameStartNanoseconds);
+	void FrameGraph::SetSink(Sink sink) {
+		State &state = Get();
+		const std::lock_guard lock(state.SinkGuard);
+		state.Sink = std::move(sink);
+	}
+
+	void FrameGraph::Flush() {
+		State &state = Get();
+		if (!state.Pipe.Worker.joinable()) return;
+		std::unique_lock lock(state.Pipe.Guard);
+		state.Pipe.Settled.wait(lock, [&] { return state.Pipe.Pending.empty() && !state.Pipe.Busy; });
+		PublishDone(state);
+	}
+
+	size_t FrameGraph::SkippedFrames() {
+		return Get().Skipped;
+	}
+
+	void FrameGraph::EndFrame() {
+		auto &state = Get();
+		if (!state.Recording.load(std::memory_order_relaxed)) {
+			return;
+		}
+		state.Recording.store(false, std::memory_order_relaxed);
+
+		FrameRecord &record = *state.Building;
+		record.EndNanoseconds = Clock::Nanoseconds();
+		const float total = MillisecondsBetween(record.StartNanoseconds, record.EndNanoseconds);
 
 		// A scope still open at EndFrame is a missing destructor, or an early
 		// return inside one. Closed against the frame boundary rather than
 		// published with a zero duration, which would read as "free".
-		for (auto index : state.Open) {
-			auto &span = state.Building[index];
+		for (const size_t index : record.Open) {
+			FrameSpan &span = record.Spans[index];
 			span.Milliseconds = total - span.StartMilliseconds;
 		}
-		state.Open.clear();
-		state.Depth = 0;
+		record.Open.clear();
+		record.Depth = 0;
+		record.OffThreadDropped = state.OffThreadDroppedThisFrame.load(std::memory_order_relaxed);
 
-		// Reported worker spans are reconstructed after their join, so place them
-		// after the preceding direct child in the logical CPU tree. Device samples
-		// have duration but no CPU start; keep them on their own time axis and do
-		// not let them move later CPU reports.
-		state.ReportedChildEnds.assign(state.Building.size(), 0.0f);
-		for (size_t index = 0; index < state.Building.size(); index++) {
-			FrameSpan &span = state.Building[index];
-			if (span.Reported && span.Category == ProfileCategory::Gpu) {
-				span.StartMilliseconds = 0.0f;
-				state.ReportedChildEnds[index] = 0.0f;
-				continue;
-			}
-			if (span.Parent < index) {
-				FrameSpan &parent = state.Building[span.Parent];
-				float &childEnd = state.ReportedChildEnds[span.Parent];
-				if (childEnd < parent.StartMilliseconds) {
-					childEnd = parent.StartMilliseconds;
-				}
-				if (span.Reported) {
-					span.StartMilliseconds = childEnd;
-				}
-				childEnd = std::max(childEnd, span.StartMilliseconds + span.Milliseconds);
-			}
-			state.ReportedChildEnds[index] = span.StartMilliseconds;
-		}
-
-		// Self time: a span's duration less the duration of its direct
-		// children. Spans are in open order, so a child is always a later entry
-		// with a greater depth, up to the next entry at the same depth or less.
-		for (size_t index = 0; index < state.Building.size(); index++) {
-			auto &span = state.Building[index];
-			float children = 0.0f;
-			for (size_t scan = index + 1; scan < state.Building.size(); scan++) {
-				const auto &candidate = state.Building[scan];
-				if (candidate.Depth <= span.Depth) {
-					break;
-				}
-				// A reported child is time from another thread or another
-				// process. Subtracting it would give a parent a negative self
-				// time as soon as the work it dispatched outran the wall clock
-				// it waited for - which is the normal case for anything
-				// parallel, not an edge one.
-				if (candidate.Depth == span.Depth + 1 && (!candidate.Reported || span.Summary)) {
-					children += candidate.Milliseconds;
-				}
-			}
-			span.SelfMilliseconds = std::max(span.Milliseconds - children, 0.0f);
-		}
-
-		// Idle inside: what part of each span's inclusive time was waiting.
-		//
-		// Here rather than in the overlay because two consumers need it and one
-		// of them is `RecordHistory` below - an RMAX taken from wall time and a
-		// share taken from busy time are two numbers on one row that disagree,
-		// which is exactly the confusion this was added to end.
-		AccumulateIdleMilliseconds(state.Building);
-
-		for (auto &accumulated : state.PublishedCategories) {
-			accumulated = 0.0f;
-		}
-		for (auto &accumulated : state.PublishedOwners) {
-			accumulated = 0.0f;
-		}
-		for (const auto &span : state.Building) {
-			state.PublishedCategories[static_cast<size_t>(span.Category)] += span.SelfMilliseconds;
-			state.PublishedOwners[static_cast<size_t>(ProfileOwner::All)] += span.SelfMilliseconds;
-			const auto owner = static_cast<size_t>(span.Owner);
-			if (owner > static_cast<size_t>(ProfileOwner::All) &&
-				owner < static_cast<size_t>(ProfileOwner::Count)) {
-				state.PublishedOwners[owner] += span.SelfMilliseconds;
-			}
-		}
-
-		// The frame's own self time: what ran between BeginFrame and EndFrame
-		// and inside no scope at all.
-		//
-		// Every other number here is the self time of something somebody named.
-		// This is the self time of the frame, and it is the one nobody was going
-		// to notice was missing - a panel that lists 0.3 ms of spans under a
-		// heading that says 1.1 ms is not reporting 0.3 ms of work, it is
-		// failing to report 0.8 ms of it.
-		//
-		// Root spans only. Their durations are inclusive, so adding the deeper
-		// ones would count the same nanoseconds again.
-		float marked = 0.0f;
-		for (const auto &span : state.Building) {
-			if (span.Depth == 0) {
-				marked += span.Milliseconds;
-			}
-		}
-		// Clamped. Two readings of the same clock taken either side of a tree of
-		// spans should not disagree, but a negative gap on a panel would read as
-		// a profiler bug rather than as the rounding it is.
-		state.PublishedUnmarked = total > marked ? total - marked : 0.0f;
-
-		// Before the swap, on the frame that was just recorded. The folding
-		// needs the same thing the history does - the tree, after the self time
-		// and the idle accounting are in it.
-		// The waiting, taken from the category total the loop above just
-		// rebuilt. `AccumulateIdleMilliseconds` has already run, so every `Idle`
-		// span's self time is in it and nested waits are counted once.
-		RecordHistory(
-			state, total, state.PublishedCategories[static_cast<size_t>(ProfileCategory::Idle)], now
-		);
-
-		if (state.Folding) {
-			AccumulateFoldedStacks(state.Building, state.Folded);
-			state.FoldedFrameCount++;
-		}
-
-		// **Here, and not in the panel.** The panel samples four times a second
-		// at the shortest interval it offers; the frame a rule is written for is
-		// one frame long. Where the tree still exists is the only place a rule
-		// can see the frame that broke it.
-		//
-		// Before the swap, so `Building` is the frame being described, and after
-		// the category totals and `AccumulateIdleMilliseconds` so a rule may
-		// read either.
-		if (!state.Triggers.empty() && !state.Latched) {
-			EvaluateTriggers(state, total);
-		}
-
-		state.Published.swap(state.Building);
-		state.PublishedMilliseconds = total;
-		state.PublishedOffThreadDropped = state.OffThreadDroppedThisFrame.load(std::memory_order_relaxed);
-		state.PublishedOwnerDropped = state.OwnerDroppedThisFrame;
-		state.HistorySpansDropped += state.OwnerDroppedThisFrame;
-		state.PublishedDropped = state.PublishedOwnerDropped + state.PublishedOffThreadDropped;
-
-		// **Reported rather than left silent**, which is what `docs/retired/ARCH_REVIEW.md`
-		// §A1 made this counter atomic for and what §G2 asks of it. This
-		// collector records one thread by design, so every scope opened inside
-		// an `EachParallel` body is dropped - and until v0.19 the only thing
-		// that could see that was the F5 overlay, which a headless server does
-		// not have and a headless server is exactly the program that runs
-		// parallel compute.
-		//
 		// Only when something was dropped, so a run whose report has no such
 		// row is a run that lost no spans, rather than one nobody can tell
 		// apart from a row of zeroes.
-		if (state.PublishedDropped > 0) {
-			Metrics::Count(FrameGraph::DROPPED_COUNTER, static_cast<double>(state.PublishedDropped));
+		if (record.Dropped() > 0) {
+			Metrics::Count(FrameGraph::DROPPED_COUNTER, static_cast<double>(record.Dropped()));
 		}
-		// The names go with the spans that view into them.
-		state.PublishedNames.swap(state.BuildingNames);
-		state.BuildingNameCount = 0;
+
+		Pipeline &pipe = state.Pipe;
+		if (!pipe.Worker.joinable()) {
+			Finish(state, record);
+			const std::lock_guard lock(pipe.Guard);
+			Publish(state, std::move(state.Building));
+			return;
+		}
+
+		{
+			const std::lock_guard lock(pipe.Guard);
+			PublishDone(state);
+			// The analysis cannot keep up. Losing this frame's reading costs the
+			// frame nothing, and waiting for it would make the profiler the thing
+			// being measured.
+			if (pipe.Pending.size() >= MAXIMUM_PENDING_FRAMES) {
+				state.Skipped++;
+				return;
+			}
+			pipe.Pending.push_back(std::move(state.Building));
+		}
+		pipe.Wake.notify_one();
 	}
 
 	const std::vector<FrameSpan> &FrameGraph::Spans() {
-		return Get().Published;
+		return Get().Published->Spans;
+	}
+
+	const std::vector<FrameCount> &FrameGraph::Counts() {
+		return Get().Published->Counts;
 	}
 
 	float FrameGraph::FrameMilliseconds() {
-		return Get().PublishedMilliseconds;
+		return Get().Published->Milliseconds;
 	}
 
 	float FrameGraph::UnmarkedMilliseconds() {
-		return Get().PublishedUnmarked;
+		return Get().Published->UnmarkedMilliseconds;
 	}
 
 	float FrameGraph::CategoryMilliseconds(ProfileCategory category) {
 		if (category >= ProfileCategory::Count) {
 			return 0.0f;
 		}
-		return Get().PublishedCategories[static_cast<size_t>(category)];
+		return Get().Published->Categories[static_cast<size_t>(category)];
 	}
 
 	float FrameGraph::OwnerMilliseconds(ProfileOwner owner) {
 		if (owner >= ProfileOwner::Count) {
 			return 0.0f;
 		}
-		return Get().PublishedOwners[static_cast<size_t>(owner)];
+		return Get().Published->Owners[static_cast<size_t>(owner)];
 	}
 
 	size_t FrameGraph::Dropped() {
-		return Get().PublishedDropped;
+		return Get().Published->Dropped();
 	}
 
 	size_t FrameGraph::OffThreadDropped() {
-		return Get().PublishedOffThreadDropped;
+		return Get().Published->OffThreadDropped;
 	}
 
 	size_t FrameGraph::OwnerDropped() {
-		return Get().PublishedOwnerDropped;
+		return Get().Published->OwnerDropped;
 	}
 
 	float FrameGraph::RecentMaximum(std::string_view name) {
 		auto &state = Get();
+		const std::lock_guard window(state.WindowGuard);
 
 		auto found = state.HistoryNameIds.find(name);
 		if (found == state.HistoryNameIds.end()) {
@@ -1098,24 +1336,41 @@ namespace engine::core {
 	}
 
 	size_t FrameGraph::HistoryFrames() {
-		return Get().HistoryCount;
+		State &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		return state.HistoryCount;
 	}
 
 	void FrameGraph::ResetHistory() {
-		ClearHistory(Get());
+		State &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		ClearHistory(state);
+	}
+
+	namespace {
+		double WindowSeconds(const State &state) {
+			if (state.HistoryCount < 2) {
+				return 0.0;
+			}
+			const size_t last =
+				(state.HistoryStart + state.HistoryCount - 1) % FrameGraph::MAXIMUM_HISTORY_FRAMES;
+			return state.History[last].Seconds - state.History[state.HistoryStart].Seconds;
+		}
 	}
 
 	double FrameGraph::HistorySeconds() {
-		auto &state = Get();
-		if (state.HistoryCount < 2) {
-			return 0.0;
-		}
-		const size_t last = (state.HistoryStart + state.HistoryCount - 1) % MAXIMUM_HISTORY_FRAMES;
-		return state.History[last].Seconds - state.History[state.HistoryStart].Seconds;
+		State &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
+		return WindowSeconds(state);
 	}
 
 	bool FrameGraph::WriteSnapshot(const std::filesystem::path &path) {
 		auto &state = Get();
+		Flush();
+		const std::lock_guard window(state.WindowGuard);
 		if (state.HistoryCount == 0) {
 			return false;
 		}
@@ -1182,7 +1437,7 @@ namespace engine::core {
 			sizeof(line),
 			"window   %zu frames over %.3f s (bounds: %.1f s, %zu frames)\n",
 			state.HistoryCount,
-			HistorySeconds(),
+			WindowSeconds(state),
 			HISTORY_SECONDS,
 			MAXIMUM_HISTORY_FRAMES
 		);
@@ -1343,65 +1598,40 @@ namespace engine::core {
 
 	// --- scopes ----------------------------------------------------------------
 
-	// Shared by both scope kinds. Returns the index of the span it opened, or a
-	// sentinel; the depth moves either way, so the matching Pop stays balanced.
+	// Shared by every way of adding a span. Returns the index of the span it
+	// opened, or a sentinel; the depth moves either way, so the matching Pop
+	// stays balanced.
 	size_t FrameGraph::Push(std::string_view name, ProfileCategory category, ProfileOwner owner) {
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
-			return NOT_RECORDING;
-		}
-		auto &state = *existing;
-		if (!state.Recording) {
-			return NOT_RECORDING;
-		}
-
-		// Worker threads are Tracy's job. Counting them here rather than
-		// locking keeps the main-thread path free of contention, and the
-		// overlay says so instead of quietly under-reporting.
-		//
-		// Not depth-tracked either: the depth belongs to the owning thread's
-		// stack, and a worker moving it would corrupt that thread's nesting.
-		if (std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed)) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OffThreadDroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
+		FrameRecord *record = Recorder();
+		if (record == nullptr) {
 			return NOT_RECORDING;
 		}
 
 		// Deeper than the budget, or out of buffer. The depth still has to move
 		// so the matching close moves it back - otherwise every sibling after a
 		// dropped span is recorded one level too deep.
-		if (state.Depth >= MAXIMUM_DEPTH || state.Building.size() >= MAXIMUM_SPANS) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OwnerDroppedThisFrame++;
-			state.Depth++;
+		if (record->Depth >= MAXIMUM_DEPTH || record->Spans.size() >= MAXIMUM_SPANS) {
+			record->OwnerDropped++;
+			record->Depth++;
 			return DEPTH_ONLY;
 		}
 
 		// Only recorded spans are on the stack, and a span is skipped only when
 		// its parent was, so the top of the stack is this one's parent.
-		const uint32_t parent = state.Open.empty() ? NO_PARENT : static_cast<uint32_t>(state.Open.back());
-
-		const size_t index = state.Building.size();
-		// Named rather than positional. This was seven bare values in
-		// declaration order, and adding `IdleMilliseconds` in the middle of the
-		// struct silently handed a `ProfileCategory` to a float - caught by the
-		// compiler here, and only because the types happened not to convert.
-		// The next field added between two floats would not be.
-		state.Building.push_back(
+		const uint32_t parent = record->Open.empty() ? NO_PARENT : static_cast<uint32_t>(record->Open.back());
+		const size_t index = record->Spans.size();
+		record->Spans.push_back(
 			FrameSpan{
 				.Name = name,
-				.Depth = state.Depth,
+				.Depth = record->Depth,
 				.Parent = parent,
-				.StartMilliseconds = MillisecondsSince(state.FrameStartNanoseconds),
-				.Milliseconds = 0.0f,
-				.SelfMilliseconds = 0.0f,
-				.IdleMilliseconds = 0.0f,
+				.StartMilliseconds = MillisecondsBetween(record->StartNanoseconds, Clock::Nanoseconds()),
 				.Category = category,
 				.Owner = owner,
 			}
 		);
-		state.Open.push_back(index);
-		state.Depth++;
+		record->Open.push_back(index);
+		record->Depth++;
 		return index;
 	}
 
@@ -1409,33 +1639,26 @@ namespace engine::core {
 		if (index == NOT_RECORDING) {
 			return;
 		}
-
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
+		FrameRecord *record = Recorder();
+		if (record == nullptr) {
 			return;
 		}
-		auto &state = *existing;
 		// Before the DEPTH_ONLY return, not after. A scope past the budget still
-		// moved the depth, so its close has to move it back - otherwise every
-		// sibling after it is recorded several levels too deep.
-		if (state.Depth > 0) {
-			state.Depth--;
+		// moved the depth, so its close has to move it back.
+		if (record->Depth > 0) {
+			record->Depth--;
 		}
 
-		if (index == DEPTH_ONLY) {
+		// Closed out of order is possible only by constructing a scope on the
+		// heap - made hard on purpose by the deleted copy and move.
+		if (index == DEPTH_ONLY || record->Open.empty() || record->Open.back() != index) {
 			return;
 		}
 
-		if (state.Open.empty() || state.Open.back() != index) {
-			// Closed out of order, which is possible only by constructing a
-			// scope on the heap - made hard on purpose by the deleted copy and
-			// move.
-			return;
-		}
-
-		auto &span = state.Building[index];
-		span.Milliseconds = MillisecondsSince(state.FrameStartNanoseconds) - span.StartMilliseconds;
-		state.Open.pop_back();
+		FrameSpan &span = record->Spans[index];
+		span.Milliseconds =
+			MillisecondsBetween(record->StartNanoseconds, Clock::Nanoseconds()) - span.StartMilliseconds;
+		record->Open.pop_back();
 	}
 
 	FrameGraph::Scope::Scope(std::string_view name, ProfileCategory category, ProfileOwner owner) {
@@ -1449,128 +1672,48 @@ namespace engine::core {
 	FrameGraph::CopiedScope::CopiedScope(
 		std::string_view fallback, std::string_view name, ProfileCategory category, ProfileOwner owner
 	) {
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
-			return;
-		}
-		auto &state = *existing;
-		if (!state.Recording || std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed)) {
-			Index = Push(name, category, owner);
-			return;
-		}
-
-		// Nothing to say yet - the caller looks a name up only when something is
-		// listening, and that is decided one frame and acted on the next.
+		// An empty name is a caller that looked up nothing, because nothing was
+		// listening when it decided to.
 		if (name.empty()) {
 			Index = Push(fallback, category, owner);
 			return;
 		}
-
-		// Checked before interning rather than after: a name is only worth
-		// copying when the span that keeps it is going to exist.
-		if (state.Depth >= MAXIMUM_DEPTH || state.Building.size() >= MAXIMUM_SPANS) {
-			Index = Push(name, category, owner);
-			return;
+		// Interned after the push, so a name is only copied for a span that exists.
+		Index = Push(name, category, owner);
+		if (Index != NOT_RECORDING && Index != DEPTH_ONLY) {
+			FrameRecord &record = *Recorder();
+			record.Spans[Index].Name = Intern(record, name);
 		}
-
-		Index = Push(Intern(state, name), category, owner);
 	}
 
 	FrameGraph::ReportedScope::ReportedScope(
 		std::string_view name, ProfileCategory category, float milliseconds, ProfileOwner owner
 	)
 		: Milliseconds(milliseconds) {
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
-			return;
-		}
-		auto &state = *existing;
 		if (!(milliseconds >= 0.0f)) {
-			if (state.Recording &&
-				std::this_thread::get_id() == state.Owner.load(std::memory_order_relaxed)) {
-				state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-				state.OwnerDroppedThisFrame++;
-			}
+			if (FrameRecord *record = Recorder()) record->OwnerDropped++;
 			return;
 		}
 		Index = Push(name, category, owner);
 	}
 
 	FrameGraph::ReportedScope::~ReportedScope() {
-		const size_t index = Index;
-		Pop(index);
-		if (index == NOT_RECORDING || index == DEPTH_ONLY) {
+		Pop(Index);
+		if (Index == NOT_RECORDING || Index == DEPTH_ONLY) {
 			return;
 		}
-
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
-			return;
+		if (FrameRecord *record = Recorder()) {
+			FrameSpan &span = record->Spans[Index];
+			span.Milliseconds = Milliseconds;
+			span.Reported = true;
+			span.Summary = true;
 		}
-		auto &state = *existing;
-		FrameSpan &span = state.Building[index];
-		span.Milliseconds = Milliseconds;
-		span.Reported = true;
-		span.Summary = true;
 	}
 
 	void FrameGraph::Report(
 		std::string_view name, ProfileCategory category, float milliseconds, ProfileOwner owner
 	) {
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
-			return;
-		}
-		auto &state = *existing;
-		if (!state.Recording) {
-			return;
-		}
-
-		// The same owner rule `Push` applies, and for the same reason. What is
-		// different is only where the number came from: a producer that cannot
-		// record its own span hands the duration to whoever can.
-		if (std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed)) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OffThreadDroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			return;
-		}
-
-		// Ignored rather than clamped. A negative duration means the producer
-		// measured wrongly - two clocks, or a start it never set - and folding
-		// it to zero would put a plausible bar on the graph instead of a
-		// missing one.
-		if (!(milliseconds >= 0.0f)) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OwnerDroppedThisFrame++;
-			return;
-		}
-
-		if (state.Depth >= MAXIMUM_DEPTH || state.Building.size() >= MAXIMUM_SPANS) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OwnerDroppedThisFrame++;
-			return;
-		}
-
-		// Opened and closed here, so it is a leaf under whatever is currently
-		// open. It never becomes anybody's parent: the work it describes
-		// happened elsewhere, and nothing recorded on this thread was inside
-		// it.
-		const size_t index = Push(name, category, owner);
-		if (index == NOT_RECORDING || index == DEPTH_ONLY) {
-			Pop(index);
-			return;
-		}
-
-		Pop(index);
-
-		// Overwritten after the close, which is the point: the elapsed time this
-		// thread would have measured is the cost of the call, and the number
-		// worth showing is the one the producer reported. `EndFrame` does the
-		// self-time and category accounting from here as it does for every
-		// other span.
-		FrameSpan &span = state.Building[index];
-		span.Milliseconds = milliseconds;
-		span.Reported = true;
+		ReportNamed(name, {}, category, milliseconds, owner);
 	}
 
 	void FrameGraph::ReportNamed(
@@ -1580,23 +1723,29 @@ namespace engine::core {
 		float milliseconds,
 		ProfileOwner owner
 	) {
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
-			return;
-		}
-		auto &state = *existing;
-		if (!state.Recording || std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed) ||
-			name.empty()) {
-			Report(fallback, category, milliseconds, owner);
+		FrameRecord *record = Recorder();
+		if (record == nullptr) {
 			return;
 		}
 
-		if (state.Depth >= MAXIMUM_DEPTH || state.Building.size() >= MAXIMUM_SPANS) {
-			Report(fallback, category, milliseconds, owner);
+		// Ignored rather than clamped. A negative duration means the producer
+		// measured wrongly - two clocks, or a start it never set - and folding
+		// it to zero would put a plausible bar on the graph instead of a
+		// missing one.
+		if (!(milliseconds >= 0.0f) || record->Depth >= MAXIMUM_DEPTH ||
+			record->Spans.size() >= MAXIMUM_SPANS) {
+			record->OwnerDropped++;
 			return;
 		}
 
-		Report(Intern(state, name), category, milliseconds, owner);
+		// Opened and closed here, so it is a leaf under whatever is currently
+		// open. The elapsed time this thread measured is the cost of the call;
+		// the number worth showing is the one the producer reported.
+		const size_t index = Push(name.empty() ? fallback : Intern(*record, name), category, owner);
+		Pop(index);
+		FrameSpan &span = record->Spans[index];
+		span.Milliseconds = milliseconds;
+		span.Reported = true;
 	}
 
 	void FrameGraph::RecordNamed(
@@ -1606,24 +1755,13 @@ namespace engine::core {
 		float milliseconds,
 		ProfileOwner owner
 	) {
-		State *existing = publishedState.load(std::memory_order_acquire);
-		if (existing == nullptr) {
+		if (!RecordsOnThisThread()) {
 			return;
 		}
-		auto &state = *existing;
-		if (!state.Recording || std::this_thread::get_id() != state.Owner.load(std::memory_order_relaxed)) {
-			return;
-		}
+		FrameRecord &record = *Recorder();
 
-		if (!(milliseconds >= 0.0f)) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OwnerDroppedThisFrame++;
-			return;
-		}
-
-		if (state.Depth >= MAXIMUM_DEPTH) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OwnerDroppedThisFrame++;
+		if (!(milliseconds >= 0.0f) || record.Depth >= MAXIMUM_DEPTH) {
+			record.OwnerDropped++;
 			return;
 		}
 
@@ -1631,32 +1769,130 @@ namespace engine::core {
 		// taking a new one, so per-call records cannot fill the buffer and drop
 		// the scopes that open after them. The folded bar starts at its first
 		// call and lasts as long as all of them.
-		const bool folding = state.Building.size() >= MAXIMUM_RECORDED_SPANS;
+		const bool folding = record.Spans.size() >= MAXIMUM_RECORDED_SPANS;
 		if (folding) {
-			if (FrameSpan *target = FoldTarget(state, name.empty() ? fallback : name, category)) {
+			if (FrameSpan *target = FoldTarget(record, name.empty() ? fallback : name, category)) {
 				target->Milliseconds += milliseconds;
 				return;
 			}
 		}
-		if (state.Building.size() >= MAXIMUM_SPANS) {
-			state.DroppedThisFrame.fetch_add(1, std::memory_order_relaxed);
-			state.OwnerDroppedThisFrame++;
+		if (record.Spans.size() >= MAXIMUM_SPANS) {
+			record.OwnerDropped++;
 			return;
 		}
 
-		const std::string_view label = name.empty() ? fallback : Intern(state, name);
-		const size_t index = Push(label, category, owner);
-		if (index == NOT_RECORDING || index == DEPTH_ONLY) {
-			Pop(index);
-			return;
-		}
-
+		const size_t index = Push(name.empty() ? fallback : Intern(record, name), category, owner);
 		Pop(index);
 		if (folding) {
-			state.FoldTargets.push_back(index);
+			record.FoldTargets.push_back(index);
 		}
-		FrameSpan &span = state.Building[index];
+		FrameSpan &span = record.Spans[index];
 		span.Milliseconds = milliseconds;
 		span.StartMilliseconds = std::max(0.0f, span.StartMilliseconds - milliseconds);
+	}
+
+	void FrameGraph::Count(std::string_view name, ProfileCategory category, double value) {
+		if (!RecordsOnThisThread()) {
+			return;
+		}
+		FrameRecord &record = *Recorder();
+		if (record.Counts.size() >= MAXIMUM_COUNTS) {
+			record.OwnerDropped++;
+			return;
+		}
+		record.Counts.push_back({name, category, value});
+	}
+
+	// --- worker traces -----------------------------------------------------------
+
+	FrameGraph::Trace::Trace() = default;
+
+	FrameGraph::Trace::~Trace() {
+		Clear();
+	}
+
+	FrameGraph::Trace::Trace(Trace &&other) noexcept = default;
+
+	FrameGraph::Trace &FrameGraph::Trace::operator=(Trace &&other) noexcept {
+		if (this != &other) {
+			Clear();
+			Data = std::move(other.Data);
+		}
+		return *this;
+	}
+
+	bool FrameGraph::Trace::IsEmpty() const {
+		return Data == nullptr || (Data->Spans.empty() && Data->Counts.empty());
+	}
+
+	void FrameGraph::Trace::Clear() {
+		if (Data == nullptr) return;
+		State &state = Get();
+		const std::lock_guard lock(state.Pipe.Guard);
+		Recycle(state.Pipe, std::move(Data));
+	}
+
+	FrameGraph::TraceRecording::TraceRecording(Trace &trace) {
+		State *state = publishedState.load(std::memory_order_acquire);
+		// The frame's own thread already records, and a trace inside a trace
+		// belongs to the outer one.
+		if (state == nullptr || !state->Enabled.load(std::memory_order_relaxed) || RecordsOnThisThread()) {
+			return;
+		}
+		if (trace.Data == nullptr) trace.Data = TakeRecord(state->Pipe);
+		StartNanoseconds = Clock::Nanoseconds();
+		if (trace.Data->Spans.empty()) trace.Data->StartNanoseconds = StartNanoseconds;
+		tracing = trace.Data.get();
+		Active = true;
+	}
+
+	FrameGraph::TraceRecording::~TraceRecording() {
+		if (!Active) return;
+		tracing = nullptr;
+		tracedNanoseconds += Clock::Nanoseconds() - StartNanoseconds;
+	}
+
+	uint64_t FrameGraph::TracedNanoseconds() {
+		return tracedNanoseconds;
+	}
+
+	void FrameGraph::Splice(Trace &trace) {
+		if (trace.Data == nullptr) return;
+		if (!RecordsOnThisThread()) {
+			trace.Clear();
+			return;
+		}
+		FrameRecord &record = *Recorder();
+		FrameRecord &part = *trace.Data;
+		const uint32_t parent = record.Open.empty() ? NO_PARENT : static_cast<uint32_t>(record.Open.back());
+		const size_t base = record.Spans.size();
+		const size_t room = MAXIMUM_SPANS - std::min(base, MAXIMUM_SPANS);
+
+		// Spans too deep here leave with everything under them, so every index
+		// kept has a kept parent.
+		std::vector<uint32_t> placed(part.Spans.size(), NO_PARENT);
+		for (size_t index = 0; index < part.Spans.size(); index++) {
+			FrameSpan span = part.Spans[index];
+			const bool root = span.Parent >= index;
+			const uint32_t at = root ? parent : placed[span.Parent];
+			if (record.Spans.size() - base >= room || span.Depth + record.Depth >= MAXIMUM_DEPTH ||
+				(!root && at == NO_PARENT)) {
+				record.OwnerDropped++;
+				continue;
+			}
+			// Asked before both spans are marked reported, which would lose that
+			// this one had already come from a third thread.
+			if (!root && !CountsInParent(span, part.Spans[span.Parent])) span.Concurrent = true;
+			if (!root) record.Spans[at].Summary = true;
+			span.Parent = at;
+			span.Depth += record.Depth;
+			span.Reported = true;
+			placed[index] = static_cast<uint32_t>(record.Spans.size());
+			record.Spans.push_back(span);
+		}
+		record.Counts.insert(record.Counts.end(), part.Counts.begin(), part.Counts.end());
+		record.OwnerDropped += part.OwnerDropped;
+		// Kept whole rather than emptied, because the spans view its names.
+		record.Spliced.push_back(std::move(trace.Data));
 	}
 }

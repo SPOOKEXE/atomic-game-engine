@@ -7,6 +7,18 @@
 #include <locale>
 
 namespace engine::core {
+	namespace {
+		// The category a report totals `category` under. The report's render
+		// figure covers every render-side system, whichever of them the frame
+		// graph lists on a row of its own.
+		ProfileCategory ReportedAs(ProfileCategory category) {
+			if (category != ProfileCategory::Gpu && DomainOf(category) == ProfileDomain::Render) {
+				return ProfileCategory::Render;
+			}
+			return category;
+		}
+	}
+
 	BenchmarkReport::BenchmarkReport(const HeapTotals &initial)
 		: Initial(initial), PeakBytes(initial.LiveBytes) {}
 
@@ -29,6 +41,7 @@ namespace engine::core {
 			if (span.Reported) continue;
 			const double inclusive = span.Milliseconds;
 			Valid = Valid && std::isfinite(inclusive) && inclusive >= 0.0;
+			const ProfileCategory category = ReportedAs(span.Category);
 			bool sameCategoryAncestor = false;
 			bool imagegraphAncestor = false;
 			size_t parent = index;
@@ -36,11 +49,11 @@ namespace engine::core {
 				parent = spans[parent].Parent;
 				const FrameSpan &ancestor = spans[parent];
 				if (ancestor.Reported) continue;
-				sameCategoryAncestor = sameCategoryAncestor || ancestor.Category == span.Category;
+				sameCategoryAncestor = sameCategoryAncestor || ReportedAs(ancestor.Category) == category;
 				imagegraphAncestor = imagegraphAncestor || ancestor.Name.starts_with("imagegraph");
 			}
 			if (!sameCategoryAncestor) {
-				switch (span.Category) {
+				switch (category) {
 				case ProfileCategory::Render:
 					WallMilliseconds[0] += inclusive;
 					break;
@@ -57,7 +70,7 @@ namespace engine::core {
 			if (span.Name.starts_with("imagegraph") && !imagegraphAncestor) WallMilliseconds[3] += inclusive;
 			const double self = span.SelfMilliseconds;
 			Valid = Valid && std::isfinite(self) && self >= 0.0;
-			switch (span.Category) {
+			switch (category) {
 			case ProfileCategory::Render:
 				Milliseconds[0] += self;
 				break;

@@ -25,13 +25,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace engine::core {
+	struct FrameRecord;
+
 	// Which product layer submitted a span. This stays separate from
 	// `ProfileCategory`: Studio can submit render work, and engine code can run
 	// beneath a Studio application scope. `All` is a view filter and is never
@@ -143,6 +147,23 @@ namespace engine::core {
 		// @since v0.7
 		Assets,
 
+		// Each system below owns its work wherever it runs, in a world's tick or
+		// in the renderer, so hiding one takes all of its CPU time with it.
+		//
+		// @since v0.27
+		//@{
+		Interface, // ScreenGuis: layout, compiling, typing, hover and recording.
+		Particles, // Emitters, trails, beams and their draw batches.
+		Animation, // Tracks, clips and root motion.
+		Bones,	   // Posing, IK, ragdolls and skin palettes.
+		Cloth,	   // Cloth, soft bodies and strands.
+		Audio,	   // Mixing, emitters and playback.
+		Weather,   // Clouds, rain, wetness and the weather clock.
+		Terrain,   // Generated ground.
+		Images,	   // Image graphs and editable images.
+		Portals,   // Portals, mirrors, wormholes and surface cameras.
+		//@}
+
 		// Time the frame spent waiting rather than working - the wait for the
 		// display, above all.
 		//
@@ -173,9 +194,9 @@ namespace engine::core {
 	// @since v0.26
 	enum class ProfileDomain : uint8_t {
 		All,
-		Simulation, // ECS, Physics, Simulation, Script and Network.
-		Render,		// Render and Gpu.
-		Other,		// Engine, Assets and Idle.
+		Simulation, // ECS, Physics, Simulation, Script, Network, Animation, Bones, Cloth and Terrain.
+		Render,		// Render, Gpu, Interface, Particles, Weather, Images and Portals.
+		Other,		// Engine, Assets, Audio and Idle.
 		Count,
 	};
 
@@ -263,6 +284,26 @@ namespace engine::core {
 		// already the total of the work below it, so retaining every child's
 		// duration as self time would count that work once per tree level.
 		bool Summary = false;
+
+		// Whether this span was already reported inside the worker trace it came
+		// from, so it ran beside its parent and is not part of its time even
+		// though both are reported here.
+		//
+		// @since v0.27
+		bool Concurrent = false;
+	};
+
+	// How much of something one system handled in a frame: glyphs, joints, live
+	// particles. Shown beside the category's time, so a slow system can be told
+	// from a busy one.
+	//
+	// @since v0.27
+	struct FrameCount {
+		// A literal, or text outliving the frame.
+		std::string_view Name;
+		// The system it belongs to.
+		ProfileCategory Category = ProfileCategory::Engine;
+		double Value = 0.0;
 	};
 
 	// Fills in `FrameSpan::IdleMilliseconds` across a frame's spans.
@@ -275,7 +316,8 @@ namespace engine::core {
 	// number a test wrote down.
 	//
 	// Idle *self* time is what accumulates, added to the span itself and to
-	// every ancestor. Safe on a malformed parent chain: the walk is bounded by
+	// every ancestor whose own time contains it: a worker's wait stays below the
+	// span it was reported under. Safe on a malformed parent chain: the walk is bounded by
 	// the span count as well as by depth.
 	//
 	// @param spans A frame's spans in open order, with `Parent` set. Their
@@ -421,12 +463,35 @@ namespace engine::core {
 		std::string Subject;
 	};
 
+	// One finished frame, as the analysis hands it to a `FrameGraph::Sink`. The
+	// views are good for the call only.
+	//
+	// @since v0.27
+	struct AnalysedFrame {
+		std::span<const FrameSpan> Spans;
+		// One row per name and category.
+		std::span<const FrameCount> Counts;
+		// When the frame ended, on `Clock`.
+		double Seconds = 0.0;
+		float Milliseconds = 0.0f;
+		float IdleMilliseconds = 0.0f;
+		float UnmarkedMilliseconds = 0.0f;
+		size_t Dropped = 0;
+		// The rule this frame met, or null.
+		const FrameTriggerHit *Hit = nullptr;
+	};
+
 	// Collects one thread's nested scopes into a bounded per-frame tree and
 	// short spike history for the in-game overlay.
 	//
-	// This process-wide collector is not thread-safe. BeginFrame() selects the
-	// collecting thread; scopes opened on other threads are dropped and counted.
-	// Read and control the graph from the collecting thread.
+	// BeginFrame() selects the collecting thread. A scope opened on another
+	// thread is recorded when that thread holds a `TraceRecording`, and dropped
+	// and counted otherwise. Read and control the graph from the collecting
+	// thread.
+	//
+	// Recording a span is two clock readings and an append. Everything worked out
+	// from the spans - self time, totals, history, rules, folding - happens after
+	// the frame, on the analysis thread when `SetBackgroundAnalysis` started one.
 	class FrameGraph {
 	  public:
 		// Overflow is counted, not resized: reallocating mid-frame would show up
@@ -484,6 +549,12 @@ namespace engine::core {
 		// Work on any other thread is dropped, so a caller can skip measuring it.
 		static bool RecordsOnThisThread();
 
+		// The category of the span open on the calling thread, or `Engine` when it
+		// records nothing. For shared code whose time belongs to its caller.
+		//
+		// @since v0.27
+		static ProfileCategory OpenCategory();
+
 		// Starts collecting a frame on the calling thread when enabled.
 		//
 		// Call once per frame around all measured work. Scopes opened outside the
@@ -498,6 +569,43 @@ namespace engine::core {
 		//
 		// @warning End every profiling scope before ending its frame.
 		static void EndFrame();
+
+		// Frames that may wait for the analysis thread before one is skipped.
+		// @since v0.27
+		static constexpr size_t MAXIMUM_PENDING_FRAMES = 4;
+
+		// Moves the analysis of finished frames to its own thread, or back into
+		// EndFrame(). Off by default.
+		//
+		// With it on, the readers below describe a frame that ended one or two
+		// EndFrame() calls ago. A frame that ends while MAXIMUM_PENDING_FRAMES
+		// wait is skipped and counted instead of holding the frame thread up.
+		// Turning it off, and SetEnabled(), wait for the frames already handed
+		// over.
+		//
+		// @since v0.27
+		static void SetBackgroundAnalysis(bool enabled);
+
+		// Waits for every finished frame to be analysed and publishes the last,
+		// or the one a rule fired on. The window readers and writers below call
+		// it themselves.
+		//
+		// @since v0.27
+		static void Flush();
+
+		// Frames the analysis thread had no room for since the process began.
+		// @since v0.27
+		static size_t SkippedFrames();
+
+		// Called once for every analysed frame, on the thread that analysed it.
+		// It must not call back into `FrameGraph`.
+		// @since v0.27
+		using Sink = std::function<void(const AnalysedFrame &)>;
+
+		// Replaces the sink; an empty one removes it. Returns once no call to the
+		// old one is running.
+		// @since v0.27
+		static void SetSink(Sink sink);
 
 		// Returns the spans from the last completed frame in open order.
 		//
@@ -525,7 +633,8 @@ namespace engine::core {
 		static float UnmarkedMilliseconds();
 
 		// Returns the last completed frame's accumulated self time for a category.
-		// Invalid categories return zero.
+		// Invalid categories return zero. `Idle` covers the frame's own thread,
+		// so a worker's wait does not make the frame look idle.
 		//
 		// @param category The category to total.
 		// @return Self time in milliseconds.
@@ -657,6 +766,79 @@ namespace engine::core {
 			float milliseconds,
 			ProfileOwner owner = ProfileOwner::Engine
 		);
+
+		// Counts recorded past this many in one frame are dropped.
+		// @since v0.27
+		static constexpr size_t MAXIMUM_COUNTS = 4096;
+
+		// Adds to one of a system's counts for this frame. Nothing is kept while
+		// the calling thread is not recording.
+		//
+		// @param name     A literal, or text outliving the frame.
+		// @param category The system it belongs to.
+		// @param value    Added to the same count's other values this frame.
+		// @since v0.27
+		static void Count(std::string_view name, ProfileCategory category, double value);
+
+		// The last completed frame's counts, one row per name and category.
+		// @since v0.27
+		static const std::vector<FrameCount> &Counts();
+
+		// What a worker thread recorded, on its way to the frame that joins it.
+		//
+		// Keep one with the work rather than with the thread: a world's tick, a
+		// batch. The worker fills it through a `TraceRecording` and the frame's
+		// thread hands it to `Splice` after the join.
+		//
+		// @since v0.27
+		class Trace {
+		  public:
+			Trace();
+			~Trace();
+			Trace(Trace &&other) noexcept;
+			Trace &operator=(Trace &&other) noexcept;
+			Trace(const Trace &) = delete;
+			Trace &operator=(const Trace &) = delete;
+
+			bool IsEmpty() const;
+			// Forgets what was recorded.
+			void Clear();
+
+		  private:
+			friend class FrameGraph;
+			std::unique_ptr<FrameRecord> Data;
+		};
+
+		// While it lives, scopes, reports and counts made on this thread go into
+		// `trace`, after what is already there. Does nothing when collection is off
+		// or the thread is already recording, so shared code may open one wherever
+		// it runs.
+		//
+		// @since v0.27
+		class TraceRecording {
+		  public:
+			explicit TraceRecording(Trace &trace);
+			~TraceRecording();
+			TraceRecording(const TraceRecording &) = delete;
+			TraceRecording &operator=(const TraceRecording &) = delete;
+
+		  private:
+			uint64_t StartNanoseconds = 0;
+			bool Active = false;
+		};
+
+		// Puts a worker's spans under the span now open, as reported work, and
+		// empties the trace. Call on the frame's thread, after the join.
+		//
+		// @since v0.27
+		static void Splice(Trace &trace);
+
+		// How long the calling thread has spent inside `TraceRecording`s since it
+		// began. A pool timing a worker takes the difference out, because the
+		// trace already says where that time went.
+		//
+		// @since v0.27
+		static uint64_t TracedNanoseconds();
 
 		// --- history ---------------------------------------------------------
 

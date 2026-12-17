@@ -72,8 +72,12 @@ shares no code with this.
 - **Nothing in `HeapProfile.cpp` may have a dynamic initialiser.** `operator new`
   reaches it before they run, and a late one wipes the counts already taken. Every
   global there is `constinit`.
-- **`FrameGraph` records one thread.** Worker scopes are dropped and counted in
-  `FrameGraph::DROPPED_COUNTER`. Use Tracy for many threads; do not add locking.
+- **`FrameGraph` records one thread.** A worker's scopes are dropped and counted in
+  `FrameGraph::DROPPED_COUNTER` unless it holds a `TraceRecording`, whose trace the
+  owner splices in after the join. Do not add locking to the per-scope path.
+- **Recording and analysis are separate.** The frame thread only appends. Anything
+  worked out from the spans belongs in the analysis, which may run on its own thread
+  and must not read what the frame thread is still writing.
 - Depth still moves past `MAXIMUM_DEPTH`. Skip that and every later sibling is
   recorded too deep.
 - Every tracked span gets a slot every frame, with zero when it did not run, or one

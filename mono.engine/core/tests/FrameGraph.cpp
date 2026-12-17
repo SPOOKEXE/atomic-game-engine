@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -741,10 +743,22 @@ TEST_CASE("names and domains cover every category and owner", "[framegraph]") {
 		  ProfileCategory::Physics,
 		  ProfileCategory::Simulation,
 		  ProfileCategory::Script,
-		  ProfileCategory::Network})
+		  ProfileCategory::Network,
+		  ProfileCategory::Animation,
+		  ProfileCategory::Bones,
+		  ProfileCategory::Cloth,
+		  ProfileCategory::Terrain})
 		CHECK(DomainOf(category) == ProfileDomain::Simulation);
-	CHECK(DomainOf(ProfileCategory::Render) == ProfileDomain::Render);
-	CHECK(DomainOf(ProfileCategory::Gpu) == ProfileDomain::Render);
+	for (const ProfileCategory category :
+		 {ProfileCategory::Render,
+		  ProfileCategory::Gpu,
+		  ProfileCategory::Interface,
+		  ProfileCategory::Particles,
+		  ProfileCategory::Weather,
+		  ProfileCategory::Images,
+		  ProfileCategory::Portals})
+		CHECK(DomainOf(category) == ProfileDomain::Render);
+	CHECK(DomainOf(ProfileCategory::Audio) == ProfileDomain::Other);
 	CHECK(DomainOf(ProfileCategory::Idle) == ProfileDomain::Other);
 	CHECK(DomainOf(ProfileCategory::Count) == ProfileDomain::Other);
 	CHECK(engine::core::GetProfileDomainName(ProfileDomain::Simulation) == "simulation");
@@ -783,6 +797,165 @@ TEST_CASE("the subsystem categories carved out of ECS total separately", "[frame
 		FrameGraph::CategoryMilliseconds(ProfileCategory::ECS) <
 		FrameGraph::CategoryMilliseconds(ProfileCategory::Physics)
 	);
+}
+
+// --- background analysis, worker traces and counts ------------------------------
+
+namespace {
+	// Analysis runs on its own thread while this lives.
+	struct InBackground {
+		InBackground() {
+			FrameGraph::SetBackgroundAnalysis(true);
+		}
+		~InBackground() {
+			FrameGraph::SetSink({});
+			FrameGraph::SetBackgroundAnalysis(false);
+		}
+	};
+}
+
+TEST_CASE("background analysis publishes what the frame recorded", "[framegraph]") {
+	Collecting collecting;
+	InBackground background;
+
+	FrameGraph::BeginFrame();
+	{
+		ENGINE_PROFILE_CAT("outer", ProfileCategory::Render);
+		ENGINE_PROFILE_CAT("inner", ProfileCategory::Physics);
+		BurnMilliseconds(1.0);
+	}
+	FrameGraph::EndFrame();
+	FrameGraph::Flush();
+
+	REQUIRE(FrameGraph::Spans().size() == 2);
+	CHECK(FrameGraph::Spans()[0].Name == "outer");
+	CHECK(FrameGraph::Spans()[1].Parent == 0);
+	CHECK(FrameGraph::Spans()[0].Milliseconds >= FrameGraph::Spans()[1].Milliseconds);
+	CHECK(FrameGraph::CategoryMilliseconds(ProfileCategory::Physics) >= 1.0f);
+	CHECK(FrameGraph::FrameMilliseconds() >= 1.0f);
+	CHECK(FrameGraph::HistoryFrames() == 1);
+}
+
+TEST_CASE("a frame the analysis has no room for is skipped without holding the frame up", "[framegraph]") {
+	Collecting collecting;
+	InBackground background;
+
+	std::mutex held;
+	std::atomic<size_t> analysed = 0;
+	const std::thread::id frameThread = std::this_thread::get_id();
+	std::atomic<bool> elsewhere = true;
+	FrameGraph::SetSink([&](const engine::core::AnalysedFrame &) {
+		elsewhere = elsewhere && std::this_thread::get_id() != frameThread;
+		const std::lock_guard wait(held);
+		analysed++;
+	});
+
+	const size_t before = FrameGraph::SkippedFrames();
+	constexpr size_t FRAMES = FrameGraph::MAXIMUM_PENDING_FRAMES * 4;
+	{
+		// The sink cannot return, so this loop finishing is the property.
+		const std::lock_guard busy(held);
+		for (size_t frame = 0; frame < FRAMES; frame++) {
+			FrameGraph::BeginFrame();
+			{ ENGINE_PROFILE("work"); }
+			FrameGraph::EndFrame();
+		}
+	}
+	FrameGraph::Flush();
+
+	const size_t skipped = FrameGraph::SkippedFrames() - before;
+	CHECK(skipped > 0);
+	CHECK(analysed + skipped == FRAMES);
+	CHECK(elsewhere);
+}
+
+TEST_CASE("a rule met in the background keeps the frame that met it", "[framegraph]") {
+	Collecting collecting;
+	InBackground background;
+
+	const engine::core::FrameTrigger rule{
+		.Name = "slow", .Subject = engine::core::TriggerSubject::Span, .Threshold = 0.0f
+	};
+	FrameGraph::SetTriggers({&rule, 1});
+	FrameGraph::BeginFrame();
+	{
+		ENGINE_PROFILE("slow");
+		BurnMilliseconds(0.1);
+	}
+	FrameGraph::EndFrame();
+	// The frame a reader finds with the rule is the one that met it, however
+	// many have ended since.
+	while (FrameGraph::Triggered() == nullptr) {
+		FrameGraph::BeginFrame();
+		{ ENGINE_PROFILE("fine"); }
+		FrameGraph::EndFrame();
+	}
+
+	REQUIRE(FrameGraph::Triggered() != nullptr);
+	REQUIRE(FrameGraph::Spans().size() == 1);
+	CHECK(FrameGraph::Spans()[0].Name == "slow");
+	FrameGraph::SetTriggers({});
+	FrameGraph::ClearTrigger();
+}
+
+TEST_CASE("a worker's trace joins the span that waited for it", "[framegraph]") {
+	Collecting collecting;
+
+	FrameGraph::Trace trace;
+	FrameGraph::BeginFrame();
+	{
+		ENGINE_PROFILE_CAT("batch", ProfileCategory::Simulation);
+		std::thread worker([&] {
+			FrameGraph::TraceRecording recording(trace);
+			const std::string name = std::string("a name the ") + "worker owns";
+			ENGINE_PROFILE_DYNAMIC("world", name, ProfileCategory::Simulation);
+			{
+				ENGINE_PROFILE_CAT("solve", ProfileCategory::Cloth);
+				BurnMilliseconds(2.0);
+			}
+			FrameGraph::Count("cloths", ProfileCategory::Cloth, 3.0);
+		});
+		worker.join();
+		CHECK_FALSE(trace.IsEmpty());
+		FrameGraph::Splice(trace);
+		CHECK(trace.IsEmpty());
+	}
+	FrameGraph::EndFrame();
+
+	const auto &spans = FrameGraph::Spans();
+	REQUIRE(spans.size() == 3);
+	CHECK(spans[1].Name == "a name the worker owns");
+	CHECK(spans[1].Parent == 0);
+	CHECK(spans[1].Reported);
+	CHECK(spans[2].Name == "solve");
+	CHECK(spans[2].Parent == 1);
+	CHECK(spans[2].Depth == 2);
+	CHECK(spans[2].SelfMilliseconds >= 2.0f);
+	// The worker's time is inside its own tree once, and never taken out of the
+	// wait on the frame's thread.
+	CHECK(spans[1].SelfMilliseconds < spans[1].Milliseconds - 1.0f);
+	CHECK(spans[0].SelfMilliseconds == spans[0].Milliseconds);
+	CHECK(FrameGraph::OffThreadDropped() == 0);
+	REQUIRE(FrameGraph::Counts().size() == 1);
+	CHECK(FrameGraph::Counts()[0].Value == 3.0);
+}
+
+TEST_CASE("counts add up per name and system and start again each frame", "[framegraph]") {
+	Collecting collecting;
+
+	FrameGraph::BeginFrame();
+	FrameGraph::Count("live", ProfileCategory::Particles, 2.0);
+	FrameGraph::Count("live", ProfileCategory::Cloth, 7.0);
+	FrameGraph::Count("live", ProfileCategory::Particles, 3.0);
+	FrameGraph::EndFrame();
+
+	REQUIRE(FrameGraph::Counts().size() == 2);
+	for (const engine::core::FrameCount &count : FrameGraph::Counts())
+		CHECK(count.Value == (count.Category == ProfileCategory::Particles ? 5.0 : 7.0));
+
+	FrameGraph::BeginFrame();
+	FrameGraph::EndFrame();
+	CHECK(FrameGraph::Counts().empty());
 }
 
 // --- folded stacks ------------------------------------------------------------
