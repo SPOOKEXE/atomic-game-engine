@@ -17,7 +17,8 @@ layout(set = 2, binding = 6) uniform sampler2D rightFace;
 layout(set = 2, binding = 7) uniform sampler2D upFace;
 layout(set = 2, binding = 8) uniform sampler2D downFace;
 layout(set = 3, binding = 0) uniform Pass {
-	mat4 InverseViewProjection;
+	// Clip space to world space measured from the eye.
+	mat4 ClipToEye;
 	mat4 LightViewProjection;
 	vec4 Planes, Target, Direction, Ambient, OutdoorAmbient, Direct;
 	vec4 Eye, CameraDepth, FogColour, Fog, Shadow;
@@ -125,27 +126,28 @@ void main() {
 	float depth = texture(depthImage, (linear || capture) ? inUv : inUv * pass.Target.zw).r;
 	vec2 clip = vec2(inUv.x * 2 - 1, 1 - inUv.y * 2);
 	// An oblique far plane can cross infinity within the image. Its depth-one
-	// point may lie behind the eye; the finite arrival plane defines the forward ray.
-	vec4 nearPoint = pass.InverseViewProjection * vec4(clip, 0, 1);
+	// point may lie behind the eye; the finite arrival plane says which way is forward.
+	vec4 nearPoint = pass.ClipToEye * vec4(clip, 0, 1);
 	if (abs(nearPoint.w) < 1e-7 || any(isnan(nearPoint)) || any(isinf(nearPoint))) {
 		outColour = colour; return;
 	}
-	vec3 nearDelta = nearPoint.xyz / nearPoint.w - pass.Eye.xyz;
+	vec3 nearDelta = nearPoint.xyz / nearPoint.w;
 	float nearDistance = length(nearDelta);
 	if (!(nearDistance > 0) || isnan(nearDistance) || isinf(nearDistance)) {
 		outColour = colour; return;
 	}
-	vec3 direction = nearDelta / nearDistance;
+	vec3 direction = normalize((pass.ClipToEye * vec4(clip, 1, 1)).xyz);
+	if (dot(direction, nearDelta) < 0) direction = -direction;
 	bool background = linear ? depth >= pass.Planes.y * .999 : depth >= .999999;
 	float maximum = pass.Planes.y / max(dot(pass.CameraDepth.xyz, direction), 1e-6);
 	if (!background) {
 		if (linear) maximum = max(0, depth) / max(dot(pass.CameraDepth.xyz, direction), 1e-6);
 		else {
-			vec4 hit = pass.InverseViewProjection * vec4(clip, depth, 1);
+			vec4 hit = pass.ClipToEye * vec4(clip, depth, 1);
 			if (abs(hit.w) < 1e-7 || any(isnan(hit)) || any(isinf(hit))) {
 				outColour = colour; return;
 			}
-			maximum = length(hit.xyz / hit.w - pass.Eye.xyz);
+			maximum = length(hit.xyz / hit.w);
 		}
 	}
 	if (background && (fallback.Modes.x & 2u) != 0u) colour.rgb = Sky(direction);

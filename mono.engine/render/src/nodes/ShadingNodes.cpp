@@ -1789,7 +1789,7 @@ namespace engine::render {
 		const auto &controls = environment.Weather;
 		const auto &appearance = environment.CloudLayer;
 		WeatherRayUniforms uniforms;
-		uniforms.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
 		// z selects the preset's presentation profile in weather-clouds.comp.
 		// w packs the budgeted ray extent the integrator marches, x | y << 16.
 		const glm::uvec2 rays = WeatherRayExtent(target.Width, target.Height);
@@ -1991,7 +1991,7 @@ namespace engine::render {
 		current.ViewProjection = Prepared.Matrices.ViewProjection;
 		current.Eye = glm::vec3(Prepared.Uniforms.Eye);
 		WeatherReconstructionUniforms uniforms;
-		uniforms.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
 		uniforms.PreviousViewProjection = history.Accepted.ViewProjection;
 		uniforms.Eye = Prepared.Uniforms.Eye;
 		uniforms.PreviousEye = glm::vec4(history.Accepted.Eye, 0);
@@ -2116,9 +2116,15 @@ namespace engine::render {
 		return recorded;
 	}
 
-	SkyUniforms SkyUniformsOf(const PbrUniforms &pass, const scene::StarsEffect &stars, double seconds) {
+	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye) {
+		return glm::mat4(glm::inverse(glm::translate(glm::dmat4(viewProjection), glm::dvec3(eye))));
+	}
+
+	SkyUniforms SkyUniformsOf(
+		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+	) {
 		SkyUniforms sky{
-			.InverseViewProjection = pass.InverseViewProjection,
+			.ClipToEye = clipToEye,
 			.LightViewProjection = pass.LightViewProjection,
 			.Planes = pass.Planes,
 			.Target = pass.Target,
@@ -2191,7 +2197,12 @@ namespace engine::render {
 				environment.IsValid() ? environment.Texture : State->FallbackTexture, Live.Sampler
 			},
 		};
-		SkyUniforms sky = SkyUniformsOf(Prepared.Uniforms, State->Stars, State->AnimationSeconds);
+		SkyUniforms sky = SkyUniformsOf(
+			Prepared.Uniforms,
+			ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+			State->Stars,
+			State->AnimationSeconds
+		);
 		// One draws the sky behind everything, two leaves it empty.
 		sky.Fog.w = empty ? 2.0f : 1.0f;
 		Fullscreen(

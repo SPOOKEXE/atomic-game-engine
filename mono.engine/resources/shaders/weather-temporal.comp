@@ -7,7 +7,8 @@ layout(set = 0, binding = 2) uniform sampler2D previousCloudsImage;
 layout(set = 0, binding = 3) uniform sampler2D previousDepthImage;
 layout(set = 1, binding = 0, rgba16f) writeonly uniform image2D resolvedImage;
 layout(set = 2, binding = 0) uniform Reconstruction {
-	mat4 InverseViewProjection;
+	// Clip space to world space measured from the eye.
+	mat4 ClipToEye;
 	mat4 PreviousViewProjection;
 	vec4 Eye;
 	vec4 PreviousEye;
@@ -17,8 +18,8 @@ layout(set = 2, binding = 0) uniform Reconstruction {
 } pass;
 
 vec3 RayAt(vec2 uv) {
-	vec4 point = pass.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0);
-	return normalize(point.xyz / point.w - pass.Eye.xyz);
+	vec4 point = pass.ClipToEye * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0);
+	return normalize(point.xyz / point.w);
 }
 
 bool DepthCompatible(float expected, float actual) {

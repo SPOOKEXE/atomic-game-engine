@@ -8,7 +8,8 @@ layout(set = 2, binding = 1) uniform sampler2D depthImage;
 layout(set = 2, binding = 2) uniform sampler2D environmentImage;
 
 layout(set = 3, binding = 0) uniform Pass {
-	mat4 InverseViewProjection;
+	// Clip space to world space measured from the eye.
+	mat4 ClipToEye;
 	mat4 LightViewProjection;
 	vec4 Planes;
 	vec4 Target;
@@ -145,9 +146,7 @@ vec3 Stars(vec3 direction, vec3 background, float pixelAngle) {
 
 vec3 ViewDirection(vec2 uv) {
 	vec2 clip = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-	vec4 farPoint = pass.InverseViewProjection * vec4(clip, 1.0, 1.0);
-	vec3 world = farPoint.xyz / max(abs(farPoint.w), 1e-6);
-	return normalize(world - pass.Eye.xyz);
+	return normalize((pass.ClipToEye * vec4(clip, 1.0, 1.0)).xyz);
 }
 
 void main() {

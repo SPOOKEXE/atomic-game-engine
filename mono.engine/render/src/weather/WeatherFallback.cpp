@@ -148,7 +148,7 @@ namespace engine::render {
 		bool drawSky,
 		bool drawClouds,
 		bool linearDepth,
-		const PbrUniforms *captureUniforms,
+		const SkyUniforms *captureUniforms,
 		const scene::WorldLighting *captureLighting
 	) {
 		if (!State->WeatherFallbackPipeline || !source.IsValid() || !depth.IsValid() || !target.IsValid() ||
@@ -197,7 +197,15 @@ namespace engine::render {
 			PackTargetFormats(target.Format)
 		);
 		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
-		const auto &passUniforms = captureUniforms ? *captureUniforms : Prepared.Uniforms;
+		const SkyUniforms passUniforms =
+			captureUniforms
+				? *captureUniforms
+				: SkyUniformsOf(
+					  Prepared.Uniforms,
+					  ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+					  scene::StarsEffect{.Enabled = false},
+					  0
+				  );
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &passUniforms, sizeof(passUniforms));
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &fallback, sizeof(fallback));
 		SDL_PushGPUFragmentUniformData(Live.Command, 2, &Prepared.SceneLights, sizeof(Prepared.SceneLights));

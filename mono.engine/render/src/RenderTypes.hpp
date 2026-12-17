@@ -280,10 +280,15 @@ namespace engine::render {
 		glm::vec4 CloudCentreEnabled{};
 	};
 
-	// The sky pass block: the leading PbrUniforms members through Shadow, then
-	// the resolved StarsEffect. `SkyUniformsOf` copies the shared prefix.
+	// Clip space to world space measured from `eye`. Sky and cloud rays use it:
+	// a world point minus the eye loses a ray's direction to rounding, more so
+	// the farther the eye is from the origin, and the sky shakes as it moves.
+	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye);
+
+	// The sky and weather fallback pass block: `ClipToEye`, the PbrUniforms
+	// members after its inverse through Shadow, then the resolved StarsEffect.
 	struct SkyUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		glm::mat4 ClipToEye{1.0f};
 		glm::mat4 LightViewProjection{1.0f};
 		glm::vec4 Planes{};
 		glm::vec4 Target{};
@@ -307,10 +312,12 @@ namespace engine::render {
 	static_assert(offsetof(SkyUniforms, StarShape) == offsetof(PbrUniforms, Volumes));
 	static_assert(offsetof(SkyUniforms, Shadow) == offsetof(PbrUniforms, Shadow));
 
-	// The sky pass uniforms for one view: `pass` supplies the shared prefix and
+	// The sky pass uniforms for one view: `pass` supplies the shared members and
 	// `stars` the star field. A disabled field leaves StarMotion.w at zero, and
 	// the shader then skips the star loop entirely.
-	SkyUniforms SkyUniformsOf(const PbrUniforms &pass, const scene::StarsEffect &stars, double seconds);
+	SkyUniforms SkyUniformsOf(
+		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+	);
 
 	// The built-in bloom and tone-map passes share these controls. This stays
 	// separate from PbrUniforms because authored post-process shaders have a

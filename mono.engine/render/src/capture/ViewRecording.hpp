@@ -128,7 +128,7 @@ namespace engine::render {
 			bool drawSky,
 			bool drawClouds,
 			bool linearDepth,
-			const PbrUniforms *captureUniforms = nullptr,
+			const SkyUniforms *captureUniforms = nullptr,
 			const scene::WorldLighting *captureLighting = nullptr
 		);
 		// Whether `RecordCaptureWeather` would draw anything under `lighting`.

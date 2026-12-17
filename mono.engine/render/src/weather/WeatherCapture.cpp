@@ -157,7 +157,6 @@ namespace engine::render {
 			const auto &appearance = environment.CloudLayer;
 			const auto light = WeatherLightingOf(lighting);
 			WeatherRayUniforms rays;
-			rays.InverseViewProjection = glm::inverse(viewProjection);
 			// z selects the preset's presentation profile in weather-clouds.comp.
 			const glm::uvec2 marched = WeatherRayExtent((width + 1) / 2, (height + 1) / 2);
 			rays.ImageExtent = {
@@ -167,6 +166,7 @@ namespace engine::render {
 				marched.x | (marched.y << 16)
 			};
 			rays.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			rays.ClipToEye = ClipToEye(viewProjection, glm::vec3(rays.Eye));
 			const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(rays.Eye));
 			rays.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 			rays.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};
@@ -242,7 +242,7 @@ namespace engine::render {
 				))
 				return false;
 			WeatherReconstructionUniforms reconstruction;
-			reconstruction.InverseViewProjection = rays.InverseViewProjection;
+			reconstruction.ClipToEye = rays.ClipToEye;
 			reconstruction.Eye = rays.Eye;
 			reconstruction.Limits.x = 0;
 			reconstruction.Extents = {width, height, marched.x, marched.y};
@@ -266,9 +266,14 @@ namespace engine::render {
 				return false;
 			Result.ComputeDispatches += 3;
 		} else {
-			PbrUniforms capture = Prepared.Uniforms;
-			capture.InverseViewProjection = glm::inverse(viewProjection);
-			capture.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			const glm::vec4 eye{camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
+			SkyUniforms capture = SkyUniformsOf(
+				Prepared.Uniforms,
+				ClipToEye(viewProjection, glm::vec3(eye)),
+				scene::StarsEffect{.Enabled = false},
+				0
+			);
+			capture.Eye = eye;
 			capture.Target = {
 				float(width),
 				float(height),

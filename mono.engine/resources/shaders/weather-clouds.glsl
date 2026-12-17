@@ -46,7 +46,8 @@ struct WeatherSunShadow {
 };
 
 layout(set = 2, binding = 0) uniform Pass {
-	mat4 InverseViewProjection;
+	// Clip space to world space measured from the eye.
+	mat4 ClipToEye;
 	vec4 Eye;
 	vec4 Minimum;
 	vec4 Maximum;
@@ -107,8 +108,8 @@ WeatherField effectiveField;
 float allowedDensityError = 0.0;
 bool sampledCompact = false;
 
-vec3 WorldAt(vec2 uv, float depth) {
-	vec4 position = pass.InverseViewProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+vec3 FromEye(vec2 uv, float depth) {
+	vec4 position = pass.ClipToEye * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
 	return position.xyz / position.w;
 }
 
@@ -517,8 +518,7 @@ void main() {
 		? ivec2(pass.ImageExtent.xy) : textureSize(depthImage, 0);
 	ivec2 depthPixel = clamp(ivec2(uv * vec2(fullExtent)), ivec2(0), fullExtent - 1);
 	float sceneDepth = texelFetch(depthImage, depthPixel, 0).r;
-	vec3 surface = WorldAt(uv, sceneDepth);
-	vec3 delta = surface - pass.Eye.xyz;
+	vec3 delta = FromEye(uv, sceneDepth);
 	float rayLength = length(delta);
 	float maximum = sceneDepth >= 0.9999995 ? max(pass.Maximum.w, rayLength) : rayLength;
 	vec4 metadata = vec4(sceneDepth >= .9999995 ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
@@ -538,7 +538,7 @@ void main() {
 	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
-	enter = max(enter, max(0.0, dot(WorldAt(uv, 0.0) - pass.Eye.xyz, ray)));
+	enter = max(enter, max(0.0, dot(FromEye(uv, 0.0), ray)));
 	if (!(exit > enter)) return;
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);

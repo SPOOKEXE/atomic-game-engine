@@ -76,7 +76,7 @@ namespace engine::render {
 	glm::uvec2 WeatherRayExtent(uint32_t width, uint32_t height);
 
 	struct WeatherRayUniforms {
-		glm::mat4 InverseViewProjection{1.0f};
+		glm::mat4 ClipToEye{1.0f};
 		glm::vec4 Eye;
 		glm::vec4 Minimum;
 		glm::vec4 Maximum;
