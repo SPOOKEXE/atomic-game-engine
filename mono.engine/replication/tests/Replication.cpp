@@ -226,6 +226,24 @@ namespace replication_test {
 
 using namespace replication_test;
 
+// What the host makes for a client while its join is held is in the first blob,
+// not a delta behind it.
+TEST_CASE("a join waits until its host is ready", "[replication]") {
+	Pair pair;
+	bool ready = false;
+	pair.Authority_.SetJoinReady([&](ClientId, const Store &) { return ready; });
+	pair.Server.Set(pair.Server.Create(), Spot{});
+	CHECK_FALSE(pair.Join(8));
+	const Entity own = pair.Server.Create();
+	pair.Server.Set(own, Spot{3.0f, 4.0f});
+	ready = true;
+	for (int tick = 0; tick < 64 && !pair.Replica_.Joined(); tick++)
+		pair.Tick();
+	REQUIRE(pair.Replica_.Joined());
+	CHECK(pair.Replica_.Stats().Deltas == 0);
+	CHECK(pair.Client.Has<Spot>(own));
+}
+
 TEST_CASE("replica snapshots preserve the local simulation clock", "[replication][replica-clock]") {
 	Pair pair;
 	const Entity entity = pair.Server.Create();

@@ -438,6 +438,10 @@ namespace engine::replication {
 		Preface = std::move(predicate);
 	}
 
+	void Authority::SetJoinReady(std::function<bool(ClientId, const ecs::Store &)> ready) {
+		JoinReady = std::move(ready);
+	}
+
 	void Authority::SetJoinNearness(
 		std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count
 	) {
@@ -1912,7 +1916,12 @@ namespace engine::replication {
 				continue;
 			}
 
-			for (size_t chunk = 0; chunk < Settings_.ChunksPerTick; chunk++) {
+			size_t chunks = Settings_.ChunksPerTick;
+			if (client.AllowanceBytes != SIZE_MAX && Settings_.ChunkBytes != 0)
+				chunks = std::max(
+					chunks, std::min(Settings_.JoinBytesPerTick, client.AllowanceBytes) / Settings_.ChunkBytes
+				);
+			for (size_t chunk = 0; chunk < chunks; chunk++) {
 				if (staged.Sent >= staged.Bytes.size()) {
 					break;
 				}
@@ -3568,6 +3577,7 @@ namespace engine::replication {
 					Owed(client) == 0 && client.Applied > 0 && client.Streamed > client.Applied &&
 					tick > std::max(client.Applied, client.BehindSince) + Settings_.ResnapshotAfterTicks;
 				const bool joining = Owed(client) == 0 && client.Known.empty() && client.AppliedRevision == 0;
+				if (joining && JoinReady && !JoinReady(handle, store)) continue;
 				bool schemasChanged = false;
 				if (Owed(client) == 0 && client.SchemaRevision != SchemaRevision) {
 					client.SchemaRevision = SchemaRevision;

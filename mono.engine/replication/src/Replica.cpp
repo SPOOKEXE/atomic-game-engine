@@ -1,5 +1,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
@@ -251,13 +252,7 @@ namespace engine::replication {
 		}
 
 		if (Stage == SnapshotStage::Overlay) {
-			// It carries whole entities, so it can finish an arrival whose rows
-			// no delta counts.
-			for (Arrival &arriving : Arriving_) {
-				if (store.Alive(arriving.Entity) &&
-					store.ComponentsOf(arriving.Entity).size() >= arriving.Owed)
-					arriving.Owed = 0;
-			}
+			TakeRows(world);
 			// Its rows may hold the node somebody waits for.
 			LinkWaiting(store);
 			Stats_.Overlays++;
@@ -461,6 +456,30 @@ namespace engine::replication {
 			};
 			std::ranges::for_each(component.Entities, take);
 			std::ranges::for_each(component.Removed, take);
+		}
+	}
+
+	void Replica::TakeRows(std::span<const std::byte> overlay) {
+		if (Arriving_.empty()) return;
+		// Read again into an empty store, because the live one cannot say which of
+		// its rows came from here and which this client added itself.
+		ecs::Store carried("replica.overlay");
+		core::ByteReader reader(overlay);
+		if (!carried.Apply(reader, ecs::ApplyMode::Overlay)) return;
+		const auto *attributes = carried.Resource<ecs::AttributeTable>();
+		for (Arrival &arriving : Arriving_) {
+			const auto take = [&](core::Name row) {
+				if (std::ranges::find(arriving.Rows, row) == arriving.Rows.end())
+					arriving.Rows.push_back(row);
+			};
+			if (carried.Alive(arriving.Entity)) {
+				arriving.Since = Publications_;
+				for (const ecs::ComponentId id : carried.ComponentsOf(arriving.Entity))
+					take(ecs::Components::Describe(id).Name);
+			}
+			if (attributes != nullptr &&
+				attributes->Find(static_cast<uint32_t>(arriving.Entity.Id)) != nullptr)
+				take(ecs::Components::Describe(ecs::Components::Of<ecs::AttributeTable>()).Name);
 		}
 	}
 

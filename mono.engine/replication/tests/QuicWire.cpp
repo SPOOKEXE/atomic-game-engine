@@ -11,6 +11,7 @@
 // user message crosses, an identity is proved. A case that only QUIC could pass
 // would be a case that says nothing about whether the swap is honest.
 
+#include "Noise.hpp"
 #include "Wire.hpp"
 
 #include <engine/assets/Signature.hpp>
@@ -400,6 +401,29 @@ TEST_CASE("what a client says is read after the proof of who it is", "[replicati
 		REQUIRE(known.size() == 1);
 		CHECK(known.front());
 	}
+}
+
+TEST_CASE("a join uses the room its link has", "[replication][quic]") {
+	// Loss shrinks the window, so there the same join is held back and whole.
+	const bool lossy = GENERATE(false, true);
+	CAPTURE(lossy);
+	LossSettings loss;
+	loss.LossChance = lossy ? 0.05f : 0.0f;
+	loss.Seed = 3;
+	Pair pair(loss, loss);
+	const Entity bulk = pair.World.Create();
+	pair.World.Set(bulk, Bulk{replication_test::NoisyText(600'000, 'a')});
+	pair.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
+	REQUIRE(pair.Admit(400));
+
+	uint64_t ticks = 0;
+	while (!pair.Client->Joined() && ticks < 4000)
+		pair.Tick(500 + ticks++);
+	REQUIRE(pair.Client->Joined());
+	// Eight chunks a tick would take 74 of them.
+	if (!lossy) CHECK(ticks < 40);
+	REQUIRE(pair.Replica.Get<Bulk>(bulk) != nullptr);
+	CHECK(pair.Replica.Get<Bulk>(bulk)->Text == pair.World.Get<Bulk>(bulk)->Text);
 }
 
 // --- over a link that loses things ------------------------------------------

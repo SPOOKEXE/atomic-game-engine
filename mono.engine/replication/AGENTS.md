@@ -100,6 +100,9 @@ world decided it (layout results, keyboard focus, cameras).
 - A join is a preface blob (`SetPreface`), then the world. The preface applies as `Overlay` and the world as
   `Authoritative`. The other way round, a preface sweeps away the world the client holds.
 - One tick's chunks come from one blob, and a refusal rewinds the cursor of the stage it came from.
+- A join takes the room the link has: up to `JoinBytesPerTick`, and `QuicSession` refuses a chunk while the stream
+  already holds twice the window.
+- `SetJoinReady` holds the first blob until the host has made the client's own player, so its first scripts find it.
 
 ## Interest, ownership and priority
 

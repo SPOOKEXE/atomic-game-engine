@@ -22,6 +22,10 @@ namespace engine::replication {
 		// cannot retain an unbounded queue - `Session::SetSimulatedLatency`'s
 		// cap, kept the same so the two wires behave the same under it.
 		constexpr double MAXIMUM_LATENCY_SECONDS = 60.0;
+
+		// How much of a join may wait on the stream of a path whose window is
+		// still small: about one tick's offer.
+		constexpr uint64_t MINIMUM_BULK_BACKLOG = 64 * 1024;
 	}
 
 	QuicRoute QuicRouteFor(MessageKind kind) {
@@ -135,6 +139,14 @@ namespace engine::replication {
 			return false;
 		}
 		const QuicRoute route = QuicRouteFor(*kind);
+
+		// A join offers more per tick than a slow path carries. What the path
+		// has not taken stays with the authority, which offers it again, rather
+		// than in a stream queue that outgrows the link.
+		if (*kind == MessageKind::SnapshotChunk &&
+			Connection_->QueuedBytes(route.Channel) >=
+				std::max<uint64_t>(Connection_->Stats().CongestionWindow * 2, MINIMUM_BULK_BACKLOG))
+			return false;
 
 		if (SimulatedLatencySeconds > 0.0) {
 			// Held before the connection rather than after it. See the note on

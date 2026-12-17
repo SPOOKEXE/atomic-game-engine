@@ -42,7 +42,15 @@ namespace engine::replication {
 
 		// How many of those go out per tick, which is what spreads a join across
 		// ticks instead of stalling one.
+		//
+		// The least a join is offered each tick. A link that says how much it can
+		// carry (`SetAllowance`) is offered more, up to `JoinBytesPerTick`.
 		size_t ChunksPerTick = 8;
+
+		// The most snapshot bytes one tick offers a link with room for them. A
+		// client still joining gets no deltas, so this spends the budget they
+		// would have used, under the link's own 64 KiB a tick.
+		size_t JoinBytesPerTick = 48 * 1024;
 
 		// How far behind a client may fall before it is re-snapshotted instead
 		// of repaired.
@@ -434,6 +442,15 @@ namespace engine::replication {
 		void SetJoinNearness(
 			std::function<float(ClientId, ecs::Entity, const ecs::Store &)> nearness, size_t count
 		);
+
+		// Holds a client's join until the host has made what the join must carry,
+		// such as the client's own player. Asked once per tick for a client that
+		// has been sent nothing yet, and a client answered `false` is asked again
+		// on the next, so the host bounds the wait.
+		//
+		// @param ready Called as `ready(ClientId, const ecs::Store &)`. Empty
+		//        starts every join at once.
+		void SetJoinReady(std::function<bool(ClientId, const ecs::Store &)> ready);
 
 		// Decides what to do with a client's identity claim.
 		//
@@ -1987,6 +2004,7 @@ namespace engine::replication {
 		std::function<bool(ecs::Entity, const ecs::Store &)> Preface;
 		std::function<float(ClientId, ecs::Entity, const ecs::Store &)> JoinNearness;
 		size_t JoinNearbyCount = 0;
+		std::function<bool(ClientId, const ecs::Store &)> JoinReady;
 		std::function<bool(ClientId, const Identify &)> IdentityCheck;
 
 		// Empty refuses everything, which is the safe half of the default. See

@@ -423,6 +423,10 @@ namespace engine::replication {
 		// Counts the rows `delta` brought for entities still arriving.
 		void TakeRows(const replication::Delta &delta);
 
+		// Counts the rows an applied overlay brought for entities still arriving.
+		// @param overlay The unpacked snapshot bytes.
+		void TakeRows(std::span<const std::byte> overlay);
+
 		// One entity waiting for the rest of its rows.
 		struct Arrival {
 			ecs::Entity Entity;
