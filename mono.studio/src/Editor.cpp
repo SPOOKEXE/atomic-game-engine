@@ -62,6 +62,7 @@
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuParticleField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
@@ -4268,6 +4269,7 @@ namespace studio {
 		// it, which is exactly the arrangement the physics suites describe.
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(systems);
+		engine::scene::RegisterFallHeightSystem(systems);
 		// The studio both simulates and draws, so it presents.
 		engine::deform::RegisterClothSystem(systems, true);
 		engine::deform::RegisterSoftBodySystem(systems, true);

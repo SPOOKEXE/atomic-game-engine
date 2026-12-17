@@ -17,9 +17,12 @@ namespace engine::scene {
 		//   the respawn will replace.
 		bool HandleCharacter(ecs::Store &store, ecs::Entity body, size_t &removed) {
 			const ecs::Entity model = store.ParentOf(body);
+			if (!store.Alive(model) || store.ClassOf(model) != ModelClass()) return false;
 			const ecs::Entity humanoid = HumanoidOfCharacter(store, model);
 			const Humanoid *life = humanoid == ecs::NULL_ENTITY ? nullptr : store.Get<Humanoid>(humanoid);
-			if (life == nullptr) return false;
+			// The search goes deep, and a humanoid further down is a character kept
+			// in this model rather than what this body belongs to.
+			if (life == nullptr || store.ParentOf(humanoid) != model) return false;
 			if (!IsDead(*life)) {
 				if (TakeDamage(store, humanoid, std::numeric_limits<float>::max())) removed++;
 			} else if (!store.Has<RosterMember>(model)) {

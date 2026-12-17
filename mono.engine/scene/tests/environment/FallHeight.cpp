@@ -66,4 +66,25 @@ TEST_CASE(
 	// The respawn replaces the body, so it stays until then.
 	CHECK(store.Alive(model));
 	CHECK(RemoveFallen(store) == 0);
+
+	// Only the body's own model is a character: not the world a dead humanoid
+	// lies loose in, nor a town that keeps a character further down.
+	const Entity stray = store.CreateInstance(HumanoidClass(), "Humanoid");
+	store.SetParent(stray, workspace);
+	REQUIRE(TakeDamage(store, stray, std::numeric_limits<float>::max()));
+	const Entity town = store.CreateInstance(ModelClass(), "Town");
+	store.SetParent(town, workspace);
+	const Entity townsman = store.CreateInstance(ModelClass(), "Townsman");
+	store.SetParent(townsman, town);
+	store.SetParent(store.CreateInstance(HumanoidClass(), "Humanoid"), townsman);
+	store.SetInstanceName(part(0.0f, townsman), "HumanoidRootPart");
+	const Entity root = part(-600.0f, workspace);
+	store.SetInstanceName(root, "HumanoidRootPart");
+	const Entity brick = part(-600.0f, town);
+	CHECK(RemoveFallen(store) == 2);
+	CHECK_FALSE(store.Alive(root));
+	CHECK_FALSE(store.Alive(brick));
+	CHECK(store.Alive(workspace));
+	CHECK(store.Alive(townsman));
+	CHECK_FALSE(IsDead(*store.Get<Humanoid>(store.FindFirstChild(townsman, "Humanoid", false))));
 }
