@@ -881,6 +881,70 @@ TEST_CASE("sheets that push bricks of their own come out together as each does a
 	}
 }
 
+TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]") {
+	// Six bricks set down on a 6.5 stud sheet. Once settled they are held by
+	// its grip: it works a little under them every step, and must not walk
+	// them along by it.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	ecs::Store store{"heap"};
+	ecs::Scheduler scheduler;
+	scene::EnsureClassTree();
+	physics::PreparePhysicsWorld(store);
+	physics::RegisterPhysicsSystems(scheduler);
+	deform::RegisterClothSystem(scheduler, false);
+	scene::PrepareGravity(store);
+	scene::RegisterGravitySystem(scheduler);
+	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+	auto *settings = store.GetMutable<scene::ClothGroup>(group);
+	settings->CollisionMode = scene::ClothCollisionMode::Edge;
+	settings->PushParts = true;
+	settings->Substeps = 12;
+	settings->Iterations = 3;
+	settings->Thickness = 0.08f;
+	settings->Solver = solver;
+	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(sheet, group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+	lattice->Columns = lattice->Rows = 20;
+	lattice->Width = lattice->Height = 6.55f;
+	lattice->Elasticity = 0.35f;
+	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+	for (const scene::ClothEdge edge :
+		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, sheet);
+		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+	}
+	std::array<ecs::Entity, 6> bricks;
+	for (int tick = 0; tick < 60; ++tick)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	for (int k = 0; k < 6; ++k) {
+		const ecs::Entity brick = bricks[size_t(k)] = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+		const core::Vector3 size(0.6f, 0.3f, 0.4f);
+		const core::CFrame at(core::Vector3(float(k % 3 - 1) * 0.7f, 6.0f, float(k / 3) * 0.6f - 0.3f));
+		const bool anchored = false;
+		REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
+		REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &at, sizeof(at)));
+		REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
+	}
+	for (int tick = 0; tick < 60 * 5; ++tick)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	std::array<core::Vector3, 6> lay;
+	for (size_t k = 0; k < 6; ++k)
+		lay[k] = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+	for (int tick = 0; tick < 60 * 5; ++tick)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	for (size_t k = 0; k < 6; ++k) {
+		const core::Vector3 at = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+		INFO("brick " << k + 1 << " at height " << at.Y);
+		CHECK(at.Y > 3.0f);
+		CHECK(std::sqrt((at - lay[k]).MagnitudeSquared()) < 0.08f);
+	}
+}
+
 TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
 	// all four sides, meeting parts with its faces and links, fired at with

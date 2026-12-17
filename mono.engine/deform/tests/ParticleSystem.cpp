@@ -549,52 +549,121 @@ TEST_CASE("bricks fired into a trampoline are caught and thrown back", "[deform]
 	}
 }
 
+namespace {
+	// A level sheet of `side` by `side` particles held at its rim.
+	ParticleSystem RimmedSheet(int side, float gap) {
+		ParticleSystem system;
+		for (int r = 0; r < side; ++r)
+			for (int c = 0; c < side; ++c) {
+				const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
+				system.AddParticle(
+					Vector3(float(c - side / 2) * gap, 0, float(r - side / 2) * gap), rim ? 0.0f : 900.0f
+				);
+			}
+		for (int r = 0; r < side; ++r)
+			for (int c = 0; c < side; ++c) {
+				const uint32_t p = uint32_t(r * side + c);
+				if (c + 1 < side) system.Connect(p, p + 1, 1e-4f, LinkKind::Stretch);
+				if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-4f, LinkKind::Stretch);
+			}
+		for (int r = 0; r + 1 < side; ++r)
+			for (int c = 0; c + 1 < side; ++c) {
+				const uint32_t a = uint32_t(r * side + c);
+				system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
+				system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
+			}
+		return system;
+	}
+
+	// A trampoline's settings under each solver, and a brick that fits it.
+	Settings TrampolineSettings() {
+		Settings settings;
+		settings.Solver = EachSolver();
+		settings.Gravity = Vector3(0, -9.81f, 0);
+		settings.Substeps = 12;
+		settings.Iterations = 3;
+		settings.Thickness = 0.08f;
+		settings.EdgeCollision = true;
+		return settings;
+	}
+
+	Collider TrampolineBrick(const Vector3 &at) {
+		Collider brick;
+		brick.Shape = ColliderShape::Box;
+		brick.Size = Vector3(0.3f, 0.15f, 0.2f);
+		brick.Frame = CFrame(at);
+		brick.Mass = 1.0f;
+		brick.Turns = true;
+		return brick;
+	}
+}
+
 TEST_CASE("a brick set a little into a taut sheet is cleared of it, not thrown", "[deform]") {
 	// With no speed and no gravity, a brick a millimetre and a half inside the
-	// thickness of a sheet at its stretch limit. The sheet gives a
-	// little and the limit clears the rest in one substep; carried on over the
-	// rest of the step as speed, that would move the brick further than it was
-	// ever in.
-	ParticleSystem system;
-	const int side = 13;
-	const float gap = 0.35f, overlap = 0.0015f;
-	for (int r = 0; r < side; ++r)
-		for (int c = 0; c < side; ++c) {
-			const bool rim = r == 0 || c == 0 || r == side - 1 || c == side - 1;
-			system.AddParticle(
-				Vector3(float(c - side / 2) * gap, 0, float(r - side / 2) * gap), rim ? 0.0f : 900.0f
-			);
-		}
-	for (int r = 0; r < side; ++r)
-		for (int c = 0; c < side; ++c) {
-			const uint32_t p = uint32_t(r * side + c);
-			if (c + 1 < side) system.Connect(p, p + 1, 1e-4f, LinkKind::Stretch);
-			if (r + 1 < side) system.Connect(p, p + uint32_t(side), 1e-4f, LinkKind::Stretch);
-		}
-	for (int r = 0; r + 1 < side; ++r)
-		for (int c = 0; c + 1 < side; ++c) {
-			const uint32_t a = uint32_t(r * side + c);
-			system.Faces.push_back({a, a + 1, a + uint32_t(side) + 1});
-			system.Faces.push_back({a, a + uint32_t(side) + 1, a + uint32_t(side)});
-		}
-	Settings settings;
-	settings.Solver = EachSolver();
+	// thickness of a sheet at its stretch limit. The sheet gives a little and
+	// the limit clears the rest in one substep; carried on over the rest of
+	// the step as speed, that would move the brick further than it was ever in.
+	const float overlap = 0.0015f;
+	ParticleSystem system = RimmedSheet(13, 0.35f);
+	Settings settings = TrampolineSettings();
 	settings.Gravity = Vector3();
-	settings.Substeps = 12;
-	settings.Iterations = 3;
-	settings.Thickness = 0.08f;
-	settings.EdgeCollision = true;
 	settings.StretchLimit = 1e-6f;
-	Collider brick;
-	brick.Shape = ColliderShape::Box;
-	brick.Size = Vector3(0.3f, 0.15f, 0.2f);
-	brick.Frame = CFrame(Vector3(0.05f, brick.Size.Y + settings.Thickness - overlap, 0.03f));
-	brick.Mass = 1.0f;
-	brick.Turns = true;
+	const Collider brick = TrampolineBrick(Vector3(0.05f, 0.15f + settings.Thickness - overlap, 0.03f));
 	system.Step(1.0f / 60.0f, settings, std::span(&brick, 1));
 	INFO("solver " << int(settings.Solver));
 	CHECK(system.ColliderShoves[0].Y > 0.0f);
 	CHECK(system.ColliderShoves[0].Y < overlap);
+}
+
+TEST_CASE("a brick on a taut sheet rides it drawn sideways", "[deform]") {
+	// The sheet's own motion takes the brick with it, whatever is left out of
+	// the rubbing to keep one at rest from being walked along.
+	const int side = 13;
+	const float gap = 0.35f, dt = 1.0f / 60.0f;
+	ParticleSystem system = RimmedSheet(side, gap);
+	Settings settings = TrampolineSettings();
+	settings.StretchLimit = 0.02f;
+	Collider brick = TrampolineBrick(Vector3(0.05f, 0.24f, 0.03f));
+	Vector3 v, w;
+	auto step = [&] {
+		v = v + settings.Gravity * dt;
+		brick.From = brick.Frame;
+		const Vector3 half = w * (dt * 0.5f);
+		const glm::quat turn = glm::normalize(glm::quat(1.0f, half.X, half.Y, half.Z));
+		brick.Frame = CFrame(brick.Frame.Position + v * dt, glm::normalize(turn * brick.Frame.Rotation()));
+		system.Step(dt, settings, std::span(&brick, 1));
+		v = v + system.ColliderImpulses[0] / brick.Mass;
+		// A solid box's inertia about each of its own axes.
+		const Vector3 spin = brick.Frame.VectorToObjectSpace(system.ColliderSpins[0]), &h = brick.Size;
+		const float third = brick.Mass / 3.0f;
+		w = w + brick.Frame.VectorToWorldSpace(Vector3(
+					spin.X / (third * (h.Y * h.Y + h.Z * h.Z)),
+					spin.Y / (third * (h.X * h.X + h.Z * h.Z)),
+					spin.Z / (third * (h.X * h.X + h.Y * h.Y))
+				));
+		brick.Frame = CFrame(
+			brick.Frame.Position + system.ColliderShoves[0],
+			glm::normalize(system.ColliderTurns[0] * brick.Frame.Rotation())
+		);
+	};
+	for (int i = 0; i < 480; ++i)
+		step();
+	const float settled = brick.Frame.Position.X;
+	INFO("solver " << int(settings.Solver));
+	float drawn = 0.0f;
+	for (int i = 0; i < 300; ++i) {
+		drawn += std::min(2.0f, float(i) * dt * 2.0f) * dt;
+		for (int r = 0; r < side; ++r)
+			for (int c = 0; c < side; ++c) {
+				const size_t p = size_t(r * side + c);
+				if (system.InverseMasses[p] > 0.0f) continue;
+				system.Positions[p] = system.Previous[p] =
+					Vector3(float(c - side / 2) * gap + drawn, 0, float(r - side / 2) * gap);
+			}
+		step();
+	}
+	CHECK(std::abs(brick.Frame.Position.X - settled - drawn) < 3.0f);
+	CHECK(brick.Frame.Position.Y > -0.5f);
 }
 
 TEST_CASE("links searched together against a box answer as each does alone, to the bit", "[deform]") {

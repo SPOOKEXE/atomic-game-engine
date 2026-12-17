@@ -70,6 +70,13 @@ namespace engine::deform {
 			return position - s * std::min(mu * push / slide, 1.0f);
 		}
 
+		// The share of a shape's slide each particle of cloth held at its
+		// stretch limit takes out. Each rubs the whole shape, moving and turning
+		// it; all of it at every one has them fight, and a brick at rest on them
+		// jitters and creeps. At 0.3 a lone brick rocks for longer in the
+		// sheet's sag, and from 0.6 one slips off a sheet drawn sideways.
+		constexpr float HELD_GRIP = 0.45f;
+
 		bool Holds(const Link &link) {
 			return !link.Torn && (link.Kind == LinkKind::Stretch || link.Kind == LinkKind::Shear ||
 								  link.Kind == LinkKind::Seam);
@@ -246,7 +253,9 @@ namespace engine::deform {
 		}
 
 		readying.reset();
+		if (settings.StretchLimit > 0.0f) StepStart = Positions;
 		for (int s = 0; s < substeps; ++s) {
+			SubstepsDone = float(s + 1);
 			SubstepShoves = ColliderShoves;
 			SubstepTurns = ColliderTurns;
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
@@ -856,7 +865,18 @@ namespace engine::deform {
 				// than its own mass says, so a cup rides a tablecloth pulled
 				// slowly and slides on one yanked.
 				if (last && friction > 0.0f) {
-					const Vector3 motion = b + correction - a;
+					// Cloth held at its stretch limit carries a shape only as far
+					// as it goes over the step so far: it works back and forth
+					// each substep and presses for part of that, so rubbing with
+					// every move of it walks a resting brick along like a shaken
+					// tray.
+					const Vector3 began =
+						ClothHeld ? start.PointToObjectSpace(
+										Positions[i] - (Positions[i] - StepStart[i]) / SubstepsDone -
+										SubstepShoves[ci]
+									)
+								  : a;
+					const Vector3 motion = b + correction - began;
 					const Vector3 slide = motion - n0 * motion.Dot(n0);
 					Vector3 carried;
 					if (shoveWeight > 0.0f) {
@@ -864,6 +884,7 @@ namespace engine::deform {
 						if (collider.Turns && along > 1e-12f)
 							weight = ShapeWeightAt(collider, met, arm, met.VectorToWorldSpace(slide / along));
 						carried = slide - Rub(slide, slide, pushes * weight, friction);
+						if (ClothHeld) carried = carried * HELD_GRIP;
 						if (collider.Turns)
 							PushShape(ci, collider, end, arm, met.VectorToWorldSpace(carried));
 						else

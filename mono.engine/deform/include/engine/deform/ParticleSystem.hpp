@@ -435,6 +435,10 @@ namespace engine::deform {
 		// so its moves within the substep are swept like any other.
 		std::vector<Vector3> SubstepShoves;
 		std::vector<glm::quat> SubstepTurns;
+		// Where the particles were as the step began, kept with a StretchLimit,
+		// and how many substeps that is ago at the end of this one.
+		std::vector<Vector3> StepStart;
+		float SubstepsDone = 1.0f;
 		// Moves the point `arm` of pushable collider `c` (from its centre, in
 		// its own frame) by `by` in world space, with one impulse there.
 		// `frame` is how it stands, not yet shoved, and is turned with it.
