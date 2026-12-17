@@ -2402,9 +2402,12 @@ TEST_CASE(
 		pinch.Fingers = 2;
 		ring->Push(pinch);
 
+		// A lift in its landing's own beat is heard on the next one.
 		const bool beat = runtime->Heartbeat(0.016f);
 		INFO(runtime->LastError());
 		REQUIRE(beat);
+		CHECK(Trace(store, log) == "began:Touch:false;start:300:false;move:40:true;");
+		REQUIRE(runtime->Heartbeat(0.016f));
 		CHECK(
 			Trace(store, log) ==
 			"began:Touch:false;start:300:false;move:40:true;end:End;tap:1:50:true;pinch:2:2:Change:false;"
@@ -2476,6 +2479,27 @@ TEST_CASE("a button and the service hand over one InputObject per finger", "[scr
 		touch(TouchEventKind::Ended, 1);
 		REQUIRE(runtime->Heartbeat(0.016f));
 		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;");
+
+		// A tap whose press the interface routed only just before the lift.
+		const auto press = [&](uint32_t contact) {
+			pressed.Finger = contact;
+			runtime->DeliverGuiEvents({&pressed, 1});
+		};
+		touch(TouchEventKind::Started, 3);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		press(3);
+		touch(TouchEventKind::Ended, 3);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;mine;");
+
+		// One that landed and lifted inside a frame, before the interface saw it.
+		touch(TouchEventKind::Started, 4);
+		touch(TouchEventKind::Ended, 4);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;mine;");
+		press(4);
+		REQUIRE(runtime->Heartbeat(0.016f));
+		CHECK(std::string(store.InstanceNameOf(trace).Text()) == "mine;other;mine;mine;");
 	}
 }
 

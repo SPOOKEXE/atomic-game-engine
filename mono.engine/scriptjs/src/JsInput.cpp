@@ -556,7 +556,8 @@ namespace engine::script {
 		// Touches, read from the ring in the order the fingers moved, as the Luau
 		// pump reads them.
 		if (touched) {
-			for (uint64_t index = edges.TouchFrom(*touches); index < touches->Written; index++) {
+			const uint64_t until = edges.TouchUntil(*touches);
+			for (uint64_t index = edges.TouchFrom(*touches); index < until; index++) {
 				const scene::TouchEvent &event = touches->At(index);
 				const bool processed = TouchTaken(*bound.World, event);
 				switch (event.Kind) {
@@ -608,7 +609,7 @@ namespace engine::script {
 				}
 				}
 			}
-			edges.TouchRead = touches->Written;
+			edges.TouchRead = until;
 		}
 
 		if (input != nullptr) edges.Report(*input);

@@ -14,6 +14,7 @@
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Services.hpp>
 #include <engine/script/Actions.hpp>
+#include <engine/script/InputEdges.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -142,6 +143,27 @@ namespace engine::script {
 		held = now;
 		if (now.Delta != core::Vector3{}) return;
 		held.Delta = moved == core::Vector3{} ? delta : moved;
+	}
+
+	size_t PressesBeforeInput(std::span<const gui::GuiEvent> events) {
+		for (size_t count = events.size(); count > 0; count--) {
+			const gui::EventKind kind = events[count - 1].Kind;
+			if (kind == gui::EventKind::InputBegan || kind == gui::EventKind::MouseButton2Began) return count;
+		}
+		return 0;
+	}
+
+	uint64_t InputEdges::TouchUntil(const scene::TouchState &touches) const {
+		const uint64_t from = TouchFrom(touches);
+		for (uint64_t index = from; index < touches.Written; index++) {
+			const scene::TouchEvent &lift = touches.At(index);
+			if (lift.Kind != scene::TouchEventKind::Ended) continue;
+			for (uint64_t landed = from; landed < index; landed++) {
+				const scene::TouchEvent &event = touches.At(landed);
+				if (event.Kind == scene::TouchEventKind::Started && event.Contact == lift.Contact) return index;
+			}
+		}
+		return touches.Written;
 	}
 
 	bool TouchForgotten(const InputReport &held, uint32_t landed) {

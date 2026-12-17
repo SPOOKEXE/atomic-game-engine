@@ -1855,6 +1855,18 @@ namespace engine::script {
 			PumpDebris(Store, ContextOf(State).Debris, ContextOf(State).Clock);
 		}
 
+		// **Taken before a single handler runs, so the span cannot dangle**: a
+		// `DeliverGuiEvents` arriving mid-pass could reallocate the live vector.
+		std::vector<gui::GuiEvent> interfaceEvents;
+		interfaceEvents.swap(PendingGuiEvents);
+		const std::span<const gui::GuiEvent> interfaceSpan(interfaceEvents);
+		const size_t presses = PressesBeforeInput(interfaceSpan);
+		{
+			// A press before the release this beat's input may hold for it.
+			ENGINE_PROFILE_CAT("script gui presses", core::ProfileCategory::Script);
+			note(PumpGuiEvents(State, interfaceSpan.first(presses)));
+		}
+
 		{
 			// **Input first, and that ordering is the useful one.** A bound
 			// action's handler writes properties, and those writes should reach
@@ -1869,11 +1881,10 @@ namespace engine::script {
 			// dispatches none of them**, which is what `gameProcessedEvent` is: a
 			// click the 2D tree consumed has to arrive at `InputBegan` marked
 			// rather than swallowed or passed as though nobody handled it. They
-			// are still queued at this point and `PumpGuiEvents` below drains
-			// them - reading the queue twice is what lets the two pumps stay one
-			// each.
+			// are only read here - `PumpGuiEvents` dispatches them, the presses
+			// just above and the rest below.
 			ENGINE_PROFILE_CAT("script input", core::ProfileCategory::Script);
-			note(PumpInput(State, PendingGuiEvents));
+			note(PumpInput(State, interfaceEvents));
 		}
 		{
 			ENGINE_PROFILE_CAT("script settings menu", core::ProfileCategory::Script);
@@ -2086,22 +2097,8 @@ namespace engine::script {
 			// `AncestryChanged` handlers already agreed on. Before the tasks,
 			// because a handler here may `task.defer`, and a resume scheduled by
 			// a click belongs to this tick rather than the next.
-			//
-			// **Taken before a single handler runs, so the span cannot dangle.**
-			// `PumpGuiEvents` walks what it is given; handing it the live vector
-			// would mean a `DeliverGuiEvents` arriving mid-pass could reallocate
-			// under the walk.
-			//
-			// No script can cause that today - only a host calls
-			// `DeliverGuiEvents`, and a host is inside this call. So this is
-			// structural rather than load-bearing, and a test cannot reach it:
-			// removing the swap keeps the suite green. It stays because the
-			// cost is one move of a vector per beat and the failure it prevents
-			// is a use-after-free rather than a wrong answer.
 			ENGINE_PROFILE_CAT("script gui", core::ProfileCategory::Script);
-			std::vector<gui::GuiEvent> events;
-			events.swap(PendingGuiEvents);
-			note(PumpGuiEvents(State, events));
+			note(PumpGuiEvents(State, interfaceSpan.subspan(presses)));
 		}
 		{
 			// RemoteEvent calls from the other end of the link. Each gets its own

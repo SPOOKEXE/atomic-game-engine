@@ -175,6 +175,11 @@ namespace engine::script {
 	// by the router's events because every finger needs its own answer.
 	bool TouchTaken(const ecs::Store &store, const scene::TouchEvent &event);
 
+	// How many of a beat's interface events go out before its input: up to and
+	// including the last press. They were routed after the previous beat's input,
+	// so a release in this beat is newer than they are. The rest follow the tree.
+	size_t PressesBeforeInput(std::span<const gui::GuiEvent> events);
+
 	// Whether the 2D interface has the pointer this beat.
 	//
 	// **What `gameProcessedEvent` actually is here, and it is shared for the

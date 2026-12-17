@@ -83,11 +83,17 @@ namespace engine::script {
 			return touches.Written != TouchRead;
 		}
 
-		// The first unread event still held, after which every index below
-		// `touches.Written` is unread.
+		// The first unread event still held.
 		uint64_t TouchFrom(const scene::TouchState &touches) const {
 			return TouchRead > touches.Oldest() ? TouchRead : touches.Oldest();
 		}
+
+		// One past the last event this pump reports. A finger that landed and
+		// lifted since the last pump keeps its lift for the next one, because the
+		// element it pressed hears the press from the interface in between: a
+		// button held from `InputBegan` to the service's `InputEnded` would
+		// otherwise never be let go.
+		uint64_t TouchUntil(const scene::TouchState &touches) const;
 
 		// The input properties last reported, primed on the first pump.
 		InputDevices SeenDevices;

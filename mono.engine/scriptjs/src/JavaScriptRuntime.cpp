@@ -997,9 +997,14 @@ namespace engine::script {
 		//
 		// **It is handed this beat's interface events even though it dispatches
 		// none of them**, which is what `gameProcessedEvent` is: a click the 2D
-		// tree consumed has to arrive at `InputBegan` marked. They are still
-		// queued at this point and are drained below.
-		note(PumpJsInput(Context, PendingGuiEvents));
+		// tree consumed has to arrive at `InputBegan` marked. The presses go out
+		// before it, as the Luau side sends them, and the rest below.
+		std::vector<gui::GuiEvent> interfaceEvents;
+		interfaceEvents.swap(PendingGuiEvents);
+		const std::span<const gui::GuiEvent> interfaceSpan(interfaceEvents);
+		const size_t presses = PressesBeforeInput(interfaceSpan);
+		note(PumpJsGuiEvents(Context, interfaceSpan.first(presses)));
+		note(PumpJsInput(Context, interfaceEvents));
 
 		{
 			std::vector<core::Name> actions;
@@ -1169,13 +1174,8 @@ namespace engine::script {
 		}
 
 		// Last within step 2 and before the tasks, exactly as the Luau side
-		// orders it - see `LuauRuntime::Heartbeat`, which also gives the reason
-		// the queue is moved out before the walk rather than drained in place.
-		{
-			std::vector<gui::GuiEvent> events;
-			events.swap(PendingGuiEvents);
-			note(PumpJsGuiEvents(Context, events));
-		}
+		// orders it - see `LuauRuntime::Heartbeat`.
+		note(PumpJsGuiEvents(Context, interfaceSpan.subspan(presses)));
 
 		// RemoteEvent calls from the other end of the link, as the Luau side delivers them.
 		const auto remoteKind = [](bool toServer) {
