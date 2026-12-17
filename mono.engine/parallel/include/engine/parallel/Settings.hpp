@@ -7,7 +7,7 @@
 // values would be an inverted dependency wearing a helpful hat. `Config` owns
 // the sources and the precedence; each module owns its own names.
 //
-// Two settings, both of which were reachable only by a command-line flag on one
+// Three settings, two of which were reachable only by a command-line flag on one
 // program:
 //
 // - `engine.jobs.workers` - how many worker threads the process-wide pool
@@ -17,18 +17,20 @@
 // - `engine.serial-compute` - every parallel dispatch runs inline. `--force
 //   -serial-compute` on the client was the only way to reach it, and the studio
 //   and the server had no equivalent at all.
+// - `engine.jobs.occupancy` - counts what every dispatch did with its workers
+//   and logs the table when the pool stops. See `Occupancy.hpp`.
 //
 // @tier L2 · shared
 // @since v0.15
 
 namespace engine::parallel {
 
-	// Declares `engine.jobs.workers` and `engine.serial-compute`.
+	// Declares the settings above.
 	//
 	// @return `false` when a name collided, which is a bug in a table.
 	bool DeclareFlags();
 
-	// Applies the serial-compute switch.
+	// Applies the serial-compute and occupancy switches.
 	//
 	// Called after `core::Config::Apply` and before anything dispatches.
 	void ApplyFlags();

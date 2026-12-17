@@ -106,8 +106,13 @@ shared.
 
 ## Settings
 
-This module declares `engine.jobs.workers` and `engine.serial-compute`, because
-`core` cannot reach up to apply them. `ConfiguredWorkers` is read by the program.
+This module declares `engine.jobs.workers`, `engine.serial-compute` and
+`engine.jobs.occupancy`, because `core` cannot reach up to apply them.
+`ConfiguredWorkers` is read by the program.
+
+`Occupancy.hpp` counts what each dispatch did with its workers. Off, it must cost
+a dispatch one load and a range one branch, so keep every reading behind
+`Batch::Watched`.
 
 ## Tests
 

@@ -37,6 +37,17 @@ Two profilers, and they are not the same thing:
   `release` for shipped-cost conclusions and name the preset, backend, scene
   count and relevant runtime settings beside every reported number.
 
+## Two builds, and what the workers did
+
+- `just ab-bench` runs two commands in interleaved pairs and reports the paired
+  change. Read instructions and cycles first on a busy machine: wall time moves
+  with the load, they hardly do.
+- `--flag engine.jobs.occupancy=true` on any program logs a table when its pool
+  stops, one line for each `Jobs` call site. `longest` near `wall` with few
+  `used` threads is a bad split. A `stall` close to `join` is a worker the system
+  had taken off its processor, which no split fixes. Time in no pooled dispatch
+  is the serial share. `engine/parallel/Occupancy.hpp` has the same in code.
+
 ## Asynchronous work
 
 - Tracy records every thread directly. `FrameGraph` deliberately owns one

@@ -2135,6 +2135,16 @@ bench *args:
 [doc("Run every benchmark.")]
 bench-all *args: (bench "--all" args)
 
+#   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
+#
+# Two commands in interleaved pairs: wall time, user-mode instructions, cycles
+# and cache misses, and every frame-graph span of a capture written to `{out}`.
+[group('bench')]
+[doc("Compare two commands in interleaved pairs.")]
+[positional-arguments]
+ab-bench *args:
+    @python3 scripts/ab-bench.py "$@"
+
 # Make what was just measured the numbers everything is compared against.
 #
 # Do this on a quiet machine and say so in the commit. A baseline taken while

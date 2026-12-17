@@ -1,3 +1,4 @@
+#include "OccupancyInternal.hpp"
 #include "ThreadAffinity.hpp"
 #include "WorkerPool.hpp"
 
@@ -7,6 +8,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Occupancy.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -71,6 +73,10 @@ namespace engine::parallel {
 			// Aggregated before the final range releases the join.
 			std::atomic<uint64_t> BusyNanoseconds{0};
 			std::atomic<uint32_t> Participants{0};
+
+			// What each thread did, when `engine.jobs.occupancy` asks.
+			bool Watched = false;
+			occupancy::Reading Watch;
 
 			// Idle workers draining this batch without having been named for it.
 			std::atomic<uint32_t> Helpers{0};
@@ -253,9 +259,10 @@ namespace engine::parallel {
 
 		constexpr size_t NO_RANGE = static_cast<size_t>(-1);
 
-		void RunBody(Batch &batch, size_t begin, uint64_t &busy) {
+		void RunBody(Batch &batch, size_t begin, uint64_t &busy, occupancy::Share &share) {
 			const size_t end = std::min(begin + batch.Grain, batch.Count);
 
+			const uint64_t ran = batch.Watched ? platform::ThreadCpuNanoseconds() : 0;
 			const uint64_t started = core::Clock::Nanoseconds();
 			try {
 				(*batch.Body)(begin, end);
@@ -265,7 +272,9 @@ namespace engine::parallel {
 					batch.Failure = std::current_exception();
 				}
 			}
-			busy += core::Clock::Nanoseconds() - started;
+			const uint64_t ended = core::Clock::Nanoseconds();
+			busy += ended - started;
+			if (batch.Watched) share.Add(started, ended, platform::ThreadCpuNanoseconds() - ran);
 		}
 
 		// A failed range still retires so the join cannot hang.
@@ -334,6 +343,7 @@ namespace engine::parallel {
 		// Hold one range until participant totals are published.
 		void Drain(Batch &batch, size_t first = NO_RANGE) {
 			uint64_t busy = 0;
+			occupancy::Share share;
 			bool took = false;
 			size_t pending = NO_RANGE;
 			size_t begin = first;
@@ -350,13 +360,14 @@ namespace engine::parallel {
 					Retire(batch);
 				}
 
-				RunBody(batch, begin, busy);
+				RunBody(batch, begin, busy, share);
 				took = true;
 				pending = begin;
 				begin = NO_RANGE;
 			}
 
 			if (took) {
+				if (batch.Watched) batch.Watch.Add(share);
 				batch.BusyNanoseconds.fetch_add(busy, std::memory_order_relaxed);
 				batch.Participants.fetch_add(1, std::memory_order_relaxed);
 			}
@@ -369,13 +380,14 @@ namespace engine::parallel {
 		void DrainAssigned(Batch &batch, unsigned workerIndex) {
 			const uint64_t started = batch.CaptureAssigned ? core::Clock::Nanoseconds() : 0;
 			uint64_t busy = 0;
+			occupancy::Share share;
 			size_t ran = 0;
 
 			for (size_t index = 0; index < batch.Count; index++) {
 				if (batch.AssignedWorkers[index] != workerIndex) {
 					continue;
 				}
-				RunBody(batch, index, busy);
+				RunBody(batch, index, busy, share);
 				ran++;
 			}
 
@@ -383,6 +395,7 @@ namespace engine::parallel {
 			// caller cannot observe the join before every worker has contributed,
 			// and lanes do not contend on the join once per task.
 			if (ran > 0) {
+				if (batch.Watched) batch.Watch.Add(share);
 				batch.BusyNanoseconds.fetch_add(busy, std::memory_order_relaxed);
 				batch.Participants.fetch_add(1, std::memory_order_relaxed);
 				Retire(batch, ran);
@@ -625,7 +638,9 @@ namespace engine::parallel {
 		void RunInline(size_t count, const std::function<void(size_t, size_t)> &body) {
 			const uint64_t started = core::Clock::Nanoseconds();
 			body(0, count);
-			LastTiming = Inline(core::Clock::Nanoseconds() - started);
+			const uint64_t spent = core::Clock::Nanoseconds() - started;
+			LastTiming = Inline(spent);
+			if (occupancy::On()) occupancy::FileInline(body, spent);
 		}
 
 		void Fill(Batch &batch, const std::function<void(size_t, size_t)> &body, size_t count, size_t grain) {
@@ -637,15 +652,20 @@ namespace engine::parallel {
 			batch.BusyNanoseconds.store(0, std::memory_order_relaxed);
 			batch.Participants.store(0, std::memory_order_relaxed);
 			batch.Failure = nullptr;
+			batch.Watched = occupancy::On();
+			if (batch.Watched) batch.Watch.Reset();
 		}
 
 		// Record what a joined batch cost and hand back its failure.
-		std::exception_ptr Finish(Batch &batch, uint64_t dispatched) {
+		//
+		// @param joined When the caller ran out of ranges and began to wait.
+		std::exception_ptr Finish(Batch &batch, uint64_t dispatched, uint64_t joined) {
+			const uint64_t ended = core::Clock::Nanoseconds();
+			if (batch.Watched) batch.Watch.File(*batch.Body, ended - dispatched, ended - joined);
 			LastTiming.BusyMilliseconds = static_cast<float>(
 				static_cast<double>(batch.BusyNanoseconds.load(std::memory_order_relaxed)) / 1e6
 			);
-			LastTiming.WallMilliseconds =
-				static_cast<float>(static_cast<double>(core::Clock::Nanoseconds() - dispatched) / 1e6);
+			LastTiming.WallMilliseconds = static_cast<float>(static_cast<double>(ended - dispatched) / 1e6);
 			LastTiming.Participants = batch.Participants.load(std::memory_order_relaxed);
 			return std::exchange(batch.Failure, nullptr);
 		}
@@ -683,13 +703,14 @@ namespace engine::parallel {
 				ENGINE_PROFILE_CAT("jobs.drain", core::ProfileCategory::Engine);
 				Drain(*batch, 0);
 			}
+			const uint64_t joined = core::Clock::Nanoseconds();
 			{
 				ENGINE_PROFILE_CAT("jobs.join", core::ProfileCategory::Idle);
 				CloseBatch(pool, *batch);
 				WaitZero(batch->Outstanding);
 			}
 
-			const std::exception_ptr failure = Finish(*batch, dispatched);
+			const std::exception_ptr failure = Finish(*batch, dispatched, joined);
 			{
 				std::lock_guard lock(pool.OpenGuard);
 				pool.Spare.push_back(batch);
@@ -812,6 +833,8 @@ namespace engine::parallel {
 	}
 
 	void Jobs::Stop() {
+		if (occupancy::On() && ExistingPool() != nullptr)
+			ENGINE_INFO("worker occupancy:\n{}", OccupancyTable());
 		PoolStorage &storage = Storage();
 		std::unique_ptr<Pool> stopped;
 		{
@@ -905,6 +928,7 @@ namespace engine::parallel {
 			Drain(batch, 0);
 		}
 
+		const uint64_t joined = core::Clock::Nanoseconds();
 		{
 			// Waiting for the last range is idle time, not dispatch work.
 			ENGINE_PROFILE_CAT("jobs.join", core::ProfileCategory::Idle);
@@ -914,7 +938,7 @@ namespace engine::parallel {
 			WaitZero(batch.Outstanding);
 		}
 
-		if (const std::exception_ptr failure = Finish(batch, dispatched)) {
+		if (const std::exception_ptr failure = Finish(batch, dispatched, joined)) {
 			std::rethrow_exception(failure);
 		}
 	}
@@ -1014,6 +1038,7 @@ namespace engine::parallel {
 			DrainAssigned(batch, worker);
 		}
 
+		const uint64_t joined = core::Clock::Nanoseconds();
 		{
 			ENGINE_PROFILE_CAT("jobs.join.assigned", core::ProfileCategory::Idle);
 			WaitZero(batch.Outstanding);
@@ -1024,7 +1049,7 @@ namespace engine::parallel {
 		}
 
 		batch.AssignedWorkers = nullptr;
-		const std::exception_ptr failure = Finish(batch, dispatched);
+		const std::exception_ptr failure = Finish(batch, dispatched, joined);
 
 		if (batch.CaptureAssigned) {
 			uint64_t emptyNanoseconds = 0;

@@ -405,6 +405,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `changed-rows-bench [samples]` | Measure publish cost against changed rows. Default: `5`. |
 | `recovery-rows-bench [samples]` | Measure recovery-row re-offer work. Default: `5`. |
 | `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
+| `ab-bench --a CMD [--b CMD] [--pairs N] [--skip TICKS]` | Run two commands in interleaved pairs and report the paired change in wall time, user-mode instructions, cycles, cache misses and every span of a `{out}` capture. `--equal REGEX` fails on a differing hash. Without `--b` it reports on one. |
 | `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |
 | `cloth-solver-bench [samples]` | Measure cloth steps under XPBD and VBD. Default: `5`. |
 | `cloth-capture [directory] [ticks] [every]` | Play ClothBench and Cloth on a headless server and write what each solver step was given. Compare two captures with `diff -r` to check two builds simulate both demos to the bit. Defaults: `.cache/cloth-steps`, `600`, `100`. |
