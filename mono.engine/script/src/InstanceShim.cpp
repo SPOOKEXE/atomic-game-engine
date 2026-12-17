@@ -83,6 +83,10 @@ namespace engine::script {
 													: ServerVisible(store, instance);
 	}
 
+	bool ArrivalReachesScripts(const ecs::Store &store, ecs::Entity instance) {
+		return InstanceVisibleToScript(store, instance, false) || InstanceVisibleToScript(store, instance, true);
+	}
+
 	ecs::Entity InstanceForScriptRead(const ecs::Store &store, ecs::Entity instance, bool clientExecution) {
 		if (instance == ecs::NULL_ENTITY) return instance;
 		if (!clientExecution && !store.AdoptOnly()) {

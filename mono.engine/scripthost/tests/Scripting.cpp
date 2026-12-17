@@ -45,6 +45,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <filesystem>
@@ -4992,6 +4993,57 @@ TEST_CASE("javascript reaches the same tree signals", "[scripting][js]") {
 
 	CHECK(store.FindFirstChild(log, "removed-Mover") != engine::ecs::NULL_ENTITY);
 	CHECK(store.FindFirstChild(log, "ancestry-Mover-Workspace") != engine::ecs::NULL_ENTITY);
+}
+
+TEST_CASE("an instance destroyed before its arrival is delivered is not announced", "[scripting]") {
+	RegisterClasses();
+	const auto [language, source] = GENERATE(
+		std::pair{
+			Language::Luau,
+			R"(
+				local value = Instance.new('Folder')
+				value.Name = 'Heard;'
+				value.Parent = workspace
+				local function heard(child) value.Name = value.Name .. child.Name .. ';' end
+				local home = Instance.new('Folder')
+				home.Parent = workspace
+				home.ChildAdded:Connect(heard)
+				home.DescendantAdded:Connect(heard)
+				for _, name in {'Gone', 'Kept'} do
+					local part = Instance.new('Part')
+					part.Name = name
+					part.Parent = home
+					if name == 'Gone' then part:Destroy() end
+				end
+			)"
+		},
+		std::pair{
+			Language::JavaScript,
+			R"(
+				const value = Instance.new('Folder');
+				value.Name = 'Heard;';
+				value.Parent = workspace;
+				const heard = (child) => { value.Name = value.Name + child.Name + ';'; };
+				const home = Instance.new('Folder');
+				home.Parent = workspace;
+				home.ChildAdded.Connect(heard);
+				home.DescendantAdded.Connect(heard);
+				for (const name of ['Gone', 'Kept']) {
+					const part = Instance.new('Part');
+					part.Name = name;
+					part.Parent = home;
+					if (name === 'Gone') part.Destroy();
+				}
+			)"
+		}
+	);
+	Store store("script_test");
+	const auto runtime = MakeRuntime(store, language);
+	MustRun(*runtime, source);
+	REQUIRE(runtime->Heartbeat(1.0f / 60.0f));
+
+	const Entity workspace = engine::scene::WorkspaceOf(store);
+	CHECK(store.FindFirstChild(workspace, "Heard;Kept;Kept;") != engine::ecs::NULL_ENTITY);
 }
 
 TEST_CASE("javascript announces a destroyed subtree once", "[scripting][js]") {

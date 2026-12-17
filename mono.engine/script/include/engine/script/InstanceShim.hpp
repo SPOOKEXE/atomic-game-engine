@@ -93,6 +93,11 @@ namespace engine::script {
 	// Enumeration hides the opposite side's GUI rows rather than returning duplicates.
 	bool InstanceVisibleToScript(const ecs::Store &store, ecs::Entity instance, bool clientExecution = false);
 
+	// Whether either side's scripts may still read an instance whose arrival is
+	// about to be delivered. One destroyed since, or a GUI row with no copy yet,
+	// is not announced: a handler could not read even its name.
+	bool ArrivalReachesScripts(const ecs::Store &store, ecs::Entity instance);
+
 	// Visits visible direct children, preserving the store's sibling order.
 	void EachInstanceChild(
 		const ecs::Store &store,

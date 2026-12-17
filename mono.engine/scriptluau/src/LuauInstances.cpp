@@ -962,7 +962,7 @@ namespace engine::script {
 				note(FireSignal(state, SignalKind::ChildRemoved, change.From, 1));
 			}
 
-			if (change.To != ecs::NULL_ENTITY) {
+			if (change.To != ecs::NULL_ENTITY && ArrivalReachesScripts(*context.World, change.Instance)) {
 				if (listened(SignalKind::ChildAdded, change.To)) {
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::ChildAdded, change.To, 1));

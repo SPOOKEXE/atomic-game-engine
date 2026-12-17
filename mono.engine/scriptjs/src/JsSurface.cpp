@@ -1350,7 +1350,7 @@ namespace engine::script {
 				fire(SignalKind::ChildRemoved, change.From, change.Instance);
 			}
 
-			if (change.To != ecs::NULL_ENTITY) {
+			if (change.To != ecs::NULL_ENTITY && ArrivalReachesScripts(*bound.World, change.Instance)) {
 				fire(SignalKind::ChildAdded, change.To, change.Instance);
 
 				// The Luau pump's reason, unchanged: a player joining *is* a
