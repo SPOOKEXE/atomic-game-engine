@@ -627,8 +627,10 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 			sheet.Faces.push_back({i, i + 1, i + SIDE});
 			sheet.Faces.push_back({i + 1, i + SIDE + 1, i + SIDE});
 		}
-	std::vector<Collider> shapes(3);
+	std::vector<Collider> shapes(4);
 	shapes[0].Shape = ColliderShape::Box, shapes[0].Size = Vector3(0.6f, 0.2f, 0.3f);
+	// Longer than the sheet's cells by far: listed from its own faces.
+	shapes[3].Shape = ColliderShape::Box, shapes[3].Size = Vector3(4.0f, 0.2f, 0.1f);
 	shapes[1].Shape = ColliderShape::Sphere, shapes[1].Size = Vector3(0.4f, 0, 0);
 	shapes[2].Shape = ColliderShape::Capsule, shapes[2].Size = Vector3(0.2f, 0.5f, 0);
 	std::vector<Vector3> places(shapes.size()), turns(shapes.size());
@@ -636,7 +638,7 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 		place = Vector3(between(1, 8), 0, between(1, 8));
 
 	detail::NearLists lists;
-	lists.Reset(sheet, shapes.size());
+	lists.Reset(sheet, shapes.size(), true, false);
 	std::vector<Vector3> before = sheet.Positions;
 	size_t missed = 0, met = 0, listed = 0, asked = 0;
 	for (int step = 0; step < 300; ++step) {
@@ -644,6 +646,9 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 		before = sheet.Positions;
 		for (Vector3 &p : sheet.Positions)
 			p = p + Vector3(between(-1, 1), between(-1, 1), between(-1, 1)) * 0.004f;
+		// One torn scrap is flung about.
+		sheet.Positions[300] =
+			sheet.Positions[300] + Vector3(between(-1, 1), between(-1, 1), between(-1, 1)) * 2.0f;
 		lists.Follow(sheet.Positions, before);
 		for (uint32_t c = 0; c < shapes.size(); ++c) {
 			const CFrame was = CFrame(places[c]) * CFrame::Angles(turns[c].X, turns[c].Y, turns[c].Z);
@@ -669,10 +674,13 @@ TEST_CASE("what lies near a moving shape is always on its list", "[deform]") {
 				missed += std::binary_search(list.begin(), list.end(), index) ? 0 : 1;
 			};
 			const std::vector<Vector3> &p = sheet.Positions;
-			// Nothing further off than this can touch: the largest shape reaches
-			// 0.7, and a face's far corner lies under two cells from its first.
+			// Nothing further off than this can touch: the shape's own reach,
+			// and a face's far corner lies under two cells from its first unless
+			// the scrap is one.
+			const float round = c == 3 ? 4.1f : 0.7f;
 			auto clear = [&](uint32_t i) {
-				const float most = 0.7f + GROW + 2.0f * CELL;
+				if (i == 300 || i + 1 == 300 || i + SIDE == 300 || i + SIDE - 1 == 300) return false;
+				const float most = round + GROW + 2.0f * CELL;
 				return (p[i] - places[c]).MagnitudeSquared() > most * most;
 			};
 			for (uint32_t i = 0; i < p.size(); ++i)

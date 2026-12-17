@@ -303,7 +303,7 @@ namespace engine::deform {
 		MarkWholeFaces();
 		if (!Near) Near = std::make_unique<detail::NearLists>();
 		const uint64_t listsBefore = Near->Builds;
-		Near->Reset(*this, colliders.size());
+		Near->Reset(*this, colliders.size(), settings.EdgeCollision, settings.Solver == SolverKind::VBD);
 
 		// A shape that jumped further than the sweep limit is where it landed
 		// for the whole step.
