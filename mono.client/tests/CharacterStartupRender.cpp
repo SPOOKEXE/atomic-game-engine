@@ -259,7 +259,16 @@ TEST_CASE(
 	TemporaryAssetsOverride assets;
 	std::filesystem::remove_all(temporary.Root);
 	const auto scripts = temporary.Root / "scripts";
+	// Without the chat bar, whose hint is text and so wants the fonts.
 	const auto empty = WriteScript(scripts, "empty.luau", "\n");
+	(void)WriteScript(scripts / "client/DemoCameras", "empty.client.luau", R"(
+local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+gui.ChildAdded:Connect(function(child)
+	if child.Name == "Chat" then
+		child.Enabled = false
+	end
+end)
+)");
 	const auto immediate = WriteScript(scripts, "immediate.luau", FontDemandSource(false));
 	const auto delayed = WriteScript(scripts, "delayed.luau", FontDemandSource(true));
 	const uint64_t fontPayloadBytes = BundledFontPayloadBytes();

@@ -338,8 +338,8 @@ namespace client {
 
 	namespace {
 		// Whether the interface world has text to shape: a non-empty label or
-		// text box placeholder on an element that it and its ancestors leave
-		// visible. Empty or hidden text lays out the same with or without fonts,
+		// text box placeholder that its element, its ancestors and its screen
+		// leave visible. Empty or hidden text lays out the same with or without fonts,
 		// so it does not pay for loading the package. Called each interface
 		// frame until fonts load.
 		bool WantsInterfaceFonts(engine::ecs::Store &store) {
@@ -347,6 +347,8 @@ namespace client {
 				while (entity != engine::ecs::NULL_ENTITY) {
 					const auto *element = store.Get<engine::gui::Element>(entity);
 					if (element != nullptr && !element->Visible) return false;
+					const auto *layer = store.Get<engine::gui::Layer>(entity);
+					if (layer != nullptr && !layer->Enabled) return false;
 					const auto *node = store.Get<engine::ecs::Hierarchy>(entity);
 					entity = node != nullptr ? node->Parent : engine::ecs::NULL_ENTITY;
 				}
