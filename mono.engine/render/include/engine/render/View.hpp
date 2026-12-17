@@ -375,6 +375,9 @@ namespace engine::render {
 
 		// The offscreen destination, or null for the presenting view.
 		const SceneTarget *Target = nullptr;
+		// Draws the screen interface into this view too. Without it only a batch's
+		// last view has one, as the cameras before it do not show it.
+		bool ScreenInterface = false;
 
 		// Which persistent renderer target bank this view owns.
 		size_t Slot = 0;

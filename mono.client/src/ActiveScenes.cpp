@@ -219,6 +219,7 @@ namespace client {
 			view.Target = &BatchTargets.back();
 			view.Slot = BatchViews.size() + 1;
 			view.ForeignContentOwners = foreignContentOwners;
+			view.ScreenInterface = true;
 			// A fresh slot has nothing retained to reuse.
 			view.Damage = engine::render::PresentationDamage{
 				.Scene = true,

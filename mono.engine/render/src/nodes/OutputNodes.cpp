@@ -275,8 +275,10 @@ namespace engine::render {
 
 		SDL_GPUColorTargetInfo interfaceTarget{};
 		interfaceTarget.texture = target.Texture;
-		// The screen interface belongs to the batch's last view. Earlier targets get a clear layer.
-		const bool drawInterface = Prepared.DrawInterface && (!State->BatchActive || State->BatchFinal);
+		// The screen interface belongs to the batch's last view and any other that
+		// asked for it. The rest get a clear layer.
+		const bool drawInterface = Prepared.DrawInterface && (!State->BatchActive || State->BatchFinal ||
+															  Input.Source->ScreenInterface);
 		// A hook that draws only in the window's format draws beside the image and
 		// is copied into it.
 		if (drawInterface && !Input.GameInterfaceHook->DrawScreenInto(target.Format) &&

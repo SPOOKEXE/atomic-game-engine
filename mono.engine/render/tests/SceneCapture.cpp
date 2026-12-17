@@ -1190,6 +1190,56 @@ TEST_CASE("retained spatial depth tracks the scene image", "[render][gpu][spatia
 	CHECK(render::ConsiderSpatialCandidate(selection, candidate, 1, sample.Depth));
 }
 
+// A screenshot is a view of its own ahead of the window's, and shows the same screen.
+TEST_CASE("an earlier view of a batch shows the screen interface when asked", "[render][gpu]") {
+	using namespace engine;
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	graph::RenderGraph pipeline;
+	core::Name offender;
+	REQUIRE(
+		graph::Build(graph::DefaultPbrDocument(), pipeline, offender) == graph::PipelineDocumentStatus::Ok
+	);
+	const core::Name pipelineName("batch-interface-pipeline");
+	REQUIRE(fixture.Render.SetPipeline(pipelineName, pipeline));
+	ecs::Store world("batch-interface-world");
+	gui::DrawCommand picture;
+	picture.Kind = gui::DrawKind::Rectangle;
+	picture.Bounds = {{0, 0}, {64, 64}};
+	picture.Clip = picture.Bounds;
+	picture.Tint = {1.0f, 0.0f, 0.0f};
+	gui::DrawList list;
+	list.Commands.push_back(picture);
+	render::InterfacePass interface;
+	const auto backend = fixture.Render.Backend();
+	REQUIRE(interface.Initialise(backend.Device, backend.ColourFormat));
+	interface.Submit(list, {64, 64}, {64, 64}, world);
+
+	const bool asked = GENERATE(false, true);
+	CAPTURE(asked);
+	const render::SceneTarget target{64, 64};
+	std::array<render::View, 2> views;
+	for (size_t index = 0; index < views.size(); index++) {
+		views[index].Target = &target;
+		views[index].Slot = 1 - index;
+		views[index].World = 7;
+		views[index].WorldName = core::Name("batch-interface-world");
+		views[index].Pipeline = pipelineName;
+	}
+	views[0].ScreenInterface = asked;
+	render::OverlayImage overlay;
+	REQUIRE(fixture.Render.Render(views, overlay, &interface, false).Submitted);
+	REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(backend.Device)));
+	fixture.Render.PumpCompute();
+	const auto shows = [&](size_t slot) {
+		const auto image = render::test::CaptureSlot(fixture.Render, slot, 64, 64);
+		const std::byte *centre = &image.Bytes[32 * image.RowStrideBytes + 32 * 4];
+		return centre[0] > std::byte{200} && centre[1] < std::byte{40} && centre[2] < std::byte{40};
+	};
+	CHECK(shows(1) == asked);
+	CHECK(shows(0));
+}
+
 TEST_CASE("walls shadow a shadow-casting local light on particles", "[render][gpu][particle-light]") {
 	using namespace engine;
 	render::test::FixtureDevice fixture;
