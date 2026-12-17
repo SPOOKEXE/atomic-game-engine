@@ -453,7 +453,12 @@ namespace engine::render {
 
 		// A process-local signature of every registered animated sheet's current
 		// frame. Static textures contribute nothing.
-		uint64_t AnimationSignature(double seconds) const;
+		//
+		// @param seconds   How long animation has been running.
+		// @param drawnOnly Whether to leave out a sheet no draw has asked `CellOf`
+		//                  about. It is on no picture, and counting it would redraw
+		//                  a still world for as long as the sheet stays loaded.
+		uint64_t AnimationSignature(double seconds, bool drawnOnly = false) const;
 
 		// The shared sampler.
 		SDL_GPUSampler *Sampler() const {
@@ -535,6 +540,10 @@ namespace engine::render {
 			float FlipbookFrameRate = 0.0f;
 			std::vector<float> FlipbookFrameDurations;
 			std::vector<float> FlipbookCumulativeEnds;
+
+			// Whether `CellOf` has answered for this sheet. Written from a const
+			// read on any recording thread, so only through `std::atomic_ref`.
+			mutable bool CellRead = false;
 
 			// The decoded base level is retained for exact host-owned export. Mips
 			// stay device-only: the export seam promises source pixels, not a second

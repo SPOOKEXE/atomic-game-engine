@@ -3847,7 +3847,7 @@ namespace studio {
 			Renderer.SetAnimationTime(AnimationSeconds);
 		}
 
-		const uint64_t animationSignature = Renderer.TextureAnimationSignature(AnimationSeconds);
+		const uint64_t animationSignature = Renderer.DrawnAnimationSignature(AnimationSeconds);
 		const bool gameInterfacePresent = viewportGuiPresent && viewport < GuiLists.size() &&
 										  !GuiLists[viewport].Commands().Commands.empty();
 		const uint64_t gameInterfaceSignature =

@@ -727,6 +727,16 @@ namespace engine::render {
 		// @since v0.19
 		uint64_t TextureAnimationSignature(double seconds) const;
 
+		// `TextureAnimationSignature` without the sheets nothing has drawn, for a
+		// host deciding whether to present again. A sheet joins when it is first
+		// drawn, so this depends on what was drawn before: not for a revision that
+		// has to come out the same for the same content.
+		//
+		// @param seconds How long animation has been running.
+		// @return The signature, or zero when nothing drawn moves.
+		// @since v0.27
+		uint64_t DrawnAnimationSignature(double seconds) const;
+
 		// Changes when registered render resources are admitted, replaced or removed.
 		// Scoped to this renderer lifetime; callers also track their world/endpoint identity.
 		uint64_t ResourceRevision() const;

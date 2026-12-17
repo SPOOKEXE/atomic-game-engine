@@ -482,8 +482,11 @@ TEST_CASE(
 		REQUIRE(table.SizeOf(name, width, height, second));
 		CHECK(width == 4);
 		CHECK(height == 4);
+		// Loaded and drawn by nothing, so no picture waits on it.
+		CHECK(table.AnimationSignature(0, true) == table.AnimationSignature(.5, true));
 		CHECK(table.CellOf(name, .5, first).Scale == 1);
 		CHECK(table.CellOf(name, .5, second).Scale == .5f);
+		CHECK(table.AnimationSignature(0, true) != table.AnimationSignature(.5, true));
 		CHECK(table.AnimationSignature(0) != table.AnimationSignature(.5));
 		CHECK_FALSE(table.Add(name, {}, first));
 		CHECK(table.Find(name, first) == source);

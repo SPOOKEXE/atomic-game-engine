@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -320,6 +321,7 @@ namespace engine::render {
 			.FlipbookFrameRate = image.FlipbookFrameRate,
 			.FlipbookFrameDurations = image.FlipbookFrameDurations,
 			.FlipbookCumulativeEnds = {},
+			.CellRead = false,
 			.SourcePixels = {},
 			.CopyStatus = TextureCopyStatus::Unsupported,
 			.Stream = {},
@@ -346,6 +348,8 @@ namespace engine::render {
 			return {};
 		}
 		const Entry &entry = found->second;
+		if (std::atomic_ref read(entry.CellRead); !read.load(std::memory_order_relaxed))
+			read.store(true, std::memory_order_relaxed);
 		return entry.FlipbookCumulativeEnds.empty()
 				   ? FlipbookCellAt(
 						 entry.FlipbookSide, entry.FlipbookFrames, entry.FlipbookFrameRate, seconds
@@ -360,10 +364,13 @@ namespace engine::render {
 									   : std::span<const float>(found->second.FlipbookCumulativeEnds);
 	}
 
-	uint64_t TextureTable::AnimationSignature(double seconds) const {
+	uint64_t TextureTable::AnimationSignature(double seconds, bool drawnOnly) const {
 		uint64_t signature = 0;
 		for (const auto &[name, entry] : Textures) {
 			if (entry.FlipbookSide <= 1 || entry.FlipbookFrames <= 1) {
+				continue;
+			}
+			if (drawnOnly && !std::atomic_ref(entry.CellRead).load(std::memory_order_relaxed)) {
 				continue;
 			}
 

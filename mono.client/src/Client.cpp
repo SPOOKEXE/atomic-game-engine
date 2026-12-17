@@ -5569,7 +5569,7 @@ namespace client {
 				view,
 				engine::render::ScenePresentationState{
 					.Lighting = visualLighting,
-					.Animation = Renderer.TextureAnimationSignature(visualSeconds),
+					.Animation = Renderer.DrawnAnimationSignature(visualSeconds),
 					.Resources = spatialSignature ^ Renderer.ResourceRevision(),
 					.SurfaceBounces = visualSurfaceBounces,
 					.SurfaceLimit = visualSurfaceLimit,

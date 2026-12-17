@@ -521,11 +521,20 @@ namespace engine::render {
 		return State->Textures.CellOf(name, seconds, Impl::TextureContentOwner(name, owner));
 	}
 
+	namespace {
+		uint64_t AnimationSignatureOf(const RendererAccess::Impl &state, double seconds, bool drawnOnly) {
+			const uint64_t textures = state.Textures.AnimationSignature(seconds, drawnOnly);
+			const uint64_t bodies = BodyMotionSignature(state, seconds);
+			return bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+		}
+	}
+
 	uint64_t Renderer::TextureAnimationSignature(double seconds) const {
-		if (State == nullptr) return 0;
-		const uint64_t textures = State->Textures.AnimationSignature(seconds);
-		const uint64_t bodies = BodyMotionSignature(*State, seconds);
-		return bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+		return State == nullptr ? 0 : AnimationSignatureOf(*State, seconds, false);
+	}
+
+	uint64_t Renderer::DrawnAnimationSignature(double seconds) const {
+		return State == nullptr ? 0 : AnimationSignatureOf(*State, seconds, true);
 	}
 
 	uint64_t Renderer::ResourceRevision() const {
