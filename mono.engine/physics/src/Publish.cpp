@@ -2,6 +2,7 @@
 #include "ContactEvents.hpp"
 #include "ObservationInternal.hpp"
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "RootScope.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "WorldResource.hpp"
@@ -25,7 +26,6 @@
 
 #include <cstddef>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -38,15 +38,12 @@ namespace engine::physics {
 		// body array, while publication avoids searching it for every dynamic row.
 		const SolverBody *BodyOf(
 			std::span<const SolverBody> bodies,
-			const std::unordered_map<uint64_t, size_t> &indexByOwner,
+			std::span<const ecs::Entity> owners,
+			const OwnerIndex &index,
 			ecs::Entity entity
 		) {
-			const auto found = indexByOwner.find(entity.Id);
-			if (found == indexByOwner.end() || found->second >= bodies.size() ||
-				bodies[found->second].Owner != entity) {
-				return nullptr;
-			}
-			return &bodies[found->second];
+			const uint32_t found = index.Find(owners, entity);
+			return found < bodies.size() ? &bodies[found] : nullptr;
 		}
 	}
 
@@ -119,7 +116,8 @@ namespace engine::physics {
 		// reference as a direct memory write, which is exactly what is wanted.
 		const float delta = PhysicsStepSeconds(store);
 		const std::span<const SolverBody> bodies = world->Bodies();
-		const std::unordered_map<uint64_t, size_t> &bodyIndex = PipelineInternals::BodyIndexByOwner(*world);
+		const std::span<const ecs::Entity> owners = PipelineInternals::BodyOwners(*world);
+		const OwnerIndex &bodyIndex = PipelineInternals::Solver(*world).BodyIndex;
 		{
 			ENGINE_PROFILE_CAT("physics.publish-transform", core::ProfileCategory::Physics);
 			if (!bodies.empty() && delta > 0.0f) {
@@ -128,10 +126,10 @@ namespace engine::physics {
 				// Rows of another root are not in this world's body index.
 				Scoped(store.Query<scene::Transform, const scene::Motion>(), scope)
 					.EachParallel(
-						[bodies, &bodyIndex, delta](
+						[bodies, owners, &bodyIndex, delta](
 							ecs::Entity entity, scene::Transform &transform, const scene::Motion &motion
 						) {
-							const SolverBody *body = BodyOf(bodies, bodyIndex, entity);
+							const SolverBody *body = BodyOf(bodies, owners, bodyIndex, entity);
 							if (body == nullptr || !body->Movable) {
 								return;
 							}

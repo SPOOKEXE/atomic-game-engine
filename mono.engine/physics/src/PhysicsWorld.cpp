@@ -33,17 +33,6 @@ namespace engine::physics {
 			return bytes;
 		}
 
-		template <class Key, class Value>
-		PhysicsMemoryBytes UnorderedMapBytes(const std::unordered_map<Key, Value> &values) {
-			// `clear()` releases nodes but keeps buckets. Live bytes name only the
-			// current key-value payload; retained bytes also name the bucket table.
-			// Allocator node overhead is not exposed by the standard container and
-			// is deliberately not guessed.
-			const size_t live = values.size() * sizeof(std::pair<const Key, Value>);
-			const size_t retained = values.bucket_count() * sizeof(void *) + live;
-			return {live, retained};
-		}
-
 		// Cuts a buffer that holds under half of what it has room for to what it
 		// holds. Small ones are left alone.
 		//@{
@@ -180,7 +169,6 @@ namespace engine::physics {
 		Add(stats.BroadphaseBuffers, {StaticSlots.RetainedBytes(), StaticSlots.RetainedBytes()});
 		Add(stats.BroadphaseBuffers, {LooseStatics.RetainedBytes(), LooseStatics.RetainedBytes()});
 
-		Add(stats.Solver, UnorderedMapBytes(BodyIndexByOwner));
 		RigidSolverState::EachArray(*Solver, [&](const auto &array) {
 			Add(stats.Solver, VectorBytes(array));
 		});
@@ -213,7 +201,6 @@ namespace engine::physics {
 			DynamicIndex.ReleaseSpare();
 			ContinuousIndex.ReleaseSpare();
 			DynamicTree.ReleaseSpare();
-			BodyIndexByOwner.rehash(0);
 			solver.GrownFor = solver.BusyLately;
 		}
 		solver.BusyLately = 0;

@@ -31,7 +31,6 @@
 #include <limits>
 #include <numeric>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -357,8 +356,9 @@ namespace engine::physics {
 					// as that root; under any other it is as fixed as the root is.
 					body.Movable = false;
 					if (assembly->Movable)
-						lead[at] =
-							static_cast<uint32_t>(PipelineInternals::BodyIndexByOwner(world).at(root.Id));
+						lead[at] = PipelineInternals::Solver(world).BodyIndex.Find(
+							PipelineInternals::BodyOwners(world), root
+						);
 					continue;
 				}
 				const scene::Transform *transform = store.Get<scene::Transform>(root);
@@ -392,7 +392,7 @@ namespace engine::physics {
 			std::vector<SolverBody> &bodies = PipelineInternals::Bodies(*world);
 			std::vector<ActiveJoint> &joints = state.Joints;
 			std::vector<ecs::Entity> &owners = PipelineInternals::BodyOwners(*world);
-			std::unordered_map<uint64_t, size_t> &bodyIndex = PipelineInternals::BodyIndexByOwner(*world);
+			OwnerIndex &bodyIndex = state.BodyIndex;
 			{
 				ENGINE_PROFILE_CAT("physics.solve-gather", core::ProfileCategory::Physics);
 				{
@@ -437,32 +437,11 @@ namespace engine::physics {
 
 				{
 					ENGINE_PROFILE_CAT("physics.solve-gather-index", core::ProfileCategory::Physics);
-					// Keep surviving nodes: clear/emplace allocates once per contacted body
-					// every step.
-					size_t current = 0;
-					for (const SolverBody &previous : bodies) {
-						while (current < owners.size() && owners[current].Id < previous.Owner.Id) {
-							current++;
-						}
-						if (current == owners.size() || owners[current] != previous.Owner) {
-							bodyIndex.erase(previous.Owner.Id);
-						}
-					}
-					const double bucketCapacity =
-						static_cast<double>(bodyIndex.bucket_count()) * bodyIndex.max_load_factor();
-					if (static_cast<double>(owners.size()) > bucketCapacity) {
-						bodyIndex.reserve(owners.size());
-					}
-					for (size_t index = 0; index < owners.size(); index++) {
-						bodyIndex.insert_or_assign(owners[index].Id, index);
-					}
+					bodyIndex.Build(owners);
 				}
 
+				// Filled below, where each is loaded.
 				bodies.resize(owners.size());
-				for (size_t index = 0; index < owners.size(); index++) {
-					bodies[index] = SolverBody{};
-					bodies[index].Owner = owners[index];
-				}
 			}
 
 			// **Every manifold's two body indices, resolved once.** Three later
@@ -478,11 +457,11 @@ namespace engine::physics {
 				parallel::Jobs::For(
 					manifolds.size(),
 					LOCATE_GRAIN,
-					[&located, &manifolds, &bodyIndex](size_t begin, size_t end) {
+					[&located, &manifolds, &bodyIndex, &owners](size_t begin, size_t end) {
 						for (size_t at = begin; at < end; at++) {
 							located[at] = {
-								static_cast<uint32_t>(bodyIndex.at(manifolds[at].A.Id)),
-								static_cast<uint32_t>(bodyIndex.at(manifolds[at].B.Id)),
+								bodyIndex.Find(owners, manifolds[at].A),
+								bodyIndex.Find(owners, manifolds[at].B),
 							};
 						}
 					},
@@ -491,24 +470,19 @@ namespace engine::physics {
 			}
 
 			for (ActiveJoint &joint : joints) {
-				joint.First = static_cast<uint32_t>(bodyIndex.at(joint.Part0.Id));
-				joint.Second = static_cast<uint32_t>(bodyIndex.at(joint.Part1.Id));
+				joint.First = bodyIndex.Find(owners, joint.Part0);
+				joint.Second = bodyIndex.Find(owners, joint.Part1);
 			}
 
 			// Sorted by entity, which keeps the body array a function of the scene
 			// rather than of the order rows happen to sit in their archetypes. The
 			// lookup table above answers membership without changing that order.
 
-			// **The archetype walk is serial; the fallback is dispatched.** Every
-			// access below is a read and the rows are disjoint. At ten thousand
-			// bodies a dispatch was measured twice as slow (1375 us serial against
-			// 2977 us over twenty-three workers in `engine.physics.bench.solver`):
-			// seven sparse-set lookups per body chase the entity directory and
-			// twenty-three threads doing that at once thrash the shared cache. The
-			// fallback now runs in grains of `BODY_LOAD_GRAIN`, which keeps each
-			// worker on a run of neighbouring bodies: StressPhysics (about a hundred
-			// thousand bodies) went from 3.36 to 0.70 ms, and Cube, which the
-			// archetype walk covers, pays 0.02 ms for the empty dispatch.
+			// **Both passes are dispatched**: every access is a read of the store and
+			// each body is written by the one row or the one index that names it.
+			// The fallback makes seven sparse-set lookups a body, so it runs in
+			// grains of `BODY_LOAD_GRAIN`, which keep a worker on a run of
+			// neighbouring bodies.
 			const ecs::Store &reader = store;
 			{
 				ENGINE_PROFILE_CAT("physics.solve-bodies", core::ProfileCategory::Physics);
@@ -536,30 +510,31 @@ namespace engine::physics {
 								const scene::PhysicsProperties>(),
 							scope
 						)
-							.Each([&bodies, &loaded, &bodyIndex, &reader](
-									  ecs::Entity entity,
-									  const scene::Transform &transform,
-									  const scene::Collider &collider,
-									  const scene::RigidBody &rigid,
-									  const scene::PhysicsProperties &physical
-								  ) {
-								const auto found = bodyIndex.find(entity.Id);
-								if (found == bodyIndex.end()) {
-									return;
-								}
-
-								const size_t index = found->second;
-								LoadBody(
-									bodies[index],
-									&transform,
-									reader.Get<scene::Motion>(entity),
-									&collider,
-									&rigid,
-									&physical,
-									reader.Has<scene::Simulated>(entity)
-								);
-								loaded[index] = true;
-							});
+							.EachParallel(
+								[&bodies, &loaded, &bodyIndex, &owners, &reader](
+									ecs::Entity entity,
+									const scene::Transform &transform,
+									const scene::Collider &collider,
+									const scene::RigidBody &rigid,
+									const scene::PhysicsProperties &physical
+								) {
+									const uint32_t index = bodyIndex.Find(owners, entity);
+									if (index == OwnerIndex::NONE) return;
+									bodies[index] = SolverBody{};
+									bodies[index].Owner = entity;
+									LoadBody(
+										bodies[index],
+										&transform,
+										reader.Get<scene::Motion>(entity),
+										&collider,
+										&rigid,
+										&physical,
+										reader.Has<scene::Simulated>(entity)
+									);
+									loaded[index] = 1;
+								},
+								BODY_LOAD_GRAIN
+							);
 					}
 				}
 
@@ -574,6 +549,8 @@ namespace engine::physics {
 									continue;
 								}
 								SolverBody &body = bodies[index];
+								body = SolverBody{};
+								body.Owner = owners[index];
 								const scene::Transform *transform = reader.Get<scene::Transform>(body.Owner);
 								const scene::Motion *motion = reader.Get<scene::Motion>(body.Owner);
 								const scene::Collider *collider = reader.Get<scene::Collider>(body.Owner);
@@ -918,7 +895,7 @@ namespace engine::physics {
 			}
 		}
 		const std::vector<std::pair<uint32_t, uint32_t>> &located = PipelineInternals::ManifoldBodies(*world);
-		const std::unordered_map<uint64_t, size_t> &bodyIndex = PipelineInternals::BodyIndexByOwner(*world);
+		const std::vector<ecs::Entity> &owners = PipelineInternals::BodyOwners(*world);
 		const std::vector<uint32_t> &lead = state.Lead;
 
 		// --- prepare ---------------------------------------------------------
@@ -940,10 +917,10 @@ namespace engine::physics {
 			state.Bends.assign(bent ? bodies.size() : 0, core::Vector3{});
 			state.Across.assign(bent ? bodies.size() : 0, 1.0f);
 			for (const StoppedBody &stopped : stops) {
-				const auto found = bodyIndex.find(stopped.Owner.Id);
-				if (found == bodyIndex.end()) continue;
-				state.Spent[found->second] = 0.0f;
-				if (hit) state.Bends[found->second] = stopped.Normal;
+				const uint32_t at = state.BodyIndex.Find(owners, stopped.Owner);
+				if (at == OwnerIndex::NONE) continue;
+				state.Spent[at] = 0.0f;
+				if (hit) state.Bends[at] = stopped.Normal;
 			}
 			// One a fixed hit stopped came its share of the step across the hit
 			// at the speed it had, and sank into what else holds it, a floor
@@ -965,31 +942,31 @@ namespace engine::physics {
 					if (std::abs(manifolds[at].Normal.Dot(state.Bends[body])) < ACROSS_HIT) held[body] = 1;
 				}
 				for (const JointedBody &jointed : state.Jointed) {
-					const auto found = bodyIndex.find(jointed.Body.Id);
-					if (found != bodyIndex.end()) crowded[found->second] = 1;
+					const uint32_t at = state.BodyIndex.Find(owners, jointed.Body);
+					if (at != OwnerIndex::NONE) crowded[at] = 1;
 				}
 				for (const StoppedBody &stopped : stops) {
-					const auto found = bodyIndex.find(stopped.Owner.Id);
-					if (found == bodyIndex.end() || stopped.Normal == core::Vector3{}) continue;
-					if (held[found->second] != 0 && crowded[found->second] == 0)
-						state.Across[found->second] = stopped.Fraction;
+					const uint32_t at = state.BodyIndex.Find(owners, stopped.Owner);
+					if (at == OwnerIndex::NONE || stopped.Normal == core::Vector3{}) continue;
+					if (held[at] != 0 && crowded[at] == 0)
+						state.Across[at] = stopped.Fraction;
 					else
-						state.Bends[found->second] = core::Vector3{};
+						state.Bends[at] = core::Vector3{};
 				}
 			}
 			// One that met something on the way moved only this far at the speed it
 			// has now.
 			for (const PlacedBody &placed : moved) {
-				const auto found = bodyIndex.find(placed.Owner.Id);
-				if (found == bodyIndex.end()) continue;
-				state.Spent[found->second] = placed.Carried;
-				state.Bends[found->second] = placed.Bend;
-				state.Across[found->second] = 1.0f;
+				const uint32_t at = state.BodyIndex.Find(owners, placed.Owner);
+				if (at == OwnerIndex::NONE) continue;
+				state.Spent[at] = placed.Carried;
+				state.Bends[at] = placed.Bend;
+				state.Across[at] = 1.0f;
 			}
 			// A body woken just now was not moved this step either.
 			for (const ecs::Entity roused : state.Roused) {
-				const auto found = bodyIndex.find(roused.Id);
-				if (found != bodyIndex.end()) state.Spent[found->second] = 0.0f;
+				const uint32_t at = state.BodyIndex.Find(owners, roused);
+				if (at != OwnerIndex::NONE) state.Spent[at] = 0.0f;
 			}
 			// A body held by the same push as last step, a resting one above all,
 			// starts where that solve left it. Both lists are sorted by owner.

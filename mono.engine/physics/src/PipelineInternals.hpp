@@ -305,11 +305,6 @@ namespace engine::physics {
 			return world.BodyOwnerSortScratch;
 		}
 
-		// Lookup only. Iteration stays on `Bodies`, whose entity order is explicit.
-		static std::unordered_map<uint64_t, size_t> &BodyIndexByOwner(PhysicsWorld &world) {
-			return world.BodyIndexByOwner;
-		}
-
 		static std::vector<std::pair<uint32_t, uint32_t>> &ManifoldBodies(PhysicsWorld &world) {
 			return world.ManifoldBodies;
 		}

@@ -20,6 +20,7 @@
 // Private: the impulse cache and the resting list are what several cases here
 // assert on, and no module outside this one has any business reaching them.
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -245,7 +246,6 @@ TEST_CASE("an unchanged solver body index reuses its allocations", "[physics][so
 	}
 	auto &world = *store.ResourceMutable<PhysicsWorld>();
 	REQUIRE(world.Bodies().size() == 2);
-	CHECK(PipelineInternals::BodyIndexByOwner(world).size() == 2);
 	if (!HeapProfile::IsCompiledIn()) {
 		return;
 	}
@@ -281,7 +281,9 @@ TEST_CASE("the solver body index follows changing full entity owners", "[physics
 	const Entity earlier = Place(store, Description{.Position = Vector3{-1.0f, 0.4f, 0.0f}});
 	const Entity later = Place(store, Description{.Position = Vector3{1.0f, 0.4f, 0.0f}});
 	auto &world = *store.ResourceMutable<PhysicsWorld>();
-	auto &index = PipelineInternals::BodyIndexByOwner(world);
+	const auto &index = PipelineInternals::Solver(world).BodyIndex;
+	const auto &owners = PipelineInternals::BodyOwners(world);
+	constexpr uint32_t GONE = engine::physics::OwnerIndex::NONE;
 	const auto solve = [&] {
 		store.AdvanceTick(TICK);
 		SyncBroadphase(store);
@@ -291,17 +293,16 @@ TEST_CASE("the solver body index follows changing full entity owners", "[physics
 	};
 	const auto checkIndex = [&] {
 		const auto bodies = world.Bodies();
-		REQUIRE(index.size() == bodies.size());
+		REQUIRE(owners.size() == bodies.size());
 		for (size_t at = 0; at < bodies.size(); at++) {
-			REQUIRE(index.contains(bodies[at].Owner.Id));
-			CHECK(index.at(bodies[at].Owner.Id) == at);
+			CHECK(index.Find(owners, bodies[at].Owner) == at);
 			if (at > 0) {
 				CHECK(bodies[at - 1].Owner.Id < bodies[at].Owner.Id);
 			}
 		}
 	};
 	const auto publishAndCheck = [&](Entity entity) {
-		const float correction = world.Bodies()[index.at(entity.Id)].CorrectionLinear.Y;
+		const float correction = world.Bodies()[index.Find(owners, entity)].CorrectionLinear.Y;
 		REQUIRE(correction > 0.0f);
 		const float expected = HeightOf(store, entity) + correction * TICK;
 		Publish(store);
@@ -309,28 +310,27 @@ TEST_CASE("the solver body index follows changing full entity owners", "[physics
 	};
 	solve();
 	checkIndex();
-	REQUIRE(index.size() == 3);
-	CHECK(index.at(floor.Id) == 0);
-	CHECK(index.at(earlier.Id) == 1);
-	CHECK(index.at(later.Id) == 2);
-	const size_t buckets = index.bucket_count();
+	REQUIRE(owners.size() == 3);
+	CHECK(index.Find(owners, floor) == 0);
+	CHECK(index.Find(owners, earlier) == 1);
+	CHECK(index.Find(owners, later) == 2);
 
 	SECTION("a surviving owner changes index when an earlier owner leaves and returns") {
 		store.Set<Transform>(earlier, Transform{CFrame{Vector3{-50.0f, 0.4f, 0.0f}}});
 		solve();
 		checkIndex();
-		REQUIRE(index.size() == 2);
-		CHECK_FALSE(index.contains(earlier.Id));
-		REQUIRE(index.at(later.Id) == 1);
+		REQUIRE(owners.size() == 2);
+		CHECK(index.Find(owners, earlier) == GONE);
+		REQUIRE(index.Find(owners, later) == 1);
 		publishAndCheck(later);
 		CHECK(HeightOf(store, earlier) == Approx(0.4f));
 
 		store.Set<Transform>(earlier, Transform{CFrame{Vector3{-1.0f, 0.4f, 0.0f}}});
 		solve();
 		checkIndex();
-		CHECK(index.size() == 3);
-		CHECK(index.at(earlier.Id) == 1);
-		CHECK(index.at(later.Id) == 2);
+		CHECK(owners.size() == 3);
+		CHECK(index.Find(owners, earlier) == 1);
+		CHECK(index.Find(owners, later) == 2);
 		publishAndCheck(earlier);
 	}
 	SECTION("a recreated owner replaces the destroyed full entity key") {
@@ -341,20 +341,19 @@ TEST_CASE("the solver body index follows changing full entity owners", "[physics
 		REQUIRE(store.Alive(replacement));
 		solve();
 		checkIndex();
-		CHECK(index.size() == 3);
-		CHECK_FALSE(index.contains(earlier.Id));
-		CHECK(index.contains(replacement.Id));
+		CHECK(owners.size() == 3);
+		CHECK(index.Find(owners, earlier) == GONE);
+		CHECK(index.Find(owners, replacement) != GONE);
 		publishAndCheck(replacement);
 		CHECK_FALSE(store.Alive(earlier));
 	}
-	SECTION("an empty contact set clears keys and retains buckets for refill") {
+	SECTION("an empty contact set clears keys and fills again") {
 		store.Set<Transform>(earlier, Transform{CFrame{Vector3{-50.0f, 0.4f, 0.0f}}});
 		store.Set<Transform>(later, Transform{CFrame{Vector3{50.0f, 0.4f, 0.0f}}});
 		solve();
 		checkIndex();
 		CHECK(world.Bodies().empty());
-		CHECK(index.empty());
-		CHECK(index.bucket_count() == buckets);
+		CHECK(index.Find(owners, earlier) == GONE);
 		Publish(store);
 		CHECK(HeightOf(store, earlier) == Approx(0.4f));
 		CHECK(HeightOf(store, later) == Approx(0.4f));
@@ -362,9 +361,7 @@ TEST_CASE("the solver body index follows changing full entity owners", "[physics
 		store.Set<Transform>(later, Transform{CFrame{Vector3{1.0f, 0.4f, 0.0f}}});
 		solve();
 		checkIndex();
-		CHECK(index.size() == 2);
-		CHECK(index.contains(later.Id));
-		CHECK(index.bucket_count() == buckets);
+		CHECK(owners.size() == 2);
 		publishAndCheck(later);
 		CHECK(HeightOf(store, earlier) == Approx(0.4f));
 	}

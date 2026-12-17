@@ -44,7 +44,6 @@
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -786,9 +785,8 @@ namespace engine::physics {
 
 		// Logical storage owned by this world's physics pipeline.
 		//
-		// `BodyIndexByOwner` contributes its bucket pointers and live key-value
-		// payload. Standard containers do not expose node allocation overhead, so
-		// heap profiling remains the source for allocator overhead.
+		// Standard containers do not expose allocation overhead, so heap profiling
+		// remains the source for that.
 		// @since v0.22
 		PhysicsMemoryStats MemoryStats() const;
 
@@ -1149,9 +1147,6 @@ namespace engine::physics {
 
 		// What the solver works on, refilled every step from the manifolds.
 		std::vector<SolverBody> BodyList;
-		// Lookup-only index over `BodyList`, retaining nodes for surviving full entity ids.
-		// No system walks the table: body and contact order stay in their sorted arrays.
-		std::unordered_map<uint64_t, size_t> BodyIndexByOwner;
 		// A retained membership list for Solve's dense BasePart load pass.
 		std::vector<uint8_t> SolverBodyLoaded;
 		RigidSolverStorage Solver;

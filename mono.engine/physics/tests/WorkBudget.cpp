@@ -1,6 +1,7 @@
 // Scheduled work admission, sticky refusal, and complete checkpoint recovery.
 
 #include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "ShapeSupport.hpp"
 #include "WorkBudgetInternal.hpp"
 #include "fixtures/CellSizeParity.hpp"
@@ -686,7 +687,7 @@ TEST_CASE("retired contacts remain budgeted after every collider is removed", "[
 	REQUIRE(store.CountMatching<scene::Collider>() == 0);
 
 	const auto beforeOwners = PipelineInternals::BodyOwners(world);
-	const auto beforeIndex = PipelineInternals::BodyIndexByOwner(world);
+	const auto beforeIndex = PipelineInternals::Solver(world).BodyIndex.Slots;
 	const auto beforeResting = PipelineInternals::Resting(world);
 	const auto beforeTouching = PipelineInternals::TouchingLast(world);
 	const auto beforeEvents = physics::testing::Capture(store).Events;
@@ -712,7 +713,7 @@ TEST_CASE("retired contacts remain budgeted after every collider is removed", "[
 	CHECK(PhysicsWorkBudgetOf(store)->Used <= limits.WorkPerTick);
 	CHECK(world.Bodies().size() == beforeBodies);
 	CHECK(PipelineInternals::BodyOwners(world) == beforeOwners);
-	CHECK(PipelineInternals::BodyIndexByOwner(world) == beforeIndex);
+	CHECK(PipelineInternals::Solver(world).BodyIndex.Slots == beforeIndex);
 	REQUIRE(PipelineInternals::Resting(world).size() == beforeResting.size());
 	for (size_t index = 0; index < beforeResting.size(); ++index) {
 		const auto &after = PipelineInternals::Resting(world)[index];

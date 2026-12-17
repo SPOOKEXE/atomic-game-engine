@@ -10,6 +10,7 @@
 #include "Islands.hpp"
 #include "JointRows.hpp"
 #include "LiveWelds.hpp"
+#include "OwnerIndex.hpp"
 #include "RestingTouches.hpp"
 #include "RigidBlocks.hpp"
 #include "SolveOrder.hpp"
@@ -49,6 +50,9 @@ namespace engine::physics {
 
 		// Kinematic bodies on their way somewhere, by id.
 		std::vector<BodyTarget> Targets;
+
+		// Where each body of `PhysicsWorld::Bodies` is, over `BodyOwners`.
+		OwnerIndex BodyIndex;
 
 		// Per body of `PhysicsWorld::Bodies`.
 		//@{
@@ -175,6 +179,7 @@ namespace engine::physics {
 			visit(state.Assemblies.Members);
 			visit(state.Launched);
 			visit(state.Targets);
+			visit(state.BodyIndex.Slots);
 			visit(state.Lead);
 			visit(state.Movable);
 			visit(state.Spent);
