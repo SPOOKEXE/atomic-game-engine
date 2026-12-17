@@ -1219,7 +1219,10 @@ namespace client {
 
 		// The rows now hold one complete received tick. Index them once here,
 		// rather than rebuilding moving colliders at the presentation frame rate,
-		// so the local poppercam queries the same geometry the replica draws.
+		// so the local poppercam and the predicted character meet the same
+		// geometry the replica draws. Meshes made at run time, terrain among
+		// them, have their shapes built first.
+		engine::physics::SyncMeshCollision(store);
 		engine::physics::SyncBroadphase(store);
 	}
 

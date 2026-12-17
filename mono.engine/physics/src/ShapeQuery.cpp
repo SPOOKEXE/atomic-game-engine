@@ -22,6 +22,7 @@
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -107,6 +108,8 @@ namespace engine::physics {
 			GatherQueried(store, ShapeReach(volume), core::Vector3::Zero, params, colliders);
 			const size_t room = std::min<size_t>(found.size(), params.MaximumResults);
 			for (const QueriedCollider &collider : colliders) {
+				// Cells of one split mesh are one part, and stand side by side here.
+				if (result.Written != 0 && found[result.Written - 1] == collider.Owner) continue;
 				if (!ShapesTouch(volume, collider.Shape)) continue;
 				if (result.Written == room) {
 					result.Overflowed = true;
@@ -288,7 +291,7 @@ namespace engine::physics {
 			static thread_local std::vector<Approach> approaches;
 			approaches.clear();
 			for (const QueriedCollider &collider : colliders) {
-				if (std::binary_search(seen.begin(), seen.end(), collider.Owner.Id)) continue;
+				if (std::binary_search(seen.begin(), seen.end(), collider.Row.Id)) continue;
 				const core::AABB bound = ShapeReach(collider.Shape);
 				const auto window = core::math::raycast::BoxWindow(
 					{centre, direction},
@@ -354,7 +357,7 @@ namespace engine::physics {
 				start.Size() * 0.5f + core::Vector3{SWEEP_SKIN, SWEEP_SKIN, SWEEP_SKIN};
 
 			float reach = distance;
-			// The colliders of the stretches before, by entity.
+			// The colliders of the stretches before, by row.
 			static thread_local std::vector<uint64_t> seen;
 			seen.clear();
 			// How early the next stretch begins and how far past the last one an
@@ -380,7 +383,7 @@ namespace engine::physics {
 				SweepOnto(moving, start.Centre(), direction, half, distance, colliders, seen, reach, land);
 				if (to >= distance || reach < to - overlap) return;
 				for (const QueriedCollider &collider : colliders)
-					seen.push_back(collider.Owner.Id);
+					seen.push_back(collider.Row.Id);
 				std::sort(seen.begin(), seen.end());
 				from = to;
 				stretch *= 2.0f;
@@ -689,6 +692,7 @@ namespace engine::physics {
 				return distance;
 			}
 		);
+		KeepNearestPerPart(all);
 		spatial::QueryResult result;
 		const size_t room = std::min<size_t>(hits.size(), params.MaximumResults);
 		result.Written = std::min(all.size(), room);
@@ -730,14 +734,33 @@ namespace engine::physics {
 		const auto *placed = store.Get<scene::Transform>(collider);
 		const auto *shape = store.Get<scene::Collider>(collider);
 		if (placed == nullptr || shape == nullptr || !Finite(point)) return std::nullopt;
-		const ShapeInstance volume = QueryVolume(store, *shape, placed->Frame);
-		// Far enough to reach the far corner of a soup from anywhere.
-		const core::AABB reach = ShapeReach(volume);
-		return NearestOn(
-			QueriedCollider{collider, volume},
-			point,
-			(point - reach.Centre()).Magnitude() + reach.Size().Magnitude()
-		);
+		const auto nearestOf = [&](ecs::Entity row, const scene::Collider &held, const core::CFrame &frame) {
+			const ShapeInstance volume = QueryVolume(store, held, frame);
+			// Far enough to reach the far corner of a soup from anywhere.
+			const core::AABB reach = ShapeReach(volume);
+			return NearestOn(
+				QueriedCollider{collider, volume, row},
+				point,
+				(point - reach.Centre()).Magnitude() + reach.Size().Magnitude()
+			);
+		};
+		std::optional<SurfacePoint> nearest = nearestOf(collider, *shape, placed->Frame);
+		if (nearest || shape->Shape != scene::ShapeKind::Mesh) return nearest;
+		// A split mesh has no triangles of its own; its cells do.
+		// The walk only reads, as `ServiceOf` scans through a const store.
+		const_cast<ecs::Store &>(store)
+			.Each<const scene::SplitCollisionCell, const scene::Transform, const scene::Collider>(
+				[&](ecs::Entity row,
+					const scene::SplitCollisionCell &cell,
+					const scene::Transform &at,
+					const scene::Collider &held) {
+					if (cell.Owner != collider) return;
+					const std::optional<SurfacePoint> found = nearestOf(row, held, at.Frame);
+					if (found && (!nearest || found->SignedDistance < nearest->SignedDistance))
+						nearest = found;
+				}
+			);
+		return nearest;
 	}
 
 	std::optional<ColliderSurface>

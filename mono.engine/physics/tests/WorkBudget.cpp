@@ -18,6 +18,7 @@
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/Observation.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/physics/Query.hpp>
 #include <engine/physics/Solver.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/scene/CollisionShapes.hpp>
@@ -339,6 +340,24 @@ TEST_CASE("a large static mesh collider collides through cells cut at run time",
 		CHECK(ecs::Store::IsPredicted(cell));
 	});
 	CHECK(baked == 2);
+
+	// To every query the cells are the owner, and it is found once.
+	const core::Ray down{{10.25f, 5, 0.25f}, {0, -1, 0}};
+	const auto hit = Raycast(store, down, 10);
+	REQUIRE(hit);
+	CHECK(hit->Owner == owner);
+	std::array<ColliderHit, 4> hits;
+	CHECK(RaycastAll(store, {{0, 0.0f, 0.25f}, {1, 0, 0}}, 700, {}, hits).Written <= 1);
+	std::array<ecs::Entity, 4> found;
+	CHECK(OverlapBox(store, {{-700, -1, -700}, {700, 1, 700}}, PhysicsQueryParams{}, found).Written == 1);
+	CHECK(found[0] == owner);
+	const std::array ignored{owner};
+	PhysicsQueryParams params;
+	params.Ignore = ignored;
+	CHECK_FALSE(Raycast(store, down, 10, params));
+	const auto nearest = ClosestPointOn(store, owner, {10.25f, 5, 0.25f});
+	REQUIRE(nearest);
+	CHECK(nearest->SignedDistance == Catch::Approx(5.0f));
 	// A cell holds corners and triangles alone, and a recording still writes it.
 	core::ByteWriter recorded;
 	CHECK(store.Save(recorded));

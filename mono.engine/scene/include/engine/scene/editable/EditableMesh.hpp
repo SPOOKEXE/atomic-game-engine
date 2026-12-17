@@ -720,6 +720,13 @@ namespace engine::scene {
 		core::Vector3 Centre;
 	};
 
+	// The part a collider stands for: the owner of a `SplitCollisionCell`, and
+	// any other row itself. What queries and contact signals report, so a game
+	// never meets a cell.
+	//
+	// @since v0.27
+	ecs::Entity CollisionPartOf(const ecs::Store &store, ecs::Entity collider);
+
 	// Whether `mesh` on `instance` collides through cells: more than
 	// `SPLIT_COLLISION_TRIANGLES` and not itself a cell.
 	bool EditableMeshSplitsCollision(const ecs::Store &store, ecs::Entity instance, const EditableMesh &mesh);

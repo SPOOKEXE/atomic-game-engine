@@ -32,6 +32,7 @@
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
 #include <engine/spatial/HashGrid.hpp>
 #include <engine/spatial/LayerMask.hpp>
@@ -165,7 +166,9 @@ namespace engine::physics {
 
 		// One collider, resolved from a candidate id.
 		struct QueryCandidate {
+			// The part it stands for, and the row it is.
 			ecs::Entity Owner;
+			ecs::Entity Row;
 			ShapeInstance Shape;
 			bool Present = false;
 			bool BakedGeometry = false;
@@ -226,6 +229,7 @@ namespace engine::physics {
 			}
 
 			return QueryCandidate{
+				scene::CollisionPartOf(store, owner),
 				owner,
 				ShapeInstance{transform->Frame, collider->Extent, collider->Shape, hull, mesh, compound},
 				true,
@@ -390,11 +394,14 @@ namespace engine::physics {
 
 		// The tests that need only the record, so they run before a
 		// candidate's components are read.
-		bool ListsAdmit(const Index &index, uint64_t id, const PhysicsQueryParams &params) {
+		bool ListsAdmit(
+			const ecs::Store &store, const Index &index, uint64_t id, const PhysicsQueryParams &params
+		) {
+			if (params.Ignore.empty() && !params.Only.has_value()) return true;
 			const std::vector<ColliderRecord> &records = *index.Records;
 			const auto at = static_cast<size_t>(id);
 			if (at >= records.size()) return false;
-			const ecs::Entity owner = records[at].Owner;
+			const ecs::Entity owner = scene::CollisionPartOf(store, records[at].Owner);
 			return !QuerySetHolds(params.Ignore, owner) &&
 				   (!params.Only.has_value() || QuerySetHolds(*params.Only, owner));
 		}
@@ -433,6 +440,14 @@ namespace engine::physics {
 		return QueryParamsStatus::Ok;
 	}
 
+	void KeepNearestPerPart(std::vector<ColliderHit> &hits) {
+		std::sort(hits.begin(), hits.end(), [](const ColliderHit &a, const ColliderHit &b) {
+			return a.Owner.Id != b.Owner.Id ? a.Owner.Id < b.Owner.Id : a.Distance < b.Distance;
+		});
+		const auto same = [](const ColliderHit &a, const ColliderHit &b) { return a.Owner == b.Owner; };
+		hits.erase(std::unique(hits.begin(), hits.end(), same), hits.end());
+	}
+
 	bool QuerySetHolds(std::span<const ecs::Entity> set, ecs::Entity entity) {
 		constexpr size_t SEARCHED_LINEARLY = 8;
 		if (set.size() <= SEARCHED_LINEARLY) return std::find(set.begin(), set.end(), entity) != set.end();
@@ -465,15 +480,15 @@ namespace engine::physics {
 				candidates.resize(candidates.size() * 2);
 			}
 			for (size_t at = 0; at < found.Written; at++) {
-				if (!ListsAdmit(index, candidates[at], params)) continue;
+				if (!ListsAdmit(store, index, candidates[at], params)) continue;
 				const QueryCandidate candidate = ResolveCandidate(store, index, candidates[at]);
 				if (!candidate.Present || !Admits(store, params, candidate.Owner, candidate.Trigger))
 					continue;
-				into.push_back(QueriedCollider{candidate.Owner, candidate.Shape});
+				into.push_back(QueriedCollider{candidate.Owner, candidate.Shape, candidate.Row});
 			}
 		}
 		std::sort(into.begin(), into.end(), [](const QueriedCollider &a, const QueriedCollider &b) {
-			return a.Owner.Id < b.Owner.Id;
+			return a.Owner.Id != b.Owner.Id ? a.Owner.Id < b.Owner.Id : a.Row.Id < b.Row.Id;
 		});
 		return true;
 	}
@@ -506,7 +521,7 @@ namespace engine::physics {
 					reach,
 					params.Mask,
 					[&](const spatial::Proxy &proxy, float entry, float limit) {
-						if (!ListsAdmit(index, proxy.Id, params)) return limit;
+						if (!ListsAdmit(store, index, proxy.Id, params)) return limit;
 						const QueryCandidate candidate = ResolveCandidate(store, index, proxy.Id);
 						if (!candidate.Present || !Admits(store, params, candidate.Owner, candidate.Trigger))
 							return limit;
@@ -566,6 +581,7 @@ namespace engine::physics {
 			all.push_back(hit);
 			return limit;
 		});
+		KeepNearestPerPart(all);
 		const size_t room = std::min<size_t>(hits.size(), params.MaximumResults);
 		result.Written = std::min(all.size(), room);
 		result.Overflowed = all.size() > room;

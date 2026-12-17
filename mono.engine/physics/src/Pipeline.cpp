@@ -344,6 +344,19 @@ namespace engine::physics {
 		store.Observe<scene::WeldConstraint>();
 	}
 
+	void SyncMeshCollision(ecs::Store &store) {
+		// Big static mesh colliders collide through cells cut here.
+		const bool split = scene::SyncSplitCollision(store);
+		const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
+		// A bake moves the shape table, and static colliders hold pointers
+		// into it, so the static index re-resolves them. Dynamic shapes are
+		// resolved again every tick.
+		const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
+							 scene::RefreshCompoundShapes(store, deferred);
+		if (baked != 0 || split)
+			if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+	}
+
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {
 		// **Storage is not simulated.** Instances outside Workspace carry
 		// `scene::OutsideWorld`, and every physics walk skips them; see
@@ -385,16 +398,7 @@ namespace engine::physics {
 			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 0);
 			if (IsPhysicsPaused(store)) return;
 			BeginPhysicsWorkTick(store);
-			// Big static mesh colliders collide through cells cut here.
-			const bool split = scene::SyncSplitCollision(store);
-			const std::vector<uint64_t> deferred = ReserveEditableMeshWork(store);
-			// A bake moves the shape table, and static colliders hold pointers
-			// into it, so the static index re-resolves them. Dynamic shapes are
-			// resolved again every tick.
-			const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
-								 scene::RefreshCompoundShapes(store, deferred);
-			if (baked != 0 || split)
-				if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+			SyncMeshCollision(store);
 		});
 
 		// One system per phase rather than one per step. `SyncBroadphase`

@@ -58,6 +58,19 @@ namespace engine::physics {
 	//                 measurement behind the default is in that header.
 	void PreparePhysicsWorld(ecs::Store &store, float cellSize = 0.0f);
 
+	// Builds the collision shapes the world's `EditableMesh` rows are wanted as:
+	// a big static one is cut into cells, the rest are baked whole. In a
+	// physics tick the work budget may leave some for the next; outside one
+	// everything is built at once. Until it has run, a collider naming a mesh made at
+	// run time collides as its bounding box.
+	//
+	// `RegisterPhysicsSystems` runs it every tick. A replica, which steps no
+	// physics, calls it before `SyncBroadphase`.
+	//
+	// @param store A world with a prepared physics world.
+	// @since v0.27
+	void SyncMeshCollision(ecs::Store &store);
+
 	// Adds the physics steps to a world's scheduler.
 	//
 	// Two systems: `physics.simulation` in `Phase::Simulation`, which

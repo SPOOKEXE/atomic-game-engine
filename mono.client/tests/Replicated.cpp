@@ -1780,6 +1780,46 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE(
+	"a replica collides with a mesh made at run time as its triangles, not its box", "[client][replication]"
+) {
+	// A floor at zero and one spike to 50: the box round both is 50 high.
+	// Plain, and over the size that collides through cells.
+	const uint32_t squares = GENERATE(4u, 5'000u);
+	CAPTURE(squares);
+	Replica replica;
+	Store &store = replica.World;
+	engine::scene::EditableMesh mesh;
+	mesh.Revision = 1;
+	const auto triangle = [&mesh](Vector3 a, Vector3 b, Vector3 c) {
+		for (const Vector3 corner : {a, b, c}) {
+			mesh.Indices.push_back(static_cast<uint32_t>(mesh.Positions.size()));
+			mesh.Positions.push_back(corner);
+		}
+	};
+	for (uint32_t square = 0; square < squares; ++square) {
+		const float x = static_cast<float>(square % 100), z = static_cast<float>(square / 100);
+		triangle({x, 0, z}, {x, 0, z + 1}, {x + 1, 0, z});
+		triangle({x + 1, 0, z}, {x, 0, z + 1}, {x + 1, 0, z + 1});
+	}
+	triangle({90, 0, 0}, {90, 50, 0}, {91, 0, 0});
+	const Entity source = store.CreatePredicted();
+	store.Set(source, mesh);
+	const Entity ground = store.CreatePredicted();
+	store.Set(ground, Transform{});
+	engine::scene::Collider collider;
+	collider.Shape = engine::scene::ShapeKind::Mesh;
+	collider.Geometry = engine::scene::EditableMeshContentName(store, source);
+	collider.Extent = Vector3{100, 50, 100};
+	store.Set(ground, collider);
+
+	client::RecordReplicatedTick(store, 10, 1);
+	const auto hit = engine::physics::Raycast(store, {{1.25f, 60, 0.25f}, {0, -1, 0}}, 100);
+	REQUIRE(hit);
+	CHECK(hit->Owner == ground);
+	CHECK(hit->Distance == Approx(60));
+}
+
 namespace {
 	// A floor, a four stud platform over it whose -Z edge is ten studs from
 	// the origin, and a character at the origin on top of it. Built the same

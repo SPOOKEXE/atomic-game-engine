@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/script/ContactSignals.hpp>
 
 #include <algorithm>
@@ -68,7 +69,14 @@ namespace engine::script {
 		const std::span<const physics::ContactReport> reports = world->Reports();
 		const uint64_t first = world->FirstReport();
 		const size_t skip = from > first ? static_cast<size_t>(from - first) : 0;
-		return {reports.begin() + static_cast<std::ptrdiff_t>(skip), reports.end()};
+		std::vector<physics::ContactReport> taken{
+			reports.begin() + static_cast<std::ptrdiff_t>(skip), reports.end()
+		};
+		for (physics::ContactReport &report : taken) {
+			report.A = scene::CollisionPartOf(store, report.A);
+			report.B = scene::CollisionPartOf(store, report.B);
+		}
+		return taken;
 	}
 
 	ScriptValue ContactReportPayload(const physics::ContactReport &report) {

@@ -1823,6 +1823,11 @@ namespace engine::scene {
 		}
 	}
 
+	ecs::Entity CollisionPartOf(const ecs::Store &store, ecs::Entity collider) {
+		const SplitCollisionCell *cell = store.Get<SplitCollisionCell>(collider);
+		return cell != nullptr ? cell->Owner : collider;
+	}
+
 	bool
 	EditableMeshSplitsCollision(const ecs::Store &store, ecs::Entity instance, const EditableMesh &mesh) {
 		return mesh.Indices.size() / 3 > SPLIT_COLLISION_TRIANGLES &&
