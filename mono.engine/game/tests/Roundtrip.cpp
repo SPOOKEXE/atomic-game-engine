@@ -1339,6 +1339,76 @@ TEST_CASE("a world's services are in the file like anything else", "[game][round
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("SoundService's children and volume are in the file", "[game][roundtrip][sound]") {
+	RegisterEverything();
+	Universe source;
+	const WorldId world = AddWorld(source, "Loud");
+	source.Enter(world, [](Store &store) {
+		engine::scene::InstallServices(store);
+		const Entity service = engine::scene::SoundServiceOf(store);
+		const auto make = [&](const char *kind, const char *name, Entity parent) {
+			const Entity made = store.CreateInstance(engine::ecs::Classes::Find(Name(kind)), name);
+			REQUIRE(store.SetParent(made, parent));
+			return made;
+		};
+		const Entity group = make("SoundGroup", "Music", service);
+		const Entity theme = make("Sound", "Theme", make("Folder", "Themes", service));
+		REQUIRE(store.SetProperty(theme, Name("SoundGroup"), &group, sizeof(group)));
+		const float volume = 0.25f;
+		REQUIRE(store.SetProperty(service, Name("Volume"), &volume, sizeof(volume)));
+	});
+
+	const auto check = [](Store &store) {
+		engine::scene::InstallServices(store);
+		size_t services = 0;
+		store.EachRoot([&](Entity root) {
+			services += store.InstanceNameOf(root) == Name("SoundService") ? 1 : 0;
+		});
+		CHECK(services == 1);
+		const Entity service = engine::scene::SoundServiceOf(store);
+		REQUIRE(service != NULL_ENTITY);
+		const Entity group = ChildNamed(store, service, "Music");
+		const Entity themes = ChildNamed(store, service, "Themes");
+		REQUIRE(group != NULL_ENTITY);
+		REQUIRE(themes != NULL_ENTITY);
+		const Entity theme = ChildNamed(store, themes, "Theme");
+		REQUIRE(theme != NULL_ENTITY);
+		CHECK(store.Get<engine::scene::Sound>(theme)->Group == group);
+		float volume = 0.0f;
+		REQUIRE(store.GetProperty(service, Name("Volume"), &volume, sizeof(volume)));
+		CHECK(volume == 0.25f);
+	};
+
+	std::string error;
+	const auto game = ScratchFile("engine-game-sound-service.agame");
+	REQUIRE(SaveGame(source, Name("Loud"), game, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, game, info, error));
+	loaded.Enter(loaded.Find(Name("Loud")), check);
+
+	const auto alone = ScratchFile("engine-game-sound-service.aworld");
+	REQUIRE(engine::game::ExportWorld(source, world, alone, error));
+	Universe imported;
+	const WorldId single = engine::game::ImportWorld(imported, alone, Name{}, error);
+	REQUIRE(single.IsValid());
+	imported.Enter(single, check);
+	std::filesystem::remove(game);
+	std::filesystem::remove(alone);
+
+	// A document from before the service was an instance names none, and gains
+	// one when its host installs services.
+	const std::string old = "<World format=\"3\" name=\"Old\"><Item class=\"Workspace\" name=\"Workspace\">"
+							"<Item class=\"Part\" name=\"Floor\"/></Item></World>";
+	const WorldId before = engine::game::ReadWorldDocument(imported, old, {}, error);
+	REQUIRE(before.IsValid());
+	imported.Enter(before, [](Store &store) {
+		const Entity workspace = engine::scene::InstallServices(store);
+		CHECK(ChildNamed(store, workspace, "Floor") != NULL_ENTITY);
+		CHECK(engine::scene::SoundServiceOf(store) != NULL_ENTITY);
+	});
+}
+
 TEST_CASE("an instance moves between two worlds", "[game][roundtrip]") {
 	// **What the explorer's cross-world drag is made of.** An `ecs::Entity` is
 	// an index into one store, so a subtree cannot be handed across - it is

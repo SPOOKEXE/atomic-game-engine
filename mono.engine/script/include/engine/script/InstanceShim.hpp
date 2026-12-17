@@ -16,11 +16,14 @@
 #include <engine/ecs/StoreFwd.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string_view>
 #include <vector>
 
 namespace engine::script {
+
+	enum class ScriptCapabilities : uint16_t;
 
 	// Why an `Instance.new` operation did not produce an instance.
 	//
@@ -61,6 +64,14 @@ namespace engine::script {
 	// disclose private authoring state such as a script's source path.
 	const ecs::PropertyDescriptor *
 	ScriptableProperty(const ecs::Store &store, ecs::Entity instance, std::string_view name);
+
+	// What a script must be granted to read or write a property, `None` for most.
+	// `SoundService.Volume` needs `Audio`, as the service's methods do.
+	ScriptCapabilities PropertyCapabilities(const ecs::PropertyDescriptor &property);
+
+	// Whether an instance is a service at the top of the tree, whose `Parent` a
+	// script reads as `game`.
+	bool IsGameService(const ecs::Store &store, ecs::Entity instance);
 
 	// Reads a descriptor obtained from this shim.
 	bool ReadInstanceProperty(

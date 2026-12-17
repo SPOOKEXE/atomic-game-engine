@@ -5,10 +5,9 @@
 // **Split out of `LuauBindings.hpp` because a tag is not a VM.** The block below
 // is a plain enum of ints, but it used to sit inside the umbrella header that
 // includes `<lua.h>` - so a *neutral* service surface naming its own tag, which
-// `UserInputService` and `SoundService` each have to, pulled the whole Luau API
-// into a translation unit that does not otherwise mention it. This header is
-// what those two include instead, and it is why they compile in a build that
-// never opens a VM.
+// `UserInputService` has to, pulled the whole Luau API into a translation unit
+// that does not otherwise mention it. This header is what it includes instead,
+// and it is why it compiles in a build that never opens a VM.
 //
 // **A tag stays a Luau fact even though the number is neutral.**
 // `ServiceSurface::Tag` is what a *Luau* installer passes to
@@ -101,11 +100,6 @@ namespace engine::script {
 		//
 		// It carries no payload. What the object is, is its metatable.
 		TAG_INPUT_SERVICE = 23,
-
-		// `SoundService`, a userdata for `TAG_INPUT_SERVICE`'s reason: it has a
-		// live `Volume`, and a property on a frozen global table is a
-		// `GETIMPORT` resolved once. Carries no payload either.
-		TAG_SOUND_SERVICE = 24,
 
 		// What an input signal hands its listener.
 		//

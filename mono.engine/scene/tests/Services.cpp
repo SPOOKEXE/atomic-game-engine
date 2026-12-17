@@ -127,7 +127,8 @@ TEST_CASE("a furnished world has every fixture, once", "[scene][services]") {
 		  "StarterGui",
 		  "ChangeHistoryService",
 		  "StarterPack",
-		  "StarterPlayer"}) {
+		  "StarterPlayer",
+		  "SoundService"}) {
 		CHECK(services_test::RootsNamed(store, name) == 1);
 	}
 
@@ -601,7 +602,8 @@ TEST_CASE("visibility surveys use exact service classes and fresh nearest scopes
 		  "Players",
 		  "Teams",
 		  "StarterPlayerScripts",
-		  "StarterCharacterScripts"}) {
+		  "StarterCharacterScripts",
+		  "SoundService"}) {
 		const Entity service = store.CreateInstance(Classes::Find(Name(name)), name);
 		REQUIRE(service != NULL_ENTITY);
 		store.Set(service, ServiceComponent{ServiceScope::Shared, false});
@@ -769,7 +771,8 @@ TEST_CASE("batched player visibility preserves scopes and private ownership", "[
 		  "Players",
 		  "Teams",
 		  "StarterPlayerScripts",
-		  "StarterCharacterScripts"}) {
+		  "StarterCharacterScripts",
+		  "SoundService"}) {
 		const Entity service = store.CreateInstance(Classes::Find(Name(name)), name);
 		store.Set(service, ServiceComponent{ServiceScope::Shared, false});
 		REQUIRE(store.SetParent(service, workspace));

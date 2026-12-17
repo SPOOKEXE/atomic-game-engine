@@ -15,8 +15,11 @@
 // built by Luau - which is why `ContentService`, `CollectionService`,
 // `HttpService`, `CrossWorldService` and `ContextActionService` stayed
 // Luau-only after the catalogue had already named the gap. `UserInputService`
-// and `SoundService` outlasted those five by one mechanism, a live *property*,
-// and crossed when `ServiceProperty` gave one a neutral shape.
+// outlasted those five by one mechanism, a live *property*, and crossed when
+// `ServiceProperty` gave one a neutral shape.
+//
+// A service that holds children is not here. `Players`, `SoundService` and the
+// rest are instances `scene::InstallServices` makes.
 //
 // **Every surface service is now in both languages, and the one row that is not
 // is not a binding gap.** `BreakpointService` arms `lua_callbacks`' `debugstep`
@@ -330,18 +333,6 @@ namespace engine::script {
 	//
 	// @since v0.16
 	const ServiceSurface &UserInputServiceSurface();
-
-	// `SoundService` - **the part of it that is not the mixer**.
-	//
-	// A `Volume` and a listener, over `scene::AudioState`. `engine::audio` is L12
-	// `client` and this module is L9 `shared`, so nothing here can name a mixer:
-	// the seam is a resource on the world that `client::SoundStage` reads, which
-	// is the arrangement `scene::InputState` established. `SoundService.cpp`
-	// lists the eleven Roblox members that are absent and what each would need
-	// first.
-	//
-	// @since v0.16
-	const ServiceSurface &SoundServiceSurface();
 
 	// `Debris`, whose one method destroys an instance later.
 	//

@@ -57,7 +57,7 @@ namespace engine::script {
 
 		// **Sealed when it has properties, so a write to a name it does not
 		// have is refused rather than kept.** The Luau twin is a userdata and
-		// a userdata has no fields, so `SoundService.AmbientReverb = 1` raises
+		// a userdata has no fields, so `UserInputService.MouseIcon = 1` raises
 		// there; on an extensible object it would land as a new property and a
 		// script would read its own typo back forever. Chunks run under
 		// `JS_EVAL_FLAG_STRICT`, which is what turns the refused add into a

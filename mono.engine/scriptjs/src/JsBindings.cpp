@@ -9,6 +9,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -44,6 +45,7 @@ namespace engine::script {
 		}
 		// Only the builtin follows the service arriving or being replaced in a replica.
 		if (JS_IsStrictEqual(context, object, bound.Workspace)) return scene::WorkspaceOf(*bound.World);
+		if (JS_IsStrictEqual(context, object, bound.SoundService)) return scene::SoundServiceOf(*bound.World);
 		return *static_cast<ecs::Entity *>(opaque);
 	}
 
@@ -260,7 +262,8 @@ namespace engine::script {
 				return JS_NULL;
 			}
 
-			// **The stored object for the Workspace, not a fresh one.**
+			// **The stored object for the Workspace and SoundService, not a fresh
+			// one.**
 			// `MakeJsInstance` mints a new JS object per call, and
 			// JavaScript's `===` is object identity with no `__eq` to
 			// override - so `part.Parent === workspace` would be false for
@@ -275,6 +278,8 @@ namespace engine::script {
 			// is handed as a global comparable with itself.
 			if (JsContext &bound = JsOf(context); referenced == JsEntityOf(context, bound.Workspace)) {
 				return JS_DupValue(context, bound.Workspace);
+			} else if (referenced == scene::SoundServiceOf(*bound.World)) {
+				return JS_DupValue(context, bound.SoundService);
 			}
 			return MakeJsInstance(context, referenced);
 		}
@@ -449,6 +454,22 @@ namespace engine::script {
 		// Reserve its maximum for ordinals that require the original name lookup.
 		constexpr int UNBOUND_PROPERTY = std::numeric_limits<uint16_t>::max();
 
+		// False with a pending exception when this runtime was not granted what a
+		// property needs.
+		bool JsPropertyAccess(JSContext *context, const PropertyDescriptor &property) {
+			const ScriptCapabilities needed = PropertyCapabilities(property);
+			if (HasCapabilities(JsOf(context).Access, needed)) return true;
+			const std::string_view capability = CapabilityName(needed);
+			JS_ThrowTypeError(
+				context,
+				"'%s' requires the '%.*s' script capability",
+				property.Name.Text().data(),
+				static_cast<int>(capability.size()),
+				capability.data()
+			);
+			return false;
+		}
+
 		// A prototype's ordinal is only a hint: late declarations can move it,
 		// and an accessor can be borrowed by an instance of another class.
 		const PropertyDescriptor *
@@ -501,6 +522,8 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "no such property");
 			}
 
+			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
+
 			// **The one type that cannot ride the shared byte buffer**, and the
 			// Luau side takes the same exception for the same reason: a
 			// `PropertyType::String` getter *assigns* into its destination, and
@@ -518,6 +541,12 @@ namespace engine::script {
 			if (property->Size > sizeof(bytes) ||
 				!ReadInstanceProperty(*bound.World, instance, *property, bytes, property->Size, client)) {
 				return JS_ThrowTypeError(context, "could not read '%s'", property->Name.Text().data());
+			}
+			// A service is at the top of the tree, under `game`.
+			static const Name PARENT("Parent");
+			if (property->Name == PARENT && *reinterpret_cast<const Entity *>(bytes) == ecs::NULL_ENTITY &&
+				IsGameService(*bound.World, instance)) {
+				return JS_DupValue(context, bound.Game);
 			}
 			return ToJsValue(context, property->Type, property->EnumName, bytes);
 		}
@@ -556,6 +585,7 @@ namespace engine::script {
 			if (!property->Writable) {
 				return JS_ThrowTypeError(context, "'%s' is read-only", property->Name.Text().data());
 			}
+			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
 
 			// The write half of the same exception - see the getter above.
 			if (property->Type == PropertyType::String) {
@@ -2577,7 +2607,16 @@ namespace engine::script {
 				JS_CGETSET_DEF("PrivateServerId", GamePrivateServerId, nullptr),
 			};
 			JS_SetPropertyFunctionList(context, table, identity, 3);
+			InstallJsServiceMethods(context, table, DataModelMethods());
+			JS_DefinePropertyValueStr(context, table, "Parent", JS_NULL, JS_PROP_ENUMERABLE);
+			JS_DefinePropertyValueStr(
+				context, table, "Name", JS_NewString(context, DATA_MODEL_NAME), JS_PROP_ENUMERABLE
+			);
+			JS_DefinePropertyValueStr(
+				context, table, "ClassName", JS_NewString(context, DATA_MODEL_CLASS), JS_PROP_ENUMERABLE
+			);
 
+			bound->Game = JS_DupValue(context, table);
 			JS_SetPropertyStr(context, global, "game", table);
 		}
 
@@ -2676,6 +2715,20 @@ namespace engine::script {
 			JS_SetPropertyStr(context, global, "workspace", world);
 		}
 
+		// SoundService, the world's instance of that class. Built here rather than
+		// on first use so `GetService` finds one object, and in a replica before
+		// its services arrive.
+		{
+			const Entity service = scene::SoundServiceOf(store);
+			JSValue proto = PrototypeFor(context, ecs::Classes::Find(Name("SoundService")), service);
+			JSValue object = JS_NewObjectProtoClass(context, proto, static_cast<int>(bound->InstanceClass));
+			JS_FreeValue(context, proto);
+			JS_SetOpaque(object, new Entity(service));
+			JS_PreventExtensions(context, object);
+			bound->SoundService = JS_DupValue(context, object);
+			JS_SetPropertyStr(context, global, "SoundService", object);
+		}
+
 		JS_SetPropertyStr(context, global, "print", JS_NewCFunction(context, Print, "print", 1));
 
 		JS_FreeValue(context, global);
@@ -2700,6 +2753,8 @@ namespace engine::script {
 		for (const auto &[source, origin] : bound->SourceOrigins)
 			JS_FreeAtom(context, source);
 		JS_FreeValue(context, bound->Workspace);
+		JS_FreeValue(context, bound->SoundService);
+		JS_FreeValue(context, bound->Game);
 
 		// **The store's change listeners go before the VM does.** They capture
 		// the queue, and a store that outlives the runtime would otherwise call

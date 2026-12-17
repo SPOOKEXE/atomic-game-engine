@@ -546,6 +546,9 @@ TEST_CASE("a part or an attachment places a sound and a model does not", "[clien
 	// Music under `Workspace` is as loud wherever the player stands.
 	CHECK_FALSE(client::SoundPlace(store, under("Model", engine::ecs::NULL_ENTITY)).has_value());
 	CHECK_FALSE(client::SoundPlace(store, under("Workspace", engine::ecs::NULL_ENTITY)).has_value());
+	const Entity service = under("SoundService", engine::ecs::NULL_ENTITY);
+	CHECK_FALSE(client::SoundPlace(store, service).has_value());
+	CHECK_FALSE(client::SoundPlace(store, under("Folder", service)).has_value());
 	CHECK_FALSE(client::SoundPlace(store, engine::ecs::NULL_ENTITY).has_value());
 }
 

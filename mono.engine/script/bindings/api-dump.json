@@ -3490,6 +3490,17 @@
 			]
 		},
 		{
+			"name": "SoundService",
+			"superclass": "Service",
+			"tags": ["NotCreatable","Service"],
+			"members": [
+				{"kind":"method","name":"GetListener","parameters":[],"returns":"(Enum.ListenerType, Instance?)"},
+				{"kind":"method","name":"PlayLocalSound","parameters":[{"name":"sound","type":"Sound"}],"returns":"()"},
+				{"kind":"method","name":"SetListener","parameters":[{"name":"listenerType","type":"Enum.ListenerType"},{"name":"listener","type":"Instance?"}],"returns":"()"},
+				{"kind":"property","name":"Volume","type":"number","writable":true,"valueType":"float","storage":"resource"}
+			]
+		},
+		{
 			"name": "Player",
 			"superclass": "Instance",
 			"tags": [],
@@ -3714,6 +3725,18 @@
 				{"kind":"method","name":"SetShape","parameters":[{"name":"index","type":"number"},{"name":"kind","type":"\"Box\" | \"Capsule\" | \"None\" | \"Sphere\""},{"name":"size","type":"Vector3"},{"name":"options","type":"{ Color: Color3?, Density: number?, EventMask: number?, Events: number?, ImpulseThreshold: number?, Layer: number?, MinimumScale: number? }?"}],"returns":"boolean"},
 				{"kind":"property","name":"SolidBounds","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"Spawn","parameters":[{"name":"index","type":"number"},{"name":"frame","type":"CFrame"},{"name":"velocity","type":"Vector3?"},{"name":"angularVelocity","type":"Vector3?"},{"name":"lifetime","type":"number?"}],"returns":"boolean"}
+			]
+		},
+		{
+			"name": "DataModel",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","DeclarationOnly"],
+			"members": [
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"property","name":"JobId","type":"string","writable":false},
+				{"kind":"property","name":"PlaceId","type":"string","writable":false},
+				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
+				{"kind":"property","name":"Workspace","type":"Workspace","writable":false}
 			]
 		}
 	],
@@ -4662,16 +4685,6 @@
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(soundId: string, numOfTimesLooped: number) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(soundId: string, numOfTimesLooped: number) -> ()"}],"returns":"RBXScriptConnection"}
 			]
-		},
-		{
-			"name": "SoundService",
-			"members": [
-				{"kind":"method","name":"GetListener","parameters":[],"returns":"(Enum.ListenerType, Instance?)"},
-				{"kind":"method","name":"PlayLocalSound","parameters":[{"name":"sound","type":"Sound"}],"returns":"()"},
-				{"kind":"method","name":"SetListener","parameters":[{"name":"listenerType","type":"Enum.ListenerType"},{"name":"listener","type":"Instance?"}],"returns":"()"},
-				{"kind":"property","name":"Volume","type":"number","writable":true}
-			],
-			"tags": ["Service"]
 		},
 		{
 			"name": "SoundSignal",
@@ -6658,7 +6671,7 @@
 		{
 			"name": "SoundService",
 			"type": "SoundService",
-			"capabilities": ["audio"],
+			"capabilities": [],
 			"availability": "always",
 			"languages": ["luau","javascript"]
 		},
@@ -7626,16 +7639,6 @@
 			]
 		},
 		{
-			"name": "DataModel",
-			"fields": [
-				{"name":"GetService","type":"<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"},
-				{"name":"JobId","type":"string"},
-				{"name":"PlaceId","type":"string"},
-				{"name":"PrivateServerId","type":"string"},
-				{"name":"Workspace","type":"Workspace"}
-			]
-		},
-		{
 			"name": "DataSceneOptions",
 			"fields": [
 				{"name":"CameraId","type":"string"},
@@ -7724,6 +7727,10 @@
 				{"name":"Seed","type":"string"},
 				{"name":"Sources","type":"{ProceduralSource}"}
 			]
+		},
+		{
+			"name": "GetServiceMethod",
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
 		},
 		{
 			"name": "LocalizationEntry",

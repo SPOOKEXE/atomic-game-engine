@@ -9,16 +9,16 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 441
-classes = 232
-properties = 4870
-enums = 128
-functions = 278
+components = 451
+classes = 236
+properties = 4907
+enums = 133
+functions = 288
 
-services = 24
-service_methods = 226
+services = 23
+service_methods = 225
 service_properties = 14
-service_signals = 28
+service_signals = 33
 
 ["components"."ecs.AttributeTable"]
 name = "ecs.AttributeTable"
@@ -443,7 +443,7 @@ described = false
 ["components"."gui.Canvas"]
 name = "gui.Canvas"
 kind = "Data"
-size = 16
+size = 48
 alignment = 4
 trivial = true
 serialisable = true
@@ -1064,6 +1064,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."gui.ScreenAreas"]
+name = "gui.ScreenAreas"
+kind = "Data"
+size = 64
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."gui.ScrollMotion"]
 name = "gui.ScrollMotion"
 kind = "Data"
@@ -1547,7 +1559,7 @@ described = false
 ["components"."replication.SnapshotBuffer"]
 name = "replication.SnapshotBuffer"
 kind = "Data"
-size = 240
+size = 248
 alignment = 8
 trivial = false
 serialisable = true
@@ -2087,7 +2099,7 @@ described = false
 ["components"."scene.CharacterStateEvents"]
 name = "scene.CharacterStateEvents"
 kind = "Data"
-size = 40
+size = 48
 alignment = 8
 trivial = false
 serialisable = true
@@ -2663,7 +2675,7 @@ described = false
 ["components"."scene.Humanoid"]
 name = "scene.Humanoid"
 kind = "Data"
-size = 88
+size = 96
 alignment = 8
 trivial = true
 serialisable = true
@@ -2879,8 +2891,8 @@ described = false
 ["components"."scene.LocalMoveIntent"]
 name = "scene.LocalMoveIntent"
 kind = "Data"
-size = 60
-alignment = 4
+size = 88
+alignment = 8
 trivial = true
 serialisable = true
 raw_serialisation = true
@@ -3516,6 +3528,18 @@ described = false
 name = "scene.RainSettings"
 kind = "Data"
 size = 4
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.RayValue"]
+name = "scene.RayValue"
+kind = "Data"
+size = 24
 alignment = 4
 trivial = true
 serialisable = true
@@ -4415,7 +4439,7 @@ described = false
 ["components"."scene.TouchState"]
 name = "scene.TouchState"
 kind = "Data"
-size = 3088
+size = 7184
 alignment = 8
 trivial = true
 serialisable = true
@@ -4589,6 +4613,18 @@ trivial = true
 serialisable = true
 raw_serialisation = false
 padded = true
+wire_size = 0
+described = false
+
+["components"."scene.ViewportPoints"]
+name = "scene.ViewportPoints"
+kind = "Data"
+size = 8
+alignment = 4
+trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
 wire_size = 0
 described = false
 
@@ -4955,7 +4991,7 @@ described = false
 ["components"."script.EventNarratives"]
 name = "script.EventNarratives"
 kind = "Data"
-size = 160
+size = 176
 alignment = 8
 trivial = false
 serialisable = true
@@ -5123,7 +5159,7 @@ described = false
 ["components"."script.RemoteTraffic"]
 name = "script.RemoteTraffic"
 kind = "Data"
-size = 208
+size = 264
 alignment = 8
 trivial = false
 serialisable = true
@@ -8796,6 +8832,73 @@ reads = ["ecs.Replicate"]
 writes = ["ecs.Replicate"]
 
 ["classes"."BindableEvent"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."BindableFunction"]
+name = "BindableFunction"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName"]
+property_count = 5
+
+["classes"."BindableFunction"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."BindableFunction"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."BindableFunction"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."BindableFunction"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."BindableFunction"."properties"."ReplicateDescendants"]
 name = "ReplicateDescendants"
 type = "Bool"
 value_size = 1
@@ -20507,7 +20610,7 @@ name = "GuiService"
 creatable = false
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.GuiServiceState", "gui.TextCompositionState", "gui.VirtualFocusState", "gui.PointerInteraction"]
-property_count = 8
+property_count = 9
 
 ["classes"."GuiService"."properties"."Parent"]
 name = "Parent"
@@ -20604,6 +20707,18 @@ scriptable = true
 nullable = false
 reads = ["gui.GuiServiceState"]
 writes = ["gui.GuiServiceState"]
+
+["classes"."GuiService"."properties"."TopbarInset"]
+name = "TopbarInset"
+type = "Rect"
+value_size = 16
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.ScreenAreas"]
+writes = []
 
 ["classes"."HandleAdornment"]
 name = "HandleAdornment"
@@ -21433,7 +21548,7 @@ name = "Humanoid"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Humanoid"]
-property_count = 22
+property_count = 23
 
 ["classes"."Humanoid"."properties"."Parent"]
 name = "Parent"
@@ -21572,6 +21687,18 @@ name = "HipHeight"
 type = "Float"
 value_size = 4
 kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Humanoid"]
+writes = ["scene.Humanoid"]
+
+["classes"."Humanoid"."properties"."PlatformStand"]
+name = "PlatformStand"
+type = "Bool"
+value_size = 1
+kind = "Structural"
 writable = true
 predicted_writable = false
 scriptable = true
@@ -38728,6 +38855,85 @@ nullable = false
 reads = ["scene.RagdollLimb"]
 writes = ["scene.RagdollLimb"]
 
+["classes"."RayValue"]
+name = "RayValue"
+creatable = true
+inherits = "ValueBase"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.RayValue"]
+property_count = 6
+
+["classes"."RayValue"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."RayValue"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."RayValue"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."RayValue"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."RayValue"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."RayValue"."properties"."Value"]
+name = "Value"
+type = "Ray"
+value_size = 24
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.RayValue"]
+writes = ["scene.RayValue"]
+
 ["classes"."RemoteEvent"]
 name = "RemoteEvent"
 creatable = true
@@ -38784,6 +38990,73 @@ reads = ["ecs.Replicate"]
 writes = ["ecs.Replicate"]
 
 ["classes"."RemoteEvent"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."RemoteFunction"]
+name = "RemoteFunction"
+creatable = true
+inherits = "Instance"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName"]
+property_count = 5
+
+["classes"."RemoteFunction"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."RemoteFunction"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."RemoteFunction"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."RemoteFunction"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."RemoteFunction"."properties"."ReplicateDescendants"]
 name = "ReplicateDescendants"
 type = "Bool"
 value_size = 1
@@ -39953,7 +40226,7 @@ name = "ScreenGui"
 creatable = true
 inherits = "LayerCollector"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "gui.Layer", "gui.Canvas", "gui.Resolved", "gui.ThemeBinding"]
-property_count = 18
+property_count = 21
 
 ["classes"."ScreenGui"."properties"."Parent"]
 name = "Parent"
@@ -40161,11 +40434,49 @@ reads = ["gui.Layer"]
 writes = ["gui.Layer"]
 enum = "CollectorScaleMode"
 
+["classes"."ScreenGui"."properties"."ScreenInsets"]
+name = "ScreenInsets"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.Layer"]
+writes = ["gui.Layer"]
+enum = "ScreenInsets"
+
+["classes"."ScreenGui"."properties"."SafeAreaCompatibility"]
+name = "SafeAreaCompatibility"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.Layer"]
+writes = ["gui.Layer"]
+enum = "SafeAreaCompatibility"
+
+["classes"."ScreenGui"."properties"."ClipToDeviceSafeArea"]
+name = "ClipToDeviceSafeArea"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["gui.Layer"]
+writes = ["gui.Layer"]
+
 ["classes"."ScreenGui"."properties"."IgnoreGuiInset"]
 name = "IgnoreGuiInset"
 type = "Bool"
 value_size = 1
-kind = "Field"
+kind = "Computed"
 writable = true
 predicted_writable = false
 scriptable = true
@@ -45582,6 +45893,110 @@ scriptable = true
 nullable = false
 reads = ["scene.SoundGroup", "scene.LocalSoundGroup"]
 writes = ["scene.SoundGroup"]
+
+["classes"."SoundService"]
+name = "SoundService"
+creatable = false
+inherits = "Service"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Service"]
+property_count = 8
+
+["classes"."SoundService"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."SoundService"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."SoundService"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."SoundService"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."SoundService"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."SoundService"."properties"."Scope"]
+name = "Scope"
+type = "Enum"
+value_size = 4
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Service"]
+writes = ["scene.Service"]
+enum = "ServiceScope"
+
+["classes"."SoundService"."properties"."Fixture"]
+name = "Fixture"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.Service"]
+writes = []
+
+["classes"."SoundService"."properties"."Volume"]
+name = "Volume"
+type = "Float"
+value_size = 4
+kind = "Resource"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.AudioState"]
+writes = ["scene.AudioState"]
 
 ["classes"."SpawnLocation"]
 name = "SpawnLocation"
@@ -66578,6 +66993,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Fire"]
+name = "Fire"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."FireAllClients"]
 name = "FireAllClients"
 owner = "Instance"
@@ -66865,6 +67287,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetGuiInset"]
+name = "GetGuiInset"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetGuiObjectsAtPosition"]
 name = "GetGuiObjectsAtPosition"
 owner = "Instance"
@@ -66886,6 +67315,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetInsetArea"]
+name = "GetInsetArea"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetJoinData"]
 name = "GetJoinData"
 owner = "Instance"
@@ -66902,6 +67338,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetLinearVelocity"]
 name = "GetLinearVelocity"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetListener"]
+name = "GetListener"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -67201,6 +67644,27 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."Invoke"]
+name = "Invoke"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."InvokeClient"]
+name = "InvokeClient"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."InvokeServer"]
+name = "InvokeServer"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."IsA"]
 name = "IsA"
 owner = "Instance"
@@ -67343,6 +67807,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."Play"]
 name = "Play"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."PlayLocalSound"]
+name = "PlayLocalSound"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -67707,6 +68178,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."SetLinearVelocity"]
 name = "SetLinearVelocity"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."SetListener"]
+name = "SetListener"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -69323,37 +69801,6 @@ name = "ClearMenuActions"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
-["services"."SoundService"]
-name = "SoundService"
-availability = "Always"
-languages = ["Luau", "JavaScript"]
-required_capabilities = ["audio"]
-surface = true
-method_count = 3
-property_count = 1
-signal_count = 0
-
-["services"."SoundService"."methods"."GetListener"]
-name = "GetListener"
-kind = "Method"
-languages = ["Luau", "JavaScript"]
-
-["services"."SoundService"."methods"."PlayLocalSound"]
-name = "PlayLocalSound"
-kind = "Method"
-languages = ["Luau", "JavaScript"]
-
-["services"."SoundService"."methods"."SetListener"]
-name = "SetListener"
-kind = "Method"
-languages = ["Luau", "JavaScript"]
-
-["services"."SoundService"."properties"."Volume"]
-name = "Volume"
-kind = "Property"
-writable = true
-languages = ["Luau", "JavaScript"]
-
 ["services"."TeleportService"]
 name = "TeleportService"
 availability = "Always"
@@ -69531,9 +69978,9 @@ availability = "Always"
 languages = ["Luau", "JavaScript"]
 required_capabilities = ["input"]
 surface = true
-method_count = 12
-property_count = 10
-signal_count = 13
+method_count = 13
+property_count = 11
+signal_count = 18
 
 ["services"."UserInputService"."methods"."IsKeyDown"]
 name = "IsKeyDown"
@@ -69595,6 +70042,11 @@ name = "IsGamepadButtonDown"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
+["services"."UserInputService"."methods"."GetPropertyChangedSignal"]
+name = "GetPropertyChangedSignal"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
 ["services"."UserInputService"."properties"."MouseBehavior"]
 name = "MouseBehavior"
 kind = "Property"
@@ -69639,6 +70091,12 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."UserInputService"."properties"."VREnabled"]
 name = "VREnabled"
+kind = "Property"
+writable = false
+languages = ["Luau", "JavaScript"]
+
+["services"."UserInputService"."properties"."PreferredInput"]
+name = "PreferredInput"
 kind = "Property"
 writable = false
 languages = ["Luau", "JavaScript"]
@@ -69727,11 +70185,41 @@ kind = "Signal"
 languages = ["Luau", "JavaScript"]
 filter = "TouchTap"
 
+["services"."UserInputService"."signals"."TouchTapInWorld"]
+name = "TouchTapInWorld"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "TouchTapInWorld"
+
 ["services"."UserInputService"."signals"."TouchPinch"]
 name = "TouchPinch"
 kind = "Signal"
 languages = ["Luau", "JavaScript"]
 filter = "TouchPinch"
+
+["services"."UserInputService"."signals"."TouchRotate"]
+name = "TouchRotate"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "TouchRotate"
+
+["services"."UserInputService"."signals"."TouchPan"]
+name = "TouchPan"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "TouchPan"
+
+["services"."UserInputService"."signals"."TouchSwipe"]
+name = "TouchSwipe"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "TouchSwipe"
+
+["services"."UserInputService"."signals"."TouchLongPress"]
+name = "TouchLongPress"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+filter = "TouchLongPress"
 
 ["services"."VRService"]
 name = "VRService"
@@ -69938,6 +70426,10 @@ items = ["AlwaysOnTop", "Occluded"]
 name = "HorizontalAlignment"
 items = ["Left", "Center", "Right"]
 
+["enums"."HumanoidStateType"]
+name = "HumanoidStateType"
+items = ["FallingDown", "Ragdoll", "GettingUp", "Jumping", "Swimming", "Freefall", "Flying", "Landed", "Running", "RunningNoPhysics", "StrafingNoPhysics", "Climbing", "Seated", "PlatformStanding", "Dead", "Physics", "None", "Idle"]
+
 ["enums"."IKSolver"]
 name = "IKSolver"
 items = ["TwoBone", "Fabrik", "Ccd"]
@@ -70078,6 +70570,10 @@ items = ["Bounce", "Stick", "Die"]
 name = "PassStage"
 items = ["Lighting", "Transparent"]
 
+["enums"."PreferredInput"]
+name = "PreferredInput"
+items = ["KeyboardAndMouse", "Gamepad", "Touch"]
+
 ["enums"."RenderPriority"]
 name = "RenderPriority"
 items = ["First", "Input", "Camera", "Character", "Last"]
@@ -70090,9 +70586,17 @@ items = ["Default", "Pixelated"]
 name = "RibbonTool"
 items = ["None", "Select", "Scale", "Rotate", "Move", "Transform", "ColorPicker", "MaterialPicker", "Group", "Ungroup"]
 
+["enums"."SafeAreaCompatibility"]
+name = "SafeAreaCompatibility"
+items = ["None", "FullscreenExtension"]
+
 ["enums"."ScaleType"]
 name = "ScaleType"
 items = ["Stretch", "Slice", "Tile", "Fit", "Crop"]
+
+["enums"."ScreenInsets"]
+name = "ScreenInsets"
+items = ["None", "DeviceSafeInsets", "CoreUISafeInsets", "TopbarSafeInsets"]
 
 ["enums"."ScreenSpaceReflectionsQuality"]
 name = "ScreenSpaceReflectionsQuality"
@@ -70173,6 +70677,10 @@ items = ["None", "NightVision", "Thermal", "Cctv", "Swirl"]
 ["enums"."SurfaceSizingMode"]
 name = "SurfaceSizingMode"
 items = ["FixedSize", "PixelsPerStud"]
+
+["enums"."SwipeDirection"]
+name = "SwipeDirection"
+items = ["Right", "Left", "Up", "Down", "None"]
 
 ["enums"."TeleportRequestDecision"]
 name = "TeleportRequestDecision"

@@ -115,8 +115,9 @@ Delivery verifies content-addressed bytes and leaves format parsing to the
 consumer. Studio already treats `SoundId` as an audio content property and
 opens the shared asset picker for it.
 
-`SoundService` currently exposes world volume and listener get or set methods
-to both script languages through `scene::AudioState`. It cannot name the L12
+`SoundService` is an instance that holds sounds, groups and folders, heard at the
+same level everywhere. It exposes world volume and listener get or set methods to
+both script languages through `scene::AudioState`. It cannot name the L12
 mixer. Future script APIs must continue to write shared scene intent or invoke
 a client adapter. They must never hand a mixer node, device pointer, or callback
 thread object to a script VM.

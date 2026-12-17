@@ -8,6 +8,7 @@
 #include <engine/replication/Defaults.hpp>
 #include <engine/replication/Replica.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -137,4 +138,35 @@ TEST_CASE("a playing sound sends nothing while it plays", "[replication][sound]"
 		return client.Bytes - before;
 	};
 	CHECK(quiet(true) == quiet(false));
+}
+
+TEST_CASE("sounds under SoundService reach clients with their groups", "[replication][sound][services]") {
+	sound_replication_test::Server server;
+	engine::scene::InstallServices(server.World);
+	const Entity service = engine::scene::SoundServiceOf(server.World);
+	const auto make = [&](const char *kind, const char *name, Entity parent) {
+		const Entity made = server.World.CreateInstance(engine::ecs::Classes::Find(Name(kind)), name);
+		REQUIRE(server.World.SetParent(made, parent));
+		return made;
+	};
+	const Entity group = make("SoundGroup", "Music", service);
+	const Entity folder = make("Folder", "Themes", service);
+	REQUIRE(server.World.SetParent(server.Track, folder));
+	REQUIRE(sound_replication_test::Write(server.World, server.Track, "SoundGroup", group));
+
+	auto &client = server.Join();
+	server.Run(60);
+	REQUIRE(client.Replica.Joined());
+	CHECK(engine::scene::SoundServiceOf(client.World) == service);
+	CHECK(client.World.ParentOf(group) == service);
+	CHECK(client.World.ParentOf(folder) == service);
+	CHECK(client.World.ParentOf(server.Track) == folder);
+	const auto *sound = client.World.Get<engine::scene::Sound>(server.Track);
+	REQUIRE(sound != nullptr);
+	CHECK(sound->Group == group);
+
+	// One added after the join crosses too.
+	const Entity late = make("Sound", "Late", service);
+	server.Run(60);
+	CHECK(client.World.FindFirstChild(service, "Late") == late);
 }

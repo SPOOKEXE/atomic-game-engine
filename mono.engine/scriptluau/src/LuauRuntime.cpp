@@ -56,7 +56,7 @@ namespace engine::script {
 		// otherwise freezes a non-nil property at chunk load time.
 		const char *const *MutableInstanceGlobals() {
 			static const std::vector<const char *> names = [] {
-				std::vector<const char *> result{"workspace", "game", "script"};
+				std::vector<const char *> result{"workspace", "game", "script", "SoundService"};
 				for (const auto phase : {ServiceAvailability::Always, ServiceAvailability::Studio}) {
 					for (const auto &row : ServiceRows(phase)) {
 						if (row.Surface != nullptr && !row.Surface().Properties.empty())
@@ -916,6 +916,7 @@ namespace engine::script {
 		OpenInstances(State);
 		OpenGame(State);
 		OpenWorkspace(State, Store);
+		if (!IsPackageOnly()) OpenSoundService(State);
 		BindProceduralEndpoint();
 		bounds->Context.Procedural = ProceduralEndpointForWorld();
 
@@ -1368,7 +1369,8 @@ namespace engine::script {
 			lua_pushboolean(thread, status == LUA_OK);
 			lua_insert(thread, 1);
 			LuauContext &context = ContextOf(thread);
-			const ModuleRun run = *static_cast<const ModuleRun *>(lua_touserdata(thread, lua_upvalueindex(1)));
+			const ModuleRun run =
+				*static_cast<const ModuleRun *>(lua_touserdata(thread, lua_upvalueindex(1)));
 			const ecs::Entity module = run.Module;
 			const ModuleTables tables = ModulesFor(context, run.Role);
 			SettleModule(thread, tables, module);

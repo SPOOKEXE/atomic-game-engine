@@ -21,6 +21,7 @@
 
 #include "LuauBindings.hpp"
 
+#include <engine/script/DataModel.hpp>
 #include <engine/script/Teleport.hpp>
 
 #include <lualib.h>
@@ -174,6 +175,16 @@ namespace engine::script {
 				return 1;
 			}
 
+			// Nothing is above it.
+			if (field == "Parent") {
+				lua_pushnil(state);
+				return 1;
+			}
+			if (field == "Name" || field == "ClassName") {
+				lua_pushstring(state, field == "Name" ? DATA_MODEL_NAME : DATA_MODEL_CLASS);
+				return 1;
+			}
+
 			luaL_errorL(state, "game has no member '%s'", std::string(field).c_str());
 		}
 	}
@@ -190,12 +201,14 @@ namespace engine::script {
 		//     game      -> the universe
 		//     workspace -> the world this script runs on
 		//
-		// What it carries is `GetService` and `Workspace`. Reaching *another*
+		// What it carries is `GetService`, `Workspace` and the lookups of
+		// `DataModel.hpp` over the services. Reaching *another*
 		// world is deliberately not here and never will be as a property:
 		// rule 3 says nothing crossing a world boundary is a pointer, so the
 		// route out is `MessagingService` and the other bus services, which
 		// carry copies.
 		lua_newtable(state);
+		InstallLuauServiceMethods(state, DataModelMethods());
 
 		lua_newtable(state);
 		lua_pushlightuserdata(state, &ContextOf(state));
@@ -205,6 +218,9 @@ namespace engine::script {
 		lua_setfield(state, -2, "__metatable");
 		lua_setmetatable(state, -2);
 
+		// Kept for a service's `Parent`.
+		lua_pushvalue(state, -1);
+		lua_setfield(state, LUA_REGISTRYINDEX, "engine.game");
 		lua_setglobal(state, "game");
 	}
 

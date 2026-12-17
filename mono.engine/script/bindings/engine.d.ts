@@ -249,10 +249,10 @@ declare interface AncestrySignal {
 // of it is that a declaration here is a claim the catalogue has to back.
 //
 // It does now. `ServiceProperty` gave a live property a neutral shape, so both
-// VMs install `UserInputService` and `SoundService` from one description -
-// `MouseBehavior` and `Volume` are accessors here where they are a userdata's
-// `__index` there - and `engine.script.servicecatalogue` asks a running VM
-// whether every row it claims is reachable.
+// VMs install `UserInputService` from one description - `MouseBehavior` is an
+// accessor here where it is a userdata's `__index` there - and
+// `engine.script.servicecatalogue` asks a running VM whether every row it
+// claims is reachable.
 //
 // **The two that were absent here are declared now**, which is what
 // `ScriptCall::ReturnBoundAction` bought: `GetBoundActionInfo` and
@@ -542,33 +542,6 @@ declare interface UserInputService {
 // firing about an instance would put the two input pumps in each other's work.
 // `script/src/UserInputService.cpp` names each one and what closing it would
 // take.
-
-// What a world decides about how it is heard. See the Luau half for the ten
-// Roblox members that are absent and what each would need first.
-declare interface SoundService {
-	// **Not a Roblox property.** The level of the whole world, multiplied into
-	// every sound's and every group's. Linear, 1 being every sound as authored,
-	// and above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number;
-
-	// Plays a copy of the sound for this client alone, heard at one level
-	// wherever the sound is. From a client only.
-	PlayLocalSound(sound: Sound): void;
-
-	// **A pair and not two values, which is the one place this surface reads
-	// differently from Luau's.** A method with more than one answer is a Luau
-	// shape; JavaScript has no multiple return, so `ScriptCall` packs the two
-	// into an array and an author destructures it:
-	//
-	//     const [mode, ear] = SoundService.GetListener();
-	GetListener(): [Enum.ListenerType, Instance | null];
-
-	// **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	// missing ones place the ear *and turn it*, and the mixer is posted a
-	// position with no facing, so they are absent from the enum rather than
-	// refused by this method.
-	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
-}
 
 // One collision group's properties, as `PhysicsService` hands them back. A
 // record and not a live object: read it again to see a later change.
@@ -5247,6 +5220,17 @@ declare interface WorldStreamingService extends Service {
 	GetStreamingStatistics(): { Enabled: boolean; Declared: number; Active: number; Wanted: number; Failed: number; Bytes: number; Resting: number; Stored: number; Leases: number; UnderPressure: boolean };
 }
 
+declare interface SoundService extends Service {
+	Volume: number;
+	// Plays a copy of the sound for this client alone, heard at one level
+	// wherever the sound is. From a client only.
+	PlayLocalSound(sound: Sound): void;
+	// An array, where Luau answers two values:
+	// `const [mode, ear] = SoundService.GetListener()`.
+	GetListener(): [Enum.ListenerType, Instance | null];
+	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
+}
+
 declare interface Player extends Instance {
 	readonly Backpack: Instance;
 	CameraMaxZoomDistance: number;
@@ -6478,12 +6462,9 @@ declare const DataSceneService: DataSceneService;
 declare const TweenService: TweenService;
 declare const Debris: Debris;
 
-// The seven that stopped being Luau's at v0.16 - five when `ServiceSurface`
-// stopped naming a VM, and the last two when `ServiceProperty` gave a live
-// property a neutral shape. **Every surface service this engine has is now in
-// both languages**, and `BreakpointService` is not one: it is absent outside a
-// studio and refuses a JavaScript chunk outright, which is a debugger feature
-// and not a binding.
+// **Every surface service this engine has is in both languages**, and
+// `BreakpointService` is not one: it is absent outside a studio and refuses
+// a JavaScript chunk outright, which is a debugger feature and not a binding.
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
@@ -6491,6 +6472,7 @@ declare const HttpService: HttpService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
+// The world's `SoundService` instance, which `GetService` also answers.
 declare const SoundService: SoundService;
 declare const PhysicsService: PhysicsService;
 declare const VRService: VRService;
@@ -6713,7 +6695,8 @@ declare const task: {
 	cancel: (handle: unknown) => void;
 };
 
-declare const game: {
+declare const game: Instance & {
+	readonly Workspace: Workspace;
 	readonly JobId: string;
 	readonly PlaceId: string;
 	readonly PrivateServerId: string;
@@ -6736,6 +6719,7 @@ declare const game: {
 		(service: "CharacterService"): CharacterService;
 		(service: "LocalizationService"): LocalizationService;
 		(service: "WorldStreamingService"): WorldStreamingService;
+		(service: "SoundService"): SoundService;
 		(service: "RunService"): RunService;
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
@@ -6754,7 +6738,6 @@ declare const game: {
 		(service: "HttpService"): HttpService;
 		(service: "ContextActionService"): ContextActionService;
 		(service: "UserInputService"): UserInputService;
-		(service: "SoundService"): SoundService;
 		(service: "PhysicsService"): PhysicsService;
 		(service: "VRService"): VRService;
 		(service: "Selection"): SelectionService;

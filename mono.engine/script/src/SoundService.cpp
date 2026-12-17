@@ -17,10 +17,14 @@
 // for every sound in the world: a script writes a resource on the world, and the
 // client walks it and posts commands.
 //
-// So this file is a property surface over `scene::AudioState` and contains no
-// audio at all. That is not a limitation being worked around; it is why a
-// headless server runs the same script and simply changes a number nobody is
-// listening to.
+// So this file writes `scene::AudioState` and contains no audio at all. That is
+// not a limitation being worked around; it is why a headless server runs the same
+// script and simply changes a number nobody is listening to.
+//
+// `SoundService` itself is an ordinary instance that `scene::InstallServices`
+// makes, so it holds sounds, groups and folders, replicates them and saves them.
+// `Volume` is its declared property in `scene/Services.cpp`. These members need
+// the `audio` capability; the instance and its children do not.
 //
 // ## `Volume` is not a Roblox property, and that is deliberate
 //
@@ -29,15 +33,6 @@
 // `Volume` of its own, and this engine has that too. This is a different
 // question: a group is authored content that some sounds are in, and this is the
 // whole world's level. `client::SoundStage` multiplies the two.
-//
-// ## Both languages, since v0.16
-//
-// This was Luau's alone for exactly one mechanism: `Volume` is a live property,
-// and a `ServiceSurface` could describe a method and not an accessor.
-// `ServiceProperty` closed it, and nothing about the three members below is per
-// language any more - the Luau half is a userdata because `safeenv` forces one
-// and the JavaScript half is a plain object with two accessors, and that
-// asymmetry lives in the two adapters rather than here.
 //
 // ## What is absent, and what each would need first
 //
@@ -71,29 +66,31 @@
 
 #include "SoundMethods.hpp"
 
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/script/LuauTags.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/ScriptCall.hpp>
-#include <engine/script/ServiceSurface.hpp>
 
 #include <array>
+#include <string>
 
 namespace engine::script {
 	namespace {
 		using scene::AudioState;
 		using scene::ListenerMode;
 
-		// Where `SoundService`'s method table lives, since the Luau half is a
-		// userdata and a userdata has no fields.
-		//
-		// **One constant on the surface**, exactly as `UserInputService.cpp` keeps
-		// one: `SoundServiceSurface` sets it and `LuauServiceIndex` reads it back
-		// off that same surface, so the install and the lookup cannot name
-		// different keys.
-		constexpr const char *SOUND_METHODS_KEY = "engine.soundservice.methods";
+		// Raises unless the method was called on the service, by a runtime that
+		// may touch audio.
+		void RequireSoundService(ScriptCall &call, const char *method) {
+			static const core::Name SERVICE("SoundService");
+			if (!call.World().IsA(call.Subject(), ecs::Classes::Find(SERVICE)))
+				call.Raise((std::string(method) + " needs a SoundService").c_str());
+			if (!call.Can(ScriptCapabilities::Audio))
+				call.Raise("'SoundService' requires the 'audio' script capability");
+		}
 
 		// What the world decided, or the defaults for one that has never been
 		// told.
@@ -109,10 +106,8 @@ namespace engine::script {
 
 		// The world's settings, made if it has none.
 		//
-		// **A write does create it**, unlike a read: a script setting
-		// `SoundService.Volume` on a world with no resource would otherwise have
-		// its write vanish, which reads as the property being ignored rather than
-		// as the world being unfurnished.
+		// **A write does create it**, unlike a read, or the listener a script set
+		// on a world with no resource would vanish.
 		AudioState &MutableSettingsOf(ScriptCall &call) {
 			ecs::Store &store = call.World();
 			if (store.Resource<AudioState>() == nullptr) {
@@ -132,6 +127,7 @@ namespace engine::script {
 		// spelling difference is allowed where a record return invented for one
 		// service's shape would not be.
 		void GetListener(ScriptCall &call) {
+			RequireSoundService(call, "GetListener");
 			const AudioState settings = SettingsOf(call);
 
 			call.ReturnEnum(
@@ -158,6 +154,7 @@ namespace engine::script {
 		// not exist to be passed, and a script that names it fails where it names
 		// it rather than here.
 		void SetListener(ScriptCall &call) {
+			RequireSoundService(call, "SetListener");
 			core::Name member;
 			if (!call.ReadEnum(0, core::Name("ListenerType"), member)) {
 				call.Raise("SetListener expects an Enum.ListenerType");
@@ -188,45 +185,19 @@ namespace engine::script {
 			settings.Listener = listener;
 		}
 
-		// `SoundService.Volume`, read.
-		void GetVolume(ScriptCall &call) {
-			call.ReturnNumber(SettingsOf(call).MasterVolume);
+		void PlayLocal(ScriptCall &call) {
+			RequireSoundService(call, "PlayLocalSound");
+			PlayLocalSound(call);
 		}
 
-		// `SoundService.Volume`, written.
-		void SetVolume(ScriptCall &call) {
-			// **Stored as written, including above 1.** `Sound::Volume` is on the
-			// same footing and `audio/AGENTS.md` says why: a mixer sums, going
-			// outside unity inside the graph is expected, and the clamp happens
-			// once at the output stage. `client::SoundStage` is what bounds a
-			// negative gain, which is a phase inversion rather than a quieter
-			// sound.
-			MutableSettingsOf(call).MasterVolume = static_cast<float>(call.AsNumber(0));
-		}
+		constexpr std::array<InstanceMethod, 3> METHODS{{
+			{"GetListener", GetListener, "SoundService"},
+			{"PlayLocalSound", PlayLocal, "SoundService"},
+			{"SetListener", SetListener, "SoundService"},
+		}};
 	}
 
-	const ServiceSurface &SoundServiceSurface() {
-		static constexpr std::array<ServiceMethod, 3> METHODS{{
-			{"GetListener", GetListener},
-			{"PlayLocalSound", PlayLocalSound},
-			{"SetListener", SetListener},
-		}};
-
-		static constexpr std::array<ServiceProperty, 1> PROPERTIES{{
-			{"Volume", GetVolume, SetVolume},
-		}};
-
-		static const ServiceSurface SURFACE = [] {
-			ServiceSurface surface;
-			surface.Name = "SoundService";
-			surface.Methods = METHODS;
-			surface.Properties = PROPERTIES;
-
-			// Luau binds live service properties through a userdata.
-			surface.Tag = TAG_SOUND_SERVICE;
-			surface.MethodsKey = SOUND_METHODS_KEY;
-			return surface;
-		}();
-		return SURFACE;
+	std::span<const InstanceMethod> SoundServiceInstanceMethods() {
+		return METHODS;
 	}
 }

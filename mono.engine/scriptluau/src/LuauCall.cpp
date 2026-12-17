@@ -319,6 +319,10 @@ namespace engine::script {
 				return Execution;
 			}
 
+			bool Can(ScriptCapabilities required) const override {
+				return HasCapabilities(Context.Access, required);
+			}
+
 			const std::shared_ptr<ComputeBridge> &Compute() const override {
 				return Context.Compute;
 			}

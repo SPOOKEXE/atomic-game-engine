@@ -3157,6 +3157,8 @@ namespace engine::script {
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
+			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();
+			rows.insert(rows.end(), sound.begin(), sound.end());
 			return rows;
 		}();
 		return ALL;

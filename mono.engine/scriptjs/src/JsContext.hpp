@@ -60,7 +60,7 @@ namespace engine::script {
 	// on.
 	//
 	// **The service's name rides beside the row because a refusal needs it.**
-	// `SoundService.AmbientReverb = 1` has to say which service is refusing, and
+	// `UserInputService.MouseIcon = 1` has to say which service is refusing, and
 	// a `ServiceProperty` carries only its own name - the same sentence the Luau
 	// half builds from `ServiceSurface::Name`.
 	//
@@ -351,6 +351,10 @@ namespace engine::script {
 		// The world object, kept so `Parent` hands back the same value a script
 		// assigned rather than a second object that behaves alike.
 		JSValue Workspace = JS_UNDEFINED;
+
+		// The `SoundService` global and `game`, held for the same comparison.
+		JSValue SoundService = JS_UNDEFINED;
+		JSValue Game = JS_UNDEFINED;
 
 		// Who is listening to which bus topic.
 		//

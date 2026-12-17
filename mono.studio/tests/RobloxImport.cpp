@@ -383,6 +383,15 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 			<Item class="ChangeHistoryService" referent="RBX5">
 				<Properties><string name="Name">ChangeHistoryService</string></Properties>
 			</Item>
+			<Item class="SoundService" referent="RBX7">
+				<Properties><string name="Name">SoundService</string></Properties>
+				<Item class="Folder" referent="RBX8">
+					<Properties><string name="Name">Music</string></Properties>
+					<Item class="Sound" referent="RBX9">
+						<Properties><string name="Name">Theme</string></Properties>
+					</Item>
+				</Item>
+			</Item>
 		</roblox>
 	)xml";
 
@@ -394,8 +403,8 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 		)
 	);
 	CHECK(error.empty());
-	CHECK(report.Analysis.Instances == 7);
-	CHECK(report.Import.Instances == 7);
+	CHECK(report.Analysis.Instances == 10);
+	CHECK(report.Import.Instances == 10);
 	CHECK(std::filesystem::file_size(destination) > 0);
 
 	// The emitted .aworld carries the Ground group a fresh world has never heard of.
@@ -453,6 +462,11 @@ TEST_CASE("a roblox place port writes and reloads its world", "[studio][robloxim
 			store.ClassOf(store.FindFirstRoot("InterfaceAudio")) ==
 			engine::ecs::Classes::Find(engine::core::Name("SoundGroup"))
 		);
+		const engine::ecs::Entity service = engine::scene::SoundServiceOf(store);
+		REQUIRE(service != engine::ecs::NULL_ENTITY);
+		const engine::ecs::Entity music = store.FindFirstChild(service, "Music");
+		REQUIRE(music != engine::ecs::NULL_ENTITY);
+		CHECK(store.FindFirstChild(music, "Theme") != engine::ecs::NULL_ENTITY);
 	});
 }
 

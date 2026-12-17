@@ -43,7 +43,7 @@ namespace engine::script {
 		// studio row installs after the debugger pointer is set and before
 		// `luaL_sandbox` freezes the globals - which is why it is walked in a
 		// second pass rather than moved up the list.
-		constexpr std::array<Row, 23> ROWS{{
+		constexpr std::array<Row, 22> ROWS{{
 			// --- the bus, which is the only route out of a world ---------------
 			//
 			// **All four described once since v0.16, and the last of them is what
@@ -110,21 +110,10 @@ namespace engine::script {
 			{{"DataSceneService", ServiceAvailability::Always, ServiceLanguages::Both},
 			 DataSceneServiceSurface},
 
-			// --- the two the property mechanism closed --------------------------
-			//
-			// **Both carry a live *property*, and that was the last mechanism a
-			// `ServiceSurface` could not describe.** It could describe a method,
-			// so five services crossed at v0.16 and these two did not: Luau binds
-			// a property by making the service a *userdata* to defeat `safeenv`'s
-			// `GETIMPORT` caching, and a `ScriptMethod` is a call where a property
-			// is an accessor.
-			//
-			// `ServiceProperty` is what closed it, and the shape it took is
-			// decided by JavaScript rather than by Luau: a native accessor runs on
-			// every read and needs no userdata at all, but is registered *per
-			// name* - so the catch-all `__index` had to become a list before the
-			// other language could have one. The Luau half walks that same list
-			// now, which also retires a chain of `if (field == ...)`.
+			// Carries live properties, so Luau binds it as a userdata: `safeenv`'s
+			// `GETIMPORT` would read a field of a global table once and keep it. A
+			// JavaScript accessor runs on every read and needs none. Both walk the
+			// one `ServiceProperty` list.
 			{{"UserInputService",
 			  ServiceAvailability::Always,
 			  ServiceLanguages::Both,
@@ -136,9 +125,6 @@ namespace engine::script {
 			  ServiceLanguages::Both,
 			  ScriptCapabilities::Input},
 			 SettingsServiceSurface},
-
-			{{"SoundService", ServiceAvailability::Always, ServiceLanguages::Both, ScriptCapabilities::Audio},
-			 SoundServiceSurface},
 
 			// Writes the world's own configuration, which the world grant covers.
 			{{"PhysicsService",

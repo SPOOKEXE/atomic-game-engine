@@ -1,10 +1,12 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Attributes.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/scene/Audio.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -157,6 +159,68 @@ game.GetService('RunService').Heartbeat.Connect(function() {
 	INFO(runtime->LastError());
 	REQUIRE(builtinReminted);
 	CHECK(replica.FindFirstChild(remintedWorkspace, "RemintProof") != ecs::NULL_ENTITY);
+}
+
+TEST_CASE(
+	"the SoundService global resolves the service arriving after an empty replica VM opens",
+	"[scripting][client][sound]"
+) {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	ecs::Store replica("sound.empty-replica");
+	replica.SetAdoptOnly(true);
+	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
+	REQUIRE(runtime != nullptr);
+	const bool opened = runtime->Run(
+		language == script::Language::Luau ? R"(
+local cached = SoundService
+game:GetService('RunService').Heartbeat:Connect(function()
+	assert(cached == SoundService and cached == game:GetService('SoundService'))
+	assert(cached.Parent == game)
+	local theme = cached:FindFirstChild('Theme')
+	assert(theme and theme.Parent == cached and theme:IsA('Sound'))
+	-- A player's own level and own music, as a client may set on Roblox.
+	cached.Volume = 0.25
+	Instance.new('Sound', cached).Name = 'Mine'
+	assert(not pcall(function() cached.Name = 'Renamed' end))
+end)
+)"
+										   : R"(
+const cached = SoundService;
+game.GetService('RunService').Heartbeat.Connect(() => {
+	if (cached !== SoundService || cached !== game.GetService('SoundService')) throw new Error('identity');
+	if (cached.Parent !== game) throw new Error('parent');
+	const theme = cached.FindFirstChild('Theme');
+	if (!theme || theme.Parent !== cached || !theme.IsA('Sound')) throw new Error('child');
+	cached.Volume = 0.25;
+	Instance.new('Sound', cached).Name = 'Mine';
+	let refused = false;
+	try { cached.Name = 'Renamed'; } catch (_) { refused = true; }
+	if (!refused) throw new Error('a client renamed a service');
+});
+)"
+	);
+	INFO(runtime->LastError());
+	REQUIRE(opened);
+
+	ecs::Store authority("sound.authority");
+	scene::InstallServices(authority);
+	const auto service = scene::SoundServiceOf(authority);
+	const auto theme = authority.CreateInstance(ecs::Classes::Find(core::Name("Sound")), "Theme");
+	REQUIRE(authority.SetParent(theme, service));
+	core::ByteWriter writer;
+	REQUIRE(authority.Save(writer));
+	core::ByteReader reader(writer.Bytes());
+	REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
+	const bool resolved = runtime->Heartbeat(1.0f / 60.0f);
+	INFO(runtime->LastError());
+	REQUIRE(resolved);
+	REQUIRE(replica.Resource<scene::AudioState>() != nullptr);
+	CHECK(replica.Resource<scene::AudioState>()->MasterVolume == 0.25f);
+	const auto mine = replica.FindFirstChild(service, "Mine");
+	REQUIRE(mine != ecs::NULL_ENTITY);
+	CHECK(replica.Has<ecs::ClientLocal>(mine));
 }
 
 TEST_CASE("script ownership survives callbacks sharing one VM and source path", "[scripting][client]") {

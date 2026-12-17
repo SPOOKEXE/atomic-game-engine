@@ -198,10 +198,10 @@ TEST_CASE("the two languages are described apart", "[script][vocabulary]") {
 	// mistake, and this pins the property so that a future convenience does not
 	// reintroduce it.
 	//
-	// **`ContextActionService` left this list at v0.16 and `UserInputService` and
-	// `SoundService` followed it**, which is the honest half of the same check:
+	// **`ContextActionService` left this list at v0.16 and `UserInputService`
+	// followed it**, which is the honest half of the same check:
 	// each is described once now and both VMs install it, so asserting an absence
-	// here would be asserting a gap that has been closed. The last two went when
+	// here would be asserting a gap that has been closed. The last went when
 	// `ServiceProperty` gave a live property a neutral shape - a userdata's
 	// `__index` on one side and `JS_DefinePropertyGetSet` on the other, from one
 	// list of names.

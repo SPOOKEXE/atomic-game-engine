@@ -2786,39 +2786,6 @@ declare extern type HttpService with
 	function UrlEncode(self, text: string): string
 end
 
--- A master volume, where the ear is and `PlayLocalSound` - **and ten Roblox members that are
--- absent on purpose rather than missing.**
---
--- `engine::audio` is L12 `client` and the script layer is L9 `shared`, so
--- nothing in the binding can name a mixer: what a script decides lands on
--- `scene::AudioState` and the client walks it, which is the seam
--- `scene::InputState` established. Everything that would need a *node* the
--- graph does not have is therefore not here - reverb needs a filter node,
--- `DopplerScale` and `DistanceFactor` need a Doppler one, `VolumetricAudio`
--- needs a shape in the emitter, and `RolloffScale` needs a rolloff curve where
--- the engine has two distances. `script/src/SoundService.cpp` lists all ten
--- with what each would take.
-declare extern type SoundService with
-	-- **Not a Roblox property.** The level of the whole world, multiplied into
-	-- every `Sound.Volume` and `SoundGroup.Volume`. Linear, 1 being every sound as
-	-- authored, and above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number
-
-	-- Plays a copy of the sound for this client alone, heard at one level
-	-- wherever the sound is. From a client only.
-	function PlayLocalSound(self, sound: Sound): ()
-
-	-- The mode, then whatever it points at. `Camera` points at nothing and hands
-	-- back nil, which is also what `SetListener` takes for it.
-	function GetListener(self): (Enum_ListenerType, Instance?)
-
-	-- **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	-- missing ones place the ear *and turn it*, and the mixer is posted a
-	-- position with no facing, so they are absent from the enum rather than
-	-- refused by this method - a script naming one fails where it names it.
-	function SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): ()
-end
-
 -- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
@@ -3208,6 +3175,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+-- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare VRService: VRService
@@ -4410,6 +4378,17 @@ declare task: {
 				out << "\tSendingMessage: ChatMessageSignal\n";
 				out << "\tfunction GetRecentMessages(self): { ChatMessage }\n";
 			}
+			// The device's side of sound. `script/src/SoundService.cpp` lists the
+			// Roblox members that are absent and what each would need.
+			if (name == "SoundService") {
+				out << "\t-- Plays a copy of the sound for this client alone, heard at one level\n";
+				out << "\t-- wherever the sound is. From a client only.\n";
+				out << "\tfunction PlayLocalSound(self, sound: Sound): ()\n";
+				out << "\t-- The mode, then what it points at, which is nil for `Camera`.\n";
+				out << "\tfunction GetListener(self): (Enum_ListenerType, Instance?)\n";
+				out << "\tfunction SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): "
+					   "()\n";
+			}
 			// Translation. See `script/LocalizationService.hpp`.
 			if (name == "LocalizationService") {
 				out << "\tfunction GetTranslatorForLocaleAsync(self, locale: string): Translator\n";
@@ -4787,18 +4766,8 @@ declare task: {
 		out << "\tSelection: SelectionService,\n";
 		out << "\tRenderPipelineService: RenderPipelineService,\n";
 
-		// **The two that carry a live property, and the TypeScript map has them
-		// too since v0.16.** They were this paragraph's exception for as long as
-		// `ServiceSurface` could describe a method and not an accessor; the type
-		// is still the hand-written one above rather than a class, because both
-		// are globals and not instances in the tree.
-		//
-		// `UserInputService` is also the row that was reachable at run time and
-		// absent from this map, which made `game:GetService("UserInputService")`
-		// - the form the docs and every test use, and the only form a live
-		// property survives, since a bare global read is a `GETIMPORT` - a
-		// typecheck error.
-		out << "\tSoundService: SoundService,\n";
+		// The ones that carry a live property. Globals and not instances in the
+		// tree, so their types are hand-written above.
 		out << "\tPhysicsService: PhysicsService,\n";
 		out << "\tVRService: VRService,\n";
 		out << "\tUserInputService: UserInputServiceType,\n";
@@ -4830,8 +4799,18 @@ declare task: {
 		// `self` is `any` does not infer: `game:GetService("RunService")`
 		// resolved `T` to `any` and handed back a service with no members. A
 		// concrete `self` is what makes the singleton argument reach `T`.
-		out << "type DataModel = {\n";
-		out << "\tWorkspace: Workspace,\n";
+		//
+		// **An `Instance`**, so a service's `Parent` compares with it and a script
+		// that climbs parents can hold it. `game` is no entity: of the inherited
+		// members it answers those `script/DataModel.hpp` lists, and raises on the
+		// rest.
+		//
+		// The generic goes through a name: an extern type's members bind no type
+		// parameter of their own.
+		out << "type GetServiceMethod = <T>(self: DataModel, service: keyof<Services> & T) "
+			   "-> index<Services, T>\n\n";
+		out << "declare extern type DataModel extends Instance with\n";
+		out << "\tread Workspace: Workspace\n";
 
 		// **Which world this script is standing on**, by name. Roblox's
 		// `JobId` identifies the server instance, and a world here *is* that
@@ -4839,13 +4818,12 @@ declare task: {
 		// `--worlds N` runs one file in every world, so without this every view
 		// would be identical and a compositor that placed them in the wrong
 		// order would look correct.
-		out << "\tJobId: string,\n";
+		out << "\tread JobId: string\n";
 		// Its two halves: the place name, and the id of a reserved server.
-		out << "\tPlaceId: string,\n";
-		out << "\tPrivateServerId: string,\n";
-		out << "\tGetService: <T>(self: DataModel, service: keyof<Services> & T) "
-			   "-> index<Services, T>,\n";
-		out << "}\n\n";
+		out << "\tread PlaceId: string\n";
+		out << "\tread PrivateServerId: string\n";
+		out << "\tGetService: GetServiceMethod\n";
+		out << "end\n\n";
 		out << "declare game: DataModel\n\n";
 
 		// So that `Instance.new("Part")` is a `Part` rather than an `Instance`
@@ -5105,10 +5083,10 @@ declare interface AncestrySignal {
 // of it is that a declaration here is a claim the catalogue has to back.
 //
 // It does now. `ServiceProperty` gave a live property a neutral shape, so both
-// VMs install `UserInputService` and `SoundService` from one description -
-// `MouseBehavior` and `Volume` are accessors here where they are a userdata's
-// `__index` there - and `engine.script.servicecatalogue` asks a running VM
-// whether every row it claims is reachable.
+// VMs install `UserInputService` from one description - `MouseBehavior` is an
+// accessor here where it is a userdata's `__index` there - and
+// `engine.script.servicecatalogue` asks a running VM whether every row it
+// claims is reachable.
 //
 // **The two that were absent here are declared now**, which is what
 // `ScriptCall::ReturnBoundAction` bought: `GetBoundActionInfo` and
@@ -5400,33 +5378,6 @@ declare interface UserInputService {
 // firing about an instance would put the two input pumps in each other's work.
 // `script/src/UserInputService.cpp` names each one and what closing it would
 // take.
-
-// What a world decides about how it is heard. See the Luau half for the ten
-// Roblox members that are absent and what each would need first.
-declare interface SoundService {
-	// **Not a Roblox property.** The level of the whole world, multiplied into
-	// every sound's and every group's. Linear, 1 being every sound as authored,
-	// and above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number;
-
-	// Plays a copy of the sound for this client alone, heard at one level
-	// wherever the sound is. From a client only.
-	PlayLocalSound(sound: Sound): void;
-
-	// **A pair and not two values, which is the one place this surface reads
-	// differently from Luau's.** A method with more than one answer is a Luau
-	// shape; JavaScript has no multiple return, so `ScriptCall` packs the two
-	// into an array and an author destructures it:
-	//
-	//     const [mode, ear] = SoundService.GetListener();
-	GetListener(): [Enum.ListenerType, Instance | null];
-
-	// **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	// missing ones place the ear *and turn it*, and the mixer is posted a
-	// position with no facing, so they are absent from the enum rather than
-	// refused by this method.
-	SetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;
-}
 
 // One collision group's properties, as `PhysicsService` hands them back. A
 // record and not a live object: read it again to see a later change.
@@ -7219,12 +7170,9 @@ declare const DataSceneService: DataSceneService;
 declare const TweenService: TweenService;
 declare const Debris: Debris;
 
-// The seven that stopped being Luau's at v0.16 - five when `ServiceSurface`
-// stopped naming a VM, and the last two when `ServiceProperty` gave a live
-// property a neutral shape. **Every surface service this engine has is now in
-// both languages**, and `BreakpointService` is not one: it is absent outside a
-// studio and refuses a JavaScript chunk outright, which is a debugger feature
-// and not a binding.
+// **Every surface service this engine has is in both languages**, and
+// `BreakpointService` is not one: it is absent outside a studio and refuses
+// a JavaScript chunk outright, which is a debugger feature and not a binding.
 declare const CrossWorldService: CrossWorldService;
 declare const ContentService: ContentService;
 declare const CollectionService: CollectionService;
@@ -7232,6 +7180,7 @@ declare const HttpService: HttpService;
 declare const ContextActionService: ContextActionService;
 declare const SettingsService: SettingsService;
 declare const UserInputService: UserInputService;
+// The world's `SoundService` instance, which `GetService` also answers.
 declare const SoundService: SoundService;
 declare const PhysicsService: PhysicsService;
 declare const VRService: VRService;
@@ -8002,6 +7951,15 @@ declare const task: {
 				out << "\treadonly SendingMessage: ChatMessageSignal;\n";
 				out << "\tGetRecentMessages(): ChatMessage[];\n";
 			}
+			if (name == "SoundService") {
+				out << "\t// Plays a copy of the sound for this client alone, heard at one level\n";
+				out << "\t// wherever the sound is. From a client only.\n";
+				out << "\tPlayLocalSound(sound: Sound): void;\n";
+				out << "\t// An array, where Luau answers two values:\n";
+				out << "\t// `const [mode, ear] = SoundService.GetListener()`.\n";
+				out << "\tGetListener(): [Enum.ListenerType, Instance | null];\n";
+				out << "\tSetListener(listenerType: Enum.ListenerType, listener?: Instance | null): void;\n";
+			}
 			if (name == "LocalizationService") {
 				out << "\tGetTranslatorForLocaleAsync(locale: string): Translator;\n";
 				out << "\tGetTranslatorForPlayerAsync(player: Player): Translator;\n";
@@ -8185,7 +8143,8 @@ declare const task: {
 			if (name == "RemoteFunction") {
 				out << "\tInvokeServer(...values: unknown[]): Promise<any>;\n";
 				out << "\tInvokeClient(player: Player, ...values: unknown[]): Promise<any>;\n";
-				out << "\tset OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | null);\n";
+				out << "\tset OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | "
+					   "null);\n";
 				out << "\tset OnClientInvoke(callback: ((...values: any[]) => unknown) | null);\n";
 			}
 			if (name == "BindableEvent") {
@@ -8357,11 +8316,10 @@ declare const task: {
 		WriteBusStatus(out, false);
 		out << TYPESCRIPT_SERVICES;
 
-		// `game` carries `GetService` alone. The Luau half also answers
-		// `game.Workspace`, because `RunService.cpp` gives it a `__index`;
-		// `JsBindings.cpp` builds a plain object with one property, so this one
-		// does not.
-		out << "declare const game: {\n";
+		// An `Instance` as well, so a service's `Parent` compares with it. `game`
+		// is no entity, and answers only the members `script/DataModel.hpp` lists.
+		out << "declare const game: Instance & {\n";
+		out << "\treadonly Workspace: Workspace;\n";
 
 		// Which world this script is standing on, by name - the same value the
 		// Luau half answers and for the same reason. `JsBindings.cpp` sets it
@@ -8400,17 +8358,13 @@ declare const task: {
 		out << "\t\t(service: \"TweenService\"): TweenService;\n";
 		out << "\t\t(service: \"Debris\"): Debris;\n";
 
-		// The seven that stopped being Luau's at v0.16. **The last asymmetry
-		// between this list and the Luau map is gone**: `UserInputService` and
-		// `SoundService` are in both, because `ServiceProperty` gave a live
-		// property a shape both VMs can install.
+		// Services both VMs install from one `ServiceSurface`.
 		out << "\t\t(service: \"CrossWorldService\"): CrossWorldService;\n";
 		out << "\t\t(service: \"ContentService\"): ContentService;\n";
 		out << "\t\t(service: \"CollectionService\"): CollectionService;\n";
 		out << "\t\t(service: \"HttpService\"): HttpService;\n";
 		out << "\t\t(service: \"ContextActionService\"): ContextActionService;\n";
 		out << "\t\t(service: \"UserInputService\"): UserInputService;\n";
-		out << "\t\t(service: \"SoundService\"): SoundService;\n";
 		out << "\t\t(service: \"PhysicsService\"): PhysicsService;\n";
 		out << "\t\t(service: \"VRService\"): VRService;\n";
 

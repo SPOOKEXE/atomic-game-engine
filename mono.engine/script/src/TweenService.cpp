@@ -24,6 +24,8 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/script/InstanceShim.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/Tweens.hpp>
@@ -94,6 +96,11 @@ namespace engine::script {
 				}
 				if (!property->Writable) {
 					call.Raise(("TweenService:Create: '" + name + "' cannot be assigned").c_str());
+				}
+				if (const ScriptCapabilities needed = PropertyCapabilities(*property); !call.Can(needed)) {
+					call.Raise(("TweenService:Create: '" + name + "' requires the '" +
+								std::string(CapabilityName(needed)) + "' script capability")
+								   .c_str());
 				}
 				if (!Interpolable(property->Type)) {
 					call.Raise(("TweenService:Create: '" + name + "' is a " + ecs::Describe(property->Type) +

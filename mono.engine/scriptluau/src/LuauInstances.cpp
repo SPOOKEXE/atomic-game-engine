@@ -54,7 +54,10 @@ namespace engine::script {
 			const bool builtin = &instance == ContextOf(state).WorkspaceHandle;
 			// Only the builtin service follows replica arrival or a reminted scene.
 			// Ordinary instances retain their exact authored generation.
-			if (builtin) instance = scene::WorkspaceOf(*ContextOf(state).World);
+			if (builtin)
+				instance = scene::WorkspaceOf(*ContextOf(state).World);
+			else if (&instance == ContextOf(state).SoundServiceHandle)
+				instance = scene::SoundServiceOf(*ContextOf(state).World);
 			return instance;
 		}
 
@@ -108,8 +111,17 @@ namespace engine::script {
 				}
 				lua_pop(state, 1);
 			}
-			void *memory = NewTypedUserdata(state, sizeof(Entity), TAG_INSTANCE, "Instance");
-			*static_cast<Entity *>(memory) = entity;
+			// The service comes back as its global, so a table key made from one
+			// finds the other. Asked only when no userdata is held yet.
+			const bool soundService = ContextOf(state).SoundServiceHandle != nullptr && world != nullptr &&
+									  entity != ecs::NULL_ENTITY && entity == scene::SoundServiceOf(*world);
+			if (soundService) {
+				lua_getfield(state, LUA_REGISTRYINDEX, "engine.soundservice");
+				(void)CheckInstance(state, -1);
+			} else {
+				void *memory = NewTypedUserdata(state, sizeof(Entity), TAG_INSTANCE, "Instance");
+				*static_cast<Entity *>(memory) = entity;
+			}
 			if (cached) {
 				lua_pushlightuserdata(state, key);
 				lua_pushvalue(state, -2);
@@ -246,6 +258,20 @@ namespace engine::script {
 			return found != std::end(SIGNAL_MEMBERS) && found->Name == name ? found : nullptr;
 		}
 
+		// Raises unless this runtime was granted what a property needs.
+		void RequirePropertyAccess(lua_State *state, const PropertyDescriptor &property) {
+			const ScriptCapabilities needed = PropertyCapabilities(property);
+			if (HasCapabilities(ContextOf(state).Access, needed)) return;
+			const std::string_view capability = CapabilityName(needed);
+			luaL_errorL(
+				state,
+				"'%s' requires the '%.*s' script capability",
+				property.Name.Text().data(),
+				static_cast<int>(capability.size()),
+				capability.data()
+			);
+		}
+
 		int InstanceIndex(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
 			const HostRole role = ExecutionRole(state);
@@ -281,8 +307,7 @@ namespace engine::script {
 				PushSignal(state, SignalKind::Changed, instance);
 				return 1;
 			}
-			if (name == "Event" &&
-				store.IsA(instance, ecs::Classes::Find(core::Name("BindableEvent")))) {
+			if (name == "Event" && store.IsA(instance, ecs::Classes::Find(core::Name("BindableEvent")))) {
 				PushSignal(state, SignalKind::BindableEvent, instance);
 				return 1;
 			}
@@ -313,6 +338,8 @@ namespace engine::script {
 
 			const PropertyDescriptor *property = ScriptableProperty(store, instance, field);
 			if (property != nullptr) {
+				RequirePropertyAccess(state, *property);
+
 				// **The one type that cannot ride the shared byte buffer**, and
 				// it is worth saying why rather than leaving it to look like an
 				// inconsistency. Every other property is trivially copyable, so
@@ -348,6 +375,13 @@ namespace engine::script {
 						store, instance, *property, bytes, property->Size, clientExecution
 					)) {
 					luaL_errorL(state, "could not read '%s'", field);
+				}
+
+				// A service is at the top of the tree, under `game`.
+				if (name == "Parent" && *reinterpret_cast<const Entity *>(bytes) == ecs::NULL_ENTITY &&
+					IsGameService(store, instance)) {
+					lua_getfield(state, LUA_REGISTRYINDEX, "engine.game");
+					return 1;
 				}
 
 				if (!PushPropertyValue(state, property->Type, property->EnumName, bytes)) {
@@ -480,6 +514,7 @@ namespace engine::script {
 			if (!property->Writable) {
 				luaL_errorL(state, "'%s' is read-only", field);
 			}
+			RequirePropertyAccess(state, *property);
 
 			// The write half of the same exception - see the getter above.
 			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
@@ -1200,8 +1235,7 @@ namespace engine::script {
 			lua_pushlstring(state, clip.data(), clip.size());
 			const bool looped = event.Kind == scene::SoundEventKind::DidLoop;
 			if (looped) lua_pushnumber(state, static_cast<double>(event.Loops));
-			std::string failed =
-				FireSignal(state, SoundSignalOf(event.Kind), event.Instance, looped ? 2 : 1);
+			std::string failed = FireSignal(state, SoundSignalOf(event.Kind), event.Instance, looped ? 2 : 1);
 			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
 		}
 		return firstError;
@@ -1494,6 +1528,19 @@ namespace engine::script {
 		lua_newtable(state);
 		lua_setfield(state, LUA_REGISTRYINDEX, "engine.workspace.methods");
 	}
+
+	void OpenSoundService(lua_State *state) {
+		// Minted here rather than through `PushInstance`, which would hand back
+		// one shared null handle in a replica that has no services yet.
+		void *memory = NewTypedUserdata(state, sizeof(Entity), TAG_INSTANCE, "Instance");
+		*static_cast<Entity *>(memory) = ecs::NULL_ENTITY;
+		ContextOf(state).SoundServiceHandle = memory;
+		(void)CheckInstance(state, -1);
+		lua_pushvalue(state, -1);
+		lua_setfield(state, LUA_REGISTRYINDEX, "engine.soundservice");
+		lua_setglobal(state, "SoundService");
+	}
+
 	ecs::Entity CheckInstanceArgument(lua_State *state, int index) {
 		return CheckInstance(state, index);
 	}
@@ -1522,6 +1569,8 @@ namespace engine::script {
 					resolvedWorkspace = true;
 				}
 				stored = workspace;
+			} else if (&stored == ContextOf(state).SoundServiceHandle) {
+				stored = scene::SoundServiceOf(*ContextOf(state).World);
 			}
 			const ecs::Entity instance = stored;
 			lua_pop(state, 1);

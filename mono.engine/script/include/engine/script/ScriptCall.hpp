@@ -153,6 +153,11 @@ namespace engine::script {
 		// on it - `Run`, `Debug`, the limits - one dot away from a service method.
 		virtual const HostRole &Role() const = 0;
 
+		// Whether this runtime was granted every capability in `required`. An
+		// instance method checks here what a service in the catalogue states on
+		// its row.
+		virtual bool Can(ScriptCapabilities required) const = 0;
+
 		// The host-owned capture queue for this runtime. The bridge accepts copied
 		// requests only, so a script call cannot touch renderer-owned state.
 		virtual const std::shared_ptr<DataCaptureBridge> &DataCapture() const = 0;
@@ -668,8 +673,8 @@ namespace engine::script {
 		// **`ReturnInputObjects`' split exactly, and it is what closed the last
 		// per-method gap in a service both languages bind.** The record holds
 		// `Enum.KeyCode` members and a handler, so it is a `BoundActionReport`
-		// per language: the fact is one struct and each adapter builds the table or object, exactly as each builds its own
-		// `InputObject` over one `InputReport`.
+		// per language: the fact is one struct and each adapter builds the table or object, exactly as each
+		// builds its own `InputObject` over one `InputReport`.
 		//
 		// `ContextActionService:GetBoundActionInfo` and `GetAllBoundActionInfo`
 		// are the two callers, and they are the whole reason this is a pair -

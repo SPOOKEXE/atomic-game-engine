@@ -200,6 +200,10 @@ namespace engine::script {
 				return JsExecutionRole(Context);
 			}
 
+			bool Can(ScriptCapabilities required) const override {
+				return HasCapabilities(JsOf(Context).Access, required);
+			}
+
 			const std::shared_ptr<ComputeBridge> &Compute() const override {
 				return JsOf(Context).Compute;
 			}

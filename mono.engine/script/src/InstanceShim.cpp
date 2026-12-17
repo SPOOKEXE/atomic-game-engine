@@ -2,10 +2,12 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/PlayerGui.hpp>
+#include <engine/scene/Audio.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/Runtime.hpp>
 
 #include <array>
 #include <cstdint>
@@ -189,6 +191,22 @@ namespace engine::script {
 		return resolved;
 	}
 
+	ScriptCapabilities PropertyCapabilities(const ecs::PropertyDescriptor &property) {
+		if (property.Kind != ecs::PropertyKind::Resource || property.Reads == nullptr)
+			return ScriptCapabilities::None;
+		return property.Reads->Contains(ecs::Components::Of<scene::AudioState>()) ? ScriptCapabilities::Audio
+																				  : ScriptCapabilities::None;
+	}
+
+	bool IsGameService(const ecs::Store &store, ecs::Entity instance) {
+		if (!store.Alive(instance) || store.ParentOf(instance) != ecs::NULL_ENTITY) return false;
+		if (store.Has<scene::ServiceComponent>(instance)) return true;
+		// `gui` registers its service below `Instance`, with no service row.
+		static const core::Name GUI_SERVICE("GuiService");
+		const ecs::ClassId gui = ecs::Classes::Find(GUI_SERVICE);
+		return gui.IsValid() && store.ClassOf(instance) == gui;
+	}
+
 	bool ReadInstanceProperty(
 		const ecs::Store &store,
 		ecs::Entity instance,
@@ -228,7 +246,8 @@ namespace engine::script {
 			bytes == sizeof(ecs::Entity) &&
 			ecs::IsClientLocalInstance(store, *static_cast<const ecs::Entity *>(value)))
 			return false;
-		if (client && property.Kind == ecs::PropertyKind::Resource && !property.PredictedWritable)
+		if (client && property.Kind == ecs::PropertyKind::Resource && !property.PredictedWritable &&
+			!property.ReplicaLocalWrite)
 			return false;
 		const bool owned = ecs::Store::IsPredicted(instance) && store.Alive(instance) &&
 						   ecs::IsClientLocalInstance(store, instance);

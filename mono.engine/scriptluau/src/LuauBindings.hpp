@@ -43,7 +43,6 @@
 #include <engine/script/InputEdges.hpp>
 #include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/LuauTags.hpp>
-#include <engine/script/Traceback.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProfileSpans.hpp>
 #include <engine/script/RemoteEvent.hpp>
@@ -55,6 +54,7 @@
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/Signals.hpp>
 #include <engine/script/Tasks.hpp>
+#include <engine/script/Traceback.hpp>
 #include <engine/script/Tweens.hpp>
 
 #include <algorithm>
@@ -266,6 +266,10 @@ namespace engine::script {
 		// registry ref of the shared instance method table. Read on every
 		// instance member access, so held here rather than looked up by name.
 		const void *WorkspaceHandle = nullptr;
+
+		// The `SoundService` global, re-resolved for the same reason. Null in a
+		// data-script package, which has no such global.
+		const void *SoundServiceHandle = nullptr;
 		int InstanceMethodsRef = LUA_NOREF;
 
 		// Modules part way through evaluating, innermost last.
@@ -1429,6 +1433,10 @@ namespace engine::script {
 	// @param state The VM.
 	// @param store The world this script runs on.
 	void OpenWorkspace(lua_State *state, ecs::Store &store);
+
+	// Installs the `SoundService` global: the world's instance of that class,
+	// followed through a replica's arrival as `workspace` is.
+	void OpenSoundService(lua_State *state);
 
 	// Calls every connected Heartbeat function with `delta`.
 	//

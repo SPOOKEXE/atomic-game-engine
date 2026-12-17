@@ -5592,6 +5592,16 @@ declare extern type WorldStreamingService extends Service with
 	function GetStreamingStatistics(self): { Enabled: boolean, Declared: number, Active: number, Wanted: number, Failed: number, Bytes: number, Resting: number, Stored: number, Leases: number, UnderPressure: boolean }
 end
 
+declare extern type SoundService extends Service with
+	Volume: number
+	-- Plays a copy of the sound for this client alone, heard at one level
+	-- wherever the sound is. From a client only.
+	function PlayLocalSound(self, sound: Sound): ()
+	-- The mode, then what it points at, which is nil for `Camera`.
+	function GetListener(self): (Enum_ListenerType, Instance?)
+	function SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): ()
+end
+
 -- One occupant. `LoadCharacter`, `CharacterAdded` and
 -- `CharacterRemoving` are inherited from `Instance` and are about
 -- this one: the first destroys the possessed body and spawns a new one
@@ -6671,39 +6681,6 @@ declare extern type HttpService with
 	function UrlEncode(self, text: string): string
 end
 
--- A master volume, where the ear is and `PlayLocalSound` - **and ten Roblox members that are
--- absent on purpose rather than missing.**
---
--- `engine::audio` is L12 `client` and the script layer is L9 `shared`, so
--- nothing in the binding can name a mixer: what a script decides lands on
--- `scene::AudioState` and the client walks it, which is the seam
--- `scene::InputState` established. Everything that would need a *node* the
--- graph does not have is therefore not here - reverb needs a filter node,
--- `DopplerScale` and `DistanceFactor` need a Doppler one, `VolumetricAudio`
--- needs a shape in the emitter, and `RolloffScale` needs a rolloff curve where
--- the engine has two distances. `script/src/SoundService.cpp` lists all ten
--- with what each would take.
-declare extern type SoundService with
-	-- **Not a Roblox property.** The level of the whole world, multiplied into
-	-- every `Sound.Volume` and `SoundGroup.Volume`. Linear, 1 being every sound as
-	-- authored, and above 1 is legal for the reason `Sound.Volume` is.
-	Volume: number
-
-	-- Plays a copy of the sound for this client alone, heard at one level
-	-- wherever the sound is. From a client only.
-	function PlayLocalSound(self, sound: Sound): ()
-
-	-- The mode, then whatever it points at. `Camera` points at nothing and hands
-	-- back nil, which is also what `SetListener` takes for it.
-	function GetListener(self): (Enum_ListenerType, Instance?)
-
-	-- **`Enum.ListenerType` has two members here and four in Roblox.** The two
-	-- missing ones place the ear *and turn it*, and the mixer is posted a
-	-- position with no facing, so they are absent from the enum rather than
-	-- refused by this method - a script naming one fails where it names it.
-	function SetListener(self, listenerType: Enum_ListenerType, listener: Instance?): ()
-end
-
 -- Interpolating a property from wherever it is to wherever it should end up.
 --
 -- **A tween is not an instance and is not parented.** `TweenService:Create`
@@ -7093,6 +7070,7 @@ declare DataSceneService: DataSceneService
 declare ContentService: ContentService
 declare CollectionService: CollectionService
 declare HttpService: HttpService
+-- The world's `SoundService` instance, which `GetService` also answers.
 declare SoundService: SoundService
 declare PhysicsService: PhysicsService
 declare VRService: VRService
@@ -7429,6 +7407,7 @@ type Services = {
 	CharacterService: CharacterService,
 	LocalizationService: LocalizationService,
 	WorldStreamingService: WorldStreamingService,
+	SoundService: SoundService,
 	RunService: RunService,
 	MessagingService: MessagingService,
 	TeleportService: TeleportService,
@@ -7446,7 +7425,6 @@ type Services = {
 	SettingsService: SettingsServiceType,
 	Selection: SelectionService,
 	RenderPipelineService: RenderPipelineService,
-	SoundService: SoundService,
 	PhysicsService: PhysicsService,
 	VRService: VRService,
 	UserInputService: UserInputServiceType,
@@ -7641,13 +7619,15 @@ type CreatableInstances = {
 	GpuBodyField: GpuBodyField,
 }
 
-type DataModel = {
-	Workspace: Workspace,
-	JobId: string,
-	PlaceId: string,
-	PrivateServerId: string,
-	GetService: <T>(self: DataModel, service: keyof<Services> & T) -> index<Services, T>,
-}
+type GetServiceMethod = <T>(self: DataModel, service: keyof<Services> & T) -> index<Services, T>
+
+declare extern type DataModel extends Instance with
+	read Workspace: Workspace
+	read JobId: string
+	read PlaceId: string
+	read PrivateServerId: string
+	GetService: GetServiceMethod
+end
 
 declare game: DataModel
 
