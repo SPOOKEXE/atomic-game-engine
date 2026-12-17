@@ -21,6 +21,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/script/Codec.hpp>
 
 namespace engine::script {
 
@@ -57,4 +58,11 @@ namespace engine::script {
 	// @param out    Filled with the axis when this returns true.
 	// @return `false` when the member names no axis, leaving `out` untouched.
 	bool DirectionOfAxis(core::Name member, core::Vector3 &out);
+
+	// An `EnumItem` as an attribute holds it: one name, such as "Material.Neon".
+	core::Name EnumAttributeOf(const EnumMember &item);
+
+	// The item behind an attribute's name, or `false` for text that names no
+	// member this build has.
+	bool ReadEnumAttribute(core::Name held, EnumMember &out);
 }

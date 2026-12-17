@@ -183,6 +183,18 @@ TEST_CASE("what a Lua table becomes is decided, not incidental", "[scripting][ht
 	)");
 }
 
+TEST_CASE("a buffer crosses JSON in Roblox's spelling", "[scripting][http]") {
+	Store store = Fresh("http_buffer");
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	REQUIRE(runtime != nullptr);
+	MustRun(*runtime, R"(
+		local text = HttpService:JSONEncode({ held = buffer.fromstring("hi\0\255") })
+		assert(text == '{"held":{"m":null,"t":"buffer","base64":"aGkA/w=="}}', text)
+		assert(buffer.tostring(HttpService:JSONDecode(text).held) == "hi\0\255")
+		assert(HttpService:JSONDecode('{"m":null,"t":"buffer","base64":"?"}').t == "buffer")
+	)");
+}
+
 TEST_CASE("a value with no JSON form is refused where it happens", "[scripting][http]") {
 	Store store = Fresh("http_refusals");
 	const auto runtime = MakeRuntime(store, Language::Luau);
@@ -210,6 +222,11 @@ TEST_CASE("a value with no JSON form is refused where it happens", "[scripting][
 		-- JSON's readers are not, and a shape invented here would decode back as
 		-- a plain table rather than as the type it went in as.
 		refused(function() return HttpService:JSONEncode({ v = Vector3.new(1, 2, 3) }) end, "a Vector3")
+
+		local ok, why = pcall(function()
+			return HttpService:JSONEncode({ list = { 1, { v = UDim2.new() } } })
+		end)
+		assert(not ok and why:find("type 'UDim2' at .list[2].v has no JSON form", 1, true), why)
 
 		-- A function and an instance mean nothing outside this world.
 		refused(function() return HttpService:JSONEncode({ f = print }) end, "a function")

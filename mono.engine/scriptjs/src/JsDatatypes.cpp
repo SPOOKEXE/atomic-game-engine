@@ -40,6 +40,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -413,6 +414,87 @@ namespace engine::script {
 
 		// --- the sequences ---------------------------------------------------
 
+		// A list's keypoint, when it is one of the two classes rather than an array.
+		template <class T> const T *AsKeypoint(JSValueConst value, JSClassID id) {
+			return static_cast<const T *>(JS_GetOpaque(value, id));
+		}
+
+		// Which keypoint getter a `JS_CGETSET_MAGIC_DEF` row stands for.
+		enum class KeypointField { Time, Value, Envelope };
+
+		JSValue NumberKeypointGet(JSContext *context, JSValueConst self, int magic) {
+			const auto *value = AsKeypoint<NumberKeypoint>(self, JsOf(context).NumberKeypointClass);
+			if (value == nullptr) return JS_ThrowTypeError(context, "not a NumberSequenceKeypoint");
+			switch (static_cast<KeypointField>(magic)) {
+			case KeypointField::Time:
+				return JS_NewFloat64(context, value->Time);
+			case KeypointField::Value:
+				return JS_NewFloat64(context, value->Value);
+			case KeypointField::Envelope:
+				return JS_NewFloat64(context, value->Envelope);
+			}
+			return JS_UNDEFINED;
+		}
+
+		JSValue NumberKeypointNew(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return Wrap(
+				context,
+				JsOf(context).NumberKeypointClass,
+				NumberKeypoint{
+					Real(context, argc, argv, 0), Real(context, argc, argv, 1), Real(context, argc, argv, 2)
+				}
+			);
+		}
+
+		JSValue ColorKeypointGet(JSContext *context, JSValueConst self, int magic) {
+			const auto *value = AsKeypoint<ColorKeypoint>(self, JsOf(context).ColorKeypointClass);
+			if (value == nullptr) return JS_ThrowTypeError(context, "not a ColorSequenceKeypoint");
+			return static_cast<KeypointField>(magic) == KeypointField::Time
+					   ? JS_NewFloat64(context, value->Time)
+					   : MakeColor3(context, value->Value);
+		}
+
+		JSValue ColorKeypointNew(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			const core::Color3 *colour = argc > 1 ? AsColor3(context, argv[1]) : nullptr;
+			if (colour == nullptr)
+				return JS_ThrowTypeError(context, "ColorSequenceKeypoint.new needs a time and a Color3");
+			return Wrap(
+				context,
+				JsOf(context).ColorKeypointClass,
+				ColorKeypoint{Real(context, argc, argv, 0), *colour}
+			);
+		}
+
+		// `sequence.Keypoints`, as an array of keypoint objects.
+		template <class Sequence>
+		JSValue KeypointsOf(JSContext *context, const Sequence *sequence, JSClassID keypoint) {
+			if (sequence == nullptr) return JS_ThrowTypeError(context, "not a sequence");
+			JSValue list = JS_NewArray(context);
+			for (uint32_t index = 0; index < sequence->Count; index++)
+				JS_SetPropertyUint32(
+					context, list, index, Wrap(context, keypoint, sequence->Keypoints[index])
+				);
+			return list;
+		}
+
+		JSValue NumberSequenceKeypoints(JSContext *context, JSValueConst self) {
+			const JsContext &bound = JsOf(context);
+			return KeypointsOf(
+				context,
+				Unwrap<NumberSequence>(context, self, bound.NumberSequenceClass),
+				bound.NumberKeypointClass
+			);
+		}
+
+		JSValue ColorSequenceKeypoints(JSContext *context, JSValueConst self) {
+			const JsContext &bound = JsOf(context);
+			return KeypointsOf(
+				context,
+				Unwrap<ColorSequence>(context, self, bound.ColorSequenceClass),
+				bound.ColorKeypointClass
+			);
+		}
+
 		JSValue NumberSequenceEvaluate(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
 			const NumberSequence *value =
 				Unwrap<NumberSequence>(context, self, JsOf(context).NumberSequenceClass);
@@ -435,21 +517,32 @@ namespace engine::script {
 					JSValue entry = JS_GetPropertyUint32(context, argv[0], index);
 					JSValue time = JS_GetPropertyUint32(context, entry, 0);
 					JSValue value = JS_GetPropertyUint32(context, entry, 1);
+					JSValue envelope = JS_GetPropertyUint32(context, entry, 2);
 
 					double at = 0.0;
 					double amount = 0.0;
+					double band = 0.0;
 					JS_ToFloat64(context, &at, time);
 					JS_ToFloat64(context, &amount, value);
+					if (!JS_IsUndefined(envelope)) JS_ToFloat64(context, &band, envelope);
+
+					NumberKeypoint keypoint{
+						static_cast<float>(at), static_cast<float>(amount), static_cast<float>(band)
+					};
+					if (const auto *held =
+							AsKeypoint<NumberKeypoint>(entry, JsOf(context).NumberKeypointClass))
+						keypoint = *held;
 
 					JS_FreeValue(context, time);
 					JS_FreeValue(context, value);
+					JS_FreeValue(context, envelope);
 					JS_FreeValue(context, entry);
 
 					// Refused rather than dropped, for the reason the Luau side
 					// gives: a sequence silently missing its last stop is a
 					// gradient subtly wrong everywhere and obviously wrong
 					// nowhere.
-					if (!built.Add(NumberKeypoint{static_cast<float>(at), static_cast<float>(amount)})) {
+					if (!built.Add(keypoint)) {
 						return JS_ThrowTypeError(
 							context, "NumberSequence: more than %u keypoints", core::SEQUENCE_CAPACITY
 						);
@@ -477,6 +570,46 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "ColorSequence.new needs a colour");
 			}
 
+			if (JS_IsArray(argv[0])) {
+				JSValue lengthValue = JS_GetPropertyStr(context, argv[0], "length");
+				uint32_t length = 0;
+				JS_ToUint32(context, &length, lengthValue);
+				JS_FreeValue(context, lengthValue);
+
+				ColorSequence listed;
+				for (uint32_t index = 0; index < length; index++) {
+					JSValue entry = JS_GetPropertyUint32(context, argv[0], index);
+					ColorKeypoint keypoint;
+					bool read = true;
+					if (const auto *held =
+							AsKeypoint<ColorKeypoint>(entry, JsOf(context).ColorKeypointClass)) {
+						keypoint = *held;
+					} else {
+						JSValue time = JS_GetPropertyUint32(context, entry, 0);
+						JSValue value = JS_GetPropertyUint32(context, entry, 1);
+						double at = 0.0;
+						const core::Color3 *colour = AsColor3(context, value);
+						read = JS_ToFloat64(context, &at, time) == 0 && colour != nullptr;
+						if (read) keypoint = {static_cast<float>(at), *colour};
+						JS_FreeValue(context, time);
+						JS_FreeValue(context, value);
+					}
+					JS_FreeValue(context, entry);
+					if (!read)
+						return JS_ThrowTypeError(
+							context,
+							"ColorSequence.new: keypoint %u is not a ColorSequenceKeypoint or a "
+							"[time, Color3] array",
+							index
+						);
+					if (!listed.Add(keypoint))
+						return JS_ThrowTypeError(
+							context, "ColorSequence: more than %u keypoints", core::SEQUENCE_CAPACITY
+						);
+				}
+				return Wrap(context, JsOf(context).ColorSequenceClass, listed);
+			}
+
 			const core::Color3 *from = AsColor3(context, argv[0]);
 			if (from == nullptr) {
 				return JS_ThrowTypeError(context, "ColorSequence.new needs a Color3");
@@ -494,7 +627,7 @@ namespace engine::script {
 		// --- TweenInfo -------------------------------------------------------
 
 		// Which `TweenInfo` getter a `JS_CGETSET_MAGIC_DEF` row stands for.
-		enum class TweenInfoField { Time, DelayTime, RepeatCount, Reverses };
+		enum class TweenInfoField { Time, DelayTime, RepeatCount, Reverses, EasingStyle, EasingDirection };
 
 		JSValue TweenInfoGet(JSContext *context, JSValueConst self, int magic) {
 			const TweenInfo *value = Unwrap<TweenInfo>(context, self, JsOf(context).TweenInfoClass);
@@ -511,6 +644,14 @@ namespace engine::script {
 				return JS_NewInt32(context, value->RepeatCount);
 			case TweenInfoField::Reverses:
 				return JS_NewBool(context, value->Reverses);
+			case TweenInfoField::EasingStyle:
+				return MakeJsEnumItem(
+					context, core::Name("EasingStyle"), core::Name(core::Describe(value->Style))
+				);
+			case TweenInfoField::EasingDirection:
+				return MakeJsEnumItem(
+					context, core::Name("EasingDirection"), core::Name(core::Describe(value->Direction))
+				);
 			}
 			return JS_UNDEFINED;
 		}
@@ -692,7 +833,7 @@ namespace engine::script {
 			if (!JS_IsNumber(value) && !JS_IsString(value) && !JS_IsBool(value))
 				return JS_ThrowTypeError(context, "RaycastParams.%s cannot hold that", QUERY_FIELDS[field]);
 			ScriptValue read;
-			CodecStatus why = CodecStatus::Ok;
+			ValueRefusal why;
 			if (!ToScriptValue(context, value, read, 0, why)) return JS_EXCEPTION;
 			const std::string refused =
 				WriteQueryField(*JsOf(context).World, *params, QUERY_FIELDS[field], read);
@@ -909,20 +1050,56 @@ namespace engine::script {
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CFUNC_DEF("Evaluate", 1, NumberSequenceEvaluate)
+				JS_CFUNC_DEF("Evaluate", 1, NumberSequenceEvaluate),
+				JS_CGETSET_DEF("Keypoints", NumberSequenceKeypoints, nullptr),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, NumberSequenceNew)};
 			Install<NumberSequence>(
-				context, global, bound.NumberSequenceClass, "NumberSequence", members, 1, constructors, 1
+				context, global, bound.NumberSequenceClass, "NumberSequence", members, 2, constructors, 1
 			);
 		}
 		{
 			static const JSCFunctionListEntry members[] = {
-				JS_CFUNC_DEF("Evaluate", 1, ColorSequenceEvaluate)
+				JS_CFUNC_DEF("Evaluate", 1, ColorSequenceEvaluate),
+				JS_CGETSET_DEF("Keypoints", ColorSequenceKeypoints, nullptr),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, ColorSequenceNew)};
 			Install<ColorSequence>(
-				context, global, bound.ColorSequenceClass, "ColorSequence", members, 1, constructors, 1
+				context, global, bound.ColorSequenceClass, "ColorSequence", members, 2, constructors, 1
+			);
+		}
+		{
+			static const JSCFunctionListEntry members[] = {
+				JS_CGETSET_MAGIC_DEF("Time", NumberKeypointGet, nullptr, static_cast<int>(KeypointField::Time)),
+				JS_CGETSET_MAGIC_DEF(
+					"Value", NumberKeypointGet, nullptr, static_cast<int>(KeypointField::Value)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"Envelope", NumberKeypointGet, nullptr, static_cast<int>(KeypointField::Envelope)
+				),
+			};
+			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 3, NumberKeypointNew)};
+			Install<NumberKeypoint>(
+				context,
+				global,
+				bound.NumberKeypointClass,
+				"NumberSequenceKeypoint",
+				members,
+				3,
+				constructors,
+				1
+			);
+		}
+		{
+			static const JSCFunctionListEntry members[] = {
+				JS_CGETSET_MAGIC_DEF("Time", ColorKeypointGet, nullptr, static_cast<int>(KeypointField::Time)),
+				JS_CGETSET_MAGIC_DEF(
+					"Value", ColorKeypointGet, nullptr, static_cast<int>(KeypointField::Value)
+				),
+			};
+			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 2, ColorKeypointNew)};
+			Install<ColorKeypoint>(
+				context, global, bound.ColorKeypointClass, "ColorSequenceKeypoint", members, 2, constructors, 1
 			);
 		}
 		{
@@ -937,11 +1114,20 @@ namespace engine::script {
 				JS_CGETSET_MAGIC_DEF(
 					"Reverses", TweenInfoGet, nullptr, static_cast<int>(TweenInfoField::Reverses)
 				),
+				JS_CGETSET_MAGIC_DEF(
+					"EasingStyle", TweenInfoGet, nullptr, static_cast<int>(TweenInfoField::EasingStyle)
+				),
+				JS_CGETSET_MAGIC_DEF(
+					"EasingDirection",
+					TweenInfoGet,
+					nullptr,
+					static_cast<int>(TweenInfoField::EasingDirection)
+				),
 				JS_CFUNC_DEF("Evaluate", 1, TweenInfoEvaluate),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 6, TweenInfoNew)};
 			Install<TweenInfo>(
-				context, global, bound.TweenInfoClass, "TweenInfo", members, 5, constructors, 1
+				context, global, bound.TweenInfoClass, "TweenInfo", members, 7, constructors, 1
 			);
 		}
 		{
@@ -963,6 +1149,62 @@ namespace engine::script {
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 1, RandomNew)};
 			Install<RandomStream>(context, global, bound.RandomClass, "Random", members, 4, constructors, 1);
 		}
+	}
+
+	bool ReadDataValue(JSContext *context, JSValueConst value, ScriptValue &out) {
+		const JsContext &bound = JsOf(context);
+		const auto read = [&]<class T>(std::type_identity<T>, JSClassID id) {
+			const void *held = JS_GetOpaque(value, id);
+			if (held != nullptr) out = ScriptValue::Of(*static_cast<const T *>(held));
+			return held != nullptr;
+		};
+		if (EnumMember item; ReadAnyJsEnumValue(context, value, item)) {
+			out = ScriptValue::Of(item);
+			return true;
+		}
+		return read(std::type_identity<Vector2>(), bound.Vector2Class) ||
+			   read(std::type_identity<UDim>(), bound.UDimClass) ||
+			   read(std::type_identity<UDim2>(), bound.UDim2Class) ||
+			   read(std::type_identity<Rect>(), bound.RectClass) ||
+			   read(std::type_identity<AABB>(), bound.Region3Class) ||
+			   read(std::type_identity<Ray>(), bound.RayClass) ||
+			   read(std::type_identity<NumberRange>(), bound.NumberRangeClass) ||
+			   read(std::type_identity<NumberKeypoint>(), bound.NumberKeypointClass) ||
+			   read(std::type_identity<ColorKeypoint>(), bound.ColorKeypointClass) ||
+			   read(std::type_identity<NumberSequence>(), bound.NumberSequenceClass) ||
+			   read(std::type_identity<ColorSequence>(), bound.ColorSequenceClass) ||
+			   read(std::type_identity<TweenInfo>(), bound.TweenInfoClass);
+	}
+
+	JSValue MakeDataValue(JSContext *context, const DataValue &value) {
+		const JsContext &bound = JsOf(context);
+		return std::visit(
+			[&]<class T>(const T &held) -> JSValue {
+				if constexpr (std::is_same_v<T, EnumMember>)
+					return MakeJsEnumItem(context, held.Enum, held.Member);
+				else if constexpr (std::is_same_v<T, Vector2>) return Wrap(context, bound.Vector2Class, held);
+				else if constexpr (std::is_same_v<T, UDim>) return Wrap(context, bound.UDimClass, held);
+				else if constexpr (std::is_same_v<T, UDim2>) return Wrap(context, bound.UDim2Class, held);
+				else if constexpr (std::is_same_v<T, Rect>) return Wrap(context, bound.RectClass, held);
+				else if constexpr (std::is_same_v<T, AABB>) return Wrap(context, bound.Region3Class, held);
+				else if constexpr (std::is_same_v<T, Ray>) return Wrap(context, bound.RayClass, held);
+				else if constexpr (std::is_same_v<T, NumberRange>)
+					return Wrap(context, bound.NumberRangeClass, held);
+				else if constexpr (std::is_same_v<T, NumberKeypoint>)
+					return Wrap(context, bound.NumberKeypointClass, held);
+				else if constexpr (std::is_same_v<T, ColorKeypoint>)
+					return Wrap(context, bound.ColorKeypointClass, held);
+				else if constexpr (std::is_same_v<T, NumberSequence>)
+					return Wrap(context, bound.NumberSequenceClass, held);
+				else if constexpr (std::is_same_v<T, ColorSequence>)
+					return Wrap(context, bound.ColorSequenceClass, held);
+				else {
+					static_assert(std::is_same_v<T, TweenInfo>);
+					return Wrap(context, bound.TweenInfoClass, held);
+				}
+			},
+			value
+		);
 	}
 
 	RaycastParams *AsRaycastParams(JSContext *context, JSValueConst value) {

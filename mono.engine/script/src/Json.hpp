@@ -17,7 +17,7 @@ namespace engine::script {
 	// Appends `value` as JSON text. Sorts map entries in place.
 	//
 	// @return Null, or why the value has no JSON form.
-	const char *WriteJsonText(ScriptValue &value, std::string &out);
+	std::string WriteJsonText(ScriptValue &value, std::string &out);
 
 	// Reads exactly one JSON value from `text`, with only white space after it.
 	//

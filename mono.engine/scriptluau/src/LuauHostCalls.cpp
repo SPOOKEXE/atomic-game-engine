@@ -281,6 +281,11 @@ namespace engine::script {
 				return;
 			}
 
+			case HostTag::Data:
+				if (value.Data != nullptr) PushScriptValue(state, *value.Data);
+				else lua_pushnil(state);
+				return;
+
 			case HostTag::Array: {
 				lua_newtable(state);
 				for (size_t at = 0; at < value.Items.size(); at++) {

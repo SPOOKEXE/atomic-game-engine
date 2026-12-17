@@ -231,11 +231,9 @@ namespace engine::script {
 	//
 	// **All six methods are neutral**, and the last two to get there are the ones
 	// worth naming: `GetBoundActionInfo` and `GetAllBoundActionInfo` answer a
-	// record holding a list of `Enum.KeyCode` members, and an `EnumItem` has no
-	// neutral return - `ScriptValue` has no tag for one, and inventing a record
-	// return for one service's shape is what `ScriptCall.hpp` says the interface
-	// is not for. `ScriptCall::ReturnBoundAction` over a `BoundActionReport` is
-	// what closed it, which is the split `ReturnInputObjects` was already on.
+	// record holding a list of `Enum.KeyCode` members, through
+	// `ScriptCall::ReturnBoundAction` over a `BoundActionReport`, the split
+	// `ReturnInputObjects` is on.
 	//
 	// **The stack is a walk and not a lookup**, because a handler answers
 	// `Enum.ContextActionResult` - see `ActionStack::ClaimingFrom`.

@@ -56,7 +56,7 @@ namespace engine::script {
 				return 0;
 			}
 			ScriptValue value;
-			CodecStatus why = CodecStatus::Ok;
+			ValueRefusal why;
 			if (!lua_isnil(state, 3) && !lua_isboolean(state, 3) && !lua_isstring(state, 3))
 				luaL_errorL(state, "RaycastParams.%s cannot hold that", std::string(field).c_str());
 			(void)ReadScriptValue(state, 3, value, 0, why);

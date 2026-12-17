@@ -63,7 +63,7 @@ namespace engine::script {
 
 			if (!call.ReadValue(index, value, why)) {
 				call.Raise(
-					(std::string("the value cannot cross a world boundary: ") + Describe(why)).c_str()
+					("the value cannot cross a world boundary: " + call.Refused(why)).c_str()
 				);
 			}
 

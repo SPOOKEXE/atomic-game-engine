@@ -113,15 +113,9 @@ namespace engine::script {
 
 		// --- the two that report ----------------------------------------------
 		//
-		// **Luau's alone until v0.16, and what closed them was a report rather
-		// than a rewrite.** Each answers a record holding a list of
-		// enum members, and `ScriptCall` can return a `ScriptValue`,
-		// which has no tag for an `EnumItem` - and must not gain one, because a
-		// `ScriptValue` crosses a world and `Codec.hpp` is a wire format. The
-		// answer is the one `UserInputService`'s `InputObject` already proved:
-		// `BoundActionReport` is the fact, each adapter builds its own record and
-		// its own `EnumItem`s, and neither the wire format nor the interface
-		// learns what a `ContextActionService` is.
+		// Each answers a record holding a list of enum members, as
+		// `UserInputService`'s `InputObject` does: `BoundActionReport` is the fact
+		// and each adapter builds its own record and its own `EnumItem`s.
 
 		// One action's report, with `stackOrder` inverted.
 		//

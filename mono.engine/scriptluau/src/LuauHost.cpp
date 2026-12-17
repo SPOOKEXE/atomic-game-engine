@@ -72,20 +72,10 @@ namespace engine::script {
 			return static_cast<int64_t>(UtcOffsetNow(*context.World, context.Clock)) * 1000;
 		}
 
-		void PushDateTime(lua_State *state, int64_t millis) {
-			if (!datetime::InRange(millis)) {
-				luaL_errorL(state, "DateTime is out of range: it holds the years 1400 through 9999");
-			}
-			void *memory = lua_newuserdatatagged(state, sizeof(int64_t), TAG_DATETIME);
-			*static_cast<int64_t *>(memory) = millis;
-			luaL_getmetatable(state, "DateTime");
-			lua_setmetatable(state, -2);
-		}
-
 		int64_t CheckDateTime(lua_State *state, int index) {
-			const void *value = lua_touserdatatagged(state, index, TAG_DATETIME);
-			if (value == nullptr) luaL_typeerrorL(state, index, "DateTime");
-			return *static_cast<const int64_t *>(value);
+			int64_t millis = 0;
+			if (!ReadDateTime(state, index, millis)) luaL_typeerrorL(state, index, "DateTime");
+			return millis;
 		}
 
 		// The fields `fromUniversalTime` and `fromLocalTime` take, defaulting to
@@ -551,5 +541,22 @@ namespace engine::script {
 		lua_setglobal(state, "setfenv");
 		lua_pushcfunction(state, RefuseRequire, "require");
 		lua_setglobal(state, "require");
+	}
+
+	void PushDateTime(lua_State *state, int64_t millis) {
+		if (!datetime::InRange(millis)) {
+			luaL_errorL(state, "DateTime is out of range: it holds the years 1400 through 9999");
+		}
+		void *memory = lua_newuserdatatagged(state, sizeof(int64_t), TAG_DATETIME);
+		*static_cast<int64_t *>(memory) = millis;
+		luaL_getmetatable(state, "DateTime");
+		lua_setmetatable(state, -2);
+	}
+
+	bool ReadDateTime(lua_State *state, int index, int64_t &millis) {
+		const void *value = lua_touserdatatagged(state, index, TAG_DATETIME);
+		if (value == nullptr) return false;
+		millis = *static_cast<const int64_t *>(value);
+		return true;
 	}
 }

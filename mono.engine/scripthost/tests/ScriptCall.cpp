@@ -1963,9 +1963,7 @@ TEST_CASE("a service property is live in both languages", "[scripting][scriptcal
 
 		// **An enum-valued property, which is the one that could genuinely have
 		// failed to cross.** `ScriptCall::ReturnEnum` is what lets it: the two
-		// VMs spell an `EnumItem` differently and each builds its own, where a
-		// `ScriptValue` - which crosses a world - has no tag for one and must not
-		// gain one.
+		// VMs spell an `EnumItem` differently and each builds its own.
 		// A bare string where an `EnumItem` is expected is the same latitude
 		// `part.AlphaMode = "Transparency"` has, from one `ScriptCall::ReadEnum`.
 		{"MouseBehavior round-trips as an EnumItem and takes a bare member name",

@@ -2138,6 +2138,7 @@ declare NumberRange: {
 export type EngineAttribute =
 	boolean | number | string | Vector3 | Color3 | CFrame
 	| Vector2 | UDim | UDim2 | Rect | NumberRange | NumberSequence | ColorSequence
+	| EnumItem
 
 declare extern type NumberSequenceKeypoint with
 	read Time: number
@@ -4225,7 +4226,21 @@ declare extern type RemoteEvent extends Instance with
 	OnClientEvent: RemoteClientEventSignal
 end
 
+declare extern type RemoteFunction extends Instance with
+	function InvokeServer(self, ...: any): ...any
+	function InvokeClient(self, player: Player, ...: any): ...any
+	write OnServerInvoke: ((player: Player, ...any) -> ...any)?
+	write OnClientInvoke: ((...any) -> ...any)?
+end
+
 declare extern type BindableEvent extends Instance with
+	function Fire(self, ...: any): ()
+	read Event: RemoteClientEventSignal
+end
+
+declare extern type BindableFunction extends Instance with
+	function Invoke(self, ...: any): ...any
+	write OnInvoke: ((...any) -> ...any)?
 end
 
 declare extern type TeleportOptions extends Instance with
@@ -6431,8 +6446,9 @@ declare extern type HttpService with
 	--
 	-- Keys are written in sorted order, so one table is one document on every
 	-- run. Raises for a cycle, for nesting past sixteen deep, for a NaN or an
-	-- infinity, and for anything with no JSON form - an `Instance`, a function,
-	-- a `Vector3`, a `Color3` or a `CFrame`.
+	-- infinity, and for anything with no JSON form - an `Instance`, a function
+	-- or a datatype such as `Vector3` - naming its type and its place. A buffer
+	-- is written as Roblox writes it and `JSONDecode` gives the buffer back.
 	function JSONEncode(self, value: any): string
 
 	-- Arrays come back **one-based**, which is what `#` and `ipairs` mean.
@@ -7288,7 +7304,9 @@ type CreatableInstances = {
 	LocalScript: LocalScript,
 	ModuleScript: ModuleScript,
 	RemoteEvent: RemoteEvent,
+	RemoteFunction: RemoteFunction,
 	BindableEvent: BindableEvent,
+	BindableFunction: BindableFunction,
 	TeleportOptions: TeleportOptions,
 	ParticleEmitter: ParticleEmitter,
 	Beam: Beam,

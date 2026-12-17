@@ -34,7 +34,7 @@ namespace engine::script {
 		void Encode(ScriptCall &call) {
 			ScriptValue scene;
 			CodecStatus why = CodecStatus::Ok;
-			if (!call.ReadValue(0, scene, why)) call.Raise((std::string("Encode: ") + Describe(why)).c_str());
+			if (!call.ReadValue(0, scene, why)) call.Raise(("Encode: " + call.Refused(why, "has no glTF form")).c_str());
 			std::vector<std::byte> glb;
 			std::string failure;
 			if (!gltf::Encode(scene, glb, failure)) call.Raise(("Encode: " + failure).c_str());

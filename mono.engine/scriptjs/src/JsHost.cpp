@@ -267,6 +267,8 @@ namespace engine::script {
 				return JS_NewUint8ArrayCopy(
 					context, reinterpret_cast<const uint8_t *>(value.Text.data()), value.Text.size()
 				);
+			case HostTag::Data:
+				return value.Data != nullptr ? FromScriptValue(context, *value.Data) : JS_NULL;
 			case HostTag::Array: {
 				JSValue array = JS_NewArray(context);
 				for (size_t index = 0; index < value.Items.size(); index++) {

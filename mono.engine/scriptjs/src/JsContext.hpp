@@ -30,8 +30,10 @@
 #include <engine/script/DepartedInstances.hpp>
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/InputEdges.hpp>
+#include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProfileSpans.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
@@ -42,6 +44,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
@@ -281,6 +284,8 @@ namespace engine::script {
 		JSClassID NumberRangeClass = 0;
 		JSClassID NumberSequenceClass = 0;
 		JSClassID ColorSequenceClass = 0;
+		JSClassID NumberKeypointClass = 0;
+		JSClassID ColorKeypointClass = 0;
 		JSClassID TweenInfoClass = 0;
 		JSClassID RayClass = 0;
 		JSClassID RandomClass = 0;
@@ -373,6 +378,25 @@ namespace engine::script {
 			std::string Failure;
 		};
 		std::unordered_map<uint64_t, HostAwait> AwaitedHostCalls;
+
+		// The promise each open `RemoteFunction` question settles.
+		std::unordered_map<uint64_t, HostAwait> AwaitedAnswers;
+
+		// The `OnInvoke`, `OnServerInvoke` and `OnClientInvoke` in force.
+		InvokeCallbacks InvokeHandlers;
+
+		// One of those that has not settled, and who gets its answer: the promise
+		// an `Invoke` returned, or the far end of a question.
+		struct Invocation {
+			ecs::Entity Source = ecs::NULL_ENTITY;
+			HostAwait Caller;
+			std::optional<RemoteEventArrival> Question;
+		};
+		std::unordered_map<uint64_t, Invocation> Invocations;
+		uint64_t LastInvocation = 0;
+
+		// How many `BindableEvent.Fire` calls are running inside each other.
+		uint32_t BindableDepth = 0;
 		std::vector<HostResolution> HostResolutions;
 
 		EditableMeshJobs EditableMeshes;

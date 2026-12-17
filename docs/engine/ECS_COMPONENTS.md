@@ -487,7 +487,7 @@ state until v0.19.
 | `script.CodeSourceContainerSelector` | 1 | 1 | yes | yes | . | . | . | Which language container the script actually runs, and the one part of the script trio a game may set at run time. Absent means Luau. |
 | `script.DataCaptureDriver` | 8 | 8 | yes | . | . | . | yes | Per-world singleton holding the scene's retained data-capture callback. The client invokes it only at a paused capture barrier, and snapshot restore clears the VM-local handle. |
 | `script.Disabled` | 0 | 1 | . | . | . | . | yes | A tag: the host must not run this script. Presence moves it to a different archetype so the run loop never visits the row at all. |
-| `script.EventNarratives` | 160 | 8 | yes | . | . | . | yes | Per-world canonical bundle of validated script-declared narrative records, retained for data-scene reads and checkpoint serialization. |
+| `script.EventNarratives` | 176 | 8 | yes | . | . | . | yes | Per-world canonical bundle of validated script-declared narrative records, retained for data-scene reads and checkpoint serialization. |
 | `script.JavaScriptSourceContainer` | 4 | 4 | yes | . | . | . | . | Where a script's JavaScript program is read from, as an asset-relative path. A separate component, so a world of Luau scripts pays nothing for the column. |
 | `script.LuaSourceContainer` | 4 | 4 | yes | . | . | . | . | Where a script's Luau program is read from, as an asset-relative path. Deliberately not scriptable, which is the sandbox boundary rather than a preference. |
 | `script.NpcBehaviour` | 0 | 1 | yes | . | . | . | yes | A tag: the behaviour cadence owns this NPC's movement. The committed direction lives on its Humanoid MoveDirection. |
@@ -501,7 +501,7 @@ state until v0.19.
 | `script.ProceduralQueueOwner` | 16 | 8 | yes | . | . | . | yes | Transient per-store procedural job host shared by runtime leases; teardown cancels and joins copied work, and snapshots restore an empty owner. |
 | `script.ProceduralSceneRegion` | 96 | 8 | yes | . | . | . | yes | Derived aggregate mesh ranges and canonical content digest for one procedural region; snapshot restore clears the local geometry index. |
 | `script.Program` | 40 | 8 | yes | . | . | . | yes | The mirrored text of the source a client-runnable script points at, with the path it was read for as the freshness key. Written only by the mirror pass. |
-| `script.RemoteTraffic` | 208 | 8 | yes | . | . | . | yes | Per-world singleton queues of `RemoteEvent` calls: a client's requests, the authority's pushes for each player, and arrivals no script listens to yet. A restored world starts with none. |
+| `script.RemoteTraffic` | 264 | 8 | yes | . | . | . | yes | Per-world singleton queues of `RemoteEvent` calls: a client's requests, the authority's pushes for each player, and arrivals no script listens to yet. A restored world starts with none. |
 | `script.ScriptClock` | 24 | 8 | yes | yes | . | . | yes | Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and which world tick was last observed. |
 | `script.SourceCache` | 40 | 8 | yes | . | . | . | yes | Per-world singleton table of script text keyed by asset path, in the order programs were first set, with a write counter that makes noticing a change cheap. |
 | `script.SourceRoot` | 32 | 8 | . | . | . | . | yes | Per-world singleton folder that relative script source paths are read from on a cache miss, set from a Rojo project file's folder. |

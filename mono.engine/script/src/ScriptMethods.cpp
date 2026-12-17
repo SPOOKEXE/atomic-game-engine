@@ -2917,7 +2917,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 196> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 199> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -3078,6 +3078,10 @@ namespace engine::script {
 			{"FireServer", FireServerMethod},
 			{"FireClient", FireClientMethod},
 			{"FireAllClients", FireAllClientsMethod},
+			{"InvokeServer", InvokeServerMethod, "RemoteFunction"},
+			{"InvokeClient", InvokeClientMethod, "RemoteFunction"},
+			{"Fire", [](ScriptCall &call) { call.FireBindable(); }, "BindableEvent"},
+			{"Invoke", [](ScriptCall &call) { call.InvokeBindable(); }, "BindableFunction"},
 
 			{"CreateCharacter", CharacterServiceCreateCharacter},
 			{"GetOutfits", CharacterServiceGetOutfits},

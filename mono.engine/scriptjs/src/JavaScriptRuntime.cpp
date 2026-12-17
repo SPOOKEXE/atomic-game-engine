@@ -1181,12 +1181,22 @@ namespace engine::script {
 		const auto remoteKind = [](bool toServer) {
 			return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
 		};
+		const InvokeCallbacks &callbacks = JsOf(Context).InvokeHandlers;
 		for (const RemoteEventArrival &call :
 			 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
-				 return signals.Connected(remoteKind(toServer), event);
+				 return signals.Connected(remoteKind(toServer), event) ||
+						callbacks.Find(event, toServer ? InvokeKind::Server : InvokeKind::Client).has_value();
 			 })) {
 			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
 				budget->Base = budget->Taken;
+			if (call.Kind == RemoteCallKind::Ask) {
+				AnswerJsQuestion(Context, call);
+				continue;
+			}
+			if (call.Kind != RemoteCallKind::Fire) {
+				ResumeJsAnswer(Context, call);
+				continue;
+			}
 			std::vector<JSValue> arguments;
 			arguments.reserve(call.Arguments.Items.size() + 1);
 			if (call.ToServer) arguments.push_back(MakeJsInstance(Context, call.Sender));

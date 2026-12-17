@@ -568,7 +568,7 @@ namespace engine::script::gltf {
 			Set(document, "extras", *extras);
 
 		std::string json;
-		if (const char *why = WriteJsonText(document, json)) {
+		if (const std::string why = WriteJsonText(document, json); !why.empty()) {
 			failure = std::string("the document has no JSON form: ") + why;
 			return false;
 		}

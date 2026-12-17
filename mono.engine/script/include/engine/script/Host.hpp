@@ -56,6 +56,7 @@
 #include <engine/ecs/Entity.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,6 +64,8 @@
 #include <vector>
 
 namespace engine::script {
+
+	struct ScriptValue;
 
 	// What a `HostValue` carries.
 	//
@@ -91,6 +94,10 @@ namespace engine::script {
 		//
 		// @since v0.26.1
 		Buffer,
+
+		// Any other value a `ScriptValue` holds, such as a `UDim2` in teleport
+		// data. Only a host answers one.
+		Data,
 	};
 
 	// A function in a script's VM that a host may call later.
@@ -177,6 +184,9 @@ namespace engine::script {
 		core::Color3 Colour;
 		core::CFrame Frame;
 		//@}
+
+		// Set for `Data`.
+		std::shared_ptr<const ScriptValue> Data;
 
 		// Constructs nil.
 		HostValue() = default;

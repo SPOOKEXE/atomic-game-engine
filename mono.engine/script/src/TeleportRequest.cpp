@@ -83,8 +83,12 @@ namespace engine::script {
 				}
 				return result;
 			}
+			default: {
+				HostValue result(HostTag::Data);
+				result.Data = std::make_shared<const ScriptValue>(value);
+				return result;
 			}
-			return {};
+			}
 		}
 
 		TeleportRequestResult Invalid(std::string message) {

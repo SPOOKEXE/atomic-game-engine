@@ -280,6 +280,13 @@ namespace engine::script {
 				PushSignal(state, SignalKind::Changed, instance);
 				return 1;
 			}
+			if (name == "Event" &&
+				store.IsA(instance, ecs::Classes::Find(core::Name("BindableEvent")))) {
+				PushSignal(state, SignalKind::BindableEvent, instance);
+				return 1;
+			}
+			if (InvokeKindNamed(store, instance, name).has_value())
+				luaL_errorL(state, "%s can only be assigned, not read", field);
 			if (name == "OnServerEvent" && IsRemoteEvent(store, instance)) {
 				PushSignal(state, SignalKind::RemoteEvent, instance);
 				return 1;
@@ -459,6 +466,8 @@ namespace engine::script {
 				if (std::string_view(field) != "Parent" || lua_isnil(state, 3)) return 0;
 				luaL_errorL(state, "a destroyed instance cannot be given a Parent");
 			}
+
+			if (WriteInvokeCallback(state, instance, field, 3)) return 0;
 
 			const PropertyDescriptor *property = ScriptableProperty(store, instance, field);
 			if (property == nullptr && WriteHostMember(state, instance, field, 3)) {

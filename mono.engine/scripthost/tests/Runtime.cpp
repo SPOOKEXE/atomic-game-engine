@@ -282,7 +282,7 @@ TEST_CASE("a script is refused what the surface does not declare, in both langua
 	}
 }
 
-TEST_CASE("the sandbox has no debug library, no machine clock and frozen globals", "[script]") {
+TEST_CASE("the sandbox reaches no environment, no machine clock and frozen globals", "[script]") {
 	RegisterClasses();
 	Store store("script_test");
 
@@ -292,7 +292,7 @@ TEST_CASE("the sandbox has no debug library, no machine clock and frozen globals
 	// script rewriting the environment the next one runs in is what the frozen
 	// globals prevent.
 	const auto luau = MakeRuntime(store, Language::Luau);
-	REQUIRE(luau->Run("assert(debug == nil, 'debug is reachable')"));
+	REQUIRE(luau->Run("assert(debug.getregistry == nil and debug.getupvalue == nil, 'debug reaches in')"));
 	REQUIRE(luau->Run("assert(os.getenv == nil and os.exit == nil, 'Luau os is reachable')"));
 	REQUIRE(luau->Run("assert(type(os.clock) == 'function', 'the engine os is missing')"));
 	CHECK_FALSE(luau->Run("math.floor = function() return 0 end"));

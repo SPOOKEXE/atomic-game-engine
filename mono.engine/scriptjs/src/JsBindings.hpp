@@ -150,6 +150,27 @@ namespace engine::script {
 	// Class-specific members stay off the shared instance vocabulary.
 	void InstallJsRemoteEventMembers(JSContext *context, JSValueConst prototype);
 
+	// `Event` and the callback members, on the prototype of the class `sample` is.
+	void InstallJsCallbackMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample);
+
+	// A new promise and the settlers that will end it.
+	JsContext::HostAwait MakeJsAwait(JSContext *context, JSValue &promise);
+
+	// `event.Fire(...)`. `false` leaves the refusal on the context.
+	bool FireJsBindable(JSContext *context, ecs::Entity event, int count, JSValueConst *values);
+
+	// `function.Invoke(...)`, as a promise or an exception.
+	JSValue InvokeJsBindable(JSContext *context, ecs::Entity function, int count, JSValueConst *values);
+
+	// Runs the callback a `RemoteFunction` question names and sends its answer.
+	void AnswerJsQuestion(JSContext *context, const RemoteEventArrival &question);
+
+	// Settles the promise of whoever asked.
+	void ResumeJsAnswer(JSContext *context, const RemoteEventArrival &answer);
+
+	// Ends every waiting callback of a script that is gone.
+	void DropJsInvocations(JSContext *context, ecs::Entity source);
+
 	// Puts a `VideoFrame`'s five signals on its own prototype, ahead of the ones
 	// every instance answers.
 	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype);
@@ -552,13 +573,26 @@ namespace engine::script {
 	// **The same tree the Luau side builds**, which is what makes "identical
 	// bytes from both VMs" a property of the format rather than of either
 	// binding.
+	//
+	// @param why Set when the answer is `false`, with the type and the place of
+	//            the value that was refused.
 	bool ToScriptValue(
 		JSContext *context,
 		JSValueConst value,
 		ScriptValue &out,
 		uint32_t depth,
-		CodecStatus &why,
+		ValueRefusal &why,
 		ValueReadBudget *budget = nullptr
 	);
 	JSValue FromScriptValue(JSContext *context, const ScriptValue &value);
+
+	// One of the datatypes in `DataValue`, to the shared tree and back. Reading
+	// answers `false` for any other value.
+	//@{
+	bool ReadDataValue(JSContext *context, JSValueConst value, ScriptValue &out);
+	JSValue MakeDataValue(JSContext *context, const DataValue &value);
+	//@}
+
+	// The enum and the member of an `EnumItem`, or `false` for another value.
+	bool ReadAnyJsEnumValue(JSContext *context, JSValueConst value, EnumMember &out);
 }

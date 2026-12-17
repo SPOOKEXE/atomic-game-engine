@@ -2533,13 +2533,6 @@ TEST_CASE("the window's focus edges reach a script", "[scripting]") {
 }
 
 TEST_CASE("a bound action can say what it claimed, in both languages", "[scripting]") {
-	// **Luau's alone until v0.16, and the gap was invisible from here.** The
-	// two reporting methods answer a record holding `Enum.KeyCode` members and
-	// `ScriptValue` has no tag for an `EnumItem`, so they stayed in
-	// `ServiceSurface::LuauMethods` while the other four crossed -
-	// `ScriptCall::ReturnBoundAction` is what closed it, by making the *fact* a
-	// `BoundActionReport` and leaving each VM to build its own record.
-	//
 	// Both halves assert the same six things, so a divergence in the record's
 	// field names, its key order or its `stackOrder` direction fails in exactly
 	// one language and says which.

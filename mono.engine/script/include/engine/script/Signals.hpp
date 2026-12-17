@@ -68,6 +68,10 @@ namespace engine::script {
 		// `RemoteEvent.OnClientEvent`. The subject is the event instance.
 		RemoteClientEvent,
 
+		// `BindableEvent.Event`. The subject is the event instance. Fired inside
+		// `Fire` and never queued.
+		BindableEvent,
+
 		// `UserInputService` events. One per world and filtered by their public
 		// signal name. Separate from `PropertyChanged` because controller state is
 		// a resource change, not an instance property event, and the generic change

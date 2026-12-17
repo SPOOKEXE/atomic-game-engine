@@ -268,13 +268,9 @@ namespace engine::script {
 	// One bound action as a script sees it, which is Roblox's
 	// `GetBoundActionInfo` record.
 	//
-	// **`InputReport`'s shape one door along, and it is here for that struct's
-	// reason.** The record holds `Enum.KeyCode` members, and `ScriptValue` - the
-	// tree a method may return - has no tag for an `EnumItem` and must not gain
-	// one, because it crosses a world and `Codec.hpp` is a wire format. So the
-	// *fact* is one struct and only the wrapper is two: each VM builds the table
-	// or object and its own `EnumItem`s from this, exactly as each builds its own
-	// `InputObject`.
+	// `InputReport`'s shape one door along: the *fact* is one struct and only the
+	// wrapper is two. Each VM builds the table or object and its own `EnumItem`s
+	// from this, exactly as each builds its own `InputObject`.
 	//
 	// **The claims arrive as enum member names rather than as ordinals**, so
 	// `scene::Describe` is called once here rather than once per adapter - the

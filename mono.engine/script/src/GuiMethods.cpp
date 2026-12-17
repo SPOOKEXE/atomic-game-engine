@@ -416,6 +416,24 @@ namespace engine::script {
 			return nullptr;
 		}
 
+		// The datatypes an attribute and a script value both hold.
+		bool DatatypeAttribute(const DataValue &value, ecs::AttributeValue &out) {
+			const auto keep = [&](ecs::PropertyType type, auto ecs::AttributeValue::*field) {
+				const auto *held = std::get_if<std::remove_cvref_t<decltype(out.*field)>>(&value);
+				if (held == nullptr) return false;
+				out.Type = type;
+				out.*field = *held;
+				return true;
+			};
+			return keep(ecs::PropertyType::Vector2, &ecs::AttributeValue::Vector2) ||
+				   keep(ecs::PropertyType::UDim, &ecs::AttributeValue::UDim) ||
+				   keep(ecs::PropertyType::UDim2, &ecs::AttributeValue::UDim2) ||
+				   keep(ecs::PropertyType::Rect, &ecs::AttributeValue::Rect) ||
+				   keep(ecs::PropertyType::NumberRange, &ecs::AttributeValue::NumberRange) ||
+				   keep(ecs::PropertyType::NumberSequence, &ecs::AttributeValue::NumberSequence) ||
+				   keep(ecs::PropertyType::ColorSequence, &ecs::AttributeValue::ColorSequence);
+		}
+
 		bool Attribute(const ScriptValue &value, ecs::AttributeValue &out) {
 			switch (value.Tag) {
 			case ValueTag::False:
@@ -443,13 +461,9 @@ namespace engine::script {
 				out.Type = ecs::PropertyType::CFrame;
 				out.CFrame = value.Frame;
 				return true;
-			case ValueTag::Nil:
-			case ValueTag::Array:
-			case ValueTag::Map:
-			case ValueTag::Instance:
-				return false;
+			default:
+				return value.Data != nullptr && DatatypeAttribute(*value.Data, out);
 			}
-			return false;
 		}
 
 		bool VirtualPage(const ScriptValue &source, gui::VirtualPage &out) {

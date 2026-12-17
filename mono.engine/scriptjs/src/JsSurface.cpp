@@ -412,17 +412,6 @@ namespace engine::script {
 			return MakeJsSignal(context, Kind, instance);
 		}
 
-		// --- the codec bridge ------------------------------------------------
-
-		bool ObjectToScriptValue(
-			JSContext *context,
-			JSValueConst value,
-			ScriptValue &out,
-			uint32_t depth,
-			CodecStatus &why,
-			ValueReadBudget *budget
-		);
-
 		// --- task ------------------------------------------------------------
 
 		// A promise, with its resolver kept for the barrier to call.
@@ -978,14 +967,8 @@ namespace engine::script {
 
 		// --- typeOf and warn -------------------------------------------------
 
-		// `typeOf(value)` - **not `typeof`**, which is a JavaScript keyword and
-		// cannot be rebound. Luau's is an ordinary global reading a `__type`
-		// metafield; this is a function, and the difference is the language's.
-		JSValue TypeOf(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
-			if (argc < 1) {
-				return JS_NewString(context, "nil");
-			}
-
+		// A value's type as `typeOf` spells it, or "table" for any other object.
+		const char *TypeNameOf(JSContext *context, JSValueConst value) {
 			JsContext &bound = JsOf(context);
 			const struct {
 				JSClassID Class;
@@ -1003,6 +986,8 @@ namespace engine::script {
 				{bound.NumberRangeClass, "NumberRange"},
 				{bound.NumberSequenceClass, "NumberSequence"},
 				{bound.ColorSequenceClass, "ColorSequence"},
+				{bound.NumberKeypointClass, "NumberSequenceKeypoint"},
+				{bound.ColorKeypointClass, "ColorSequenceKeypoint"},
 				{bound.TweenInfoClass, "TweenInfo"},
 				{bound.RayClass, "Ray"},
 				{bound.RandomClass, "Random"},
@@ -1015,27 +1000,37 @@ namespace engine::script {
 			};
 
 			for (const auto &entry : CLASSES) {
-				if (JS_GetOpaque(argv[0], entry.Class) != nullptr) {
-					return JS_NewString(context, entry.Name);
+				if (JS_GetOpaque(value, entry.Class) != nullptr) {
+					return entry.Name;
 				}
 			}
 
-			if (JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) {
-				return JS_NewString(context, "nil");
+			if (JS_IsNull(value) || JS_IsUndefined(value)) {
+				return "nil";
 			}
-			if (JS_IsBool(argv[0])) {
-				return JS_NewString(context, "boolean");
+			if (JS_IsBool(value)) {
+				return "boolean";
 			}
-			if (JS_IsNumber(argv[0])) {
-				return JS_NewString(context, "number");
+			if (JS_IsNumber(value)) {
+				return "number";
 			}
-			if (JS_IsString(argv[0])) {
-				return JS_NewString(context, "string");
+			if (JS_IsString(value)) {
+				return "string";
 			}
-			if (JS_IsFunction(context, argv[0])) {
-				return JS_NewString(context, "function");
+			if (JS_IsFunction(context, value)) {
+				return "function";
 			}
-			return JS_NewString(context, "table");
+			if (JS_IsSymbol(value)) return "symbol";
+			if (JS_IsBigInt(value)) return "bigint";
+			if (JS_IsArrayBuffer(value) || JS_GetTypedArrayType(value) >= 0) return "buffer";
+			return "table";
+		}
+
+		// `typeOf(value)` - **not `typeof`**, which is a JavaScript keyword and
+		// cannot be rebound. Luau's is an ordinary global reading a `__type`
+		// metafield; this is a function, and the difference is the language's.
+		JSValue TypeOf(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+			return JS_NewString(context, argc < 1 ? "nil" : TypeNameOf(context, argv[0]));
 		}
 
 		JSValue Warn(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
@@ -1068,12 +1063,41 @@ namespace engine::script {
 			return status >= 0 && characters >= 0 && static_cast<uint64_t>(characters) <= CODEC_MAX_BYTES &&
 				   static_cast<uint64_t>(characters) < budget->Remaining / 2;
 		}
+		// An `ArrayBuffer`, or the bytes a typed array covers.
+		bool BytesToScriptValue(
+			JSContext *context,
+			JSValueConst value,
+			ScriptValue &out,
+			ValueRefusal &why,
+			ValueReadBudget *budget
+		) {
+			size_t offset = 0;
+			size_t size = 0;
+			size_t whole = 0;
+			const uint8_t *bytes = nullptr;
+			if (JS_IsArrayBuffer(value)) {
+				bytes = JS_GetArrayBuffer(context, &whole, value);
+				size = whole;
+			} else {
+				size_t element = 0;
+				const JSValue backing = JS_GetTypedArrayBuffer(context, value, &offset, &size, &element);
+				if (!JS_IsException(backing)) bytes = JS_GetArrayBuffer(context, &whole, backing);
+				JS_FreeValue(context, backing);
+			}
+			if (bytes == nullptr) JS_FreeValue(context, JS_GetException(context));
+			if (offset + size > whole) return why.Unsupported("detached buffer");
+			if (size > CODEC_MAX_BYTES || (budget && !budget->Charge(size + 1)))
+				return why.Because(CodecStatus::TooLarge);
+			out = ScriptValue{ValueTag::Buffer};
+			if (size > 0) out.Text.assign(reinterpret_cast<const char *>(bytes + offset), size);
+			return true;
+		}
 		bool ArrayToScriptValue(
 			JSContext *context,
 			JSValueConst value,
 			ScriptValue &out,
 			uint32_t depth,
-			CodecStatus &why,
+			ValueRefusal &why,
 			ValueReadBudget *budget
 		) {
 			out = ScriptValue{ValueTag::Array};
@@ -1084,8 +1108,7 @@ namespace engine::script {
 			JS_FreeValue(context, lengthValue);
 
 			if (budget && !budget->Charge(length, sizeof(ScriptValue))) {
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			out.Items.resize(length);
 			for (uint32_t index = 0; index < length; index++) {
@@ -1093,6 +1116,7 @@ namespace engine::script {
 				const bool ok = ToScriptValue(context, item, out.Items[index], depth + 1, why, budget);
 				JS_FreeValue(context, item);
 				if (!ok) {
+					why.Under(static_cast<size_t>(index));
 					return false;
 				}
 			}
@@ -1104,7 +1128,7 @@ namespace engine::script {
 			JSValueConst value,
 			ScriptValue &out,
 			uint32_t depth,
-			CodecStatus &why,
+			ValueRefusal &why,
 			ValueReadBudget *budget
 		) {
 			out = ScriptValue{ValueTag::Map};
@@ -1114,12 +1138,11 @@ namespace engine::script {
 			if (JS_GetOwnPropertyNames(
 					context, &properties, &count, value, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY
 				) != 0) {
-				why = CodecStatus::Unsupported;
-				return false;
+				return why.Because(CodecStatus::Unsupported);
 			}
 
 			bool ok = !budget || budget->Charge(count, sizeof(std::pair<std::string, ScriptValue>));
-			if (!ok) why = CodecStatus::TooLarge;
+			if (!ok) why.Because(CodecStatus::TooLarge);
 			if (budget && ok) out.Entries.reserve(count);
 			for (uint32_t index = 0; index < count && ok; index++) {
 				JSValue key = JS_AtomToString(context, properties[index].atom);
@@ -1127,13 +1150,11 @@ namespace engine::script {
 				const bool fits = CodecReadStringFits(context, key, budget);
 				const char *text = fits ? JS_ToCStringLen(context, &length, key) : nullptr;
 				if (!fits || (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2)))) {
-					why = CodecStatus::TooLarge;
-					ok = false;
+					ok = why.Because(CodecStatus::TooLarge);
 				}
 
 				if (!ok || text == nullptr) {
-					if (ok) why = CodecStatus::Unsupported;
-					ok = false;
+					if (ok) ok = why.Because(CodecStatus::Unsupported);
 					JS_FreeCString(context, text);
 					JS_FreeValue(context, key);
 					break;
@@ -1141,8 +1162,10 @@ namespace engine::script {
 				JSValue held = JS_GetProperty(context, value, properties[index].atom);
 
 				ScriptValue child;
-				ok = ok && text != nullptr && ToScriptValue(context, held, child, depth + 1, why, budget);
-				if (ok) {
+				ok = ToScriptValue(context, held, child, depth + 1, why, budget);
+				if (!ok) {
+					why.Under(std::string_view(text, length));
+				} else {
 					out.Entries.emplace_back(std::string(text, length), std::move(child));
 				}
 
@@ -1164,7 +1187,7 @@ namespace engine::script {
 		JSValueConst value,
 		ScriptValue &out,
 		uint32_t depth,
-		CodecStatus &why,
+		ValueRefusal &why,
 		ValueReadBudget *budget
 	) {
 		if (depth > CODEC_MAX_DEPTH) {
@@ -1174,8 +1197,7 @@ namespace engine::script {
 			// limit without hitting it first - so the refusal arrives, with a
 			// less specific name than `Cyclic`. Stated rather than hidden: the
 			// status a script sees for a self-referencing object is `TooDeep`.
-			why = CodecStatus::TooDeep;
-			return false;
+			return why.Because(CodecStatus::TooDeep);
 		}
 
 		if (JS_IsNull(value) || JS_IsUndefined(value)) {
@@ -1194,20 +1216,17 @@ namespace engine::script {
 		}
 		if (JS_IsString(value)) {
 			if (!CodecReadStringFits(context, value, budget)) {
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			size_t length = 0;
 			const char *text = JS_ToCStringLen(context, &length, value);
 			if (text == nullptr) {
-				why = CodecStatus::Unsupported;
-				return false;
+				return why.Because(CodecStatus::Unsupported);
 			}
 
 			if (budget && (length > CODEC_MAX_BYTES || !budget->Charge(length + 1, 2))) {
 				JS_FreeCString(context, text);
-				why = CodecStatus::TooLarge;
-				return false;
+				return why.Because(CodecStatus::TooLarge);
 			}
 			out = ScriptValue{ValueTag::String};
 			out.Text.assign(text, length);
@@ -1231,32 +1250,44 @@ namespace engine::script {
 			return true;
 		}
 
+		if (const int64_t *millis = DateTimeOf(context, value)) {
+			out = ScriptValue{ValueTag::DateTime};
+			out.Number = static_cast<double>(*millis);
+			return true;
+		}
+		if (budget && JS_IsObject(value) && budget->Remaining < sizeof(DataValue))
+			return why.Because(CodecStatus::TooLarge);
+		if (ReadDataValue(context, value, out)) {
+			// Each datatype costs its own allocation beside its node.
+			if (budget) budget->Charge(sizeof(DataValue));
+			return true;
+		}
+
 		if (JS_IsArray(value) != 0) {
 			return ArrayToScriptValue(context, value, out, depth, why, budget);
 		}
-		if (JS_IsFunction(context, value)) {
-			// A function, an instance, or anything holding a pointer. **An
-			// `Entity` is meaningless outside this world**, so a reference must
-			// cross as whatever the game uses to name things - rule 3, as a
-			// refusal an author can read.
-			why = CodecStatus::Unsupported;
-			return false;
+		if (JS_IsException(value)) {
+			// A getter that threw while the object was read.
+			JS_FreeValue(context, JS_GetException(context));
+			return why.Unsupported("exception");
 		}
-		if (JS_IsObject(value)) {
-			if (const Entity held = JsEntityOf(context, value); held != ecs::NULL_ENTITY) {
-				if (budget && budget->Instances) {
-					out = ScriptValue{ValueTag::Instance};
-					out.Instance = held;
-					return true;
-				}
-				why = CodecStatus::Unsupported;
-				return false;
-			}
-			return ObjectToScriptValue(context, value, out, depth, why, budget);
+		const char *type = TypeNameOf(context, value);
+		if (std::string_view(type) == "buffer") return BytesToScriptValue(context, value, out, why, budget);
+		if (const Entity held = JsEntityOf(context, value);
+			held != ecs::NULL_ENTITY && budget && budget->Instances) {
+			out = ScriptValue{ValueTag::Instance};
+			out.Instance = held;
+			return true;
 		}
+		if (std::string_view(type) != "table") return why.Unsupported(type);
 
-		why = CodecStatus::Unsupported;
-		return false;
+		// Only an object written as one is a record. A `Map`, a `Date` or one of
+		// the engine's own handles has no keys to read, so it would arrive empty.
+		const JSValue plain = JS_NewObject(context);
+		const bool record = JS_GetClassID(value) == JS_GetClassID(plain);
+		JS_FreeValue(context, plain);
+		return record ? ObjectToScriptValue(context, value, out, depth, why, budget)
+					  : why.Unsupported("object");
 	}
 
 	JSValue FromScriptValue(JSContext *context, const ScriptValue &value) {
@@ -1282,9 +1313,13 @@ namespace engine::script {
 		case ValueTag::Map: {
 			JSValue object = JS_NewObject(context);
 			for (const auto &entry : value.Entries) {
-				JS_SetPropertyStr(
-					context, object, entry.first.c_str(), FromScriptValue(context, entry.second)
+				// Defined rather than set, so a sender's `__proto__` is a field and
+				// not the object's prototype.
+				const JSAtom key = JS_NewAtomLen(context, entry.first.data(), entry.first.size());
+				JS_DefinePropertyValue(
+					context, object, key, FromScriptValue(context, entry.second), JS_PROP_C_W_E
 				);
+				JS_FreeAtom(context, key);
 			}
 			return object;
 		}
@@ -1296,8 +1331,15 @@ namespace engine::script {
 			return MakeCFrame(context, value.Frame);
 		case ValueTag::Instance:
 			return MakeJsInstance(context, value.Instance);
+		case ValueTag::DateTime:
+			return MakeDateTime(context, static_cast<int64_t>(value.Number));
+		case ValueTag::Buffer:
+			return JS_NewArrayBufferCopy(
+				context, reinterpret_cast<const uint8_t *>(value.Text.data()), value.Text.size()
+			);
+		default:
+			return value.Data != nullptr ? MakeDataValue(context, *value.Data) : JS_NULL;
 		}
-		return JS_NULL;
 	}
 
 	// --- the pumps ------------------------------------------------------------

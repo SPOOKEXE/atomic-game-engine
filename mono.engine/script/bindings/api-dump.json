@@ -70,9 +70,9 @@
 				{"kind":"method","name":"GetAnimationData","parameters":[],"returns":"buffer"},
 				{"kind":"method","name":"GetAppliedForce","parameters":[],"returns":"Vector3"},
 				{"kind":"method","name":"GetAppliedTorque","parameters":[],"returns":"Vector3"},
-				{"kind":"method","name":"GetAttribute","parameters":[{"name":"name","type":"string"}],"returns":"(CFrame | Color3 | ColorSequence | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string)?"},
+				{"kind":"method","name":"GetAttribute","parameters":[{"name":"name","type":"string"}],"returns":"(CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string)?"},
 				{"kind":"method","name":"GetAttributeChangedSignal","parameters":[{"name":"name","type":"string"}],"returns":"PropertyChangedSignal"},
-				{"kind":"method","name":"GetAttributes","parameters":[],"returns":"{ [string]: CFrame | Color3 | ColorSequence | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string }"},
+				{"kind":"method","name":"GetAttributes","parameters":[],"returns":"{ [string]: CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string }"},
 				{"kind":"method","name":"GetBoneInterpolations","parameters":[{"name":"alpha","type":"number?"}],"returns":"{{ Current: CFrame, Index: number, Interpolated: CFrame?, Previous: CFrame }}"},
 				{"kind":"method","name":"GetChain","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetChildren","parameters":[],"returns":"{Instance}"},
@@ -178,7 +178,7 @@
 				{"kind":"method","name":"SetAnimationData","parameters":[{"name":"data","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetAppliedForce","parameters":[{"name":"force","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAppliedTorque","parameters":[{"name":"torque","type":"Vector3"}],"returns":"()"},
-				{"kind":"method","name":"SetAttribute","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(CFrame | Color3 | ColorSequence | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string)?"}],"returns":"()"},
+				{"kind":"method","name":"SetAttribute","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string)?"}],"returns":"()"},
 				{"kind":"method","name":"SetBones","parameters":[{"name":"bones","type":"{Instance}"}],"returns":"()"},
 				{"kind":"method","name":"SetChain","parameters":[{"name":"bones","type":"{Instance}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetComponent","parameters":[{"name":"component","type":"string"},{"name":"values","type":"{ [string]: any }?"}],"returns":"()"},
@@ -1983,10 +1983,30 @@
 			]
 		},
 		{
+			"name": "RemoteFunction",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"method","name":"InvokeClient","parameters":[{"name":"player","type":"Player"},{"name":"...","type":"any"}],"returns":"(...any)"},
+				{"kind":"method","name":"InvokeServer","parameters":[{"name":"...","type":"any"}],"returns":"(...any)"}
+			]
+		},
+		{
 			"name": "BindableEvent",
 			"superclass": "Instance",
 			"tags": [],
-			"members": []
+			"members": [
+				{"kind":"event","name":"Event","type":"RemoteClientEventSignal","parameters":[{"name":"...","type":"any"}]},
+				{"kind":"method","name":"Fire","parameters":[{"name":"...","type":"any"}],"returns":"()"}
+			]
+		},
+		{
+			"name": "BindableFunction",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"method","name":"Invoke","parameters":[{"name":"...","type":"any"}],"returns":"(...any)"}
+			]
 		},
 		{
 			"name": "TeleportOptions",
@@ -4862,6 +4882,7 @@
 				{"kind":"method","name":"GetMouseButtonsPressed","parameters":[],"returns":"{InputObject}"},
 				{"kind":"method","name":"GetMouseDelta","parameters":[],"returns":"Vector2"},
 				{"kind":"method","name":"GetMouseLocation","parameters":[],"returns":"Vector2"},
+				{"kind":"method","name":"GetPropertyChangedSignal","parameters":[{"name":"property","type":"string"}],"returns":"PropertyChangedSignal"},
 				{"kind":"method","name":"GetSupportedGamepadKeyCodes","parameters":[{"name":"gamepad","type":"Enum.UserInputType"}],"returns":"{Enum.KeyCode}"},
 				{"kind":"property","name":"GyroscopeEnabled","type":"boolean","writable":false},
 				{"kind":"event","name":"InputBegan","type":"InputSignal","parameters":[{"name":"input","type":"InputObject"},{"name":"gameProcessedEvent","type":"boolean"}]},
@@ -7278,6 +7299,7 @@
 				{"name":"Beam","type":"Beam"},
 				{"name":"BillboardGui","type":"BillboardGui"},
 				{"name":"BindableEvent","type":"BindableEvent"},
+				{"name":"BindableFunction","type":"BindableFunction"},
 				{"name":"BloomEffect","type":"BloomEffect"},
 				{"name":"Bone","type":"Bone"},
 				{"name":"BoolValue","type":"BoolValue"},
@@ -7360,6 +7382,7 @@
 				{"name":"RagdollController","type":"RagdollController"},
 				{"name":"RagdollLimb","type":"RagdollLimb"},
 				{"name":"RemoteEvent","type":"RemoteEvent"},
+				{"name":"RemoteFunction","type":"RemoteFunction"},
 				{"name":"RenderCamera","type":"RenderCamera"},
 				{"name":"RenderPass","type":"RenderPass"},
 				{"name":"RigKeypoint","type":"RigKeypoint"},
@@ -7533,7 +7556,7 @@
 		},
 		{
 			"name": "EngineAttribute",
-			"type": "CFrame | Color3 | ColorSequence | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string"
+			"type": "CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string"
 		},
 		{
 			"name": "ForestVillageConfiguration",

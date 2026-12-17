@@ -1,6 +1,7 @@
 #include "JsBindings.hpp"
 
 #include "JsContext.hpp"
+#include "SourceMap.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/ecs/EnumTable.hpp>
@@ -653,6 +654,7 @@ namespace engine::script {
 			JS_FreeValue(context, methods);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("RemoteEvent"))))
 				InstallJsRemoteEventMembers(context, proto);
+			InstallJsCallbackMembers(context, proto, sample);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("VideoFrame"))))
 				InstallJsVideoFrameMembers(context, proto);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("Sound"))))
@@ -2016,11 +2018,18 @@ namespace engine::script {
 		bound.ReapedIdentity = identity;
 		bound.ReapedLayout = layout;
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
-			const auto &callable = bound.Callables[slot];
+			const auto callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
 				(callable.Source != stopped && bound.World->Alive(callable.Source)))
 				continue;
 			const auto reference = static_cast<CallbackRef>(slot);
+			DropJsInvocations(context, callable.Source);
+			bound.InvokeHandlers.DropCallback(reference);
+			std::erase_if(bound.AwaitedAnswers, [&](const auto &entry) {
+				if (entry.second.Resolve != reference && entry.second.Reject != reference) return false;
+				ForgetRemoteQuestion(*bound.World, entry.first);
+				return true;
+			});
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
@@ -2184,6 +2193,14 @@ namespace engine::script {
 			store.SetResource(active);
 			return JS_UNDEFINED;
 		}
+	}
+
+	bool ReadAnyJsEnumValue(JSContext *context, JSValueConst value, EnumMember &out) {
+		const auto *item =
+			static_cast<const EnumItemPayload *>(JS_GetOpaque(value, JsOf(context).EnumItemClass));
+		if (item == nullptr) return false;
+		out = {item->Enum, item->Member};
+		return true;
 	}
 
 	JSValue MakeJsEnumItem(JSContext *context, core::Name enumName, core::Name member) {

@@ -30,6 +30,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/ecs/Attributes.hpp>
+#include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -136,6 +137,9 @@ namespace engine::script {
 			} else if (lua_touserdatatagged(state, index, TAG_COLOR_SEQUENCE) != nullptr) {
 				value.Type = ecs::PropertyType::ColorSequence;
 				value.ColorSequence = CheckColorSequence(state, index);
+			} else if (EnumMember item; ReadAnyEnumValue(state, index, item.Enum, item.Member)) {
+				value.Type = ecs::PropertyType::Enum;
+				value.Name = EnumAttributeOf(item);
 			}
 		}
 
@@ -161,8 +165,13 @@ namespace engine::script {
 			case ecs::PropertyType::Double:
 				lua_pushnumber(state, value.Double);
 				return true;
-			case ecs::PropertyType::Name:
 			case ecs::PropertyType::Enum:
+				if (EnumMember item; ReadEnumAttribute(value.Name, item)) {
+					PushEnumItem(state, item.Enum, item.Member);
+					return true;
+				}
+				[[fallthrough]];
+			case ecs::PropertyType::Name:
 				lua_pushstring(state, value.Name.Text().data());
 				return true;
 			case ecs::PropertyType::String:
@@ -392,11 +401,11 @@ namespace engine::script {
 					lua_pop(State, 1);
 					return false;
 				}
-				CodecStatus why = CodecStatus::Ok;
+				ValueRefusal why;
 				const bool read = ReadScriptValue(State, lua_gettop(State), result, 0, why);
 				lua_pop(State, 1);
 				if (!read) {
-					error = "the callback returned a value with no script form";
+					error = "the callback's answer is refused: " + Describe(why);
 				}
 				return read;
 			}
@@ -711,7 +720,7 @@ namespace engine::script {
 				// becomes, so a value published on a bus and a value written as
 				// JSON are one shape rather than two that agree until somebody
 				// edits one.
-				return ReadScriptValue(State, Slot(index), out, 0, why);
+				return Answer(ReadScriptValue(State, Slot(index), out, 0, Begin()), why);
 			}
 
 			bool ReadBoundedValue(size_t index, ScriptValue &out, CodecStatus &why, size_t maximum) override {
@@ -721,14 +730,15 @@ namespace engine::script {
 					return false;
 				}
 				ScriptValue candidate;
-				if (!ReadScriptValue(State, Slot(index), candidate, 0, why, &budget)) return false;
+				if (!Answer(ReadScriptValue(State, Slot(index), candidate, 0, Begin(), &budget), why))
+					return false;
 				out = std::move(candidate);
 				return true;
 			}
 
 			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
 				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
-				return ReadScriptValue(State, Slot(index), out, 0, why, &budget);
+				return Answer(ReadScriptValue(State, Slot(index), out, 0, Begin(), &budget), why);
 			}
 
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
@@ -1072,6 +1082,21 @@ namespace engine::script {
 					Raise("data-script packages may not suspend");
 				}
 				Suspend(Context.AwaitedTickets, ticket);
+			}
+
+			void AwaitAnswer(uint64_t question) override {
+				if (Context.Package != nullptr) Raise("data-script packages may not suspend");
+				Suspend(Context.AwaitedAnswers, question);
+			}
+
+			void FireBindable() override {
+				FireLuauBindable(State, Self);
+			}
+
+			void InvokeBindable() override {
+				const int results = InvokeLuauBindable(State, Self);
+				Yielded = results < 0;
+				Pushed = std::max(results, 0);
 			}
 
 			void AwaitChild(uint64_t waiter) override {

@@ -1501,6 +1501,7 @@ declare NumberRange: {
 export type EngineAttribute =
 	boolean | number | string | Vector3 | Color3 | CFrame
 	| Vector2 | UDim | UDim2 | Rect | NumberRange | NumberSequence | ColorSequence
+	| EnumItem
 
 declare extern type NumberSequenceKeypoint with
 	read Time: number
@@ -2622,8 +2623,9 @@ declare extern type HttpService with
 	--
 	-- Keys are written in sorted order, so one table is one document on every
 	-- run. Raises for a cycle, for nesting past sixteen deep, for a NaN or an
-	-- infinity, and for anything with no JSON form - an `Instance`, a function,
-	-- a `Vector3`, a `Color3` or a `CFrame`.
+	-- infinity, and for anything with no JSON form - an `Instance`, a function
+	-- or a datatype such as `Vector3` - naming its type and its place. A buffer
+	-- is written as Roblox writes it and `JSONDecode` gives the buffer back.
 	function JSONEncode(self, value: any): string
 )LUAU"
 		// Split for the reason the first of these gives: MSVC's 16380-byte cap.
@@ -4397,6 +4399,21 @@ declare task: {
 				out << "\tOnServerEvent: RemoteEventSignal\n";
 				out << "\tOnClientEvent: RemoteClientEventSignal\n";
 			}
+			// The callbacks take any results, and are written and never read.
+			if (name == "RemoteFunction") {
+				out << "\tfunction InvokeServer(self, ...: any): ...any\n";
+				out << "\tfunction InvokeClient(self, player: Player, ...: any): ...any\n";
+				out << "\twrite OnServerInvoke: ((player: Player, ...any) -> ...any)?\n";
+				out << "\twrite OnClientInvoke: ((...any) -> ...any)?\n";
+			}
+			if (name == "BindableEvent") {
+				out << "\tfunction Fire(self, ...: any): ()\n";
+				out << "\tread Event: RemoteClientEventSignal\n";
+			}
+			if (name == "BindableFunction") {
+				out << "\tfunction Invoke(self, ...: any): ...any\n";
+				out << "\twrite OnInvoke: ((...any) -> ...any)?\n";
+			}
 
 			// Studio's undo history, answered by `mono.studio`'s plugin host
 			// (`PluginSurface.cpp`). A game script's instance has no such members.
@@ -4893,8 +4910,8 @@ declare interface AncestrySignal {
 //
 // **The two that were absent here are declared now**, which is what
 // `ScriptCall::ReturnBoundAction` bought: `GetBoundActionInfo` and
-// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members, and a
-// record with an `EnumItem` in it still has no `ScriptValue` form - so the *fact*
+// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members the
+// way each language holds them - so the *fact*
 // became a `BoundActionReport` and each adapter builds its own record, exactly as
 // each builds its own `InputObject`.
 
@@ -5345,7 +5362,8 @@ declare type EngineAttribute =
 	| Rect
 	| NumberRange
 	| NumberSequence
-	| ColorSequence;
+	| ColorSequence
+	| EnumItem;
 
 declare interface PropertyChangedSignal {
 	Connect(handler: () => void): RBXScriptConnection;
@@ -5461,15 +5479,12 @@ declare interface RaycastResult {
 
 	// The rest of the datatype vocabulary.
 	//
-	// **Four of these carry less than the Luau half, and none of it is an
+	// **Two of these carry less than the Luau half, and none of it is an
 	// omission here.** `JsDatatypes.cpp` installs what is listed below and
 	// nothing more:
 	//
 	//   - `UDim2` has no `Width`/`Height` aliases and no arithmetic;
-	//   - `TweenInfo` has no `EasingStyle`/`EasingDirection` getters, though its
-	//     constructor still takes both;
-	//   - `Ray` has no `Unit`;
-	//   - `ColorSequence.new` takes no keypoint array, only one colour or two.
+	//   - `Ray` has no `Unit`.
 	//
 	// Each of those is a gap in the JavaScript binding rather than in this file,
 	// and writing them down is what makes the gap visible instead of a run-time
@@ -5608,6 +5623,8 @@ declare const ColorSequence: {
 
 declare interface TweenInfo {
 	readonly Time: number;
+	readonly EasingStyle: Enum.EasingStyle;
+	readonly EasingDirection: Enum.EasingDirection;
 	readonly DelayTime: number;
 	readonly RepeatCount: number;
 	readonly Reverses: boolean;
@@ -6588,7 +6605,8 @@ declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
 	// past sixteen deep, for a NaN or an infinity, and for anything with no JSON
-	// form.
+	// form, naming its type and its place. An `ArrayBuffer` is written as Roblox
+	// writes a buffer, and `JSONDecode` gives it back.
 	JSONEncode(value: unknown): string;
 
 	// `null` becomes `null`. Throws on malformed text, on text after the value,
@@ -7789,6 +7807,22 @@ declare const task: {
 				out << "\tFireAllClients(...values: unknown[]): void;\n";
 				out << "\treadonly OnServerEvent: RemoteEventSignal;\n";
 				out << "\treadonly OnClientEvent: RemoteClientEventSignal;\n";
+			}
+			// An answer is one value, so several results from a Luau callback
+			// arrive as an array.
+			if (name == "RemoteFunction") {
+				out << "\tInvokeServer(...values: unknown[]): Promise<any>;\n";
+				out << "\tInvokeClient(player: Player, ...values: unknown[]): Promise<any>;\n";
+				out << "\tset OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | null);\n";
+				out << "\tset OnClientInvoke(callback: ((...values: any[]) => unknown) | null);\n";
+			}
+			if (name == "BindableEvent") {
+				out << "\tFire(...values: unknown[]): void;\n";
+				out << "\treadonly Event: RemoteClientEventSignal;\n";
+			}
+			if (name == "BindableFunction") {
+				out << "\tInvoke(...values: unknown[]): Promise<any>;\n";
+				out << "\tset OnInvoke(callback: ((...values: any[]) => unknown) | null);\n";
 			}
 
 			// Studio's undo history, matching the Luau half. A tuple answer

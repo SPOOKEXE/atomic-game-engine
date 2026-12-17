@@ -1345,9 +1345,16 @@ namespace engine::script {
 			tables.Values[module.Id] = lua_ref(thread, 2);
 		}
 
+		// What a module's thread ends for. The side is kept because the chunk's
+		// frame, which `ExecutionRole` reads it from, is gone by then.
+		struct ModuleRun {
+			ecs::Entity Module;
+			HostRole Role;
+		};
+
 		// The body of a module's thread: the chunk under a protected call, so
 		// one that waited still reaches its requirers when it ends. Its upvalue
-		// names the module, and its argument is the chunk.
+		// is the `ModuleRun`, and its argument is the chunk.
 		int RunModule(lua_State *thread) {
 			return lua_pcallyieldable(thread, 0, LUA_MULTRET, 0);
 		}
@@ -1361,10 +1368,9 @@ namespace engine::script {
 			lua_pushboolean(thread, status == LUA_OK);
 			lua_insert(thread, 1);
 			LuauContext &context = ContextOf(thread);
-			const ecs::Entity module{
-				*static_cast<const uint64_t *>(lua_touserdata(thread, lua_upvalueindex(1)))
-			};
-			const ModuleTables tables = ModulesFor(context, ExecutionRole(thread));
+			const ModuleRun run = *static_cast<const ModuleRun *>(lua_touserdata(thread, lua_upvalueindex(1)));
+			const ecs::Entity module = run.Module;
+			const ModuleTables tables = ModulesFor(context, run.Role);
 			SettleModule(thread, tables, module);
 
 			const auto waiting = tables.Waiting.find(module.Id);
@@ -1531,7 +1537,7 @@ namespace engine::script {
 				luaL_errorL(state, "%s", message != nullptr ? message : "could not load the module");
 			}
 			CompileNative(context, thread, debugging);
-			*static_cast<uint64_t *>(lua_newuserdata(thread, sizeof(uint64_t))) = module.Id;
+			new (lua_newuserdata(thread, sizeof(ModuleRun))) ModuleRun{module, callerRole};
 			lua_pushcclosurek(thread, RunModule, "module", 1, ModuleEnded);
 			lua_insert(thread, -2);
 
@@ -2107,11 +2113,22 @@ namespace engine::script {
 				return toServer ? SignalKind::RemoteEvent : SignalKind::RemoteClientEvent;
 			};
 			const SignalTable &signals = ContextOf(State).Signals;
+			const InvokeCallbacks &callbacks = ContextOf(State).Callbacks;
 			for (const RemoteEventArrival &call :
 				 TakeRemoteEvents(Store, Role(), [&](ecs::Entity event, bool toServer) {
-					 return signals.Connected(kindOf(toServer), event);
+					 return signals.Connected(kindOf(toServer), event) ||
+							callbacks.Find(event, toServer ? InvokeKind::Server : InvokeKind::Client)
+								.has_value();
 				 })) {
 				BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
+				if (call.Kind == RemoteCallKind::Ask) {
+					AnswerLuauQuestion(State, call);
+					continue;
+				}
+				if (call.Kind != RemoteCallKind::Fire) {
+					note(ResumeLuauAnswer(State, call));
+					continue;
+				}
 				const int count = static_cast<int>(call.Arguments.Items.size()) + (call.ToServer ? 1 : 0);
 				// Arguments come off the wire, so their count is the caller's choice.
 				if (lua_checkstack(State, count + LUA_MINSTACK) == 0) continue;

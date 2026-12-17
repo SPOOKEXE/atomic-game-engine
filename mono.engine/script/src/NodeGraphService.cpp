@@ -67,10 +67,15 @@ namespace engine::script {
 				return hash;
 			case ValueTag::CFrame:
 				return ang::HashBytes(hash, &value.Frame, sizeof(value.Frame));
-			case ValueTag::Instance:
-				break;
+			default: {
+				// The format's bytes are the same for equal values, which is what
+				// a key needs. An instance has none here and adds only its tag.
+				ScriptValue copy = value;
+				std::vector<std::byte> bytes;
+				if (Encode(copy, bytes) != CodecStatus::Ok) return hash;
+				return ang::HashBytes(hash, bytes.data(), bytes.size());
 			}
-			return hash;
+			}
 		}
 
 		size_t ScriptBytes(const ScriptValue &value) {
@@ -191,10 +196,10 @@ namespace engine::script {
 			return ang::Value(value.Vector);
 		case ValueTag::Color3:
 			return ang::Value(value.Colour);
-		case ValueTag::Array:
-		case ValueTag::Instance:
-		case ValueTag::Map:
-		case ValueTag::CFrame: {
+		case ValueTag::Vector2:
+			if (const auto *held = value.As<core::Vector2>()) return ang::Value(*held);
+			return {};
+		default: {
 			if (value.Tag == ValueTag::Map && (type == "vector2" || type == "vector4")) {
 				const auto part = [&](std::string_view key) {
 					return static_cast<float>(FieldNumber(value, key, 0.0));
@@ -211,7 +216,6 @@ namespace engine::script {
 			);
 		}
 		}
-		return {};
 	}
 
 	ScriptValue ToScriptValue(const ang::Value &value) {

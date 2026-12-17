@@ -302,7 +302,7 @@ namespace engine::script {
 		ScriptValue EntryArgument(ScriptCall &call, const char *method) {
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;
-			if (!call.ReadValue(0, value, why)) Refuse(call, std::string(method) + ": " + Describe(why));
+			if (!call.ReadValue(0, value, why)) Refuse(call, std::string(method) + ": " + call.Refused(why));
 			return value;
 		}
 

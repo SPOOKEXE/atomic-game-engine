@@ -47,10 +47,14 @@
 //
 // ## What crosses, and what does not
 //
-// Booleans, numbers, strings, the three value types, and arrays and maps of
-// those. Not functions, not instances - an `Entity` is *"meaningless outside
-// this world"*, so a reference has to cross as whatever the game uses to name
-// things - and nothing holding a pointer. Rule 3, expressed as a type list.
+// Booleans, numbers, strings, buffers, every datatype in `DataValue`, and arrays
+// and maps of those. Not functions, not instances - an `Entity` is *"meaningless
+// outside this world"*, so a reference has to cross as whatever the game uses to
+// name things - and nothing holding a pointer. Rule 3, expressed as a type list.
+//
+// An enum member and an easing cross by name and are checked against the
+// receiver's own tables, so a number never has to mean the same thing in two
+// builds.
 //
 // **RemoteEvent arguments are the one exception.** A replica holds the same
 // handles as the authority it mirrors, so an instance means the same thing on
@@ -59,16 +63,28 @@
 //
 // @tier L9 · shared
 
+#include <engine/core/Name.hpp>
+#include <engine/core/types/AABB.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
+#include <engine/core/types/NumberRange.hpp>
+#include <engine/core/types/Ray.hpp>
+#include <engine/core/types/Rect.hpp>
+#include <engine/core/types/Sequence.hpp>
+#include <engine/core/types/TweenInfo.hpp>
+#include <engine/core/types/UDim.hpp>
+#include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace engine::script {
@@ -106,7 +122,49 @@ namespace engine::script {
 		CFrame = 0x09,
 		// Only between an authority and its replicas. See the file comment.
 		Instance = 0x0A,
+		// `Vector2` to `EnumItem` follow the order of `DataValue`.
+		Vector2 = 0x0B,
+		UDim = 0x0C,
+		UDim2 = 0x0D,
+		Rect = 0x0E,
+		Region3 = 0x0F,
+		Ray = 0x10,
+		NumberRange = 0x11,
+		NumberKeypoint = 0x12,
+		ColorKeypoint = 0x13,
+		NumberSequence = 0x14,
+		ColorSequence = 0x15,
+		TweenInfo = 0x16,
+		EnumItem = 0x17,
+		DateTime = 0x18,
+		Buffer = 0x19,
 	};
+
+	// One member of one enum, by name.
+	struct EnumMember {
+		core::Name Enum;
+		core::Name Member;
+
+		bool operator==(const EnumMember &) const = default;
+	};
+
+	// The datatypes a `ScriptValue` holds outside its own node, because most
+	// values in a tree are none of them and a sequence alone is 400 bytes.
+	// `Region3` is a `core::AABB`.
+	using DataValue = std::variant<
+		core::Vector2,
+		core::UDim,
+		core::UDim2,
+		core::Rect,
+		core::AABB,
+		core::Ray,
+		core::NumberRange,
+		core::NumberKeypoint,
+		core::ColorKeypoint,
+		core::NumberSequence,
+		core::ColorSequence,
+		core::TweenInfo,
+		EnumMember>;
 
 	// Why an encode or a decode did not produce a value.
 	//
@@ -127,7 +185,7 @@ namespace engine::script {
 		// A table reachable from itself.
 		Cyclic,
 
-		// A function, an instance, or anything else with no representation.
+		// A function, a thread, or anything else with no representation.
 		Unsupported,
 
 		// Decoding hit a tag it does not know, or ran out of bytes.
@@ -152,6 +210,44 @@ namespace engine::script {
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(CodecStatus status);
 
+	// A tag's type name as `typeof` spells it.
+	//
+	// @return A view valid for the lifetime of the process.
+	const char *Describe(ValueTag tag);
+
+	// Why a VM's walker refused a value, and which value in the tree it was.
+	struct ValueRefusal {
+		CodecStatus Status = CodecStatus::Ok;
+
+		// The type of the refused value, as `typeof` spells it. Set for
+		// `Unsupported`.
+		std::string Type;
+
+		// Where it sits under the value that was read, such as `.Items[3]`. The
+		// walker builds it on the way out. Empty for the value itself.
+		std::string Path;
+
+		// Refuses one value, naming its type.
+		//
+		// @return `false`, for the caller to return.
+		bool Unsupported(std::string_view type);
+
+		// Refuses for a reason that is not the value's type.
+		//
+		// @return `false`, for the caller to return.
+		bool Because(CodecStatus status);
+
+		// Puts the key the refused value was found under in front of the path.
+		void Under(std::string_view key);
+		void Under(size_t index);
+	};
+
+	// The refusal in words, such as "a value of type 'function' at .Items[3]
+	// cannot be sent".
+	//
+	// @param cannot What the caller could not do with an unsupported type.
+	std::string Describe(const ValueRefusal &refusal, std::string_view cannot = "cannot be sent");
+
 	// One value on its way across a bus.
 	//
 	// A tree rather than a stream, so map keys can be sorted before anything is
@@ -166,11 +262,13 @@ namespace engine::script {
 		// Set for `True` and `False`.
 		bool Boolean = false;
 
-		// Set for `Number`. A double, always: both languages hold one.
+		// Set for `Number`. A double, always: both languages hold one. For
+		// `DateTime` the Unix milliseconds, which a double holds exactly over
+		// the whole calendar.
 		double Number = 0.0;
 
-		// Set for `String`. Bytes rather than characters - nothing here decodes
-		// an encoding.
+		// Set for `String` and `Buffer`. Bytes rather than characters - nothing
+		// here decodes an encoding.
 		std::string Text;
 
 		// Set for `Array`, in order.
@@ -194,6 +292,10 @@ namespace engine::script {
 		// Set for `Instance`.
 		ecs::Entity Instance;
 
+		// Set for `Vector2` to `EnumItem`. Shared and never written, so copying a
+		// tree copies a pointer.
+		std::shared_ptr<const DataValue> Data;
+
 		// Constructs nil.
 		ScriptValue() = default;
 
@@ -201,6 +303,14 @@ namespace engine::script {
 		//
 		// @param tag Which kind of value.
 		explicit ScriptValue(ValueTag tag) : Tag(tag) {}
+
+		// Constructs a datatype, tagged by which one it holds.
+		static ScriptValue Of(DataValue value);
+
+		// The held datatype when it is a `T`, or null.
+		template <class T> const T *As() const {
+			return Data != nullptr ? std::get_if<T>(Data.get()) : nullptr;
+		}
 
 		// Reports whether two values are equal, comparing only what the tag
 		// says is meaningful.
@@ -264,8 +374,10 @@ namespace engine::script {
 	// Reads back what `Encode` produced.
 	//
 	// **Never trusts what it reads.** A length field is checked against what is
-	// left before anything is reserved, so a corrupt payload claiming four
-	// billion entries fails rather than allocating.
+	// left and storage grows with the bytes really read, so a corrupt payload
+	// claiming four billion entries fails rather than allocating. An enum, a
+	// member or an easing this build does not have is refused, without its name
+	// entering the name registry.
 	//
 	// @param bytes The payload.
 	// @param out   Filled in with the value.

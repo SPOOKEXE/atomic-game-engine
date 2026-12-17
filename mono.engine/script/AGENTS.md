@@ -46,11 +46,20 @@ presents.
   object file.
 - `ServiceSurface::LuauMethods` is for a method JavaScript cannot have. Only
   `BreakpointService` qualifies, because QuickJS cannot report a line (D00106).
-- **A `ScriptValue` crosses worlds, where a handle means nothing**, so it has no
-  `EnumItem` tag and refuses `ValueTag::Instance`. `RemoteEvent` alone passes
-  `instances`: a replica shares its authority's handles. Both ends turn a handle the
+- **A `ScriptValue` crosses worlds, where a handle means nothing.** It holds every
+  datatype a script can, and an `EnumItem` crosses by its enum's and its own name,
+  never by number. It refuses `ValueTag::Instance`: only the remotes pass
+  `instances`, because a replica shares its authority's handles. Both ends turn a handle the
   other side cannot hold into nil. `ScriptCall` and `HostValue` stay in one process
   against one store, so they may carry an entity.
+- **A value that cannot cross is named by type and place** through `ValueRefusal` and
+  `ScriptCall::Refused`. A new datatype needs a `DataValue` alternative, its
+  `ValueTag`, and one row in each adapter's `ReadDataValue` and push function.
+- Client bytes never intern a name: an enum or field the process does not know
+  refuses the whole message.
+- A `RemoteFunction` question is open in `RemoteTraffic` until its answer, its
+  player's leaving or its destruction ends it. An answer settles only the question
+  of the peer that was asked. `OnInvoke` and its kin live in `InvokeCallbacks`.
 - A RemoteEvent call fires from `Heartbeat`, never from the host's poll. It waits in
   `RemoteTraffic` until its event exists and something is connected.
 - A reader on `ScriptCall` raises and never returns a failure. Add a pure virtual to

@@ -83,6 +83,7 @@
 
 #include "Json.hpp"
 
+#include <engine/core/Base64.hpp>
 #include <engine/core/Chars.hpp>
 #include <engine/core/Random.hpp>
 #include <engine/ecs/Store.hpp>
@@ -202,6 +203,19 @@ namespace engine::script {
 			out.push_back('"');
 		}
 
+		// Why a value has no JSON form, and where in the tree it sits.
+		struct JsonRefusal {
+			// The reason, when it is not the value's type.
+			const char *Reason = nullptr;
+			ValueRefusal Place;
+
+			std::string Text() const {
+				const std::string place = Place.Path.empty() ? "" : " at " + Place.Path;
+				if (Reason != nullptr) return Reason + place;
+				return "a value of type '" + Place.Type + "'" + place + " has no JSON form";
+			}
+		};
+
 		// Appends one value's JSON text, sorting map entries on the way.
 		//
 		// **`Codec::SortEntries`, which is the function `Encode` sorts with**,
@@ -218,23 +232,25 @@ namespace engine::script {
 		//
 		// @param value The tree.
 		// @param out   Appended to.
-		// @return Null, or why the value has no JSON form.
-		const char *WriteJson(ScriptValue &value, std::string &out) {
+		// @param why   Set when the answer is `false`.
+		// @return `false` when the value has no JSON form.
+		bool WriteJson(ScriptValue &value, std::string &out, JsonRefusal &why) {
 			switch (value.Tag) {
 			case ValueTag::Nil:
 				out.append("null");
-				return nullptr;
+				return true;
 			case ValueTag::False:
 				out.append("false");
-				return nullptr;
+				return true;
 			case ValueTag::True:
 				out.append("true");
-				return nullptr;
+				return true;
 			case ValueTag::Number:
-				return WriteJsonNumber(value.Number, out);
+				why.Reason = WriteJsonNumber(value.Number, out);
+				return why.Reason == nullptr;
 			case ValueTag::String:
 				WriteJsonString(value.Text, out);
-				return nullptr;
+				return true;
 
 			case ValueTag::Array:
 				out.push_back('[');
@@ -242,12 +258,13 @@ namespace engine::script {
 					if (item > 0) {
 						out.push_back(',');
 					}
-					if (const char *failure = WriteJson(value.Items[item], out); failure != nullptr) {
-						return failure;
+					if (!WriteJson(value.Items[item], out, why)) {
+						why.Place.Under(item + 1);
+						return false;
 					}
 				}
 				out.push_back(']');
-				return nullptr;
+				return true;
 
 			case ValueTag::Map:
 				// **Two keys spelling one name is refused, not written twice.**
@@ -256,7 +273,8 @@ namespace engine::script {
 				// table with one of them - which one depending on the order the
 				// VM walked the table in. See `CodecStatus::DuplicateKey`.
 				if (SortEntries(value.Entries) != CodecStatus::Ok) {
-					return "two of the table's keys spell one JSON name";
+					why.Reason = "two of the table's keys spell one JSON name";
+					return false;
 				}
 
 				out.push_back('{');
@@ -266,31 +284,32 @@ namespace engine::script {
 					}
 					WriteJsonString(value.Entries[entry].first, out);
 					out.push_back(':');
-					if (const char *failure = WriteJson(value.Entries[entry].second, out);
-						failure != nullptr) {
-						return failure;
+					if (!WriteJson(value.Entries[entry].second, out, why)) {
+						why.Place.Under(value.Entries[entry].first);
+						return false;
 					}
 				}
 				out.push_back('}');
-				return nullptr;
+				return true;
 
-			// **The three value types are refused, and the refusal names one.**
-			// They cross a *bus* because both ends of a bus are this engine;
-			// JSON's readers are not, and there is no notation for a `CFrame`
-			// that any of them would understand. A shape invented here - say
-			// `{"x":..,"y":..}` - would decode back as a plain table rather than
-			// as the type it went in as, so the round trip this service's whole
-			// test rests on would quietly stop holding.
-			case ValueTag::Vector3:
-				return "a Vector3 has no JSON form";
-			case ValueTag::Color3:
-				return "a Color3 has no JSON form";
-			case ValueTag::CFrame:
-				return "a CFrame has no JSON form";
-			case ValueTag::Instance:
-				return "an Instance has no JSON form";
+			// Roblox's spelling of a buffer in a document, which `JSONDecode`
+			// turns back into one.
+			case ValueTag::Buffer:
+				out.append(R"({"m":null,"t":"buffer","base64":")");
+				out.append(core::EncodeBase64(std::as_bytes(std::span(value.Text))));
+				out.append("\"}");
+				return true;
+
+			// **A datatype is refused, and the refusal names it.** They cross a
+			// *bus* because both ends of a bus are this engine; JSON's readers are
+			// not, and there is no notation for a `CFrame` that any of them would
+			// understand. A shape invented here - say `{"x":..,"y":..}` - would
+			// decode back as a plain table rather than as the type it went in as,
+			// so the round trip this service's whole test rests on would quietly
+			// stop holding.
+			default:
+				return why.Place.Unsupported(Describe(value.Tag));
 			}
-			return "the value has no JSON form";
 		}
 
 		// --- JSON text as a `ScriptValue` ------------------------------------
@@ -724,6 +743,25 @@ namespace engine::script {
 				}
 			}
 
+			// Turns the object `JSONEncode` writes for a buffer into a buffer. Any
+			// other object is left as it is.
+			static void ReadBuffer(ScriptValue &object) {
+				if (object.Entries.size() != 3) return;
+				const std::string *encoded = nullptr;
+				bool marked = false;
+				bool typed = false;
+				for (const auto &[key, value] : object.Entries) {
+					if (key == "m") marked = value.Tag == ValueTag::Nil;
+					else if (key == "t") typed = value.Tag == ValueTag::String && value.Text == "buffer";
+					else if (key == "base64" && value.Tag == ValueTag::String) encoded = &value.Text;
+				}
+				std::vector<std::byte> bytes;
+				if (!marked || !typed || encoded == nullptr || !core::DecodeBase64(*encoded, bytes)) return;
+				ScriptValue buffer(ValueTag::Buffer);
+				buffer.Text.assign(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+				object = std::move(buffer);
+			}
+
 			// **A duplicate key is last-one-wins**, which is what every
 			// mainstream parser does and what `PushScriptValue` produces anyway
 			// by setting the entries in order. Refusing the document instead
@@ -767,6 +805,7 @@ namespace engine::script {
 					}
 					if (Peek() == '}') {
 						At++;
+						ReadBuffer(out);
 						return true;
 					}
 					if (Peek() != ',') {
@@ -778,24 +817,6 @@ namespace engine::script {
 		};
 
 		// --- the methods -----------------------------------------------------
-
-		// A walker refusal, said the way a JSON caller will read it.
-		//
-		// **Not `Describe` itself**, whose wording is a bus's: "cannot cross a
-		// world boundary" is the right sentence for `PublishAsync` and a
-		// confusing one for a script that only asked for a string. The statuses
-		// are shared because the *rules* are shared; the sentences are not,
-		// because the two callers are asking different questions.
-		const char *DescribeForJson(CodecStatus status) {
-			switch (status) {
-			case CodecStatus::Cyclic:
-				return "the table contains itself";
-			case CodecStatus::Unsupported:
-				return "the value holds something with no JSON form";
-			default:
-				return Describe(status);
-			}
-		}
 
 		// HttpService:JSONEncode(value) -> string
 		//
@@ -829,7 +850,8 @@ namespace engine::script {
 		//   anything outside this world.
 		//
 		// And the rules JSON itself forces, decided above: a NaN or an infinity
-		// is refused; a `Vector3`, `Color3` or `CFrame` is refused; map keys are
+		// is refused; a datatype such as `Vector3` is refused; a buffer is written as
+		// Roblox writes one, `{"m":null,"t":"buffer","base64":"..."}`; map keys are
 		// written in sorted order; a number is written as the shortest decimal
 		// that reads back as the same double.
 		void JsonEncode(ScriptCall &call) {
@@ -837,13 +859,12 @@ namespace engine::script {
 			CodecStatus why = CodecStatus::Ok;
 
 			if (!call.ReadValue(0, value, why)) {
-				call.Raise((std::string("JSONEncode: ") + DescribeForJson(why)).c_str());
+				call.Raise(("JSONEncode: " + call.Refused(why, "has no JSON form")).c_str());
 			}
 
 			std::string text;
-			if (const char *failure = WriteJson(value, text); failure != nullptr) {
-				call.Raise((std::string("JSONEncode: ") + failure).c_str());
-			}
+			JsonRefusal refusal;
+			if (!WriteJson(value, text, refusal)) call.Raise(("JSONEncode: " + refusal.Text()).c_str());
 
 			call.ReturnString(text);
 		}
@@ -1035,8 +1056,9 @@ namespace engine::script {
 		return SURFACE;
 	}
 
-	const char *WriteJsonText(ScriptValue &value, std::string &out) {
-		return WriteJson(value, out);
+	std::string WriteJsonText(ScriptValue &value, std::string &out) {
+		JsonRefusal refusal;
+		return WriteJson(value, out, refusal) ? std::string() : refusal.Text();
 	}
 
 	bool ReadJsonText(std::string_view text, ScriptValue &out, std::string &failure) {

@@ -63,7 +63,7 @@ namespace engine::script {
 			if (call.IsNil(index)) return data;
 			CodecStatus why = CodecStatus::Ok;
 			if (!call.ReadValue(index, data, why))
-				Refuse(call, method, std::string("the data cannot cross a world boundary: ") + Describe(why));
+				Refuse(call, method, "the data cannot cross a world boundary: " + call.Refused(why));
 			return data;
 		}
 

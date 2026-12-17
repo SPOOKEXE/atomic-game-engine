@@ -256,8 +256,8 @@ declare interface AncestrySignal {
 //
 // **The two that were absent here are declared now**, which is what
 // `ScriptCall::ReturnBoundAction` bought: `GetBoundActionInfo` and
-// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members, and a
-// record with an `EnumItem` in it still has no `ScriptValue` form - so the *fact*
+// `GetAllBoundActionInfo` answer a record holding `Enum.KeyCode` members the
+// way each language holds them - so the *fact*
 // became a `BoundActionReport` and each adapter builds its own record, exactly as
 // each builds its own `InputObject`.
 
@@ -706,7 +706,8 @@ declare type EngineAttribute =
 	| Rect
 	| NumberRange
 	| NumberSequence
-	| ColorSequence;
+	| ColorSequence
+	| EnumItem;
 
 declare interface PropertyChangedSignal {
 	Connect(handler: () => void): RBXScriptConnection;
@@ -1959,6 +1960,8 @@ declare const ColorSequence: {
 
 declare interface TweenInfo {
 	readonly Time: number;
+	readonly EasingStyle: Enum.EasingStyle;
+	readonly EasingDirection: Enum.EasingDirection;
 	readonly DelayTime: number;
 	readonly RepeatCount: number;
 	readonly Reverses: boolean;
@@ -3919,7 +3922,21 @@ declare interface RemoteEvent extends Instance {
 	readonly OnClientEvent: RemoteClientEventSignal;
 }
 
+declare interface RemoteFunction extends Instance {
+	InvokeServer(...values: unknown[]): Promise<any>;
+	InvokeClient(player: Player, ...values: unknown[]): Promise<any>;
+	set OnServerInvoke(callback: ((player: Player, ...values: any[]) => unknown) | null);
+	set OnClientInvoke(callback: ((...values: any[]) => unknown) | null);
+}
+
 declare interface BindableEvent extends Instance {
+	Fire(...values: unknown[]): void;
+	readonly Event: RemoteClientEventSignal;
+}
+
+declare interface BindableFunction extends Instance {
+	Invoke(...values: unknown[]): Promise<any>;
+	set OnInvoke(callback: ((...values: any[]) => unknown) | null);
 }
 
 declare interface TeleportOptions extends Instance {
@@ -5989,7 +6006,8 @@ declare interface HttpService {
 	// The same rules `MessagingService` encodes by, because it is the same table
 	// walk. Keys are written in sorted order. Throws for a cycle, for nesting
 	// past sixteen deep, for a NaN or an infinity, and for anything with no JSON
-	// form.
+	// form, naming its type and its place. An `ArrayBuffer` is written as Roblox
+	// writes a buffer, and `JSONDecode` gives it back.
 	JSONEncode(value: unknown): string;
 
 	// `null` becomes `null`. Throws on malformed text, on text after the value,
@@ -6629,7 +6647,9 @@ declare const Instance: {
 		(className: "LocalScript", parent?: Instance): LocalScript;
 		(className: "ModuleScript", parent?: Instance): ModuleScript;
 		(className: "RemoteEvent", parent?: Instance): RemoteEvent;
+		(className: "RemoteFunction", parent?: Instance): RemoteFunction;
 		(className: "BindableEvent", parent?: Instance): BindableEvent;
+		(className: "BindableFunction", parent?: Instance): BindableFunction;
 		(className: "TeleportOptions", parent?: Instance): TeleportOptions;
 		(className: "ParticleEmitter", parent?: Instance): ParticleEmitter;
 		(className: "Beam", parent?: Instance): Beam;

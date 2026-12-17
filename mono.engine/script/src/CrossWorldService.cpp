@@ -125,7 +125,7 @@ namespace engine::script {
 			ScriptValue value;
 			CodecStatus why = CodecStatus::Ok;
 			if (!call.ReadValue(2, value, why)) {
-				call.Raise((std::string("SendAsync needs a value it can encode: ") + Describe(why)).c_str());
+				call.Raise(("SendAsync needs a value it can encode: " + call.Refused(why)).c_str());
 			}
 
 			std::vector<std::byte> bytes;

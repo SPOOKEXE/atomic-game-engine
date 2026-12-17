@@ -25,6 +25,7 @@
 
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -76,8 +77,11 @@ namespace engine::script {
 				return JS_NewFloat64(context, value.Float);
 			case ecs::PropertyType::Double:
 				return JS_NewFloat64(context, value.Double);
-			case ecs::PropertyType::Name:
 			case ecs::PropertyType::Enum:
+				if (EnumMember item; ReadEnumAttribute(value.Name, item))
+					return MakeJsEnumItem(context, item.Enum, item.Member);
+				[[fallthrough]];
+			case ecs::PropertyType::Name:
 				return JS_NewString(context, value.Name.Text().data());
 			case ecs::PropertyType::String:
 				return JS_NewStringLen(context, value.String.data(), value.String.size());
@@ -283,11 +287,11 @@ namespace engine::script {
 					JS_FreeValue(Context, thrown);
 					return false;
 				}
-				CodecStatus why = CodecStatus::Ok;
+				ValueRefusal why;
 				const bool read = JS_IsUndefined(answer) || ToScriptValue(Context, answer, result, 0, why);
 				JS_FreeValue(Context, answer);
 				if (!read) {
-					error = "the callback returned a value with no script form";
+					error = "the callback's answer is refused: " + Describe(why);
 				}
 				return read;
 			}
@@ -788,6 +792,9 @@ namespace engine::script {
 						   ramp != nullptr) {
 					out.Type = ecs::PropertyType::ColorSequence;
 					out.ColorSequence = *ramp;
+				} else if (EnumMember item; ReadAnyJsEnumValue(Context, value, item)) {
+					out.Type = ecs::PropertyType::Enum;
+					out.Name = EnumAttributeOf(item);
 				}
 			}
 
@@ -798,7 +805,7 @@ namespace engine::script {
 					why = CodecStatus::Unsupported;
 					return false;
 				}
-				return ToScriptValue(Context, Argv[index], out, 0, why);
+				return Answer(ToScriptValue(Context, Argv[index], out, 0, Begin()), why);
 			}
 
 			bool ReadBoundedValue(size_t index, ScriptValue &out, CodecStatus &why, size_t maximum) override {
@@ -812,16 +819,16 @@ namespace engine::script {
 					return false;
 				}
 				ScriptValue candidate;
-				if (!ToScriptValue(Context, Argv[index], candidate, 0, why, &budget)) return false;
+				if (!Answer(ToScriptValue(Context, Argv[index], candidate, 0, Begin(), &budget), why))
+					return false;
 				out = std::move(candidate);
 				return true;
 			}
 
 			bool ReadRemoteValue(size_t index, ScriptValue &out, CodecStatus &why) override {
 				ValueReadBudget budget{REMOTE_VALUE_READ_BYTES, true};
-				return ToScriptValue(
-					Context, index < Argc ? Argv[index] : JS_UNDEFINED, out, 0, why, &budget
-				);
+				const JSValueConst value = index < Argc ? Argv[index] : JS_UNDEFINED;
+				return Answer(ToScriptValue(Context, value, out, 0, Begin(), &budget), why);
 			}
 
 			void ReadFieldNames(size_t index, std::vector<std::string> &out) override {
@@ -1161,6 +1168,24 @@ namespace engine::script {
 				// member: `PumpJsDeliveries` resolves it with the same three
 				// values the Luau barrier resumes a coroutine with.
 				Suspend(JsOf(Context).AwaitedTickets, ticket);
+			}
+
+			void AwaitAnswer(uint64_t question) override {
+				JSValue promise = JS_UNDEFINED;
+				const JsContext::HostAwait await = MakeJsAwait(Context, promise);
+				if (JS_IsException(promise)) throw JsRaised{};
+				JsOf(Context).AwaitedAnswers.insert_or_assign(question, await);
+				Set(promise);
+			}
+
+			void FireBindable() override {
+				if (!FireJsBindable(Context, Self, static_cast<int>(Argc), Argv)) throw JsRaised{};
+			}
+
+			void InvokeBindable() override {
+				const JSValue promise = InvokeJsBindable(Context, Self, static_cast<int>(Argc), Argv);
+				if (JS_IsException(promise)) throw JsRaised{};
+				Set(promise);
 			}
 
 			void AwaitChild(uint64_t waiter) override {

@@ -166,6 +166,7 @@ namespace engine::script {
 			context.Actions.DropCallback(reference);
 			context.RenderSteps.DropCallback(reference);
 			context.Subscriptions.DropCallback(reference);
+			context.Callbacks.DropCallback(reference);
 			context.Scopes.DropCallback(reference, true);
 			context.Tasks.Cancel(reference);
 			std::erase_if(context.HostCallbacks, [reference](const auto &entry) {
@@ -180,6 +181,13 @@ namespace engine::script {
 				context.WaitTicks.erase(thread);
 				context.PendingArguments.erase(thread);
 				context.ModuleWaits.erase(thread);
+				context.PendingErrors.erase(thread);
+				std::erase_if(context.AwaitedAnswers, [&](const auto &entry) {
+					if (entry.second != thread) return false;
+					ForgetRemoteQuestion(*context.World, entry.first);
+					return true;
+				});
+				DropLuauInvocation(context, thread);
 				std::erase_if(context.AwaitedTickets, [thread](const auto &entry) {
 					return entry.second == thread;
 				});
@@ -381,6 +389,8 @@ namespace engine::script {
 			if (cancelled) {
 				context.WaitTicks.erase(thread);
 				context.PendingArguments.erase(thread);
+				context.PendingErrors.erase(thread);
+				DropLuauInvocation(context, thread);
 				ReleaseThread(context, thread, reference);
 			}
 
@@ -475,7 +485,9 @@ namespace engine::script {
 				context.PendingArguments.erase(queued);
 			}
 
-			const int status = lua_resume(thread, nullptr, arguments);
+			const int status = context.PendingErrors.erase(thread) != 0
+								   ? lua_resumeerror(thread, nullptr)
+								   : lua_resume(thread, nullptr, arguments);
 			if (status == LUA_YIELD) {
 				// Yielded again, and `TaskWait` has already re-registered it
 				// under a fresh ref. The old one is released here rather than

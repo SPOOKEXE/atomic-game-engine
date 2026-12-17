@@ -14,11 +14,10 @@
 // checked by watching something move, and a pure function of an alpha is checked
 // by asserting that `Quad`/`Out` at a half is three quarters.
 //
-// **The goal map is what needed a record reader.** A goal's value is a `UDim2`,
-// a `Rect` or a `ColorSequence`, and `ScriptValue` has no tag for any of them
-// and must not gain one - so `ScriptCall::ReadFieldNames` and
-// `ReadFieldProperty` read the record by *name and declared type* instead, and
-// the policy below - what may be tweened and what the refusal says - is written
+// **The goal map is what needed a record reader.** What a goal's value is, only
+// the property it names decides, so `ScriptCall::ReadFieldNames` and
+// `ReadFieldProperty` read the record by *name and declared type*, and the
+// policy below - what may be tweened and what the refusal says - is written
 // once for both languages rather than twice with two spellings.
 //
 // @tier L9 · shared

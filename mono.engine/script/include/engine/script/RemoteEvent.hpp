@@ -9,6 +9,14 @@
 //     FireServer -> outbox -> host sends -> AcceptRemoteEvent -> Heartbeat fires OnServerEvent
 //     FireClient -> outbox -> host sends -> AcceptRemoteEvent -> Heartbeat fires OnClientEvent
 //
+// A RemoteFunction travels the same queues as a question and, later, its answer:
+//
+//     InvokeServer -> question -> Heartbeat calls OnServerInvoke -> AnswerRemoteFunction
+//     -> answer -> Heartbeat of the asking end resumes the caller
+//
+// The asking end keeps each question until its answer, so an answer nobody
+// asked for, or one from another peer than the one asked, is dropped.
+//
 // A combined host has no link, so its Heartbeat moves its own outboxes across.
 //
 // @tier L9 · shared
@@ -41,16 +49,35 @@ namespace engine::script {
 	// Most calls from one client an authority keeps for events nothing listens to.
 	inline constexpr size_t REMOTE_EVENT_MAXIMUM_WAITING_PER_SENDER = 256;
 
+	// Most questions one end may have open at once.
+	inline constexpr size_t REMOTE_FUNCTION_MAXIMUM_OPEN = 1024;
+
+	// What one call is. Explicit values: they are part of the envelope.
+	enum class RemoteCallKind : uint8_t {
+		// A RemoteEvent fired.
+		Fire = 0,
+		// A RemoteFunction invoked, awaiting an answer.
+		Ask = 1,
+		// What the callback returned.
+		Answer = 2,
+		// Why there is no answer, as one string.
+		Failure = 3,
+	};
+
 	// One call ready to hand to a runtime's listeners.
 	struct RemoteEventArrival {
-		// The event that fires.
+		// Fires a signal, calls a callback or resumes a caller.
+		RemoteCallKind Kind = RemoteCallKind::Fire;
+		// Names the question, for `Ask`, `Answer` and `Failure`.
+		uint64_t Question = 0;
+		// The event or function it was sent through.
 		ecs::Entity Event = ecs::NULL_ENTITY;
 		// The calling player for `OnServerEvent`. Null on the client signal.
 		ecs::Entity Sender = ecs::NULL_ENTITY;
-		// Which signal fires: `OnServerEvent` when true, else `OnClientEvent`.
+		// Which way it went: true calls `OnServerEvent` or `OnServerInvoke`.
 		bool ToServer = false;
 		// The arguments after the player, always a `ValueTag::Array`.
-		ScriptValue Arguments;
+		ScriptValue Arguments = {};
 	};
 
 	// Registers the world's transient call queues.
@@ -62,6 +89,24 @@ namespace engine::script {
 	void FireClientMethod(ScriptCall &call);
 	// `remote:FireAllClients(...)`, server only.
 	void FireAllClientsMethod(ScriptCall &call);
+
+	// `remote:InvokeServer(...)`, client only. Suspends the caller.
+	void InvokeServerMethod(ScriptCall &call);
+	// `remote:InvokeClient(player, ...)`, server only. Suspends the caller.
+	void InvokeClientMethod(ScriptCall &call);
+
+	// Sends what a callback answered back to whoever asked.
+	//
+	// @param store The answering end's world.
+	// @param question The `Ask` this answers.
+	// @param answered Whether the callback returned rather than failed.
+	// @param values A `ValueTag::Array`: the results, or one string saying why.
+	void AnswerRemoteFunction(
+		ecs::Store &store, const RemoteEventArrival &question, bool answered, ScriptValue &values
+	);
+
+	// Lets go of a question whose caller is gone. Its answer is then dropped.
+	void ForgetRemoteQuestion(ecs::Store &store, uint64_t question);
 
 	// Frames one call as a user-lane message.
 	//
@@ -107,7 +152,7 @@ namespace engine::script {
 	// @param store The world.
 	// @param role The host's role. A combined host also receives its own outboxes.
 	// @param connected Whether an event's `OnServerEvent` (true) or `OnClientEvent`
-	//                  (false) has a listener.
+	//                  (false) has a listener, or a function's callback is set.
 	// @return Calls whose arguments are decoded and whose instances are live or nil.
 	std::vector<RemoteEventArrival> TakeRemoteEvents(
 		ecs::Store &store, const HostRole &role, const std::function<bool(ecs::Entity, bool)> &connected

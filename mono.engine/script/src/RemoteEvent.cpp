@@ -21,17 +21,29 @@ namespace engine::script {
 
 		// Identifies this user-lane message, then the layout version and direction.
 		constexpr uint32_t MAGIC = 0x52455654u;
-		constexpr uint16_t VERSION = 2;
-		constexpr size_t HEADER_BYTES = 15;
+		constexpr uint16_t VERSION = 3;
+		constexpr size_t HEADER_BYTES = 24;
 
 		// One call between its sender and its listener.
 		struct RemoteCall {
+			RemoteCallKind Kind = RemoteCallKind::Fire;
+			// Names a question to the end that asked it. Zero for a fire.
+			uint64_t Question = 0;
 			Entity Event = ecs::NULL_ENTITY;
 			// The sender of a request. Null for a push.
 			Entity Sender = ecs::NULL_ENTITY;
 			bool ToServer = false;
 			// Shared, because FireAllClients queues one payload for every player.
-			std::shared_ptr<const std::vector<std::byte>> Arguments;
+			std::shared_ptr<const std::vector<std::byte>> Arguments = nullptr;
+		};
+
+		// A question this end asked and has no answer to yet.
+		struct OpenQuestion {
+			Entity Function = ecs::NULL_ENTITY;
+			// The player asked, or null for the authority.
+			Entity Peer = ecs::NULL_ENTITY;
+			// It left a full queue unsent, so no answer can come.
+			bool Dropped = false;
 		};
 
 		// The world's waiting calls. Never saved: a restored world has no links.
@@ -40,6 +52,9 @@ namespace engine::script {
 			// By player entity id.
 			std::map<uint64_t, std::deque<RemoteCall>> ToPlayers;
 			std::deque<RemoteCall> Arrived;
+			// By question id, in the order they were asked.
+			std::map<uint64_t, OpenQuestion> Open;
+			uint64_t LastQuestion = 0;
 		};
 
 		void WriteTransientTraffic(core::ByteWriter &, const void *, size_t) {}
@@ -55,9 +70,21 @@ namespace engine::script {
 			return *store.ResourceMutable<RemoteTraffic>();
 		}
 
-		bool IsRemoteEvent(const Store &store, Entity instance) {
-			static const ecs::ClassId remote = ecs::Classes::Find(core::Name("RemoteEvent"));
-			return store.Alive(instance) && store.IsA(instance, remote);
+		// Whether an instance is of the class a kind of call goes through.
+		bool Carries(const Store &store, Entity instance, RemoteCallKind kind) {
+			static const ecs::ClassId event = ecs::Classes::Find(core::Name("RemoteEvent"));
+			static const ecs::ClassId function = ecs::Classes::Find(core::Name("RemoteFunction"));
+			return store.Alive(instance) &&
+				   store.IsA(instance, kind == RemoteCallKind::Fire ? event : function);
+		}
+
+		// A failed question's one value.
+		std::shared_ptr<const std::vector<std::byte>> Reason(std::string why) {
+			ScriptValue values(ValueTag::Array);
+			values.Items.emplace_back(ValueTag::String).Text = std::move(why);
+			auto bytes = std::make_shared<std::vector<std::byte>>();
+			Encode(values, *bytes, true);
+			return bytes;
 		}
 
 		// Whether both ends of a link can name an instance by the same handle.
@@ -76,7 +103,22 @@ namespace engine::script {
 				KeepShared(store, item);
 		}
 
-		void Push(const Store &store, std::deque<RemoteCall> &queue, RemoteCall call, const char *queueName) {
+		// Tells whoever asked that a question leaves a queue unanswered.
+		void Refuse(Store &store, const RemoteCall &call, bool arrived) {
+			if (call.Kind != RemoteCallKind::Ask) return;
+			if (!arrived) {
+				RemoteTraffic &traffic = Reach(store);
+				if (const auto open = traffic.Open.find(call.Question); open != traffic.Open.end())
+					open->second.Dropped = true;
+				return;
+			}
+			ScriptValue why(ValueTag::Array);
+			why.Items.emplace_back(ValueTag::String).Text = "too many calls were waiting";
+			const RemoteEventArrival question{call.Kind, call.Question, call.Event, call.Sender, call.ToServer};
+			AnswerRemoteFunction(store, question, false, why);
+		}
+
+		void Push(Store &store, std::deque<RemoteCall> &queue, RemoteCall call, const char *queueName) {
 			if (queue.size() >= REMOTE_EVENT_MAXIMUM_WAITING) {
 				ENGINE_WARN(
 					"remote events: {} holds {} calls, so the oldest to '{}' is dropped",
@@ -84,19 +126,31 @@ namespace engine::script {
 					queue.size(),
 					store.GetFullName(queue.front().Event)
 				);
+				const RemoteCall dropped = std::move(queue.front());
 				queue.pop_front();
+				Refuse(store, dropped, &queue == &Reach(store).Arrived);
 			}
 			queue.push_back(std::move(call));
 		}
 
 		// Reads `first` onwards as one bounded payload, or raises.
-		RemoteCall ReadCall(ScriptCall &call, const char *method, size_t first, size_t maximum) {
+		RemoteCall ReadCall(
+			ScriptCall &call,
+			const char *method,
+			size_t first,
+			size_t maximum,
+			RemoteCallKind kind = RemoteCallKind::Fire
+		) {
 			Store &store = call.World();
 			const Entity event = call.Subject();
 			const auto refuse = [&](const std::string &why) {
 				call.Raise((std::string(method) + ": " + why).c_str());
 			};
-			if (!IsRemoteEvent(store, event)) refuse("only a RemoteEvent has this method");
+			if (!Carries(store, event, kind))
+				refuse(
+					kind == RemoteCallKind::Fire ? "only a RemoteEvent has this method"
+												 : "only a RemoteFunction has this method"
+				);
 			if (scene::ScopeOfInstance(store, event) == scene::ServiceScope::Server)
 				refuse(
 					"'" + store.GetFullName(event) +
@@ -107,7 +161,7 @@ namespace engine::script {
 			for (size_t index = first; index < call.Arguments(); index++) {
 				CodecStatus why = CodecStatus::Ok;
 				if (!call.ReadRemoteValue(index, arguments.Items.emplace_back(), why))
-					refuse("argument " + std::to_string(index + 1) + " is refused: " + Describe(why));
+					refuse("argument " + std::to_string(index + 1) + " is refused: " + call.Refused(why));
 			}
 			KeepShared(store, arguments);
 			auto bytes = std::make_shared<std::vector<std::byte>>();
@@ -118,15 +172,17 @@ namespace engine::script {
 					std::string("the arguments are refused: ") + Describe(status) + " (limit " +
 					std::to_string(maximum) + " bytes)"
 				);
-			return {event, ecs::NULL_ENTITY, false, std::move(bytes)};
+			return {kind, 0, event, ecs::NULL_ENTITY, false, std::move(bytes)};
 		}
 
-		std::vector<std::byte> Frame(Entity event, bool toServer, std::span<const std::byte> arguments) {
+		std::vector<std::byte> Frame(const RemoteCall &call, std::span<const std::byte> arguments) {
 			core::ByteWriter writer;
 			writer.WriteUInt32(MAGIC);
 			writer.WriteUInt16(VERSION);
-			writer.WriteUInt8(toServer ? 1 : 0);
-			writer.WriteUInt64(event.Id);
+			writer.WriteUInt8(call.ToServer ? 1 : 0);
+			writer.WriteUInt8(static_cast<uint8_t>(call.Kind));
+			writer.WriteUInt64(call.Event.Id);
+			writer.WriteUInt64(call.Question);
 			writer.WriteRaw(arguments.data(), arguments.size());
 			return writer.TakeBytes();
 		}
@@ -136,8 +192,53 @@ namespace engine::script {
 		Drain(std::deque<RemoteCall> &queue, const std::function<bool(std::span<const std::byte>)> &send) {
 			while (!queue.empty()) {
 				const RemoteCall &call = queue.front();
-				if (!send(Frame(call.Event, call.ToServer, *call.Arguments))) return;
+				if (!send(Frame(call, *call.Arguments))) return;
 				queue.pop_front();
+			}
+		}
+
+		// Suspends the caller on a new question and queues it.
+		void Ask(ScriptCall &call, RemoteCall question, Entity peer) {
+			RemoteTraffic &traffic = Reach(call.World());
+			if (traffic.Open.size() >= REMOTE_FUNCTION_MAXIMUM_OPEN)
+				call.Raise("too many RemoteFunction calls are waiting for an answer");
+			question.Question = ++traffic.LastQuestion;
+			// Raises where the caller cannot wait, so nothing is sent for it.
+			call.AwaitAnswer(question.Question);
+			traffic.Open.emplace(question.Question, OpenQuestion{question.Event, peer});
+			if (peer == ecs::NULL_ENTITY)
+				Push(call.World(), traffic.ToServer, std::move(question), "the queue to the server");
+			else Push(call.World(), traffic.ToPlayers[peer.Id], std::move(question), "the queue to one player");
+		}
+
+		// Matches an answer to the question it names. False drops it: nobody asked,
+		// another peer was asked, or it came through another function.
+		bool Settle(RemoteTraffic &traffic, const RemoteCall &answer) {
+			const auto open = traffic.Open.find(answer.Question);
+			if (open == traffic.Open.end() || open->second.Function != answer.Event ||
+				open->second.Peer != answer.Sender)
+				return false;
+			traffic.Open.erase(open);
+			return true;
+		}
+
+		// Ends the questions whose answer can no longer come.
+		void FailLostQuestions(const Store &store, std::vector<RemoteEventArrival> &taken) {
+			const auto *traffic = store.Resource<RemoteTraffic>();
+			if (traffic == nullptr || traffic->Open.empty()) return;
+			const auto lost = [&](const OpenQuestion &open) {
+				return open.Dropped || !store.Alive(open.Function) ||
+					   (open.Peer != ecs::NULL_ENTITY && !store.Alive(open.Peer));
+			};
+			for (const auto &[question, open] : traffic->Open) {
+				if (!lost(open)) continue;
+				RemoteEventArrival failure{RemoteCallKind::Failure, question, open.Function, open.Peer};
+				failure.Arguments = ScriptValue(ValueTag::Array);
+				failure.Arguments.Items.emplace_back(ValueTag::String).Text =
+					open.Dropped					 ? "too many calls were waiting"
+					: store.Alive(open.Function) ? "the player left before answering"
+												 : "the RemoteFunction was destroyed before it answered";
+				taken.push_back(std::move(failure));
 			}
 		}
 	}
@@ -177,13 +278,70 @@ namespace engine::script {
 		});
 	}
 
+	void InvokeServerMethod(ScriptCall &call) {
+		if (!call.Role().Client) call.Raise("InvokeServer is only available on a client");
+		RemoteCall question =
+			ReadCall(call, "InvokeServer", 0, REMOTE_EVENT_MAXIMUM_REQUEST_BYTES, RemoteCallKind::Ask);
+		question.ToServer = true;
+		Ask(call, std::move(question), ecs::NULL_ENTITY);
+	}
+
+	void InvokeClientMethod(ScriptCall &call) {
+		if (!call.Role().Server) call.Raise("InvokeClient is only available on the server");
+		const Entity player = call.AsInstance(0);
+		if (!call.World().Alive(player) || !call.World().IsA(player, scene::PlayerClass()))
+			call.Raise("InvokeClient needs a Player as its first argument");
+		Ask(
+			call,
+			ReadCall(call, "InvokeClient", 1, REMOTE_EVENT_MAXIMUM_PUSH_BYTES, RemoteCallKind::Ask),
+			player
+		);
+	}
+
+	void AnswerRemoteFunction(
+		Store &store, const RemoteEventArrival &question, bool answered, ScriptValue &values
+	) {
+		RemoteCall answer{answered ? RemoteCallKind::Answer : RemoteCallKind::Failure, question.Question};
+		answer.Event = question.Event;
+		answer.ToServer = !question.ToServer;
+		const size_t maximum =
+			answer.ToServer ? REMOTE_EVENT_MAXIMUM_REQUEST_BYTES : REMOTE_EVENT_MAXIMUM_PUSH_BYTES;
+		KeepShared(store, values);
+		auto bytes = std::make_shared<std::vector<std::byte>>();
+		CodecStatus status = Encode(values, *bytes, true);
+		if (status == CodecStatus::Ok && bytes->size() > maximum) status = CodecStatus::TooLarge;
+		if (status == CodecStatus::Ok) {
+			answer.Arguments = std::move(bytes);
+		} else {
+			answer.Kind = RemoteCallKind::Failure;
+			answer.Arguments = Reason(
+				std::string("the answer is refused: ") + Describe(status) + " (limit " +
+				std::to_string(maximum) + " bytes)"
+			);
+		}
+		RemoteTraffic &traffic = Reach(store);
+		if (answer.ToServer) Push(store, traffic.ToServer, std::move(answer), "the queue to the server");
+		else if (question.Sender == ecs::NULL_ENTITY || store.Alive(question.Sender))
+			Push(
+				store,
+				traffic.ToPlayers[question.Sender.Id],
+				std::move(answer),
+				"the queue to one player"
+			);
+	}
+
+	void ForgetRemoteQuestion(Store &store, uint64_t question) {
+		const auto *traffic = store.Resource<RemoteTraffic>();
+		if (traffic != nullptr && traffic->Open.contains(question)) Reach(store).Open.erase(question);
+	}
+
 	bool EncodeRemoteEvent(Entity event, bool toServer, ScriptValue &arguments, std::vector<std::byte> &out) {
 		out.clear();
 		std::vector<std::byte> bytes;
 		if (arguments.Tag != ValueTag::Array || Encode(arguments, bytes, true) != CodecStatus::Ok ||
 			bytes.size() > (toServer ? REMOTE_EVENT_MAXIMUM_REQUEST_BYTES : REMOTE_EVENT_MAXIMUM_PUSH_BYTES))
 			return false;
-		out = Frame(event, toServer, bytes);
+		out = Frame({.Event = event, .ToServer = toServer}, bytes);
 		return true;
 	}
 
@@ -208,8 +366,14 @@ namespace engine::script {
 		const uint32_t magic = reader.ReadUInt32();
 		const uint16_t version = reader.ReadUInt16();
 		const uint8_t toServer = reader.ReadUInt8();
+		const uint8_t kindByte = reader.ReadUInt8();
 		const Entity event(reader.ReadUInt64());
-		if (reader.Failed() || magic != MAGIC || version != VERSION) return false;
+		const uint64_t question = reader.ReadUInt64();
+		if (reader.Failed() || magic != MAGIC || version != VERSION ||
+			kindByte > static_cast<uint8_t>(RemoteCallKind::Failure))
+			return false;
+		const auto kind = static_cast<RemoteCallKind>(kindByte);
+		if ((kind == RemoteCallKind::Fire) != (question == 0)) return false;
 
 		const bool fromPlayer = sender != ecs::NULL_ENTITY;
 		const size_t maximum =
@@ -219,19 +383,28 @@ namespace engine::script {
 		if (fromPlayer) {
 			// An authority already has every event it will ever be asked for.
 			if (!store.Alive(sender) || !store.IsA(sender, scene::PlayerClass()) ||
-				!IsRemoteEvent(store, event) || !Shared(store, event))
+				!Carries(store, event, kind) || !Shared(store, event))
 				return false;
 		}
+		RemoteCall call{kind, question, event, sender, fromPlayer, nullptr};
+		// An answer is taken only for a question this end asked that peer, so a
+		// client cannot fill the queue with them.
+		if ((kind == RemoteCallKind::Answer || kind == RemoteCallKind::Failure) &&
+			!Settle(Reach(store), call))
+			return false;
 
 		std::deque<RemoteCall> &arrived = Reach(store).Arrived;
 		if (fromPlayer) {
-			const auto held = [&](const RemoteCall &call) { return call.Sender == sender; };
+			const auto held = [&](const RemoteCall &waiting) { return waiting.Sender == sender; };
 			// One client filling the queue costs that client its own oldest call.
 			if (static_cast<size_t>(std::ranges::count_if(arrived, held)) >=
-				REMOTE_EVENT_MAXIMUM_WAITING_PER_SENDER)
-				arrived.erase(std::ranges::find_if(arrived, held));
+				REMOTE_EVENT_MAXIMUM_WAITING_PER_SENDER) {
+				const auto oldest = std::ranges::find_if(arrived, held);
+				const RemoteCall dropped = std::move(*oldest);
+				arrived.erase(oldest);
+				Refuse(store, dropped, true);
+			}
 		}
-		RemoteCall call{event, sender, fromPlayer, nullptr};
 		call.Arguments = std::make_shared<std::vector<std::byte>>(arguments.begin(), arguments.end());
 		Push(store, arrived, std::move(call), "the arrival queue");
 		return true;
@@ -242,11 +415,15 @@ namespace engine::script {
 		std::vector<RemoteEventArrival> taken;
 		const auto *waiting = store.Resource<RemoteTraffic>();
 		if (waiting == nullptr) return taken;
+		FailLostQuestions(store, taken);
+		for (const RemoteEventArrival &failure : taken)
+			Reach(store).Open.erase(failure.Question);
 
 		if (role.Server && !waiting->ToPlayers.empty()) {
 			// A queue goes with its player.
 			std::erase_if(Reach(store).ToPlayers, [&](const auto &entry) {
-				return !store.Alive(Entity(entry.first));
+				const Entity player(entry.first);
+				return player != ecs::NULL_ENTITY && !store.Alive(player);
 			});
 		}
 		if (role.Server && role.Client) {
@@ -256,14 +433,23 @@ namespace engine::script {
 										  store.IsA(local->Instance, scene::PlayerClass())
 									  ? local->Instance
 									  : ecs::NULL_ENTITY;
-			for (RemoteCall &call : traffic.ToServer) {
-				call.Sender = viewer;
-				Push(store, traffic.Arrived, std::move(call), "the arrival queue");
-			}
+			const auto cross = [&](RemoteCall &call, Entity sender) {
+				call.Sender = sender;
+				const bool asks = call.Kind == RemoteCallKind::Fire || call.Kind == RemoteCallKind::Ask;
+				if (asks || Settle(traffic, call))
+					Push(store, traffic.Arrived, std::move(call), "the arrival queue");
+			};
+			for (RemoteCall &call : traffic.ToServer)
+				cross(call, viewer);
 			traffic.ToServer.clear();
 			if (const auto pushes = traffic.ToPlayers.find(viewer.Id); pushes != traffic.ToPlayers.end())
 				for (RemoteCall &call : pushes->second)
-					Push(store, traffic.Arrived, std::move(call), "the arrival queue");
+					cross(call, ecs::NULL_ENTITY);
+			// No link leads to any other player from here.
+			for (const auto &[player, calls] : traffic.ToPlayers)
+				if (player != viewer.Id)
+					for (const RemoteCall &call : calls)
+						Refuse(store, call, false);
 			traffic.ToPlayers.clear();
 		}
 		if (waiting->Arrived.empty()) return taken;
@@ -271,22 +457,34 @@ namespace engine::script {
 		std::deque<RemoteCall> &arrived = Reach(store).Arrived;
 		std::deque<RemoteCall> held;
 		for (RemoteCall &call : arrived) {
+			const bool asks = call.Kind == RemoteCallKind::Fire || call.Kind == RemoteCallKind::Ask;
 			// A caller who left is not a player a handler can be given.
-			if (call.Sender != ecs::NULL_ENTITY && !store.Alive(call.Sender)) continue;
-			if (!IsRemoteEvent(store, call.Event)) {
+			if (asks && call.Sender != ecs::NULL_ENTITY && !store.Alive(call.Sender)) continue;
+			if (asks && !Carries(store, call.Event, call.Kind)) {
 				// The authority destroyed it; a client may still be about to receive it.
 				if (!call.ToServer) held.push_back(std::move(call));
 				continue;
 			}
-			if (!connected(call.Event, call.ToServer)) {
+			if (asks && !connected(call.Event, call.ToServer)) {
 				held.push_back(std::move(call));
 				continue;
 			}
-			RemoteEventArrival arrival{call.Event, call.Sender, call.ToServer, {}};
+			RemoteEventArrival arrival{
+				call.Kind, call.Question, call.Event, call.Sender, call.ToServer, {}
+			};
 			if (Decode(*call.Arguments, arrival.Arguments, true) != CodecStatus::Ok ||
 				arrival.Arguments.Tag != ValueTag::Array) {
 				ENGINE_WARN("remote events: malformed arguments for '{}'", store.GetFullName(call.Event));
-				continue;
+				if (call.Kind == RemoteCallKind::Fire) continue;
+				// Whoever waits hears about it rather than waiting for good.
+				ScriptValue why(ValueTag::Array);
+				why.Items.emplace_back(ValueTag::String).Text = "the values could not be read";
+				if (call.Kind == RemoteCallKind::Ask) {
+					AnswerRemoteFunction(store, arrival, false, why);
+					continue;
+				}
+				arrival.Kind = RemoteCallKind::Failure;
+				arrival.Arguments = std::move(why);
 			}
 			KeepShared(store, arrival.Arguments);
 			taken.push_back(std::move(arrival));

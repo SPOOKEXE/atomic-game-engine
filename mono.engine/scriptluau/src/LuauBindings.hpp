@@ -41,9 +41,11 @@
 #include <engine/script/EditableMeshJobs.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/InputEdges.hpp>
+#include <engine/script/InvokeCallbacks.hpp>
 #include <engine/script/LuauTags.hpp>
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/ProfileSpans.hpp>
+#include <engine/script/RemoteEvent.hpp>
 #include <engine/script/RenderSteps.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/Scope.hpp>
@@ -58,6 +60,7 @@
 #include <lua.h>
 #include <lualib.h>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -391,6 +394,26 @@ namespace engine::script {
 		// joins the reply back to the script waiting for it. Keyed on the
 		// ticket's value, which is per world and monotonic.
 		std::unordered_map<uint64_t, lua_State *> AwaitedTickets;
+
+		// Which thread is suspended on which `RemoteFunction` question.
+		std::unordered_map<uint64_t, lua_State *> AwaitedAnswers;
+
+		// The `OnInvoke`, `OnServerInvoke` and `OnClientInvoke` in force.
+		InvokeCallbacks Callbacks;
+
+		// One of those that is waiting, by the thread it runs on, and who gets its
+		// answer: a thread that called `Invoke`, or the far end of a question.
+		struct Invocation {
+			CallbackRef Caller = 0;
+			std::optional<RemoteEventArrival> Question;
+		};
+		std::unordered_map<lua_State *, Invocation> Invocations;
+
+		// Queued threads whose one pending argument is an error to raise in them.
+		std::unordered_set<lua_State *> PendingErrors;
+
+		// How many `BindableEvent:Fire` calls are running inside each other.
+		uint32_t BindableDepth = 0;
 
 		// Which thread is suspended on which `ChildWaiters` entry.
 		//
@@ -793,16 +816,30 @@ namespace engine::script {
 	// @param index The stack index to read. Absolute, not relative.
 	// @param out   Filled in.
 	// @param depth How deep this value sits. Zero at the top.
-	// @param why   Set when the answer is `false`.
+	// @param why   Set when the answer is `false`, with the type and the place of
+	//              the value that was refused.
 	// @return `false` when the value has no representation.
 	bool ReadScriptValue(
 		lua_State *state,
 		int index,
 		ScriptValue &out,
 		uint32_t depth,
-		CodecStatus &why,
+		ValueRefusal &why,
 		ValueReadBudget *budget = nullptr
 	);
+
+	// One of the datatypes in `DataValue`, to the shared tree and back. Reading
+	// answers `false` for any other value.
+	//@{
+	bool ReadDataValue(lua_State *state, int index, ScriptValue &out);
+	void PushDataValue(lua_State *state, const DataValue &value);
+	//@}
+
+	// A `DateTime` as its Unix milliseconds. Pushing one out of range raises.
+	//@{
+	void PushDateTime(lua_State *state, int64_t millis);
+	bool ReadDateTime(lua_State *state, int index, int64_t &millis);
+	//@}
 
 	// Pushes a `ScriptValue` as the Luau value it names.
 	//
@@ -813,6 +850,32 @@ namespace engine::script {
 	// @param state The VM.
 	// @param value What to push.
 	void PushScriptValue(lua_State *state, const ScriptValue &value);
+
+	// --- callbacks ------------------------------------------------------------
+
+	// Assigns `OnInvoke`, `OnServerInvoke` or `OnClientInvoke` from the stack.
+	//
+	// @return `false` when the name is none of them on this instance.
+	bool WriteInvokeCallback(lua_State *state, ecs::Entity instance, std::string_view name, int value);
+
+	// `event:Fire(...)`, with the arguments from stack slot 2 up.
+	void FireLuauBindable(lua_State *state, ecs::Entity event);
+
+	// `function:Invoke(...)`, with the arguments from stack slot 2 up.
+	//
+	// @return How many results it pushed, or -1 when the caller has to yield.
+	int InvokeLuauBindable(lua_State *state, ecs::Entity function);
+
+	// Runs the callback a `RemoteFunction` question names and sends its answer.
+	void AnswerLuauQuestion(lua_State *state, const RemoteEventArrival &question);
+
+	// Resumes whoever asked with the answer's values, or raises its reason there.
+	//
+	// @return The failure of the resumed thread, or empty.
+	std::string ResumeLuauAnswer(lua_State *state, const RemoteEventArrival &answer);
+
+	// Ends a waiting callback whose thread will not run again.
+	void DropLuauInvocation(LuauContext &context, lua_State *thread);
 
 	// --- signals --------------------------------------------------------------
 

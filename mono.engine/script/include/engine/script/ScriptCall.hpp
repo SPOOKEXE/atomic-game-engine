@@ -83,6 +83,22 @@ namespace engine::script {
 	// error and a thrown `TypeError` - so a method body reads its arguments
 	// straight through and never checks. See `Raise`.
 	class ScriptCall {
+	  protected:
+		// What the last `ReadValue`, `ReadBoundedValue` or `ReadRemoteValue`
+		// refused. The adapters set it.
+		ValueRefusal Refusal;
+
+		// An empty refusal for a walk that starts.
+		ValueRefusal &Begin() {
+			return Refusal = {};
+		}
+
+		// Passes a walk's answer on, with the status of one that failed.
+		bool Answer(bool read, CodecStatus &why) const {
+			if (!read) why = Refusal.Status;
+			return read;
+		}
+
 	  public:
 		ScriptCall() = default;
 		virtual ~ScriptCall() = default;
@@ -364,6 +380,15 @@ namespace engine::script {
 		// @param why   Set when the answer is `false`.
 		// @return `false` when the value has no representation.
 		virtual bool ReadValue(size_t index, ScriptValue &out, CodecStatus &why) = 0;
+		// Why the last of the three readers here said no, naming the value's type
+		// and where it sits, for a message a script author can act on.
+		//
+		// @param why    What the reader answered.
+		// @param cannot What could not be done with a type that has no form.
+		std::string Refused(CodecStatus why, std::string_view cannot = "cannot be sent") const {
+			return Refusal.Status == why ? Describe(Refusal, cannot) : std::string(Describe(why));
+		}
+
 		// Bounds the owned tree before allocation. Unsupported adapters refuse explicitly.
 		virtual bool ReadBoundedValue(size_t, ScriptValue &, CodecStatus &why, size_t) {
 			why = CodecStatus::Unsupported;
@@ -377,9 +402,8 @@ namespace engine::script {
 		//
 		// **The pair below is what `ScriptValue` cannot do**, and
 		// `TweenService:Create`'s goal map is the caller that asked: a goal's
-		// value is a `UDim2`, a `Rect` or a `ColorSequence`, and `ValueTag` has
-		// no tag for any of them and must not gain one - it is what crosses a
-		// world. So the record is read by *name and declared type* instead: the
+		// value may be an instance, or text a property reads as an enum, and only
+		// the property decides which. So the record is read by *name and declared type* instead: the
 		// names come out first, and each value is then read as the property it
 		// is named after.
 		//
@@ -618,13 +642,7 @@ namespace engine::script {
 		// `UserInputService.MouseBehavior` is written with an `Enum.MouseBehavior`
 		// and has to read back as one.
 		//
-		// **Not a `ScriptValue`, and that distinction is the whole reason this is
-		// a separate return.** `ValueTag` has no tag for an `EnumItem` and must
-		// not gain one, because a `ScriptValue` crosses a world; an `EnumItem`
-		// handed back from a method crosses nothing, so each VM simply builds its
-		// own. That is why this exists and `GetBoundActionInfo` is still written
-		// twice: a *record* holding enum members has no neutral form, and one
-		// member does.
+		// Each VM builds its own item, so nothing is encoded on the way.
 		virtual void ReturnEnum(core::Name enumName, core::Name member) = 0;
 
 		// A list of members of one enum, as the array each language means by one.
@@ -645,10 +663,8 @@ namespace engine::script {
 		//
 		// **`ReturnInputObjects`' split exactly, and it is what closed the last
 		// per-method gap in a service both languages bind.** The record holds
-		// `Enum.KeyCode` members, so it cannot be a `ScriptValue` - that tree
-		// crosses a world and has no tag for an `EnumItem`. What it can be is a
-		// `BoundActionReport` per language: the fact is one struct and each
-		// adapter builds the table or object, exactly as each builds its own
+		// `Enum.KeyCode` members and a handler, so it is a `BoundActionReport`
+		// per language: the fact is one struct and each adapter builds the table or object, exactly as each builds its own
 		// `InputObject` over one `InputReport`.
 		//
 		// `ContextActionService:GetBoundActionInfo` and `GetAllBoundActionInfo`
@@ -857,6 +873,19 @@ namespace engine::script {
 		// A data-script package has no later barrier, so there the commit is
 		// immediate and the call returns its result without suspending.
 		virtual void AwaitEditableMesh(scene::EditableMeshGeometry geometry) = 0;
+
+		// Suspends until a RemoteFunction's answer to this question arrives, then
+		// answers with its values or raises its reason.
+		virtual void AwaitAnswer(uint64_t question) = 0;
+
+		// `BindableEvent:Fire(...)` and `BindableFunction:Invoke(...)` on the
+		// subject. Whole in each adapter, because what they carry never leaves
+		// the VM: a table is copied without its metatable, and a function or any
+		// other value passes as itself.
+		//@{
+		virtual void FireBindable() = 0;
+		virtual void InvokeBindable() = 0;
+		//@}
 
 		// Suspends until the compute queue publishes this ticket at a heartbeat.
 		// Compute tickets stay separate from every other resume source so their
