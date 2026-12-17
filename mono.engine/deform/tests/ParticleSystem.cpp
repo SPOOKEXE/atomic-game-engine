@@ -11,6 +11,7 @@
 #include "../src/ShapeCodes.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -987,6 +988,53 @@ TEST_CASE("links solved four at a time answer as one after another, to the bit",
 			  pull = std::max(0.0f, before + RELAX * (length - link.Rest));
 			  return (before - pull) / (length * w);
 		  }));
+}
+
+TEST_CASE("sheets nothing joins are solved at the same time as each would be alone, to the bit", "[deform]") {
+	// Each big enough for a worker of its own, and the last too small to be.
+	constexpr int SIDES[] = {30, 34, 31, 8};
+	auto sheet = [](ParticleSystem &system, int side, float x) {
+		const uint32_t first = uint32_t(system.Count());
+		for (int r = 0; r < side; ++r)
+			for (int c = 0; c < side; ++c)
+				system.AddParticle(
+					Vector3(x + float(c) * 0.1f, float(-r) * 0.1f, float(c % 3) * 0.01f), r == 0 ? 0.0f : 1.0f
+				);
+		auto at = [&](int r, int c) { return first + uint32_t(r * side + c); };
+		for (int r = 0; r < side; ++r)
+			for (int c = 0; c < side; ++c) {
+				if (c + 1 < side) system.Connect(at(r, c), at(r, c + 1), 1e-5f, LinkKind::Stretch);
+				if (r + 1 < side) system.Connect(at(r, c), at(r + 1, c), 1e-5f, LinkKind::Stretch);
+				if (c + 1 < side && r + 1 < side) {
+					system.Connect(at(r, c), at(r + 1, c + 1), 1e-4f, LinkKind::Shear);
+					system.Connect(at(r, c + 1), at(r + 1, c), 1e-4f, LinkKind::Shear);
+				}
+				if (r > 0) system.Tethers.push_back({at(0, c), at(r, c), float(r) * 0.1f, 0.0f});
+			}
+	};
+	Settings settings;
+	settings.Gravity = Vector3(3, -60, 5);
+	settings.Substeps = 6;
+	settings.Iterations = 3;
+	auto run = [&](ParticleSystem &system) {
+		for (int step = 0; step < 20; ++step)
+			(void)system.Step(1.0f / 60.0f, settings, {});
+	};
+	engine::parallel::Jobs::Start(3);
+	ParticleSystem together;
+	std::vector<Vector3> alone;
+	float x = 0.0f;
+	for (const int side : SIDES) {
+		sheet(together, side, x);
+		ParticleSystem one;
+		sheet(one, side, x);
+		run(one);
+		alone.insert(alone.end(), one.Positions.begin(), one.Positions.end());
+		x += 10.0f;
+	}
+	run(together);
+	engine::parallel::Jobs::Stop();
+	CHECK(together.Positions == alone);
 }
 
 TEST_CASE("the self grid gives every later particle in reach once, where the pass has left it", "[deform]") {

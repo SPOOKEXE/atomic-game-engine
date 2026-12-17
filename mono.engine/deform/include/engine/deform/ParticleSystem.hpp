@@ -386,6 +386,9 @@ namespace engine::deform {
 		);
 		// One XPBD pass over links, then tethers.
 		void PullLinks(float h2);
+		// Every such pass of a substep at once for each share of a system whose
+		// shares nothing joins, or false where there is but one.
+		bool PullApart(const Settings &settings);
 		void Retether();
 		// Ends a substep with no link past `StretchLimit` and every pushable
 		// shape clear of the cloth, which stays where the limit left it.

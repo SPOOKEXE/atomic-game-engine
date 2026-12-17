@@ -14,6 +14,9 @@ namespace engine::deform::detail {
 	namespace {
 		// Fewer links a batch than this are solved quicker one by one.
 		constexpr float LEAST_FILL = 2.0f;
+		// Links and tethers a share has at least: some 50 microseconds of passes
+		// a substep of three iterations, which waking a worker must not outweigh.
+		constexpr uint32_t LEAST_SHARE = 3000;
 
 		// The links' offsets from A to B, one link a lane, and their places.
 		struct Gather {
@@ -59,11 +62,11 @@ namespace engine::deform::detail {
 		}
 	}
 
-	void ToPlaces(std::span<const Vector3> positions, std::vector<Place4> &places) {
-		places.resize(positions.size() + 1);
+	void ToPlaces(std::span<const Vector3> positions, std::vector<Place4> &places, uint32_t shares) {
+		places.resize(positions.size() + shares);
 		for (size_t i = 0; i < positions.size(); ++i)
 			places[i] = {{positions[i].X, positions[i].Y, positions[i].Z, 0.0f}};
-		places[positions.size()] = {};
+		std::fill(places.begin() + ptrdiff_t(positions.size()), places.end(), Place4());
 	}
 
 	void FromPlaces(const std::vector<Place4> &places, std::span<Vector3> positions) {
@@ -81,14 +84,65 @@ namespace engine::deform::detail {
 		Ordered = false;
 	}
 
-	bool LinkBatches::Ready(std::span<const float> weights) {
-		if (!Ordered || weights.size() != Weights.size() ||
-			(!weights.empty() && std::memcmp(weights.data(), Weights.data(), weights.size_bytes()) != 0))
-			Order(weights);
+	bool LinkBatches::Current(std::span<const float> weights) const {
+		return Ordered && weights.size() == Weights.size() &&
+			   (weights.empty() || std::memcmp(weights.data(), Weights.data(), weights.size_bytes()) == 0);
+	}
+
+	bool
+	LinkBatches::Ready(std::span<const float> weights, std::span<const uint32_t> shareOf, uint32_t shares) {
+		if (!Current(weights)) Order(weights, shareOf, shares);
 		return Pays;
 	}
 
-	void LinkBatches::Order(std::span<const float> weights) {
+	void LinkOrder::Ready(const ParticleSystem &system, std::span<const float> weights) {
+		if (!Links.Current(weights) || !Tethers.Current(weights)) {
+			Links.Forget();
+			Tethers.Forget();
+			const uint32_t n = uint32_t(weights.size());
+			// Each particle's piece, by its lowest particle: what links and
+			// tethers join. A held particle joins too, though it never moves,
+			// as every pass writes it back where it was.
+			std::vector<uint32_t> piece(n), count(n, 0);
+			std::iota(piece.begin(), piece.end(), 0u);
+			auto root = [&](uint32_t p) {
+				while (piece[p] != p)
+					p = piece[p] = piece[piece[p]];
+				return p;
+			};
+			const std::span<const Link> all[2] = {system.Links, system.Tethers};
+			auto join = [&](const Link &link) {
+				const uint32_t a = root(link.A), b = root(link.B);
+				piece[std::max(a, b)] = std::min(a, b);
+			};
+			for (const std::span<const Link> links : all)
+				for (const Link &link : links)
+					join(link);
+			for (const std::span<const Link> links : all)
+				for (const Link &link : links)
+					++count[root(link.A)];
+			// Pieces go in shares in the order of their lowest particles. What
+			// is left over joins the last.
+			std::vector<uint32_t> shareOfPiece(n, 0);
+			uint32_t share = 0, held = 0, left = uint32_t(system.Links.size() + system.Tethers.size());
+			for (uint32_t p = 0; p < n; ++p) {
+				if (piece[p] != p) continue;
+				if (held >= LEAST_SHARE && left >= LEAST_SHARE) ++share, held = 0;
+				shareOfPiece[p] = share;
+				held += count[p];
+				left -= count[p];
+			}
+			Shares = share + 1;
+			ShareOf.resize(n);
+			for (uint32_t p = 0; p < n; ++p)
+				ShareOf[p] = shareOfPiece[root(p)];
+		}
+		LinksReady = Links.Ready(weights, ShareOf, Shares);
+		TethersReady = Tethers.Ready(weights, ShareOf, Shares);
+	}
+
+	void
+	LinkBatches::Order(std::span<const float> weights, std::span<const uint32_t> shareOf, uint32_t shares) {
 		const uint32_t n = uint32_t(weights.size());
 		Weights.assign(weights.begin(), weights.end());
 		Ordered = true;
@@ -97,7 +151,7 @@ namespace engine::deform::detail {
 
 		// How many links must come before each, one after another.
 		std::vector<uint32_t> depth(n, 0), level, order;
-		std::vector<uint32_t> held;
+		std::vector<uint32_t> held, share;
 		for (uint32_t l = 0; l < Links.size(); ++l) {
 			const Link &link = Links[l];
 			if (link.Torn || (StretchOnly && link.Kind != LinkKind::Stretch)) continue;
@@ -107,12 +161,13 @@ namespace engine::deform::detail {
 			if (a) depth[link.A] = at + 1;
 			if (b) depth[link.B] = at + 1;
 			held.push_back(l);
+			share.push_back(shareOf.empty() ? 0 : shareOf[link.A]);
 			level.push_back(at);
 		}
 		order.resize(held.size());
 		std::iota(order.begin(), order.end(), 0u);
 		std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-			return level[a] < level[b];
+			return std::pair(share[a], level[a]) < std::pair(share[b], level[b]);
 		});
 
 		// Each goes in the first batch with room after those it must follow.
@@ -129,14 +184,18 @@ namespace engine::deform::detail {
 			}
 			return at;
 		};
+		ShareStart.assign(1, 0);
 		for (const uint32_t o : order) {
+			while (ShareStart.size() <= share[o])
+				ShareStart.push_back(uint32_t(Batches.size()));
 			const Link &link = Links[held[o]];
 			const bool a = weights[link.A] != 0.0f, b = weights[link.B] != 0.0f;
-			const uint32_t at = open(std::max(a ? after[link.A] : 0, b ? after[link.B] : 0));
+			const uint32_t at =
+				open(std::max({ShareStart.back(), a ? after[link.A] : 0, b ? after[link.B] : 0}));
 			if (at == Batches.size()) {
 				Batch batch{};
 				for (int k = 0; k < 4; ++k) {
-					batch.A[k] = batch.B[k] = n;
+					batch.A[k] = batch.B[k] = n + share[o];
 					batch.Weight[k] = 1.0f;
 				}
 				Batches.push_back(batch);
@@ -160,6 +219,7 @@ namespace engine::deform::detail {
 			if (a) after[link.A] = at + 1;
 			if (b) after[link.B] = at + 1;
 		}
+		ShareStart.resize(shares + 1, uint32_t(Batches.size()));
 		Pays = float(held.size()) >= LEAST_FILL * float(Batches.size());
 	}
 
@@ -171,9 +231,9 @@ namespace engine::deform::detail {
 		H2 = h2;
 	}
 
-	void LinkBatches::Pull(std::vector<Place4> &places) {
+	void LinkBatches::Pull(std::vector<Place4> &places, std::span<Batch> batches) {
 		const Four zero = Four::Of(0.0f), least = Four::Of(1e-9f), back = Four::Of(-1.0f);
-		for (Batch &batch : Batches) {
+		for (Batch &batch : batches) {
 			const Gather ends(places.data(), batch.A, batch.B);
 			const Four length = Four::Sqrt(ends.Squared());
 			const Four alpha = Four::Load(batch.Alpha), lambda = Four::Load(batch.Lambda);
@@ -203,9 +263,9 @@ namespace engine::deform::detail {
 		}
 	}
 
-	void LinkBatches::Tether(std::vector<Place4> &places) {
+	void LinkBatches::Tether(std::vector<Place4> &places, std::span<Batch> batches) {
 		const Four zero = Four::Of(0.0f), least = Four::Of(1e-9f), back = Four::Of(-1.0f);
-		for (Batch &batch : Batches) {
+		for (Batch &batch : batches) {
 			const Gather ends(places.data(), batch.A, batch.B);
 			const Four squared = ends.Squared(), rest = Four::Load(batch.Rest);
 			const Four lambda = Four::Load(batch.Lambda);

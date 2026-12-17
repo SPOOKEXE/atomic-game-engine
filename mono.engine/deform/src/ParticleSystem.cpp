@@ -11,6 +11,7 @@
 
 #include <engine/core/math/Segments.hpp>
 #include <engine/deform/ParticleSystem.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <array>
@@ -344,12 +345,12 @@ namespace engine::deform {
 		const float h2 = h * h;
 		Pushes.assign(n * colliders.size(), 0.0f);
 		ResetMultipliers();
-		Order->LinksReady = Order->Links.Ready(Weights);
-		Order->TethersReady = Order->Tethers.Ready(Weights);
+		Order->Ready(*this, Weights);
 		if (Order->LinksReady) Order->Links.Begin(h2);
 		if (Order->TethersReady) Order->Tethers.Begin(h2);
 		predicting.reset();
-		for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
+		const bool apart = colliders.empty() && Volumes.empty() && Clusters.empty() && PullApart(settings);
+		for (int iteration = 0; !apart && iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			PullLinks(h2);
 			ProjectShapes(h2);
 			// Contact with shapes inside each iteration, so links and the
@@ -387,6 +388,28 @@ namespace engine::deform {
 		if (settings.SelfCollision) CollideSelf(settings.Thickness, settings.Friction);
 	}
 
+	bool ParticleSystem::PullApart(const Settings &settings) {
+		const uint32_t shares = Order->Shares;
+		if (shares < 2 || !Order->LinksReady || (!Order->TethersReady && !Tethers.empty())) return false;
+		const PhaseTimer timer(Profile, StepPhase::Links);
+		std::vector<detail::Place4> &places = Order->Places;
+		detail::ToPlaces(Positions, places, shares);
+		parallel::Jobs::For(
+			shares,
+			1,
+			[&](size_t begin, size_t end) {
+				for (uint32_t share = uint32_t(begin); share < end; ++share)
+					for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
+						Order->Links.Pull(places, share);
+						if (!Tethers.empty()) Order->Tethers.Tether(places, share);
+					}
+			},
+			2
+		);
+		detail::FromPlaces(places, Positions);
+		return true;
+	}
+
 	void ParticleSystem::PullLinks(float h2) {
 		// Four at a time where the order allows it, else one after another: the
 		// same answer either way.
@@ -394,7 +417,7 @@ namespace engine::deform {
 		std::vector<detail::Place4> &places = Order->Places;
 		const bool together = Order->LinksReady, tethered = Order->TethersReady && !Tethers.empty();
 		if (together) {
-			detail::ToPlaces(Positions, places);
+			detail::ToPlaces(Positions, places, Order->Shares);
 			Order->Links.Pull(places);
 		} else {
 			for (size_t l = 0; l < Links.size(); ++l) {
@@ -423,7 +446,7 @@ namespace engine::deform {
 		}
 		pulling.emplace(Profile, StepPhase::Tethers);
 		if (tethered) {
-			if (!together) detail::ToPlaces(Positions, places);
+			if (!together) detail::ToPlaces(Positions, places, Order->Shares);
 			Order->Tethers.Tether(places);
 		}
 		if (together || tethered) detail::FromPlaces(places, Positions);

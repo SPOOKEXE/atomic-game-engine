@@ -31,8 +31,8 @@ namespace engine::deform::detail {
 		float V[4] = {};
 	};
 
-	// Copies `positions` in, with one more place for the empty lanes.
-	void ToPlaces(std::span<const Vector3> positions, std::vector<Place4> &places);
+	// Copies `positions` in, with one more place a share for the empty lanes.
+	void ToPlaces(std::span<const Vector3> positions, std::vector<Place4> &places, uint32_t shares = 1);
 	void FromPlaces(const std::vector<Place4> &places, std::span<Vector3> positions);
 
 	class LinkBatches {
@@ -42,16 +42,37 @@ namespace engine::deform::detail {
 		// Stretch out.
 		void Follow(std::span<const Link> links, bool stretchOnly);
 
-		// Orders the links for these weights, and says whether it paid.
-		bool Ready(std::span<const float> weights);
+		// Whether the links are in order for these weights already.
+		bool Current(std::span<const float> weights) const;
+		// Orders the links for these weights, and says whether it paid. With
+		// `shareOf`, each particle's share of the system, the links of each of
+		// `shares` are batched apart: shares no link joins may then be passed
+		// over at the same time.
+		bool
+		Ready(std::span<const float> weights, std::span<const uint32_t> shareOf = {}, uint32_t shares = 1);
+		// Has the next `Ready` order them again.
+		void Forget() {
+			Ordered = false;
+		}
 
 		// Zeroes every multiplier and reads the compliances for a substep of
 		// `h2` seconds squared.
 		void Begin(float h2);
-		// One pass over links that hold their rest length with a compliance.
-		void Pull(std::vector<Place4> &places);
+		// One pass over links that hold their rest length with a compliance, of
+		// every share or of one.
+		void Pull(std::vector<Place4> &places) {
+			Pull(places, Batches);
+		}
+		void Pull(std::vector<Place4> &places, uint32_t share) {
+			Pull(places, Of(share));
+		}
 		// One pass over links that only pull, past their rest, with none.
-		void Tether(std::vector<Place4> &places);
+		void Tether(std::vector<Place4> &places) {
+			Tether(places, Batches);
+		}
+		void Tether(std::vector<Place4> &places, uint32_t share) {
+			Tether(places, Of(share));
+		}
 
 		// Zeroes every pull, for passes that hold links within `1 + limit` of
 		// their rest.
@@ -61,8 +82,8 @@ namespace engine::deform::detail {
 		bool Limit(std::vector<Place4> &places, float relax, float tolerance);
 
 	  private:
-		// Four links, by the particles they join. An empty lane joins the
-		// place past the last particle to itself.
+		// Four links, by the particles they join. An empty lane joins its
+		// share's place past the last particle to itself.
 		struct alignas(16) Batch {
 			uint32_t A[4], B[4];
 			float WeightA[4], WeightB[4], Weight[4];
@@ -73,7 +94,12 @@ namespace engine::deform::detail {
 			uint32_t Tether[4];
 			bool AnyTether = false;
 		};
-		void Order(std::span<const float> weights);
+		void Order(std::span<const float> weights, std::span<const uint32_t> shareOf, uint32_t shares);
+		static void Pull(std::vector<Place4> &places, std::span<Batch> batches);
+		static void Tether(std::vector<Place4> &places, std::span<Batch> batches);
+		std::span<Batch> Of(uint32_t share) {
+			return std::span(Batches).subspan(ShareStart[share], ShareStart[share + 1] - ShareStart[share]);
+		}
 
 		std::vector<Link> Links;
 		std::vector<float> Weights;
@@ -81,14 +107,22 @@ namespace engine::deform::detail {
 		bool Ordered = false;
 		bool Pays = false;
 		float H2 = 0.0f;
+		// Share by share, from `ShareStart[share]`.
 		std::vector<Batch> Batches;
+		std::vector<uint32_t> ShareStart;
 	};
 
 	// A particle system's links, tethers and limited links in batches, and
 	// which of the first two this substep solves so.
 	struct LinkOrder {
+		// Readies links and tethers for a substep with these weights, in shares
+		// that no link or tether joins and that are each worth a worker's while.
+		void Ready(const ParticleSystem &system, std::span<const float> weights);
+
 		LinkBatches Links, Tethers, Limited;
 		bool LinksReady = false, TethersReady = false;
 		std::vector<Place4> Places;
+		std::vector<uint32_t> ShareOf;
+		uint32_t Shares = 1;
 	};
 }
