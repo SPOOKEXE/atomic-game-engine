@@ -13,8 +13,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <functional>
 #include <imgui.h>
 #include <string>
+#include <string_view>
 #include <studio/CommandList.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
@@ -481,9 +484,35 @@ namespace studio {
 		return commands;
 	}
 
+	uint64_t Editor::ToggleCommandShape() {
+		size_t shape = FocusedDiagnostics().FrustumLocked ? 1 : 0;
+		const auto mix = [&shape](std::string_view text) {
+			shape = shape * 31 + std::hash<std::string_view>{}(text);
+		};
+		for (const PluginPresentation *plugin : Plugins) {
+			if (plugin == nullptr || !plugin->Running) {
+				continue;
+			}
+			mix(PluginIdentity(*plugin));
+			for (const PluginWidget &widget : plugin->Widgets) {
+				if (widget.BuiltinPanel == BuiltinStudioPanel::None) {
+					mix(widget.Id);
+				}
+			}
+		}
+		return shape;
+	}
+
 	void Editor::RunToggleShortcuts() {
-		// Registered every frame because the list changes as plugins start and
-		// stop; `Register` finds an existing row by id and does nothing else.
+		// The whole list is a few hundred strings and closures, so it is built
+		// only when it can hold a new row or when a key it answers was pressed.
+		const uint64_t shape = ToggleCommandShape();
+		const bool changed = RegisteredToggleShape != shape;
+		if (!changed && !Keybinds::FiredRegistered()) {
+			return;
+		}
+		RegisteredToggleShape = shape;
+
 		for (const EditorCommand &command : ToggleCommands()) {
 			const Keybind &row =
 				Keybinds::Register(command.Id, command.Name, command.Description, Scope::Global);

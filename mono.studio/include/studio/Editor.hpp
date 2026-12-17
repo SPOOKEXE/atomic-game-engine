@@ -1635,8 +1635,15 @@ namespace studio {
 		// plugin widget and viewport toggles. Each gets a keybind row.
 		std::vector<EditorCommand> ToggleCommands();
 
-		// Registers a keybind row for every toggle command and runs the ones
-		// whose chord was pressed. Called from `DrawShortcuts`.
+		// A hash of what decides which rows `ToggleCommands` lists: the running
+		// plugins, their own widgets, and the one menu row that comes and goes.
+		// A new condition on a bindable row has to be mixed in here, or its saved
+		// key does nothing until something else changes the list.
+		uint64_t ToggleCommandShape();
+
+		// Runs the toggle commands whose chord was pressed, and registers a
+		// keybind row for each when `ToggleCommandShape` changes. Called from
+		// `DrawShortcuts`.
 		void RunToggleShortcuts();
 
 		// Swaps the open panels when the active scene changes, once a frame.
@@ -7175,6 +7182,9 @@ namespace studio {
 		bool ShowDockWidgetEditor = false;
 		bool ShowRobloxImport = false;
 		//@}
+
+		// The `ToggleCommandShape` whose rows `RunToggleShortcuts` registered.
+		std::optional<uint64_t> RegisteredToggleShape;
 
 		// Sparse toolbar overrides and the draft for a user-created tab.
 		//@{

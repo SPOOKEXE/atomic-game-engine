@@ -448,6 +448,14 @@ namespace studio {
 			editor.ShowSettings = false;
 		}
 
+		static bool HistoryVisible(const Editor &editor) {
+			return editor.ShowHistory;
+		}
+
+		static void ClearPlugins(Editor &editor) {
+			editor.Plugins.clear();
+		}
+
 		static bool HeapVisible(const Editor &editor) {
 			return editor.ShowHeap;
 		}
@@ -6167,6 +6175,75 @@ TEST_CASE(
 		CHECK_FALSE(studio::ToolsProbe::SettingsVisible(editor));
 		for (size_t i = 0; i < bindings.size(); ++i)
 			bindings[i].Keys = originalChords[i];
+		studio::Keybinds::SetScope(oldScope);
+	}
+
+	SECTION("a key saved for a plugin widget works once the plugin runs, and a panel key toggles") {
+		Context context;
+		studio::Editor editor;
+		studio::ToolsProbe::PrepareUnsavedGame(editor);
+		const auto oldScope = studio::Keybinds::CurrentScope();
+		studio::Keybinds::SetScope(studio::Scope::Global);
+
+		// Read before the rows exist, as start-up does.
+		TemporaryConfig config;
+		const std::filesystem::path path = studio::ConfigPath("late-keybinds.ini");
+		{
+			std::ofstream out(path, std::ios::trunc);
+			out << "plugin.test_late.panel = F21\n";
+		}
+		REQUIRE(studio::Keybinds::Load(path));
+
+		const auto press = [&](ImGuiKey key) {
+			ImGui::GetIO().AddKeyEvent(key, true);
+			ImGui::NewFrame();
+			studio::ToolsProbe::DrawShortcuts(editor);
+			ImGui::Render();
+			ImGui::GetIO().AddKeyEvent(key, false);
+			ImGui::NewFrame();
+			studio::ToolsProbe::DrawShortcuts(editor);
+			ImGui::Render();
+		};
+		press(ImGuiKey_F21);
+		CHECK(studio::Keybinds::Find("plugin.test_late.panel") == nullptr);
+
+		studio::LoadedCppPlugin plugin;
+		plugin.Manifest.Id = "test late";
+		plugin.Manifest.Name = "Test Late";
+		studio::PluginWidget widget;
+		widget.Id = "panel";
+		widget.Title = "Late Panel";
+		plugin.Widgets.push_back(std::move(widget));
+		studio::ToolsProbe::AddPlugin(editor, plugin);
+
+		// Not running yet, so it has no row and its key does nothing.
+		press(ImGuiKey_F21);
+		CHECK(studio::Keybinds::Find("plugin.test_late.panel") == nullptr);
+
+		// The first frame it runs gives it the row and the saved key.
+		plugin.Running = true;
+		press(ImGuiKey_F22);
+		REQUIRE(studio::Keybinds::Find("plugin.test_late.panel") != nullptr);
+		press(ImGuiKey_F21);
+		CHECK(plugin.Widgets.front().Open);
+		press(ImGuiKey_F21);
+		CHECK_FALSE(plugin.Widgets.front().Open);
+
+		// A panel with no `Action` toggles once per press.
+		REQUIRE(studio::Keybinds::Set("panel.history", studio::Chord{ImGuiKey_F23}));
+		const bool history = studio::ToolsProbe::HistoryVisible(editor);
+		ImGui::NewFrame();
+		ImGui::Render();
+		press(ImGuiKey_F23);
+		CHECK(studio::ToolsProbe::HistoryVisible(editor) != history);
+
+		plugin.Running = false;
+		press(ImGuiKey_F21);
+		CHECK_FALSE(plugin.Widgets.front().Open);
+
+		studio::ToolsProbe::ClearPlugins(editor);
+		studio::Keybinds::Set("plugin.test_late.panel", {});
+		studio::Keybinds::Set("panel.history", {});
 		studio::Keybinds::SetScope(oldScope);
 	}
 

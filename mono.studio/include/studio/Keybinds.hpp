@@ -434,6 +434,12 @@ namespace studio {
 		// @return `true` on the frame it fired; `false` for an unknown id.
 		static bool Fired(std::string_view id);
 
+		// Whether any row added by `Register` was pressed this frame. Asked every
+		// frame, so the commands behind those rows are only built when one fires.
+		//
+		// @return `true` on the frame one fired. Action rows are not counted.
+		static bool FiredRegistered();
+
 		// Every keyboard key held right now, modifiers folded to their left
 		// key so each appears once. The live input for `KeyCapture`.
 		//
