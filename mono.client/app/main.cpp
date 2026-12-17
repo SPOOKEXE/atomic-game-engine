@@ -139,6 +139,10 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("width", "PX", "Window width (default 1280)");
 	arguments.Value("height", "PX", "Window height (default 720)");
+	arguments.Value(
+		"device", "ID", "Play as another device, such as phone-notch or tablet-10: size, insets and input"
+	);
+	arguments.Flag("landscape", "Hold --device sideways");
 	arguments.Value("interface-scale", "FACTOR", "Screen interface scale (default 1.0)");
 	arguments.Value("text-scale", "FACTOR", "Screen text accessibility scale (default 1.0)");
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
@@ -289,6 +293,8 @@ int main(int argc, char **argv) {
 	client::Options options = client::OptionsFromFlags();
 	options.Width = static_cast<int>(arguments.GetInteger("width", options.Width));
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
+	if (auto device = arguments.Get("device")) options.Device = *device;
+	options.DeviceLandscape = arguments.Has("landscape");
 	options.InterfaceScale =
 		static_cast<float>(arguments.GetNumber("interface-scale", options.InterfaceScale));
 	options.TextScale = static_cast<float>(arguments.GetNumber("text-scale", options.TextScale));

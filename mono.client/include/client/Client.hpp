@@ -73,6 +73,7 @@
 #include <client/DataFactoryRehydrator.hpp>
 #include <client/DataFactoryRenderOnly.hpp>
 #include <client/DebugPanel.hpp>
+#include <client/EmulatedDevice.hpp>
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
@@ -220,6 +221,10 @@ namespace client {
 		void ClearPlayPresentationRoutes();
 
 		void PumpEvents();
+
+		// Plays as another device from here on: the window takes its size and
+		// every world is told its input kinds. See `EmulatedDevice::Select`.
+		bool EmulateDevice(std::string_view id, bool landscape, std::string &failure);
 		void CaptureFrame(const engine::render::View &view, engine::world::WorldId inputWorld);
 		float PresentationAlpha(engine::world::WorldId world) const;
 		void StampCameraTemporalSamples(std::span<engine::render::View> views);
@@ -822,6 +827,8 @@ namespace client {
 		// for the next input frame for the same reason a click's release does.
 		std::vector<engine::control::TouchAutomationEvent> PendingControlTouch;
 		std::vector<engine::control::TouchAutomationEvent> DeferredControlLift;
+		// The device `--device` or the `device_emulation` tool plays as.
+		EmulatedDevice Device;
 		std::optional<engine::control::HookLease> InputControlHook;
 		std::optional<engine::control::HookLease> VisibilityObservationHook;
 		std::optional<engine::control::HookLease> PhysicsObservationHook;

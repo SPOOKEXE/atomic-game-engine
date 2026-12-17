@@ -71,6 +71,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
@@ -403,6 +404,13 @@ namespace client {
 			!std::isfinite(Settings.TextScale) || Settings.TextScale <= 0.0f) {
 			ENGINE_ERROR("interface and text scales must be finite and positive");
 			return false;
+		}
+		if (!Settings.Device.empty()) {
+			std::string failure;
+			if (!EmulateDevice(Settings.Device, Settings.DeviceLandscape, failure)) {
+				ENGINE_ERROR("--device: {}", failure);
+				return false;
+			}
 		}
 		if (!Settings.RenderPipelineFile.empty()) {
 			if (!Settings.GameFile.empty()) {
@@ -2444,7 +2452,32 @@ namespace client {
 		return nullptr;
 	}
 
+	bool Client::EmulateDevice(std::string_view id, bool landscape, std::string &failure) {
+		// Whatever the mouse held was on the screen this one replaces.
+		if (!Device.Select(id, landscape, failure)) return false;
+		Input.CancelSyntheticInput();
+		Device.Mouse = {};
+		Device.MouseHeld = false;
+		if (Device.Active()) {
+			const glm::vec2 size = Device.Size();
+			Settings.Width = static_cast<int>(size.x);
+			Settings.Height = static_cast<int>(size.y);
+			if (Window != nullptr && !SDL_SetWindowSize(Window, Settings.Width, Settings.Height))
+				ENGINE_WARN("device {}: could not size the window: {}", id, SDL_GetError());
+		}
+		PresentationInvalidated = true;
+		return true;
+	}
+
 	void Client::WriteInput(engine::ecs::Store &store) {
+		// Before the input, so a script that asks on its first frame reads the
+		// emulated device.
+		if (Device.Active()) {
+			store.SetResource(Device.Profile());
+		} else if (store.HasResource<engine::scene::DeviceProfile>()) {
+			store.RemoveResource<engine::scene::DeviceProfile>();
+		}
+
 		auto *state = store.ResourceMutable<engine::scene::InputState>();
 		if (state == nullptr) {
 			return;
@@ -2883,12 +2916,12 @@ namespace client {
 		{
 			// Finger positions arrive normalized; scale them into the window
 			// units the mouse uses.
-			int touchWidth = 0;
-			int touchHeight = 0;
-			if (Window != nullptr && SDL_GetWindowSize(Window, &touchWidth, &touchHeight))
-				Input.SetTouchSurface(
-					engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
-				);
+			int touchWidth = Settings.Width;
+			int touchHeight = Settings.Height;
+			if (Window != nullptr) (void)SDL_GetWindowSize(Window, &touchWidth, &touchHeight);
+			Input.SetTouchSurface(
+				engine::core::Vector2{static_cast<float>(touchWidth), static_cast<float>(touchHeight)}
+			);
 			Input.Advance(SDL_GetTicksNS());
 		}
 
@@ -3215,9 +3248,24 @@ namespace client {
 				Actions.HandleEvent(event);
 
 				// Host close controls own their pointer gesture. Every other event
-				// still reaches game input, even when Actions handled the same key.
+				// still reaches game input, even when Actions handled the same key,
+				// unless the emulated device has no such input.
 				if (!debugPanelConsumedEvent) {
-					Input.HandleEvent(event);
+					int width = Settings.Width;
+					int height = Settings.Height;
+					if (Window != nullptr && Device.Active())
+						(void)SDL_GetWindowSize(Window, &width, &height);
+					std::vector<SDL_Event> fingers;
+					const bool taken = Device.Take(
+						event,
+						static_cast<float>(width),
+						static_cast<float>(height),
+						TextInputActive,
+						fingers
+					);
+					for (const SDL_Event &finger : fingers)
+						(void)Input.HandleSyntheticEvent(finger);
+					if (!taken) Input.HandleEvent(event);
 				}
 			}
 		}
@@ -4050,6 +4098,11 @@ namespace client {
 		int pixelHeight = Settings.Height;
 		if (Window != nullptr) {
 			SDL_GetWindowSizeInPixels(Window, &pixelWidth, &pixelHeight);
+		} else if (Device.Active()) {
+			// With no monitor to bound it, the picture has the device's own pixels.
+			const float ratio = Device.Selected().PixelRatio;
+			pixelWidth = static_cast<int>(std::lround(static_cast<float>(pixelWidth) * ratio));
+			pixelHeight = static_cast<int>(std::lround(static_cast<float>(pixelHeight) * ratio));
 		}
 
 		// **The window's logical size as well as its pixel one, because the
@@ -4801,6 +4854,11 @@ namespace client {
 			// but no independent display-density value. They describe the same
 			// ratio here and must not be multiplied together.
 			request.Display.DevicePixelRatio = request.Display.FramebufferScale;
+			request.Display.Orientation = windowWidth >= windowHeight
+											  ? engine::gui::DisplayOrientation::Landscape
+											  : engine::gui::DisplayOrientation::Portrait;
+			if (Device.Active())
+				request.Display.SafeArea = Device.SafeArea(request.Display.Width, request.Display.Height);
 			request.Display.InterfaceScale = Settings.InterfaceScale;
 			request.Display.TextScale = Settings.TextScale;
 			request.ScreenGuis = engine::gui::ScreenGuiSource::PlayerGui;
@@ -5003,7 +5061,7 @@ namespace client {
 				//
 				// After a touch the mouse is nowhere: its position is the first
 				// finger's, which has samples of its own.
-				pointer.Inside = Input.State().Focused &&
+				pointer.Inside = Input.State().Focused && Device.Offers(engine::scene::DeviceInput::Mouse) &&
 								 Input.State().LastSource != engine::scene::InputSource::Touch;
 				pointer.ScreenOnly = true;
 
@@ -5573,7 +5631,14 @@ namespace client {
 			CaptureFrame(view, presentationWorld);
 			if (ScreenshotRequested) {
 				ScreenshotRequested = false;
-				ActiveScenes.RequestScreenshotView(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
+				// A picture of an emulated device has that device's own shape.
+				if (Device.Active())
+					ActiveScenes.RequestScreenshotView(
+						static_cast<uint32_t>(std::max(pixelWidth, 1)),
+						static_cast<uint32_t>(std::max(pixelHeight, 1))
+					);
+				else
+					ActiveScenes.RequestScreenshotView(SCREENSHOT_WIDTH, SCREENSHOT_HEIGHT);
 			}
 			// Capture cameras are separate from the displayed camera. Each active
 			// world gets an offscreen target and the selected display view stays

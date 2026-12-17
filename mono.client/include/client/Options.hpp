@@ -63,6 +63,13 @@ namespace client {
 		// where it starts and not where it stays.
 		int Height = 720;
 
+		// A `DevicePreset::Id` to play as, or empty for this machine. It sets the
+		// window size, the safe area and the input kinds scripts are told of.
+		std::string Device;
+
+		// Hold that device sideways.
+		bool DeviceLandscape = false;
+
 		// Viewer accessibility scales applied once at the ScreenGui collector.
 		// They are local presentation policy and never change authored GUI rows.
 		float InterfaceScale = 1.0f;

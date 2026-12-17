@@ -107,6 +107,15 @@
           ]
         },
         {
+          "id": "client.device",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "device_emulation"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -762,6 +771,22 @@
             "type": "object"
           },
           "name": "screenshot"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "A preset id; `panel` is this machine itself.",
+                "type": "string"
+              },
+              "landscape": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "device_emulation"
         },
         {
           "input_schema": {
@@ -7543,11 +7568,28 @@
         "name": "render_observation_records"
       },
       "screenshot": {
-        "description": "Queues one 1920x1080 PNG of the shown world and its interface, as F2 does, without pressing a key the game would see. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
+        "description": "Queues one PNG of the shown world and its interface, as F2 does, without pressing a key the game would see: 1920x1080, or an emulated device's own pixels. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
         "inputSchema": {
           "type": "object"
         },
         "name": "screenshot"
+      },
+      "device_emulation": {
+        "description": "Read or set the device this client plays as: its size, safe area and the input kinds scripts are told of. Turning it lays the interface out again. Answers the canvas and every preset id.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device": {
+              "description": "A preset id; `panel` is this machine itself.",
+              "type": "string"
+            },
+            "landscape": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "device_emulation"
       }
     }
   },
@@ -7656,6 +7698,15 @@
           "state": "active",
           "tools": [
             "screenshot"
+          ]
+        },
+        {
+          "id": "client.device",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "device_emulation"
           ]
         },
         {
@@ -8184,6 +8235,22 @@
             "type": "object"
           },
           "name": "screenshot"
+        },
+        {
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "device": {
+                "description": "A preset id; `panel` is this machine itself.",
+                "type": "string"
+              },
+              "landscape": {
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          },
+          "name": "device_emulation"
         },
         {
           "input_schema": {
@@ -9530,11 +9597,28 @@
         "name": "render_observation_records"
       },
       "screenshot": {
-        "description": "Queues one 1920x1080 PNG of the shown world and its interface, as F2 does, without pressing a key the game would see. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
+        "description": "Queues one PNG of the shown world and its interface, as F2 does, without pressing a key the game would see: 1920x1080, or an emulated device's own pixels. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
         "inputSchema": {
           "type": "object"
         },
         "name": "screenshot"
+      },
+      "device_emulation": {
+        "description": "Read or set the device this client plays as: its size, safe area and the input kinds scripts are told of. Turning it lays the interface out again. Answers the canvas and every preset id.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "device": {
+              "description": "A preset id; `panel` is this machine itself.",
+              "type": "string"
+            },
+            "landscape": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "device_emulation"
       }
     }
   }
