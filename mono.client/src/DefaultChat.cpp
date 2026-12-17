@@ -46,7 +46,9 @@ if stale then stale:Destroy() end
 local screen = Instance.new('ScreenGui')
 screen.Name = 'Chat'
 screen.ResetOnSpawn = false
-screen.DisplayOrder = 100
+-- Under the game's own interface, so a full-screen menu covers it and takes the
+-- clicks and taps that land on it.
+screen.DisplayOrder = -100
 
 local window = Instance.new('Frame')
 window.Name = 'Window'
@@ -328,7 +330,9 @@ if (stale) stale.Destroy();
 const screen = Instance.new('ScreenGui');
 screen.Name = 'Chat';
 screen.ResetOnSpawn = false;
-screen.DisplayOrder = 100;
+// Under the game's own interface, so a full-screen menu covers it and takes the
+// clicks and taps that land on it.
+screen.DisplayOrder = -100;
 
 const window = Instance.new('Frame');
 window.Name = 'Window';

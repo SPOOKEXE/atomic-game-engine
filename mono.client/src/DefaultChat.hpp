@@ -6,7 +6,9 @@
 // text path as any game interface. "/" or a click focuses the entry, Enter
 // sends to the selected channel, Escape lets go of it, and neither works while
 // `GuiService.MenuIsOpen`. The log wraps long lines, keeps the last hundred
-// and scrolls. A game hides the window with `PlayerGui.Chat.Enabled`. Channel tabs come from the replicated
+// and scrolls. It draws under the game's own
+// screens, so a full-screen menu covers it. A game hides the window with
+// `PlayerGui.Chat.Enabled`. Channel tabs come from the replicated
 // `ChatService` tree. The client and Studio Play install the same script, in
 // Luau or in JavaScript to match the world, because one world runs one
 // language.
