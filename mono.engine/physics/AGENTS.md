@@ -73,6 +73,8 @@ Same binary, same platform, same result. Nothing more is promised.
 - Do no `Store::Get` inside a dispatched loop without a measurement: the workers
   contend on the directory. The narrow phase reads arrays that `SyncBroadphase`
   filled and resolves no entity.
+- A world that only answers queries is indexed with `SyncQueryIndex`.
+  `SyncBroadphase` may build the dynamic tree, which finds every pair first.
 - `INTEGRATE_GRAIN` and the other grains are measured. Measure again to change
   one.
 

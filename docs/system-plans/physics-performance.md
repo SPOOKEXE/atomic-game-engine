@@ -18,74 +18,103 @@ Release preset, 24-thread machine, other builds running at the same time
   seconds. Headless Studio also ticks its small demo worlds (MeshGrid, Rings,
   Hallway) and the client replica.
 
-## Third round: plan
+## Third round
 
-### What was measured first
+Five release server runs each side, 400 ticks, ticks 0 to 19 dropped, the CPU
+frame graph averaged. Mean, then the lowest and highest run. Load was 9 to 21
+before and 11 to 20 after, on 24 threads.
 
-Release server, 400 ticks, ticks 0 to 19 dropped, load 18 to 24 on 24 threads,
-three interleaved pairs through `just ab-bench`.
-
-The demo was broken, not only slow. The work budget parks the bodies it cannot
-afford this tick, and a parked body kept gaining gravity while it did not move.
-When it was admitted again it carried that speed, and until then the solver read
-it as a moving body of endless mass. A block reached 3.8e12 m/s by tick 100 and
-71% of the blocks were under the tray by tick 400. Launched blocks swept the
-whole grid, and could use up the budget, which stops physics for good. A parked
-body now gains no speed and pushes nothing (`scene::ParkedMotion`,
-`physics/AGENTS.md`, "Parked bodies"). More bodies now move each tick (about
-24,000 before, 45,000 to 65,000 after) and the tick is still shorter:
-
-| ms per tick | Before | Parked bodies at rest |
+| ms per tick | Before | After |
 |---|---|---|
-| tick mean | 117.6 | 82.7 |
-| tick p99 | 572 | 272 |
-| physics.contacts | 67.0 | 46.5 |
-| physics.solve | 17.0 | 26.7 |
-| physics.continuous | 62.4 | 20.0 |
-| physics.continuous.gather | 37.7 | 5.2 |
-| physics.publish-events | 12.0 | 3.6 |
+| tick mean | 105.5 [94.6, 136.3] | 41.6 [37.5, 46.8] |
+| tick p50 | 67.3 [58.2, 88.8] | 40.8 [36.8, 45.3] |
+| tick p99 | 579 [544, 614] | 77.0 [59.5, 104] |
+| `physics.contacts` | 33.6 [27.3, 50.4] | 24.1 [21.5, 27.4] |
+| `physics.solve` | 14.9 [11.6, 23.9] | 13.5 [11.9, 15.5] |
+| `physics.solve-descent` | 4.1 [3.5, 5.5] | 6.8 [6.0, 7.9] |
+| `physics.narrowphase` | 6.1 [4.5, 10.1] | 3.8 [3.5, 4.3] |
+| `physics.broadphase` | 2.1 [1.8, 2.8] | 3.1 [2.7, 3.6] |
+| `physics.index-dynamic` | 7.1 [6.0, 10.3] | 3.1 [2.8, 3.5] |
+| `physics.publish` | 10.5 [9.3, 13.5] | 3.7 [3.4, 4.0] |
+| `physics.simulation` | 69.8 [64.8, 83.4] | 15.4 [14.0, 17.4] |
+| `physics.continuous` | 61.3 [57.6, 71.2] | 11.8 [10.8, 13.2] |
+| `jobs.join`, self | 33.9 [32.1, 38.3] | 6.5 [4.8, 8.6] |
 
-The right column is the baseline of everything below.
+The two sides do not do the same work. Before, most blocks were lost under the
+tray and made no contacts; after, they stay in play, so the descent and the
+broadphase have more to do and still the tick is shorter. With the parked fix
+alone (change 13) the tick was 87.5 [76.6, 98.3].
 
-### Where the time goes
+### Changes kept
 
-Worker occupancy (`--flag engine.jobs.occupancy=true`) says 13.1 of 29.5 s are in
-no pooled dispatch: 44% of a tick is one thread working while 23 wait. Time the
-owning thread spends in a span itself, not in a child:
+Change 13 alters trajectories. Every later one leaves the same bytes: the hash
+of `just physics-stress-replay` is equal before and after at three moments, and
+equal with 3, 11 and 23 workers.
 
-| ms per tick | Span | What it is |
+13. **Parked bodies are at rest** (`scene::ParkedMotion`, `physics/AGENTS.md`,
+    "Parked bodies"). The work budget parks the bodies it cannot afford this
+    tick. A parked body kept gaining gravity while it did not move, and the
+    solver read it as a moving body of endless mass: a block reached 3.8e12 m/s
+    by tick 100, 71% were under the tray by tick 400, and launched blocks swept
+    the whole grid and could use up the budget, which stops physics for good. It
+    now gains no speed and pushes nothing. Tick 105.5 to 87.5 ms.
+14. **A dispatch takes back names nobody answered** (`parallel/src/Jobs.cpp`,
+    `parallel/AGENTS.md`). Each dispatch waited until every worker the previous
+    one had named woke and left, 0.4 to 0.8 ms each on a loaded machine. The
+    caller now takes back a name its worker has not answered. 128 empty ranges 31 to 54 us, now 6 to 8; tick 69.0 to 46.8 ms.
+    Every module that uses `Jobs` gains.
+15. **The grid is built on every worker** in a scheduled step
+    (`spatial::HashGrid`), with the charge of the serial build.
+16. **Bodies are found through `OwnerIndex`**, a flat table filled on workers,
+    in place of an `unordered_map` rebuilt each tick: 1.3 to 0.1 ms.
+17. **Serial row loops run on workers** (`OnWorkers.hpp`): ordering, charging
+    and matching pairs, the solver's passes over bodies and manifolds, choosing
+    the moving window, loads and drag, joining contact events. 15, 16 and
+    most of 17 took the tick from 87.5 to 69.0 ms.
+18. **Shapes whose shadows stay apart are not swept** (`StayApart`,
+    `ConvexQuery.cpp`). One direction, of the line between centres or a box's
+    face, that shows a gap the motion cannot close settles the pair without a
+    distance search. `physics.continuous` 24.7 to 18.8 ms on the heaviest moment.
+19. **A flat touch adds no second stiffness** (`RigidBlocks.cpp`,
+    `Accumulate`). It was a full sum of zeros. The contact part of the descent
+    went from 20.2% to 18.0% of all cycles, the same in three of three pairs.
+
+18 and 19 took the tick from 47.7 [41.6, 53.0] to 41.6 [37.5, 46.8].
+
+20. **A replica indexes a received tick for queries alone**
+    (`SyncQueryIndex`, used by `RecordReplicatedTick`). Few rows change in some
+    received ticks, so the index took the world for a settled one and built the
+    dynamic tree with the pairs of the whole heap, 100 to 250 ms, to drop it a
+    tick later. Nobody asks a replica for pairs, so it now always fills the grid.
+
+| Studio Play, ms per frame, five runs | Before 20 | After 20 |
 |---|---|---|
-| 5.8 | `index-dynamic` | serial bounded grid build |
-| 4.8 | `continuous`, no span | second grid, over swept bounds, and reach loops |
-| 3.5 | `solve-prepare` | edges, colours, block lists |
-| 2.2 | `simulation`, no span | |
-| 2.0 | `contact-surfaces` | |
-| 1.9 | `solve-gather-index` | an `unordered_map` from body to index |
-| 1.7 | `editable-mesh` | admission |
-| 1.7 | `solve-rest` | |
-| 1.7 | `narrowphase`, no span | |
-| 1.6 | `publish-events` | |
-| 1.2 | `solve-remember`, pair sort, `publish-velocity` each | |
+| frame | 176.8 [112.7, 294.0] | 102.1 [94.6, 112.2] |
+| `replica.record-tick` | 45.3 [10.2, 79.8] | 7.2 [6.6, 7.9] |
+| `physics.index-dynamic`, both worlds | 39.8 [5.9, 71.5] | 2.8 [2.5, 3.1] |
 
-Parallel stages that split badly: `SweepFastBodies#4` (event islands) is as long
-as its longest island, 1.5 threads used; `PublishContactEvents#1` uses 4.9.
+Load was 18 to 32. A frame after it is about 34 ms of world tick, 34 of
+presentation, 15 of `Authority::PublishMany` and 7 of the replica's record.
 
-### Questions and the tool for each
+### What changed in smaller scenes
 
-- Is a stage slow, split badly, or waiting for a worker? Worker occupancy.
-- Did this change pay? `just ab-bench`, paired, with instructions and cycles.
-- Are the bytes the same? `just physics-stress-replay`, a hash per moment.
-- Which lines? `perf record` on the replay of one moment.
+`Cube.luau` costs more than it did: 1.1 to 3.2 ms at the median tick before, 18
+now. Its blocks used to land as upright columns and sleep. That was the parking
+fault of the first 11 ticks, while the region quota grows: with parking off
+altogether they tumble into one heap of 10,000, as they do now. With the same
+heap on both sides (change 13 alone against all of them) the tick went from 22.3
+to 18.0 ms (medians of five). `JointChainStress.luau` is level, 6.1 and 6.0 ms. Rigid quality
+figures (`just physics-rigid-quality`) are equal digit for digit. In the solver
+bench, best of three runs each, the 20 cases take 0.62 to 1.02 of the time they
+took.
 
-### Candidates, largest first
+### Tools
 
-1. Serial grid builds, about 10 ms. Expected 4 to 6.
-2. Serial parts of the solver: prepare, index, rest, remember. About 9 ms,
-   expected 5.
-3. Serial loops in narrowphase, surfaces, pair sort, publish. About 8 ms,
-   expected 4.
-4. Event islands: one island is the whole stage. Expected 1 to 2.
-5. The descent itself, 10 ms, already 16 threads wide.
+- `just physics-stress-replay`: captures moments of the demo and steps each one
+  again, with a hash of the state and the spans.
+- `just ab-bench`: two binaries in interleaved pairs.
+- `--flag engine.jobs.occupancy=true`: how many threads each dispatch used and
+  how long no dispatch was open.
 
 ## Studio Play, per frame (ms)
 
@@ -228,7 +257,7 @@ byte-identical; `test_physics`, `test_world`, `test_scene`,
     small joins are one message as before. `test_replication` checks the
     nearest rows arrive first and the join still completes.
 
-## Second round, same machine, A/B (ms per tick, ticks 20 to 300)
+## Second round, A/B (ms per tick, ticks 20 to 300)
 
 Old binary is the tree after change 2; new is after change 7. Two
 interleaved runs each, load average 6 to 8.
@@ -258,38 +287,51 @@ world (preferences with `"defaultWorlds": []`) measured 86.7 ms mean,
   recorded StressPhysics ticks were byte-identical to the one-row sweep. But
   under paired runs `solve-sweeps` fell only 6.2 to 5.0 and 8.7 to 6.9 ms
   while packing and unpacking added 3.1 and 4.3 ms, so `physics.solve` rose
-  19.4 to 21.7 and 25.2 to 27.7 ms. The sweep is bound by loading and
-  storing bodies, not by arithmetic; it only pays if contact setup writes
-  the lane layout directly. Reverted.
+  19.4 to 21.7 and 25.2 to 27.7 ms. Reverted. This was the row solver. The
+  block descent that replaced it keeps the points of one contact in four lanes
+  and needs no packing.
 - **Incremental dynamic grid.** Measured first: of about 90,000 to 100,000
   dynamic proxies, 5,000 to 36,000 (5 to 40 percent) change cells every
   tick, and 300 to 1,700 bodies sleep or wake, which renumbers every proxy
   after them. The grid is one flat bucket array; moving that many proxies
   one at a time costs about what rebuilding all of them does (4.8 ms), and
   the renumbering means stable slots first. Not built.
-- **Parallel bounded grid rebuild.** With a work budget active (always, in a
-  prepared physics world) `HashGrid::RebuildGeneratedParallel` falls back to
-  the serial bounded build. A route that charged the exact serial cost up
-  front and then ran `BuildIndexParallel` did produce identical bytes and
-  charges, and the parallel build ran (495 of 898 rebuilds), but an A/B over
-  two runs each showed `physics.index-dynamic` 8.2/6.8 ms serial against
-  8.2/8.0 ms parallel. The parallel radix build of 100,000 proxies took
-  4 ms p50, no better than the serial one. Reverted. Retested on a quieter
-  machine (load 3): 4.63/4.41 ms serial against 4.76/5.25 ms parallel.
+- **Building the body order on workers** (`OrderBlocks`): `solve-order` 0.75 ms
+  serial, 0.83 ms on workers. The links (`LinkBlocks`) went from 0.43 to
+  0.29 ms, too little for the code it took.
+- **Prefetching a body's contacts in the descent**: 10.2 to 11.3 ms at best. The
+  descent is bound by arithmetic, not by waiting for memory.
+- **Working the contact sums into the body sweep** (forced inlining): 20.2% of
+  cycles without, 20.0% with.
+- **A dense array of blow speeds** for the passes before the first sweep: those
+  passes are under 0.8% of cycles together, so it was not built.
+- **Turning axes inline and a ball test before a resweep** in the continuous
+  pass: 17.9 to 17.1 ms at the heaviest moment and 5.6 to 5.7 at another, less
+  than two runs of one binary differ.
+- **Velocities written back on workers**: `publish-velocity` is 0.9 ms. The marks
+  must stay serial and need a lookup per row, so at most 0.5 ms is there by
+  estimate, and the order of changed rows would differ. Not built.
 
 ## Remaining work, largest first
 
-- **`physics.solve`, about 18 ms.** The sweeps already run by island, by
-  colour or by spatial group with a serial border, eight dispatches a tick.
-  A lane layout only pays if contact setup writes it directly (see the wide
-  sweep above). Serial parts left: `solve-partition`
-  1.4 ms, `solve-gather-index` 1.2 ms (an `unordered_map` rebuilt per tick),
-  the wake pass 1.3 ms.
-- **`physics.index-dynamic`, about 7 ms.** See the incremental grid above:
-  stable proxy slots and a bucket layout that takes single inserts come
-  before moving only the crossers.
-- **`physics.continuous.gather`, 3.5 to 5 ms**, already parallel; the cost
-  is the sweeps the 1 cm pair reach asks for, a behaviour change.
+The tick is 25 ms of work spread over every thread, 6.5 ms of waiting for the
+last one, and about 10 ms on one thread in some 40 spans, none of them over
+1 ms. No single span is worth a special case any more.
+
+- **`physics.solve-descent`, 6.8 ms.** 15 iterations and two settling sweeps,
+  four lanes wide, on every worker. Faster means wider lanes (the build is SSE2
+  only) or fewer iterations, which is quality.
+- **`physics.continuous.gather` 4.0 ms and `.events` 4.0 ms.** The gather is a
+  grid query and the sweeps the 1 cm pair reach asks for. The largest island of
+  events is one task, so 1.4 ms of the events is waiting for it.
+- **Contact setup, `solve-prepare`, 3.0 ms**, already on workers. Writing lanes
+  straight from the narrow phase would save the copy, at most about 1 ms.
+- **`physics.index-dynamic`, 3.1 ms.** Stable proxy slots with single inserts
+  would help only where few bodies cross cells; here 5 to 40% do.
+- **Blocks leak through the floor of the demo**: 39% are below the tray at tick
+  380, and 20% with nothing parked. The script sets the pose of an anchored 2 m
+  floor whose rim moves at up to 4.4 m/s, and overlap is corrected at 3 m/s at
+  most.
 - **Join bandwidth.** The nearest 4,096 parts arrive in about 2 s, but the
   rest of a 100,000 part world still takes about 100 s at the chunk rate.
 - **`PhysicsTickRate`.** Solving below the tick rate lowers the mean, not
