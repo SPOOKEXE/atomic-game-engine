@@ -55,6 +55,9 @@ namespace engine::replication {
 		//
 		// **Above the congestion controller rather than instead of it.** See the
 		// note at the top of this file.
+		//
+		// A join snapshot is outside it. Its size is fixed, so a ceiling would
+		// save no bytes and only make the player wait; the path paces it.
 		uint32_t BytesPerTick = 64 * 1024;
 
 		// How long a session may sit queued before the delay simulation lets it
@@ -133,6 +136,10 @@ namespace engine::replication {
 		void Disconnect(double nowSeconds) override;
 		float RoundTripMilliseconds() const override;
 		size_t SendAllowanceBytes() const override;
+
+		// What the path has room for, without the operator's ceiling: see
+		// `QuicSessionSettings::BytesPerTick`.
+		size_t JoinAllowanceBytes() const override;
 		void SetSimulatedLatency(double milliseconds) override;
 		double SimulatedLatency() const override;
 		bool Binding(std::span<std::byte> out) const override;

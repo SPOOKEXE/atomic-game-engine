@@ -103,7 +103,8 @@ namespace {
 			const LossSettings &serverLoss = {},
 			const LossSettings &clientLoss = {},
 			WireMode mode = WireMode::Quic,
-			uint32_t inputBudget = 64 * 1024
+			uint32_t inputBudget = 64 * 1024,
+			uint32_t serverBudget = 64 * 1024
 		) {
 			RegisterTypes();
 			Ends = MakeLoopbackTransport(2);
@@ -117,6 +118,7 @@ namespace {
 
 			ListenerSettings serving;
 			serving.Wire = mode;
+			serving.Quic.BytesPerTick = serverBudget;
 			serving.Quic.Connection.Tls.Seed = Seed();
 			serving.Quic.Connection.Tls.HasSeed = true;
 			Server = std::make_unique<Listener>(*ServerWire, serving);
@@ -410,7 +412,9 @@ TEST_CASE("a join uses the room its link has", "[replication][quic]") {
 	LossSettings loss;
 	loss.LossChance = lossy ? 0.05f : 0.0f;
 	loss.Seed = 3;
-	Pair pair(loss, loss);
+	// The server's ceiling on steady play is not the join's: at 8 KiB a tick
+	// this would take over 70.
+	Pair pair(loss, loss, WireMode::Quic, 64 * 1024, 8 * 1024);
 	const Entity bulk = pair.World.Create();
 	pair.World.Set(bulk, Bulk{replication_test::NoisyText(600'000, 'a')});
 	pair.Server->Authority().Replicate(Name("endtoend_test.Bulk"));
@@ -420,7 +424,6 @@ TEST_CASE("a join uses the room its link has", "[replication][quic]") {
 	while (!pair.Client->Joined() && ticks < 4000)
 		pair.Tick(500 + ticks++);
 	REQUIRE(pair.Client->Joined());
-	// Eight chunks a tick would take 74 of them.
 	if (!lossy) CHECK(ticks < 40);
 	REQUIRE(pair.Replica.Get<Bulk>(bulk) != nullptr);
 	CHECK(pair.Replica.Get<Bulk>(bulk)->Text == pair.World.Get<Bulk>(bulk)->Text);

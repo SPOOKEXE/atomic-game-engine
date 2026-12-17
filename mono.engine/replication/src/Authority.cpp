@@ -1917,9 +1917,10 @@ namespace engine::replication {
 			}
 
 			size_t chunks = Settings_.ChunksPerTick;
-			if (client.AllowanceBytes != SIZE_MAX && Settings_.ChunkBytes != 0)
+			if (client.JoinAllowanceBytes != SIZE_MAX && Settings_.ChunkBytes != 0)
 				chunks = std::max(
-					chunks, std::min(Settings_.JoinBytesPerTick, client.AllowanceBytes) / Settings_.ChunkBytes
+					chunks,
+					std::min(Settings_.JoinBytesPerTick, client.JoinAllowanceBytes) / Settings_.ChunkBytes
 				);
 			for (size_t chunk = 0; chunk < chunks; chunk++) {
 				if (staged.Sent >= staged.Bytes.size()) {
@@ -3856,9 +3857,10 @@ namespace engine::replication {
 		core::Metrics::Observe("replication.publish.lanes", static_cast<double>(lanes));
 	}
 
-	void Authority::SetAllowance(ClientId client, size_t bytes) {
+	void Authority::SetAllowance(ClientId client, size_t bytes, size_t joinBytes) {
 		if (Client *found = Reach(client); found != nullptr) {
 			found->AllowanceBytes = bytes;
+			found->JoinAllowanceBytes = joinBytes;
 		}
 	}
 

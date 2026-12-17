@@ -671,7 +671,9 @@ namespace engine::replication {
 			// No reordering was needed to make this current: `Advance` runs
 			// after `Publish`, so what the next `Publish` reads is the allowance
 			// this tick's observations produced. See `Authority::SetAllowance`.
-			Authority_.SetAllowance(peer.Client, peer.Wire->SendAllowanceBytes());
+			Authority_.SetAllowance(
+				peer.Client, peer.Wire->SendAllowanceBytes(), peer.Wire->JoinAllowanceBytes()
+			);
 
 			// A QUIC peer may finish its handshake on a tick where nothing
 			// arrived, since its own timers are what drive the last flight.

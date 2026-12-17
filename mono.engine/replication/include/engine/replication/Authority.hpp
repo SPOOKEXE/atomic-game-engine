@@ -47,10 +47,10 @@ namespace engine::replication {
 		// carry (`SetAllowance`) is offered more, up to `JoinBytesPerTick`.
 		size_t ChunksPerTick = 8;
 
-		// The most snapshot bytes one tick offers a link with room for them. A
-		// client still joining gets no deltas, so this spends the budget they
-		// would have used, under the link's own 64 KiB a tick.
-		size_t JoinBytesPerTick = 48 * 1024;
+		// The most snapshot bytes one tick offers a link with room for them,
+		// which bounds the tick's encoding; the link's own measure of its path
+		// is what paces a join.
+		size_t JoinBytesPerTick = 1024 * 1024;
 
 		// How far behind a client may fall before it is re-snapshotted instead
 		// of repaired.
@@ -590,8 +590,13 @@ namespace engine::replication {
 		//
 		// @param client The client whose link this describes.
 		// @param bytes  `ConnectionStats::SendAllowanceBytes` for that link.
+		// @param joinBytes `SessionPort::JoinAllowanceBytes`, which paces a join
+		//               snapshot alone.
 		// @since v0.15
-		void SetAllowance(ClientId client, size_t bytes);
+		void SetAllowance(ClientId client, size_t bytes, size_t joinBytes);
+		void SetAllowance(ClientId client, size_t bytes) {
+			SetAllowance(client, bytes, bytes);
+		}
 
 		// Names this authority's copied observation identity and optional record
 		// sink. The sink receives metadata only and cannot affect replication.
@@ -1248,6 +1253,7 @@ namespace engine::replication {
 			// What the link last said the path will carry in a tick, or
 			// `SIZE_MAX` for a caller that has never said. See `SetAllowance`.
 			size_t AllowanceBytes = SIZE_MAX;
+			size_t JoinAllowanceBytes = SIZE_MAX;
 
 			// The pose lane for this client: whether it decodes poses, its slots
 			// and the codes carried by publications it has not acknowledged.

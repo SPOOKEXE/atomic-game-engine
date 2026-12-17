@@ -126,12 +126,13 @@ namespace engine::replication {
 		// **The ceiling is enforced here, not above.** A limiter in userland runs
 		// after the payload has been built, which is the half that costs, and
 		// `net/AGENTS.md` says so about `Link::Reserve` for the same reason.
-		const auto size = static_cast<uint32_t>(std::min<size_t>(message.size(), Remaining + 1));
+		const std::optional<MessageKind> kind = PeekMessageKind(message);
+		const bool join = kind == MessageKind::SnapshotChunk;
+		const auto size = join ? 0u : static_cast<uint32_t>(std::min<size_t>(message.size(), Remaining + 1));
 		if (size > Remaining) {
 			return false;
 		}
 
-		const std::optional<MessageKind> kind = PeekMessageKind(message);
 		if (!kind.has_value()) {
 			// A message this module cannot name is one it cannot route, and
 			// guessing a channel would put it on a stream whose ordering means
@@ -143,10 +144,7 @@ namespace engine::replication {
 		// A join offers more per tick than a slow path carries. What the path
 		// has not taken stays with the authority, which offers it again, rather
 		// than in a stream queue that outgrows the link.
-		if (*kind == MessageKind::SnapshotChunk &&
-			Connection_->QueuedBytes(route.Channel) >=
-				std::max<uint64_t>(Connection_->Stats().CongestionWindow * 2, MINIMUM_BULK_BACKLOG))
-			return false;
+		if (join && JoinAllowanceBytes() == 0) return false;
 
 		if (SimulatedLatencySeconds > 0.0) {
 			// Held before the connection rather than after it. See the note on
@@ -243,6 +241,13 @@ namespace engine::replication {
 			return static_cast<size_t>(ceiling);
 		}
 		return static_cast<size_t>(std::min(ceiling, window));
+	}
+
+	size_t QuicSession::JoinAllowanceBytes() const {
+		const uint64_t backlog =
+			std::max<uint64_t>(Connection_->Stats().CongestionWindow * 2, MINIMUM_BULK_BACKLOG);
+		const uint64_t queued = Connection_->QueuedBytes(QuicRouteFor(MessageKind::SnapshotChunk).Channel);
+		return queued >= backlog ? 0 : static_cast<size_t>(backlog - queued);
 	}
 
 	void QuicSession::SetSimulatedLatency(double milliseconds) {
