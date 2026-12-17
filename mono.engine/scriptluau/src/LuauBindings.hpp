@@ -276,6 +276,10 @@ namespace engine::script {
 			ecs::Entity Source;
 		};
 		std::unordered_map<CallbackRef, RetainedValue> RetainedValues;
+
+		// How many of them each script made. Few scripts make thousands, so a
+		// stopped one is looked for here.
+		std::unordered_map<ecs::Entity, size_t> RetainedSources;
 		CallbackRef NextRetainedValue = 0;
 		std::unordered_map<lua_State *, ecs::Entity> ThreadSources;
 		// A sandboxed thread a signal connection runs on, held alive by its

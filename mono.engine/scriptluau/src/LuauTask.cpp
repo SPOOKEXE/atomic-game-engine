@@ -52,7 +52,9 @@ namespace engine::script {
 			luaL_errorL(state, "too many retained script values");
 		const CallbackRef handle = ++context.NextRetainedValue;
 		const int registry = lua_ref(state, index);
-		context.RetainedValues.emplace(handle, LuauContext::RetainedValue{registry, ExecutionSource(state)});
+		const ecs::Entity source = ExecutionSource(state);
+		context.RetainedValues.emplace(handle, LuauContext::RetainedValue{registry, source});
+		context.RetainedSources[source]++;
 		return handle;
 	}
 
@@ -78,6 +80,8 @@ namespace engine::script {
 		const auto found = context.RetainedValues.find(reference);
 		if (found == context.RetainedValues.end()) return;
 		const int registry = found->second.Registry;
+		if (const auto source = context.RetainedSources.find(found->second.Source); --source->second == 0)
+			context.RetainedSources.erase(source);
 		context.RetainedValues.erase(found);
 		lua_unref(state, registry);
 	}
@@ -147,11 +151,16 @@ namespace engine::script {
 			return;
 		context.ReapedIdentity = identity;
 		context.ReapedLayout = layout;
+		const auto gone = [&](ecs::Entity source) {
+			return source != ecs::NULL_ENTITY && (source == stopped || !context.World->Alive(source));
+		};
+		if (std::ranges::none_of(context.RetainedSources, [&](const auto &entry) {
+				return gone(entry.first);
+			}))
+			return;
 		std::vector<CallbackRef> dead;
 		for (const auto &[reference, value] : context.RetainedValues)
-			if (value.Source != ecs::NULL_ENTITY &&
-				(value.Source == stopped || !context.World->Alive(value.Source)))
-				dead.push_back(reference);
+			if (gone(value.Source)) dead.push_back(reference);
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);
 			context.Actions.DropCallback(reference);

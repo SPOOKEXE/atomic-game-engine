@@ -37,7 +37,6 @@
 #include <engine/scene/Components.hpp>
 
 #include <cstdint>
-#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -236,6 +235,40 @@ namespace engine::scene {
 		std::unordered_map<uint64_t, bool> Known;
 	};
 
+	// The mask of every instance a reader knows carries a tag, in the order its
+	// world walks them. A walk that meets the same rows again reads straight
+	// along it; only a row out of place is looked up by id.
+	class HeldTags {
+	  public:
+		struct Row {
+			uint64_t Id = 0;
+			TagBits Mask = 0;
+		};
+
+		// The row of an instance, or null for one not held.
+		Row *RowOf(uint64_t id);
+
+		// The mask held for an instance, or null for one not held. Valid until
+		// the next call that adds or replaces rows.
+		TagBits *Find(uint64_t id);
+
+		// The mask held for an instance, which is added when it is missing.
+		TagBits &operator[](uint64_t id);
+
+		const std::vector<Row> &All() const {
+			return Rows;
+		}
+
+		// Takes a new set of rows in place of this one.
+		void Replace(std::vector<Row> rows);
+
+	  private:
+		std::vector<Row> Rows;
+		// Where each id is in `Rows`; built when first asked.
+		std::unordered_map<uint64_t, size_t> Places;
+		bool Placed = false;
+	};
+
 	// One reader's place in the tag edges.
 	//
 	// An edge is an instance in the tree coming to carry a tag or ceasing to: by
@@ -258,8 +291,8 @@ namespace engine::scene {
 		// The table's names when last compared.
 		std::vector<core::Name> Names;
 
-		// The mask of every collected instance when last compared, by entity id.
-		std::map<uint64_t, TagBits> Held;
+		// Every collected instance when last compared.
+		HeldTags Held;
 	};
 
 	// Where a new reader should start, so it hears only what happens after it

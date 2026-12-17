@@ -277,6 +277,35 @@ namespace engine::scene {
 		return collected;
 	}
 
+	HeldTags::Row *HeldTags::RowOf(uint64_t id) {
+		if (!Placed) {
+			Places.clear();
+			Places.reserve(Rows.size());
+			for (size_t at = 0; at < Rows.size(); at++)
+				Places.emplace(Rows[at].Id, at);
+			Placed = true;
+		}
+		const auto found = Places.find(id);
+		return found == Places.end() ? nullptr : &Rows[found->second];
+	}
+
+	TagBits *HeldTags::Find(uint64_t id) {
+		Row *const row = RowOf(id);
+		return row == nullptr ? nullptr : &row->Mask;
+	}
+
+	TagBits &HeldTags::operator[](uint64_t id) {
+		if (Row *const row = RowOf(id)) return row->Mask;
+		Places.emplace(id, Rows.size());
+		return Rows.emplace_back(Row{id, 0}).Mask;
+	}
+
+	void HeldTags::Replace(std::vector<Row> rows) {
+		// The same rows in the same order leave every place as it was.
+		Placed = Placed && std::ranges::equal(Rows, rows, {}, &Row::Id, &Row::Id);
+		Rows = std::move(rows);
+	}
+
 	namespace {
 		// Moves a reader to the tags as they are, handing `report` each edge on
 		// the way.
@@ -315,19 +344,43 @@ namespace engine::scene {
 				}
 			};
 
-			std::map<uint64_t, TagBits> held;
+			std::vector<HeldTags::Row> held;
+			const std::vector<HeldTags::Row> &before = cursor.Held.All();
+			held.reserve(before.size());
+			size_t next = 0;
+			size_t met = 0;
 			CollectedWalk collected(store);
 			store.Each<const Tags>([&](ecs::Entity instance, const Tags &tags) {
 				if (tags.Mask == 0 || !collected(instance)) return;
-				held.emplace(instance.Id, tags.Mask);
-				const auto before = cursor.Held.find(instance.Id);
-				compare(instance, before == cursor.Held.end() ? 0 : before->second, tags.Mask);
+				held.push_back({instance.Id, tags.Mask});
+				// Rows come in the order of the last walk but for the few that
+				// moved, so the one after the last match is tried first.
+				TagBits mask = 0;
+				if (next < before.size() && before[next].Id == instance.Id) {
+					mask = before[next++].Mask;
+					met++;
+				} else if (const HeldTags::Row *row = cursor.Held.RowOf(instance.Id)) {
+					mask = row->Mask;
+					next = static_cast<size_t>(row - before.data()) + 1;
+					met++;
+				}
+				if (renamed || mask != tags.Mask) compare(instance, mask, tags.Mask);
 			});
-			for (const auto &[id, mask] : cursor.Held) {
-				const ecs::Entity instance{id};
-				if (!held.contains(id) && store.Alive(instance)) compare(instance, mask, 0);
+			if (met < before.size()) {
+				std::vector<uint64_t> ids;
+				ids.reserve(held.size());
+				for (const HeldTags::Row &row : held)
+					ids.push_back(row.Id);
+				std::ranges::sort(ids);
+				std::vector<HeldTags::Row> left;
+				for (const HeldTags::Row &row : before)
+					if (!std::ranges::binary_search(ids, row.Id) && store.Alive(ecs::Entity{row.Id}))
+						left.push_back(row);
+				std::ranges::sort(left, {}, &HeldTags::Row::Id);
+				for (const HeldTags::Row &row : left)
+					compare(ecs::Entity{row.Id}, row.Mask, 0);
 			}
-			cursor.Held = std::move(held);
+			cursor.Held.Replace(std::move(held));
 			cursor.Names = table->Names;
 			cursor.Version = version;
 			cursor.TreeVersion = treeVersion;
@@ -367,14 +420,14 @@ namespace engine::scene {
 				continue;
 			}
 			const TagBits bit = table->Find(change.Tag);
-			const auto held = cursor.Held.find(change.Instance.Id);
-			const bool known = held != cursor.Held.end() && (held->second & bit) != 0;
+			TagBits *const held = cursor.Held.Find(change.Instance.Id);
+			const bool known = held != nullptr && (*held & bit) != 0;
 			if (change.Kind == TagChangeKind::InstanceAdded) {
 				if (known || !store.Alive(change.Instance) || !IsCollected(store, change.Instance)) continue;
 				cursor.Held[change.Instance.Id] |= bit;
 			} else {
 				if (!known) continue;
-				held->second &= ~bit;
+				*held &= ~bit;
 			}
 			out.push_back(change);
 		}
