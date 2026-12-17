@@ -714,6 +714,51 @@ TEST_CASE(
 		CHECK(sends[0].Channel == "General");
 		CHECK(sends[0].Text == "Hello There");
 		CHECK(engine::gui::FocusedTextBox(replica.World) == NULL_ENTITY);
+
+		// A click focuses the entry as "/" does; letting go without Enter sends
+		// nothing and clears what was typed.
+		CHECK(replica.World.Get<engine::gui::Element>(entry)->Visible);
+		REQUIRE(scripts->Run(
+			javascript ? "entry.CaptureFocus(); entry.VirtualText('Never mind'); entry.ReleaseFocus();\n"
+					   : "local entry = game:GetService('Players').LocalPlayer.PlayerGui.Chat.Window.Entry\n"
+						 "entry:CaptureFocus() entry:VirtualText('Never mind') entry:ReleaseFocus()\n",
+			"cancel"
+		));
+		replica.Tick();
+		CHECK(engine::script::TakeTextChatOutbox(replica.World).empty());
+		CHECK(replica.World.Get<engine::gui::Label>(entry)->Text.empty());
+
+		// Markup is shown as it was typed, a long line takes the room it needs,
+		// and the log scrolls to the newest line while keeping the older ones.
+		const auto arrive = [&](std::string text) {
+			message.Text = std::move(text);
+			engine::script::AcceptTextChatMessage(replica.World, message);
+			replica.Tick();
+			engine::gui::Layout(replica.World, request.Display);
+			replica.Tick();
+		};
+		arrive("<b>x</b>");
+		std::string wide;
+		while (wide.size() < 180)
+			wide += "words ";
+		arrive(wide);
+		for (int index = 0; index < 10; index++)
+			arrive("line " + std::to_string(index));
+		engine::gui::Layout(replica.World, request.Display);
+		const Entity log = replica.World.FindFirstChild(screen, "Log", true);
+		const auto *scrolling = replica.World.Get<engine::gui::Scrolling>(log);
+		REQUIRE(scrolling != nullptr);
+		CHECK(scrolling->CanvasPosition.Y > 0.0f);
+		const Entity marked = replica.World.FindFirstChild(log, "Line2");
+		CHECK(replica.World.Get<engine::gui::Label>(marked)->Text == "Alice: <b>x</b>");
+		CHECK_FALSE(replica.World.Get<engine::gui::Label>(marked)->Rich);
+		const auto *plainBox = replica.World.Get<engine::gui::Resolved>(marked);
+		const auto *wideBox =
+			replica.World.Get<engine::gui::Resolved>(replica.World.FindFirstChild(log, "Line3"));
+		REQUIRE(plainBox != nullptr);
+		REQUIRE(wideBox != nullptr);
+		CHECK(wideBox->AbsoluteSize.Y > plainBox->AbsoluteSize.Y * 1.5f);
+
 		const Entity installed = replica.World.FindFirstChild(
 			engine::scene::ServiceOf(replica.World, engine::ecs::Classes::Find(Name("ReplicatedFirst"))),
 			client::DEFAULT_CHAT_NAME

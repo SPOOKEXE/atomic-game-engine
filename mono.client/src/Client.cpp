@@ -338,9 +338,9 @@ namespace client {
 	namespace {
 		// Whether the interface world has text to shape: a non-empty label or
 		// text box placeholder on an element that it and its ancestors leave
-		// visible. Empty or hidden text, such as the idle default chat window,
-		// lays out the same with or without fonts, so it does not pay for
-		// loading the package. Called each interface frame until fonts load.
+		// visible. Empty or hidden text lays out the same with or without fonts,
+		// so it does not pay for loading the package. Called each interface
+		// frame until fonts load.
 		bool WantsInterfaceFonts(engine::ecs::Store &store) {
 			const auto shown = [&](engine::ecs::Entity entity) {
 				while (entity != engine::ecs::NULL_ENTITY) {

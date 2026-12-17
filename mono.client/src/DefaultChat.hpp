@@ -3,9 +3,10 @@
 // The engine's default chat window, shipped as a Luau `LocalScript` rather
 // than drawn by the host: it builds a `ScreenGui` of frames, labels and a
 // `TextBox` in the local player's `PlayerGui`, so chat uses the same fonts and
-// text path as any game interface. "/" opens the entry, Enter sends to the
-// selected channel, Escape closes it, and nothing opens while
-// `GuiService.MenuIsOpen`. Channel tabs come from the replicated
+// text path as any game interface. "/" or a click focuses the entry, Enter
+// sends to the selected channel, Escape lets go of it, and neither works while
+// `GuiService.MenuIsOpen`. The log wraps long lines, keeps the last hundred
+// and scrolls. A game hides the window with `PlayerGui.Chat.Enabled`. Channel tabs come from the replicated
 // `ChatService` tree. The client and Studio Play install the same script, in
 // Luau or in JavaScript to match the world, because one world runs one
 // language.

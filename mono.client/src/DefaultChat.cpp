@@ -68,27 +68,41 @@ tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Padding = UDim.new(0, 4)
 tabLayout.Parent = tabs
 
-local log = Instance.new('Frame')
+local log = Instance.new('ScrollingFrame')
 log.Name = 'Log'
 log.Position = UDim2.new(0, 0, 0, LINE_HEIGHT + 4)
 log.Size = UDim2.new(1, 0, 0, VISIBLE_LINES * LINE_HEIGHT)
 log.BackgroundTransparency = 1
+log.BorderSizePixel = 0
+log.ScrollBarThickness = 4
+log.ScrollingDirection = Enum.ScrollingDirection.Y
+log.CanvasSize = UDim2.new()
+log.AutomaticCanvasSize = Enum.AutomaticSize.Y
 log.Parent = window
+local logLayout = Instance.new('UIListLayout')
+logLayout.SortOrder = Enum.SortOrder.LayoutOrder
+logLayout.Parent = log
 
+-- One label per line shown, made as they are first needed. Text is never rich,
+-- so a message cannot style itself or look like somebody else's.
 local labels = {}
-for index = 1, VISIBLE_LINES do
-	local label = Instance.new('TextLabel')
+local function labelAt(index)
+	local label = labels[index]
+	if label then return label end
+	label = Instance.new('TextLabel')
 	label.Name = 'Line' .. index
-	label.Position = UDim2.new(0, 6, 0, (index - 1) * LINE_HEIGHT)
+	label.LayoutOrder = index
 	label.Size = UDim2.new(1, -12, 0, LINE_HEIGHT)
+	label.AutomaticSize = Enum.AutomaticSize.Y
 	label.BackgroundTransparency = 1
-	label.TextColor3 = Color3.new(1, 1, 1)
+	label.RichText = false
+	label.TextWrapped = true
 	label.TextStrokeTransparency = 0.5
 	label.TextSize = 16
 	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.Text = ''
 	label.Parent = log
 	labels[index] = label
+	return label
 end
 
 local entry = Instance.new('TextBox')
@@ -104,12 +118,13 @@ entry.TextXAlignment = Enum.TextXAlignment.Left
 entry.ClearTextOnFocus = true
 entry.PlaceholderText = 'To chat click here or press "/"'
 entry.Text = ''
-entry.Visible = false
 entry.Parent = window
 
 -- Every channel's recent lines, and which channel the entry sends to.
 local history = {}
 local current = 'General'
+-- Whether the entry has the keyboard.
+local typing = false
 
 local function linesOf(channel)
 	local lines = history[channel]
@@ -128,18 +143,34 @@ local function redraw()
 		for _, line in ipairs(linesOf('System')) do table.insert(shown, line) end
 	end
 	table.sort(shown, function(a, b) return a.Order < b.Order end)
-	local first = math.max(1, #shown - VISIBLE_LINES + 1)
-	for index = 1, VISIBLE_LINES do
-		local line = shown[first + index - 1]
-		labels[index].Text = line and line.Text or ''
-		labels[index].TextColor3 = (line and line.Notice) and Color3.new(0.67, 0.67, 0.67) or Color3.new(1, 1, 1)
+	local first = math.max(0, #shown - KEPT_LINES)
+	for index = 1, math.max(#shown - first, #labels) do
+		local line = shown[first + index]
+		local label = labelAt(index)
+		label.Visible = line ~= nil
+		label.Text = line and line.Text or ''
+		label.TextColor3 = (line and line.Notice) and Color3.new(0.67, 0.67, 0.67) or Color3.new(1, 1, 1)
 	end
-	-- Tabs show only while the window is in use, so an idle window draws no
-	-- text and the client does not load fonts for it.
-	local active = #shown > 0 or entry.Visible
+	-- Only the entry shows until somebody talks.
+	local active = #shown > 0 or typing
 	window.BackgroundTransparency = active and 0.6 or 1
 	tabs.Visible = active
+	log.Visible = active
 end
+
+-- Follows the newest line, unless the reader has scrolled up from it.
+local following = true
+local function bottom() return math.max(0, log.AbsoluteCanvasSize.Y - log.AbsoluteWindowSize.Y) end
+local function toNewest()
+	following = true
+	log.CanvasPosition = Vector2.new(0, bottom())
+end
+log:GetPropertyChangedSignal('AbsoluteCanvasSize'):Connect(function()
+	if following then toNewest() end
+end)
+log:GetPropertyChangedSignal('CanvasPosition'):Connect(function()
+	following = log.CanvasPosition.Y >= bottom() - LINE_HEIGHT
+end)
 
 local order = 0
 local function push(channel, text, notice)
@@ -184,43 +215,53 @@ local function rebuildTabs()
 			current = channel.Name
 			rebuildTabs()
 			redraw()
+			toNewest()
 		end)
 	end
 end
 
-local function open()
-	if GuiService and GuiService.MenuIsOpen then return end
-	local channel = ChatService:FindFirstChild(current)
-	if channel and channel.ReadOnly then current = 'General' end
-	entry.Visible = true
-	entry:CaptureFocus()
-	redraw()
-end
+local function menuOpen() return GuiService ~= nil and GuiService.MenuIsOpen end
 
-local function close()
-	if entry.Visible then
-		entry.Visible = false
-		entry:ReleaseFocus()
-		entry.Text = ''
-		redraw()
+-- `processed` is true for a key some other text box took.
+UserInputService.InputBegan:Connect(function(input, processed)
+	if input.KeyCode == Enum.KeyCode.Slash and not processed and not typing and not menuOpen() then
+		entry:CaptureFocus()
 	end
-end
+end)
 
-UserInputService.InputBegan:Connect(function(input)
-	if input.KeyCode == Enum.KeyCode.Slash and not entry.Visible then open() end
+entry.Focused:Connect(function()
+	if menuOpen() then
+		entry:ReleaseFocus()
+		return
+	end
+	typing = true
+	toNewest()
+	local channel = ChatService:FindFirstChild(current)
+	if channel and channel.ReadOnly then
+		current = 'General'
+		rebuildTabs()
+	end
+	redraw()
 end)
 
 entry.FocusLost:Connect(function(entered)
 	local text = entry.Text
-	close()
+	typing = false
+	entry.Text = ''
+	redraw()
 	if not entered or text == '' then return end
 	local channel = ChatService:FindFirstChild(current)
-	if channel then channel:SendAsync(text) end
+	if not channel then return end
+	local status = channel:SendAsync(text)
+	-- Refused here, so no message will come back to say so.
+	if status ~= 'Sending' and status ~= 'Success' and status ~= 'Empty' then
+		push(current, 'Not sent (' .. status .. ')', true)
+	end
 end)
 
 if GuiService then
 	GuiService:GetPropertyChangedSignal('MenuIsOpen'):Connect(function()
-		if GuiService.MenuIsOpen then close() end
+		if GuiService.MenuIsOpen and typing then entry:ReleaseFocus() end
 	end)
 end
 
@@ -292,27 +333,40 @@ tabLayout.SortOrder = Enum.SortOrder.LayoutOrder;
 tabLayout.Padding = UDim.new(0, 4);
 tabLayout.Parent = tabs;
 
-const log = Instance.new('Frame');
+const log = Instance.new('ScrollingFrame');
 log.Name = 'Log';
 log.Position = UDim2.new(0, 0, 0, LINE_HEIGHT + 4);
 log.Size = UDim2.new(1, 0, 0, VISIBLE_LINES * LINE_HEIGHT);
 log.BackgroundTransparency = 1;
+log.BorderSizePixel = 0;
+log.ScrollBarThickness = 4;
+log.ScrollingDirection = Enum.ScrollingDirection.Y;
+log.CanvasSize = UDim2.new(0, 0, 0, 0);
+log.AutomaticCanvasSize = Enum.AutomaticSize.Y;
 log.Parent = window;
+const logLayout = Instance.new('UIListLayout');
+logLayout.SortOrder = Enum.SortOrder.LayoutOrder;
+logLayout.Parent = log;
 
+// One label per line shown, made as they are first needed. Text is never rich,
+// so a message cannot style itself or look like somebody else's.
 const labels = [];
-for (let index = 1; index <= VISIBLE_LINES; index++) {
+function labelAt(index) {
+	if (labels[index]) return labels[index];
 	const label = Instance.new('TextLabel');
-	label.Name = 'Line' + index;
-	label.Position = UDim2.new(0, 6, 0, (index - 1) * LINE_HEIGHT);
+	label.Name = 'Line' + (index + 1);
+	label.LayoutOrder = index + 1;
 	label.Size = UDim2.new(1, -12, 0, LINE_HEIGHT);
+	label.AutomaticSize = Enum.AutomaticSize.Y;
 	label.BackgroundTransparency = 1;
-	label.TextColor3 = Color3.new(1, 1, 1);
+	label.RichText = false;
+	label.TextWrapped = true;
 	label.TextStrokeTransparency = 0.5;
 	label.TextSize = 16;
 	label.TextXAlignment = Enum.TextXAlignment.Left;
-	label.Text = '';
 	label.Parent = log;
-	labels.push(label);
+	labels[index] = label;
+	return label;
 }
 
 const entry = Instance.new('TextBox');
@@ -328,12 +382,13 @@ entry.TextXAlignment = Enum.TextXAlignment.Left;
 entry.ClearTextOnFocus = true;
 entry.PlaceholderText = 'To chat click here or press "/"';
 entry.Text = '';
-entry.Visible = false;
 entry.Parent = window;
 
 // Every channel's recent lines, and which channel the entry sends to.
 const history = {};
 let current = 'General';
+// Whether the entry has the keyboard.
+let typing = false;
 
 function linesOf(channel) {
 	if (!history[channel]) history[channel] = [];
@@ -345,18 +400,34 @@ function redraw() {
 	const shown = linesOf(current).slice();
 	if (current !== 'System') shown.push(...linesOf('System'));
 	shown.sort((a, b) => a.Order - b.Order);
-	const first = Math.max(0, shown.length - VISIBLE_LINES);
-	for (let index = 0; index < VISIBLE_LINES; index++) {
+	const first = Math.max(0, shown.length - KEPT_LINES);
+	for (let index = 0; index < Math.max(shown.length - first, labels.length); index++) {
 		const line = shown[first + index];
-		labels[index].Text = line ? line.Text : '';
-		labels[index].TextColor3 = line && line.Notice ? Color3.new(0.67, 0.67, 0.67) : Color3.new(1, 1, 1);
+		const label = labelAt(index);
+		label.Visible = line !== undefined;
+		label.Text = line ? line.Text : '';
+		label.TextColor3 = line && line.Notice ? Color3.new(0.67, 0.67, 0.67) : Color3.new(1, 1, 1);
 	}
-	// Tabs show only while the window is in use, so an idle window draws no
-	// text and the client does not load fonts for it.
-	const active = shown.length > 0 || entry.Visible;
+	// Only the entry shows until somebody talks.
+	const active = shown.length > 0 || typing;
 	window.BackgroundTransparency = active ? 0.6 : 1;
 	tabs.Visible = active;
+	log.Visible = active;
 }
+
+// Follows the newest line, unless the reader has scrolled up from it.
+let following = true;
+function bottom() { return Math.max(0, log.AbsoluteCanvasSize.Y - log.AbsoluteWindowSize.Y); }
+function toNewest() {
+	following = true;
+	log.CanvasPosition = Vector2.new(0, bottom());
+}
+log.GetPropertyChangedSignal('AbsoluteCanvasSize').Connect(() => {
+	if (following) toNewest();
+});
+log.GetPropertyChangedSignal('CanvasPosition').Connect(() => {
+	following = log.CanvasPosition.Y >= bottom() - LINE_HEIGHT;
+});
 
 let order = 0;
 function push(channel, text, notice) {
@@ -395,43 +466,49 @@ function rebuildTabs() {
 			current = channel.Name;
 			rebuildTabs();
 			redraw();
+			toNewest();
 		});
 	});
 }
 
-function open() {
-	if (GuiService && GuiService.MenuIsOpen) return;
-	const channel = ChatService.FindFirstChild(current);
-	if (channel && channel.ReadOnly) current = 'General';
-	entry.Visible = true;
-	entry.CaptureFocus();
-	redraw();
-}
+function menuOpen() { return GuiService !== null && GuiService.MenuIsOpen; }
 
-function close() {
-	if (entry.Visible) {
-		entry.Visible = false;
+// `processed` is true for a key some other text box took.
+UserInputService.InputBegan.Connect((input, processed) => {
+	if (input.KeyCode.Name === 'Slash' && !processed && !typing && !menuOpen()) entry.CaptureFocus();
+});
+
+entry.Focused.Connect(() => {
+	if (menuOpen()) {
 		entry.ReleaseFocus();
-		entry.Text = '';
-		redraw();
+		return;
 	}
-}
-
-UserInputService.InputBegan.Connect((input) => {
-	if (input.KeyCode.Name === 'Slash' && !entry.Visible) open();
+	typing = true;
+	toNewest();
+	const channel = ChatService.FindFirstChild(current);
+	if (channel && channel.ReadOnly) {
+		current = 'General';
+		rebuildTabs();
+	}
+	redraw();
 });
 
 entry.FocusLost.Connect((entered) => {
 	const text = entry.Text;
-	close();
+	typing = false;
+	entry.Text = '';
+	redraw();
 	if (!entered || text === '') return;
 	const channel = ChatService.FindFirstChild(current);
-	if (channel) channel.SendAsync(text);
+	if (!channel) return;
+	const status = channel.SendAsync(text);
+	// Refused here, so no message will come back to say so.
+	if (status !== 'Sending' && status !== 'Success' && status !== 'Empty') push(current, 'Not sent (' + status + ')', true);
 });
 
 if (GuiService) {
 	GuiService.GetPropertyChangedSignal('MenuIsOpen').Connect(() => {
-		if (GuiService.MenuIsOpen) close();
+		if (GuiService.MenuIsOpen && typing) entry.ReleaseFocus();
 	});
 }
 
