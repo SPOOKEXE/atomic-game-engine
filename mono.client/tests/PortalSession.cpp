@@ -22,7 +22,8 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
-#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
@@ -249,6 +250,12 @@ static void RunPortalSuccessor(int outcome) {
 	auto sourceContent = publication(renderContent ? sharedName : "portal-source-only.atex", std::byte{71});
 	auto destinationContent =
 		publication(renderContent ? sharedName : "portal-destination-only.atex", std::byte{142});
+	// A part's maps reach a client on its `Material`.
+	const auto wear = [](ecs::Store &store, ecs::Entity part, const ContentPublication &published) {
+		const auto material = store.CreateInstance(scene::MaterialClass(), "Material");
+		store.GetMutable<scene::MaterialRef>(material)->ColourMap = core::Name(published.Name);
+		REQUIRE(store.SetParent(material, part));
+	};
 	const auto contentWall = [&](ecs::Store &store, const ContentPublication &published) {
 		scene::PartDesc wall;
 		wall.Frame.Position = {0, 3, -100};
@@ -259,7 +266,7 @@ static void RunPortalSuccessor(int outcome) {
 		if (meshContent)
 			store.GetMutable<scene::Visual>(part)->Mesh = core::Name(published.Name);
 		else
-			store.GetMutable<scene::SurfaceAppearance>(part)->ColourMap = core::Name(published.Name);
+			wear(store, part, published);
 	};
 	if (renderContent) {
 		contentWall(destination, destinationContent);
@@ -589,8 +596,14 @@ static void RunPortalSuccessor(int outcome) {
 	if (renderContent) {
 		observationRequest.Run = nextObservationRun.fetch_add(1);
 		const auto emptyScene = core::Paths::Base() / "portal-published-empty.luau";
-		std::ofstream(emptyScene)
-			<< (lateLocalDemand ? R"(
+		// These servers send no camera script, so the replica starts from the eye
+		// of the client's own scene. Held still, it faces the content wall however
+		// long the join takes.
+		std::ofstream(emptyScene) << R"(
+workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+workspace.CurrentCamera.CFrame = CFrame.new()
+)"
+								  << (lateLocalDemand ? R"(
 local elapsed = 0
 local requested = false
 game:GetService("RunService").Heartbeat:Connect(function(delta)
@@ -607,7 +620,7 @@ game:GetService("RunService").Heartbeat:Connect(function(delta)
     material.Parent = part
 end)
 )"
-								: "return\n");
+													  : "return\n");
 		arguments.insert(
 			arguments.end(),
 			{"--uncapped",
@@ -709,10 +722,7 @@ end)
 			for (auto pair :
 				 {std::pair{&source, &sourceContent}, std::pair{&destination, &destinationContent}}) {
 				if (renderContent) continue;
-				const auto part = scene::MakePart(*pair.first, {});
-				scene::SurfaceAppearance appearance;
-				appearance.ColourMap = core::Name(pair.second->Name);
-				pair.first->Set(part, appearance);
+				wear(*pair.first, scene::MakePart(*pair.first, {}), *pair.second);
 			}
 			lateContentAuthored = true;
 		}
