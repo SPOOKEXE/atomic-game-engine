@@ -172,6 +172,8 @@ namespace stress_replay_bench {
 		for (size_t at = 0; at < scene.Tray.size(); at++)
 			scene.World->Set(scene.Tray[at], engine::scene::Transform{tray * scene.Places[at]});
 		scene.Systems->Tick(*scene.World, TICK_SECONDS);
+		// As a host does once it has sent the tick.
+		scene.World->ClearChanges();
 		scene.Tick++;
 		const physics::PhysicsWorkBudget *budget = physics::PhysicsWorkBudgetOf(*scene.World);
 		if (budget == nullptr || budget->Blocked) throw std::runtime_error("stress replay: physics stopped");

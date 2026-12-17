@@ -18,6 +18,75 @@ Release preset, 24-thread machine, other builds running at the same time
   seconds. Headless Studio also ticks its small demo worlds (MeshGrid, Rings,
   Hallway) and the client replica.
 
+## Third round: plan
+
+### What was measured first
+
+Release server, 400 ticks, ticks 0 to 19 dropped, load 18 to 24 on 24 threads,
+three interleaved pairs through `just ab-bench`.
+
+The demo was broken, not only slow. The work budget parks the bodies it cannot
+afford this tick, and a parked body kept gaining gravity while it did not move.
+When it was admitted again it carried that speed, and until then the solver read
+it as a moving body of endless mass. A block reached 3.8e12 m/s by tick 100 and
+71% of the blocks were under the tray by tick 400. Launched blocks swept the
+whole grid, and could use up the budget, which stops physics for good. A parked
+body now gains no speed and pushes nothing (`scene::ParkedMotion`,
+`physics/AGENTS.md`, "Parked bodies"). More bodies now move each tick (about
+24,000 before, 45,000 to 65,000 after) and the tick is still shorter:
+
+| ms per tick | Before | Parked bodies at rest |
+|---|---|---|
+| tick mean | 117.6 | 82.7 |
+| tick p99 | 572 | 272 |
+| physics.contacts | 67.0 | 46.5 |
+| physics.solve | 17.0 | 26.7 |
+| physics.continuous | 62.4 | 20.0 |
+| physics.continuous.gather | 37.7 | 5.2 |
+| physics.publish-events | 12.0 | 3.6 |
+
+The right column is the baseline of everything below.
+
+### Where the time goes
+
+Worker occupancy (`--flag engine.jobs.occupancy=true`) says 13.1 of 29.5 s are in
+no pooled dispatch: 44% of a tick is one thread working while 23 wait. Time the
+owning thread spends in a span itself, not in a child:
+
+| ms per tick | Span | What it is |
+|---|---|---|
+| 5.8 | `index-dynamic` | serial bounded grid build |
+| 4.8 | `continuous`, no span | second grid, over swept bounds, and reach loops |
+| 3.5 | `solve-prepare` | edges, colours, block lists |
+| 2.2 | `simulation`, no span | |
+| 2.0 | `contact-surfaces` | |
+| 1.9 | `solve-gather-index` | an `unordered_map` from body to index |
+| 1.7 | `editable-mesh` | admission |
+| 1.7 | `solve-rest` | |
+| 1.7 | `narrowphase`, no span | |
+| 1.6 | `publish-events` | |
+| 1.2 | `solve-remember`, pair sort, `publish-velocity` each | |
+
+Parallel stages that split badly: `SweepFastBodies#4` (event islands) is as long
+as its longest island, 1.5 threads used; `PublishContactEvents#1` uses 4.9.
+
+### Questions and the tool for each
+
+- Is a stage slow, split badly, or waiting for a worker? Worker occupancy.
+- Did this change pay? `just ab-bench`, paired, with instructions and cycles.
+- Are the bytes the same? `just physics-stress-replay`, a hash per moment.
+- Which lines? `perf record` on the replay of one moment.
+
+### Candidates, largest first
+
+1. Serial grid builds, about 10 ms. Expected 4 to 6.
+2. Serial parts of the solver: prepare, index, rest, remember. About 9 ms,
+   expected 5.
+3. Serial loops in narrowphase, surfaces, pair sort, publish. About 8 ms,
+   expected 4.
+4. Event islands: one island is the whole stage. Expected 1 to 2.
+5. The descent itself, 10 ms, already 16 threads wide.
+
 ## Studio Play, per frame (ms)
 
 | Span | Before mean | Before max | After mean | After max |

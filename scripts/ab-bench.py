@@ -40,6 +40,9 @@ COUNTERS = {
 	"task-clock": "cpu ms",
 }
 
+# The span a frame graph files the workers' share of a dispatch under.
+WORKER_SPAN = "jobs.helpers"
+
 # Differences at or under this many pairs on one side say nothing about the sign.
 MINIMUM_PAIRS = 3
 
@@ -62,7 +65,9 @@ def Percentile(values: list[float], share: float) -> float:
 def SpanTicks(folder: Path, skip: int) -> dict[str, list[float]]:
 	"""Span name -> inclusive milliseconds for each tick after the first `skip`.
 
-	A span nested in one of the same name is counted once.
+	A span nested in one of the same name is counted once. What other threads did
+	is under `WORKER_SPAN` and is not time the tick took, so it has its own row and
+	is in no other.
 	"""
 	windows = [path for path in folder.glob("*.window*.folded") if ".process" not in path.name]
 	if not windows:
@@ -71,7 +76,8 @@ def SpanTicks(folder: Path, skip: int) -> dict[str, list[float]]:
 	spans: dict[str, list[float]] = {}
 	for stack, values in readings.items():
 		names = [name for name in stack.split(";") if name]
-		for name in set(names) | {"(whole tick)"}:
+		counted = {WORKER_SPAN} if WORKER_SPAN in names else set(names) | {"(whole tick)"}
+		for name in counted:
 			series = spans.setdefault(name, [0.0] * len(sizes))
 			for at, value in enumerate(values):
 				series[at] += value / 1000.0
