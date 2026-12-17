@@ -66,6 +66,7 @@ namespace engine::scene {
 	struct ClientVisibilitySurvey;
 	struct CollisionShapes;
 	struct RootMotionClips;
+	struct SoundLengths;
 }
 
 namespace engine::game {
@@ -1372,6 +1373,16 @@ namespace server {
 		// arch-waiver ecs-copy: baked once for the host like `ContentShapes`
 		// and merged into each world's resource.
 		std::unique_ptr<engine::scene::RootMotionClips> ContentRootMotion;
+
+		// The engine package's clips from the first use, and the mounted content's
+		// once it is read.
+		engine::scene::SoundLengths &HeldSoundLengths();
+
+		// How long each clip this host holds is, published to each world by
+		// `InstallCollisionShapes`. Read through `HeldSoundLengths`.
+		// arch-waiver ecs-copy: read once for the host like `ContentShapes` and
+		// published into each world's resource.
+		std::unique_ptr<engine::scene::SoundLengths> ContentSoundLengths;
 
 		// One VM per world, while a game file is being hosted.
 		//

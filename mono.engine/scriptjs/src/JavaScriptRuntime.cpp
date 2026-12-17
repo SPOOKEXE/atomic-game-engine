@@ -1122,6 +1122,7 @@ namespace engine::script {
 		// The track clock's reports, where the Luau side delivers them.
 		note(PumpJsAnimationEvents(Context, AnimationEventCursor));
 		note(PumpJsVideoEvents(Context, VideoEventCursor));
+		note(PumpJsSoundEvents(Context, SoundEventCursor));
 
 		// The character step's state changes, where the Luau side delivers them.
 		note(PumpJsCharacterStates(Context, StateCursor));

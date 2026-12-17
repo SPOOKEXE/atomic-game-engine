@@ -4,6 +4,7 @@
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
@@ -290,6 +291,11 @@ namespace engine::script {
 			if (const std::optional<SignalKind> video = VideoSignalNamed(name);
 				video.has_value() && store.Has<gui::VideoSource>(instance)) {
 				PushSignal(state, *video, instance);
+				return 1;
+			}
+			if (const std::optional<SignalKind> sound = SoundSignalNamed(name);
+				sound.has_value() && store.Has<scene::Sound>(instance)) {
+				PushSignal(state, *sound, instance);
 				return 1;
 			}
 			if (const SignalMember *signal = FindSignal(name)) {
@@ -1157,6 +1163,23 @@ namespace engine::script {
 			if (firstError.empty() && !failed.empty()) {
 				firstError = std::move(failed);
 			}
+		}
+		return firstError;
+	}
+
+	std::string PumpSoundEvents(lua_State *state, uint64_t &cursor) {
+		LuauContext &context = ContextOf(state);
+		std::string firstError;
+		for (const scene::SoundEvent &event : scene::TakeSoundEvents(*context.World, cursor)) {
+			if (!InstanceAlive(*context.World, event.Instance)) continue;
+			const std::string_view clip =
+				event.SoundId.IsValid() ? event.SoundId.Text() : std::string_view("");
+			lua_pushlstring(state, clip.data(), clip.size());
+			const bool looped = event.Kind == scene::SoundEventKind::DidLoop;
+			if (looped) lua_pushnumber(state, static_cast<double>(event.Loops));
+			std::string failed =
+				FireSignal(state, SoundSignalOf(event.Kind), event.Instance, looped ? 2 : 1);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
 		}
 		return firstError;
 	}

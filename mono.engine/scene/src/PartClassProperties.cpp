@@ -4,6 +4,7 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -826,16 +827,6 @@ namespace engine::scene::part_detail {
 		 "Comma-separated tags an instance needs to appear in the image; empty draws everything."},
 	};
 
-	constexpr ecs::PropertyDoc SOUND_PROPERTY_DOCS[] = {
-		{"SoundId", "Published audio asset that plays."},
-		{"Volume", "Loudness, 1 as authored, 0 to 10."},
-		{"Pan", "Stereo placement, -1 full left to 1 full right."},
-		{"Looped", "Starts again when it ends."},
-		{"Playing", "Whether it is sounding now."},
-		{"RollOffMinDistance", "Distance in metres within which a positional sound is at full volume."},
-		{"RollOffMaxDistance", "Distance in metres at which a positional sound falls silent."},
-	};
-
 	constexpr ecs::PropertyDoc ATTACHMENT_PROPERTY_DOCS[] = {
 		{"CFrame", "Offset and rotation relative to the parent."},
 		{"Position", "Offset from the parent in metres; writing it keeps the rotation."},
@@ -1382,28 +1373,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(surfaceCameraClass, SurfaceEffectProperty());
 		ecs::Classes::Computed(surfaceCameraClass, TagFilterProperty());
 
-		// The sound's seven. All plain fields, which is unusual enough here
-		// to be worth saying: nothing about a sound is a doubled
-		// half-extent or a quaternion in degrees, so there is no conversion
-		// to write and no place for one to be wrong in one direction.
-		//
-		// `SoundId` names a published asset the way `MeshId` does -
-		// extension included, exactly as the manifest carries it, because
-		// the lookup is a string compare and the one place the two could
-		// diverge is a spelling.
-		ecs::Classes::Property<&Sound::SoundId>(soundClass, "SoundId");
-
-		// **Clamped at 10 rather than at 1**, which is Roblox's ceiling and
-		// is also the honest one: the graph works in floats precisely so a
-		// value over full scale passes through harmlessly and is clamped
-		// once at the device. Refusing at 1 would make a sound authored
-		// quiet unable to be brought up.
-		ecs::Classes::ClampedProperty<&Sound::Volume, 0.0f, 10.0f>(soundClass, "Volume");
-		ecs::Classes::ClampedProperty<&Sound::Pan, -1.0f, 1.0f>(soundClass, "Pan");
-		ecs::Classes::Property<&Sound::Looped>(soundClass, "Looped");
-		ecs::Classes::Property<&Sound::Playing>(soundClass, "Playing");
-		ecs::Classes::Property<&Sound::RollOffMinDistance>(soundClass, "RollOffMinDistance");
-		ecs::Classes::Property<&Sound::RollOffMaxDistance>(soundClass, "RollOffMaxDistance");
+		RegisterSoundProperties(soundClass, ecs::Classes::Find(core::Name("SoundGroup")));
 
 		// The attachment's four. `CFrame` is the authored local offset and
 		// carries the same name a `PVInstance`'s does - which is correct
@@ -1572,7 +1542,6 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Document(spawnLocation, SPAWN_LOCATION_PROPERTY_DOCS);
 		ecs::Classes::Document(cameraClass, CAMERA_PROPERTY_DOCS);
 		ecs::Classes::Document(surfaceCameraClass, SURFACE_CAMERA_PROPERTY_DOCS);
-		ecs::Classes::Document(soundClass, SOUND_PROPERTY_DOCS);
 		ecs::Classes::Document(attachmentClass, ATTACHMENT_PROPERTY_DOCS);
 		ecs::Classes::Document(materialClass, MATERIAL_PROPERTY_DOCS);
 		ecs::Classes::Document(lightClass, LIGHT_PROPERTY_DOCS);

@@ -6,6 +6,7 @@
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
@@ -61,7 +62,8 @@ namespace engine::script {
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
 		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
-		  VideoEventCursor(gui::FirstVideoEvent(store)), TagChangeCursor(scene::FirstTagChange(store)) {}
+		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
+		  TagChangeCursor(scene::FirstTagChange(store)) {}
 
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();

@@ -866,33 +866,41 @@
 			"name": "Sound",
 			"parent": "Instance",
 			"constructible": true,
-			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Sound"],
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Sound", "scene.SoundPlayback", "scene.SoundProgress"],
 			"properties": [
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
-				{"name": "Looped", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "IsLoaded", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.SoundProgress"], "writes": []},
+				{"name": "IsPaused", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.LocalSound", "scene.SoundPlayback"], "writes": []},
+				{"name": "IsPlaying", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.LocalSound", "scene.SoundPlayback"], "writes": []},
+				{"name": "Looped", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
-				{"name": "Pan", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "Pan", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
-				{"name": "Playing", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "PlaybackSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.SoundPlayback"], "writes": ["scene.SoundPlayback"]},
+				{"name": "Playing", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.SoundPlayback"], "writes": ["scene.SoundPlayback"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
-				{"name": "RollOffMaxDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]},
-				{"name": "RollOffMinDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]},
-				{"name": "SoundId", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]},
-				{"name": "Volume", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.Sound"], "writes": ["scene.Sound"]}
+				{"name": "RollOffMaxDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "RollOffMinDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "SoundGroup", "type": "SoundGroup", "kind": "field", "bytes": 8, "writable": true, "nullable": true, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "SoundId", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]},
+				{"name": "TimeLength", "type": "double", "kind": "computed", "bytes": 8, "writable": false, "nullable": false, "reads": ["scene.SoundProgress"], "writes": []},
+				{"name": "TimePosition", "type": "double", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.SoundPlayback"], "writes": ["scene.SoundPlayback"]},
+				{"name": "Volume", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSound", "scene.Sound"], "writes": ["scene.Sound"]}
 			]
 		},
 		{
 			"name": "SoundGroup",
 			"parent": "Instance",
 			"constructible": true,
-			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName"],
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.SoundGroup"],
 			"properties": [
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
-				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]}
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Volume", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LocalSoundGroup", "scene.SoundGroup"], "writes": ["scene.SoundGroup"]}
 			]
 		},
 		{

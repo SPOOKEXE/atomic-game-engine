@@ -655,6 +655,8 @@ namespace engine::script {
 				InstallJsRemoteEventMembers(context, proto);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("VideoFrame"))))
 				InstallJsVideoFrameMembers(context, proto);
+			if (bound.World->IsA(sample, ecs::Classes::Find(Name("Sound"))))
+				InstallJsSoundMembers(context, proto);
 
 			const auto properties = sample == ecs::NULL_ENTITY && id.IsValid()
 										? ecs::Classes::Describe(id).Properties

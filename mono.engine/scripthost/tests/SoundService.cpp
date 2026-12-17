@@ -11,7 +11,7 @@
 //
 //   - the property is live and round-trips through the service global
 //   - the listener pair keeps what it was given, including the refusals
-//   - **the eleven Roblox members that are absent stay absent.** An engine grows
+//   - **the ten Roblox members that are absent stay absent.** An engine grows
 //     a member back by reflex, and `SoundService.cpp` spends a screen on why each
 //     one is not there. A case that names them is what makes that argument
 //     something the build holds rather than something a comment asks for.
@@ -194,11 +194,11 @@ TEST_CASE("a dead listener reads as nil", "[scripting][sound]") {
 
 TEST_CASE("what SoundService deliberately does not have", "[scripting][sound]") {
 	// **Absent rather than present-and-refusing**, which is `HttpService`'s
-	// argument and applies here eleven times over: a member that exists and does
+	// argument and applies here ten times over: a member that exists and does
 	// nothing looks decided, so the next reader assumes somebody thought about
 	// it. `SoundService.cpp` says what each of these would need first - a filter
 	// node, a Doppler node, a shape in the emitter, a rolloff curve, a
-	// client-to-server sound path, a signal that a sound has finished.
+	// client-to-server sound path.
 	//
 	// A method reads as nil and a property raises, because a userdata service's
 	// `__index` has to answer something for an unknown field and nil would make
@@ -207,7 +207,7 @@ TEST_CASE("what SoundService deliberately does not have", "[scripting][sound]") 
 	const auto runtime = MakeRuntime(store, Language::Luau);
 	REQUIRE(runtime != nullptr);
 
-	for (const char *method : {"PlayLocalSound", "GetMixerTime"}) {
+	for (const char *method : {"GetMixerTime"}) {
 		INFO(method);
 		const std::string source =
 			std::string("assert(game:GetService('SoundService')['") + method + "'] == nil)";
@@ -258,7 +258,7 @@ TEST_CASE("the absent members are absent in JavaScript too, differently", "[scri
 	MustRun(*runtime, R"(
 		const SoundService = game.GetService('SoundService')
 
-		for (const absent of ['PlayLocalSound', 'GetMixerTime', 'AmbientReverb', 'DopplerScale']) {
+		for (const absent of ['GetMixerTime', 'AmbientReverb', 'DopplerScale']) {
 			if (SoundService[absent] !== undefined) {
 				throw new Error(absent + ' came back as something')
 			}

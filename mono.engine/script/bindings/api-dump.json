@@ -538,12 +538,30 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"event","name":"DidLoop","type":"SoundLoopSignal","parameters":[{"name":"soundId","type":"string"},{"name":"numOfTimesLooped","type":"number"}]},
+				{"kind":"event","name":"Ended","type":"SoundSignal","parameters":[{"name":"soundId","type":"string"}]},
+				{"kind":"property","name":"IsLoaded","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"IsPaused","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
+				{"kind":"property","name":"IsPlaying","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
+				{"kind":"event","name":"Loaded","type":"SoundSignal","parameters":[{"name":"soundId","type":"string"}]},
 				{"kind":"property","name":"Looped","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Pan","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"Pause","parameters":[],"returns":"()"},
+				{"kind":"event","name":"Paused","type":"SoundSignal","parameters":[{"name":"soundId","type":"string"}]},
+				{"kind":"method","name":"Play","parameters":[],"returns":"()"},
+				{"kind":"property","name":"PlaybackSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"event","name":"Played","type":"SoundSignal","parameters":[{"name":"soundId","type":"string"}]},
 				{"kind":"property","name":"Playing","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"Resume","parameters":[],"returns":"()"},
+				{"kind":"event","name":"Resumed","type":"SoundSignal","parameters":[{"name":"soundId","type":"string"}]},
 				{"kind":"property","name":"RollOffMaxDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"RollOffMinDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SoundGroup","type":"SoundGroup?","writable":true,"valueType":"SoundGroup","storage":"field"},
 				{"kind":"property","name":"SoundId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"method","name":"Stop","parameters":[],"returns":"()"},
+				{"kind":"event","name":"Stopped","type":"SoundSignal","parameters":[{"name":"soundId","type":"string"}]},
+				{"kind":"property","name":"TimeLength","type":"number","writable":false,"valueType":"double","storage":"computed"},
+				{"kind":"property","name":"TimePosition","type":"number","writable":true,"valueType":"double","storage":"computed"},
 				{"kind":"property","name":"Volume","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
@@ -4599,13 +4617,30 @@
 			"tags": ["Service"]
 		},
 		{
+			"name": "SoundLoopSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(soundId: string, numOfTimesLooped: number) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(soundId: string, numOfTimesLooped: number) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "SoundService",
 			"members": [
 				{"kind":"method","name":"GetListener","parameters":[],"returns":"(Enum.ListenerType, Instance?)"},
+				{"kind":"method","name":"PlayLocalSound","parameters":[{"name":"sound","type":"Sound"}],"returns":"()"},
 				{"kind":"method","name":"SetListener","parameters":[{"name":"listenerType","type":"Enum.ListenerType"},{"name":"listener","type":"Instance?"}],"returns":"()"},
 				{"kind":"property","name":"Volume","type":"number","writable":true}
 			],
 			"tags": ["Service"]
+		},
+		{
+			"name": "SoundSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(soundId: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(soundId: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "Spline",

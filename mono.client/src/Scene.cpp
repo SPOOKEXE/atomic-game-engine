@@ -41,6 +41,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Wire.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -942,6 +943,7 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::scene::RegisterSoundClockSystem(scheduler);
 		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);
@@ -1253,6 +1255,7 @@ namespace client {
 		InstallEffectsPresentation(store, scheduler);
 		InstallControls(store, scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::scene::RegisterSoundClockSystem(scheduler);
 		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::render::RegisterAnimationPresentationSystems(scheduler);
 		engine::scene::RegisterBoneControllerSystem(scheduler);

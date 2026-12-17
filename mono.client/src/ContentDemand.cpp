@@ -4,6 +4,7 @@
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/TileSets.hpp>
@@ -83,6 +84,7 @@ namespace client {
 		ObserveRevision<engine::scene::Visual>(store, revision);
 		ObserveRevision<engine::scene::MaterialRef>(store, revision);
 		ObserveRevision<engine::scene::Sound>(store, revision);
+		ObserveRevision<engine::scene::LocalSound>(store, revision);
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
 		ObserveRevision<engine::gui::Picture>(store, revision);
 		ObserveRevision<engine::gui::Scrolling>(store, revision);
@@ -170,6 +172,13 @@ namespace client {
 		store.Each<const engine::scene::Sound>([&out, &seen](
 												   engine::ecs::Entity, const engine::scene::Sound &sound
 											   ) { Want(out, seen, sound.SoundId); });
+
+		// What this client's own scripts put on a server's sound.
+		store.Each<const engine::scene::LocalSound>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::LocalSound &local) {
+				Want(out, seen, local.Value.SoundId);
+			}
+		);
 
 		store.Each<const engine::scene::AnimationClip>(
 			[&out, &seen](engine::ecs::Entity, const engine::scene::AnimationClip &clip) {

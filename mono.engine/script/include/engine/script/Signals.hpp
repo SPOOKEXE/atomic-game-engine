@@ -36,6 +36,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	enum class SoundEventKind : uint8_t;
 	enum class StreamingEventKind : uint8_t;
 }
 
@@ -551,6 +552,19 @@ namespace engine::script {
 		RegionReady,
 		RegionLeaving,
 		//@}
+
+		// A `Sound`'s seven, fired at the barrier from `scene::SoundEvents`, each
+		// called with its `SoundId`. `SoundDidLoop` adds how many times it has
+		// looped since `Play`.
+		//@{
+		SoundLoaded,
+		SoundPlayed,
+		SoundPaused,
+		SoundResumed,
+		SoundStopped,
+		SoundDidLoop,
+		SoundEnded,
+		//@}
 	};
 
 	// The signal a `VideoFrame` member name means, or nothing.
@@ -566,6 +580,12 @@ namespace engine::script {
 	//
 	// @since v0.27
 	SignalKind VideoSignalOf(gui::VideoEventKind kind);
+
+	// `VideoSignalNamed` and `VideoSignalOf` for a `Sound`.
+	//@{
+	std::optional<SignalKind> SoundSignalNamed(std::string_view name);
+	SignalKind SoundSignalOf(scene::SoundEventKind kind);
+	//@}
 
 	// The signal of what happened to a `StreamingRegion`, or nothing for an event
 	// about a cell.

@@ -11,6 +11,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/DataFactory.hpp>
@@ -288,7 +289,7 @@ TEST_CASE(
 	auto *row = store.GetMutable<engine::scene::Sound>(sound);
 	REQUIRE(row != nullptr);
 	row->SoundId = engine::core::Name("tone.wav");
-	row->Playing = true;
+	REQUIRE(engine::scene::PlaySound(store, sound));
 	client::SoundCatalogue catalogue;
 	const std::array<float, 4> samples{0.25f, 0.25f, 0.25f, 0.25f};
 	REQUIRE(catalogue.Add(
@@ -492,7 +493,7 @@ TEST_CASE(
 	auto *row = store.GetMutable<engine::scene::Sound>(sound);
 	REQUIRE(row != nullptr);
 	row->SoundId = engine::core::Name("first.wav");
-	row->Playing = true;
+	REQUIRE(engine::scene::PlaySound(store, sound));
 	engine::ecs::AttributeValue id;
 	id.Type = engine::ecs::PropertyType::String;
 	id.String = "fixture/replaced";

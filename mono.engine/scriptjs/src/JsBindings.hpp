@@ -154,6 +154,9 @@ namespace engine::script {
 	// every instance answers.
 	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype);
 
+	// The same for a `Sound`'s seven.
+	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype);
+
 	// Adds every neutral instance method to the shared method object.
 	//
 	// **The JavaScript half of `ScriptCall.hpp`.** A method that is written once
@@ -317,6 +320,9 @@ namespace engine::script {
 
 	// The Luau `PumpVideoEvents`' twin.
 	std::string PumpJsVideoEvents(JSContext *context, uint64_t &cursor);
+
+	// The Luau `PumpSoundEvents`' twin.
+	std::string PumpJsSoundEvents(JSContext *context, uint64_t &cursor);
 
 	// The Luau `PumpCharacterStates`' twin.
 	std::string PumpJsCharacterStates(JSContext *context, scene::CharacterStateCursor &cursor);

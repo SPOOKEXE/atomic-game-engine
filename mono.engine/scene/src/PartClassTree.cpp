@@ -3,6 +3,7 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -391,14 +392,16 @@ namespace engine::scene {
 			// server has no mixer; the client walks these rows and drives
 			// `engine::audio`, which is the same split `Visual::Mesh` has
 			// against the renderer.
-			const std::array emitter{ecs::Components::Of<Sound>()};
+			const std::array emitter{
+				ecs::Components::Of<Sound>(),
+				ecs::Components::Of<SoundPlayback>(),
+				ecs::Components::Of<SoundProgress>()
+			};
 			const ecs::ClassId soundClass = ecs::Classes::Register("Sound", instance, emitter);
 
-			// A group is a named parent for sounds. Its mixer controls deliberately
-			// do not exist until the client mixer can consume them: exposing Volume
-			// or playback controls first would accept authored state that changes no
-			// audio. Keeping the instance class now preserves imported UI trees.
-			ecs::Classes::Register("SoundGroup", instance, {});
+			// A level that sounds and other groups share.
+			const std::array soundGroup{ecs::Components::Of<SoundGroup>()};
+			ecs::Classes::Register("SoundGroup", instance, soundGroup);
 
 			// **An `Attachment` is an `Instance` and not a `PVInstance`**, which
 			// is `Sound`'s omission for a related reason. A `PVInstance` carries a

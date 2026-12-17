@@ -36,6 +36,7 @@
 #include <engine/game/PortalSession.hpp>
 #include <engine/game/Project.hpp>
 #include <engine/game/RootMotion.hpp>
+#include <engine/game/SoundLengths.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/game/TextChat.hpp>
 #include <engine/game/ToolActivation.hpp>
@@ -61,6 +62,7 @@
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -402,6 +404,7 @@ namespace server {
 		StopPresentationProducer();
 		ContentShapes.reset();
 		ContentRootMotion.reset();
+		ContentSoundLengths.reset();
 		ContentLink.reset();
 		ContentService.reset();
 		ContentOrigin.reset();
@@ -431,6 +434,17 @@ namespace server {
 		if (ContentRootMotion) {
 			engine::game::MergeRootMotionClips(store, *ContentRootMotion);
 		}
+		engine::scene::PublishSoundLengths(store, HeldSoundLengths());
+	}
+
+	engine::scene::SoundLengths &Server::HeldSoundLengths() {
+		if (!ContentSoundLengths) {
+			ContentSoundLengths = std::make_unique<engine::scene::SoundLengths>();
+			(void)engine::game::AddPackagedSoundLengths(
+				*ContentSoundLengths, engine::game::PackagedAudioDirectory()
+			);
+		}
+		return *ContentSoundLengths;
 	}
 
 	void Server::PrepareFactoryWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
@@ -544,6 +558,10 @@ namespace server {
 		if (roots != 0) {
 			ENGINE_INFO("server: read root motion for {} animation(s)", roots);
 		}
+		const size_t sounds = engine::game::AddSoundLengthsFrom(HeldSoundLengths(), *store, *manifest);
+		if (sounds != 0) {
+			ENGINE_INFO("server: read the length of {} sound(s)", sounds);
+		}
 		if (!ContentOrigin->Publish(
 				std::make_shared<const cdn::Publication>(*mounted, std::move(*manifest))
 			)) {
@@ -571,6 +589,7 @@ namespace server {
 			Worlds().Enter(id, [this](engine::ecs::Store &store) {
 				engine::game::MergeCollisionShapes(store, *ContentShapes);
 				engine::game::MergeRootMotionClips(store, *ContentRootMotion);
+				engine::scene::PublishSoundLengths(store, *ContentSoundLengths);
 			});
 		}
 

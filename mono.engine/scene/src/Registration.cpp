@@ -17,6 +17,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
@@ -2038,19 +2039,13 @@ namespace engine::scene {
 			const auto *sounds = static_cast<const Sound *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const Sound &sound = sounds[index];
+				writer.WriteUInt64(sound.Group.Id);
 				writer.WriteName(sound.SoundId);
 				writer.WriteFloat(sound.Volume);
 				writer.WriteFloat(sound.Pan);
 				writer.WriteFloat(sound.RollOffMinDistance);
 				writer.WriteFloat(sound.RollOffMaxDistance);
 				writer.WriteBool(sound.Looped);
-
-				// **Written, so a save file remembers what was playing.** The
-				// alternative reads as tidier - a loaded world starts silent -
-				// and is the wrong default: a level whose ambience is a looping
-				// `Sound` under `Workspace` would come back mute, and nothing
-				// in the file would say why.
-				writer.WriteBool(sound.Playing);
 			}
 		}
 
@@ -2058,13 +2053,13 @@ namespace engine::scene {
 			auto *sounds = static_cast<Sound *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				Sound &sound = sounds[index];
+				sound.Group = ecs::Entity{reader.ReadUInt64()};
 				sound.SoundId = reader.ReadName();
 				sound.Volume = reader.ReadFloat();
 				sound.Pan = reader.ReadFloat();
 				sound.RollOffMinDistance = reader.ReadFloat();
 				sound.RollOffMaxDistance = reader.ReadFloat();
 				sound.Looped = reader.ReadBool();
-				sound.Playing = reader.ReadBool();
 			}
 		}
 
@@ -3059,8 +3054,25 @@ namespace engine::scene {
 		 "On a skinned drawable: what the file called the rig, and how many palette slots the mesh's "
 		 "vertex joint indices may name. `Bone` rows under it are the joints."},
 		{"scene.Sound",
-		 "What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off "
-		 "distances, looped and playing. The client's mixer walks these rows every frame."},
+		 "What a sound is rather than a sound playing: asset name, sound group, volume, stereo pan, "
+		 "roll-off distances and looped. The client's mixer walks these rows every frame."},
+		{"scene.SoundPlayback",
+		 "Whether a sound plays and from where: a position, the tick it was at and the speed from there. "
+		 "Written on a play, pause, seek or speed change, so nothing crosses while a sound plays."},
+		{"scene.SoundGroup",
+		 "On a `SoundGroup`: the volume multiplied into every sound that names it and every group inside "
+		 "it."},
+		{"scene.SoundProgress",
+		 "What this machine has reported about a sound: its last playback, loops and loaded clip. Local "
+		 "and never saved."},
+		{"scene.LocalSound",
+		 "What a client's own scripts changed on a server's sound, kept until the server changes the same "
+		 "field. Local and never saved."},
+		{"scene.LocalSoundGroup", "`scene.LocalSound` for a sound group's volume."},
+		{"scene.SoundLengths",
+		 "Length in seconds of each clip this machine holds, filled by its host. Local and never saved."},
+		{"scene.SoundEvents",
+		 "The latest plays, pauses, loops and ends, read by the script runtimes. Local and never saved."},
 		{"scene.ChatChannel",
 		 "On a `ChatChannel` under `ChatService`: whether every player joins it and whether only the "
 		 "server may post. Its instance name is the channel name."},
@@ -4237,6 +4249,8 @@ namespace engine::scene {
 		ecs::Components::Register<MaterialBinding>("scene.MaterialBinding");
 		ecs::Components::Register<MotorJoint>("scene.MotorJoint");
 		RegisterUnsaved<MotorRigState>("scene.MotorRigState");
+		// Appended for the same reason: where sounds are in their clips.
+		RegisterSoundComponents();
 	}
 
 	void RegisterSceneClasses() {

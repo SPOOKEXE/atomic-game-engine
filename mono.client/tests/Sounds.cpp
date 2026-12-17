@@ -6,12 +6,14 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <client/Sounds.hpp>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <string_view>
@@ -52,7 +54,7 @@ namespace {
 		engine::scene::Sound *sound = store.GetMutable<engine::scene::Sound>(instance);
 		REQUIRE(sound != nullptr);
 		sound->SoundId = Name(id);
-		sound->Playing = playing;
+		if (playing) REQUIRE(engine::scene::PlaySound(store, instance));
 		return instance;
 	}
 
@@ -125,7 +127,7 @@ TEST_CASE("a sound's voice follows its row from arrival to destruction", "[clien
 	// Playing, with the asset still streaming: not an error and not a refusal.
 	// The row keeps asking, and the frame the asset lands is the frame it
 	// starts.
-	store.GetMutable<engine::scene::Sound>(sound)->Playing = true;
+	REQUIRE(engine::scene::PlaySound(store, sound));
 	const SoundCatalogue nothing;
 	sync(nothing);
 	CHECK(stage.Count() == 0);
@@ -165,14 +167,14 @@ TEST_CASE("a sound's voice follows its row from arrival to destruction", "[clien
 
 	// Stopping releases the nodes rather than leaving a silent player walking
 	// a buffer forever.
-	store.GetMutable<engine::scene::Sound>(sound)->Playing = false;
+	REQUIRE(engine::scene::StopSound(store, sound));
 	sync(catalogue);
 	CHECK(stage.Count() == 0);
 
 	// And a destroyed sound takes its voice with it. Otherwise the mixer
 	// accumulates players walking buffers nothing references - a leak that is
 	// inaudible right up until it is not.
-	store.GetMutable<engine::scene::Sound>(sound)->Playing = true;
+	REQUIRE(engine::scene::PlaySound(store, sound));
 	sync(catalogue);
 	REQUIRE(stage.Count() == 1);
 	store.Destroy(sound);
@@ -249,7 +251,7 @@ TEST_CASE("a voice the queue had no room for is built by the next pass", "[clien
 
 	const Entity sound = NewSound(store, "audio/track.mp3");
 
-	// Five commands short of what a non-positional voice needs, so the
+	// Two commands short of what a non-positional voice needs, so the
 	// reservation refuses and - this is the half that matters - posts none of
 	// them. A stage that posted until it ran out would have left a player wired
 	// to nothing, with the id of every node in it already spent.
@@ -338,11 +340,11 @@ TEST_CASE("a refused start is retried until the voice is audible", "[client][sou
 
 	const Entity sound = NewSound(store, "audio/track.mp3");
 
-	// Exactly the opening burst and nothing more: five commands build the
+	// Exactly the opening burst and nothing more: six commands build the
 	// chain, and the `SetGain`, `SetLooping` and `Play` that follow it are
 	// refused. That is the worst of the three - a fully built, correctly wired,
 	// permanently silent voice that nothing downstream could ever notice.
-	Flood(mixer, 5);
+	Flood(mixer, 6);
 	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
 	REQUIRE(stage.Find(sound) != nullptr);
 	CHECK_FALSE(stage.Find(sound)->Started);
@@ -534,4 +536,154 @@ TEST_CASE("a world may move the ear off the camera", "[client][sounds]") {
 	stage.Sync(store, mixer, catalogue, EAR, mixer.Format().SampleRate);
 	mixer.ApplyPending();
 	CHECK(mixer.Graph().Listener().X == 0.0f);
+}
+
+// --- where a voice is in its clip --------------------------------------------
+
+namespace {
+	// Half a tick of samples, which a mixer block holds.
+	constexpr size_t BLOCK = 400;
+
+	// A world, its mixer and its stage, stepped together at sixty a second.
+	struct Playing {
+		Store World;
+		AudioMixer Mixer;
+		SoundStage Stage;
+		SoundCatalogue Catalogue;
+		Entity Sound_;
+		float Peak = 0.0f;
+
+		explicit Playing(const char *name, double seconds = 1.0) : World(name) {
+			REQUIRE(Catalogue.Add(Name("audio/track.mp3"), Tone(static_cast<size_t>(seconds * 48000.0))));
+			Sound_ = NewSound(World, "audio/track.mp3", false);
+			engine::scene::PublishSoundLengths(World, Catalogue.Lengths());
+			Tick();
+		}
+
+		void Tick() {
+			World.AdvanceTick(1.0f / 60.0f);
+			engine::scene::AdvanceSounds(World);
+		}
+
+		void Frame(int ticks = 1) {
+			for (int tick = 0; tick < ticks; tick++)
+				Tick();
+			Stage.Sync(World, Mixer, Catalogue, EAR, Mixer.Format().SampleRate);
+			Peak = 0.0f;
+			for (int half = 0; half < ticks * 2; half++) {
+				SampleBuffer block(Mixer.Format(), BLOCK);
+				Mixer.Render(block);
+				Peak = std::max(Peak, block.Peak());
+			}
+		}
+
+		// The mixer's place in the clip, in seconds.
+		double Cursor() const {
+			const Voice *voice = Stage.Find(Sound_);
+			REQUIRE(voice != nullptr);
+			return const_cast<AudioMixer &>(Mixer).Graph().Find(voice->Player)->Cursor / 48000.0;
+		}
+
+		double Position() const { return engine::scene::SoundPosition(World, Sound_); }
+	};
+}
+
+TEST_CASE("a voice starts, seeks and changes speed where its row does", "[client][sounds]") {
+	Playing world("sounds_test.follow", 10.0);
+	REQUIRE(engine::scene::SeekSound(world.World, world.Sound_, 4.0));
+	REQUIRE(engine::scene::PlaySound(world.World, world.Sound_));
+	for (int frame = 0; frame < 30; frame++)
+		world.Frame();
+	CHECK(std::abs(world.Position() - 4.5) < 0.02);
+	CHECK(std::abs(world.Cursor() - 4.5) < 0.04);
+
+	const engine::audio::NodeId player = world.Stage.Find(world.Sound_)->Player;
+	REQUIRE(engine::scene::SeekSound(world.World, world.Sound_, 1.0));
+	REQUIRE(engine::scene::SetSoundSpeed(world.World, world.Sound_, 2.0f));
+	for (int frame = 0; frame < 30; frame++)
+		world.Frame();
+	CHECK(std::abs(world.Position() - 2.0) < 0.04);
+	CHECK(std::abs(world.Cursor() - world.Position()) < 0.08);
+	// On the voice it had.
+	CHECK(world.Stage.Find(world.Sound_)->Player == player);
+
+	// A client that finds the row playing, as one that just joined does, starts
+	// in the middle of it.
+	SoundStage late;
+	AudioMixer heard;
+	late.Sync(world.World, heard, world.Catalogue, EAR, heard.Format().SampleRate);
+	heard.ApplyPending();
+	CHECK(heard.Graph().Find(late.Find(world.Sound_)->Player)->Cursor / 48000.0 > 1.9);
+}
+
+TEST_CASE("a fade through a sound and its groups is heard without a restart", "[client][sounds]") {
+	Playing world("sounds_test.fade", 10.0);
+	const engine::ecs::ClassId groupClass = engine::ecs::Classes::Find(Name("SoundGroup"));
+	const Entity outer = world.World.CreateInstance(groupClass, "Master");
+	const Entity inner = world.World.CreateInstance(groupClass, "Music");
+	REQUIRE(world.World.SetParent(inner, outer));
+	world.World.Set(outer, engine::scene::SoundGroup{0.5f});
+	world.World.Set(inner, engine::scene::SoundGroup{1.0f});
+	auto *row = world.World.GetMutable<engine::scene::Sound>(world.Sound_);
+	row->Group = inner;
+	row->Volume = 1.0f;
+	REQUIRE(engine::scene::PlaySound(world.World, world.Sound_));
+	for (int frame = 0; frame < 12; frame++)
+		world.Frame();
+	const engine::audio::NodeId player = world.Stage.Find(world.Sound_)->Player;
+	const float loud = world.Peak;
+	REQUIRE(loud > 0.0f);
+
+	float last = loud;
+	for (int step = 1; step <= 4; step++) {
+		world.World.Set(inner, engine::scene::SoundGroup{1.0f - 0.2f * static_cast<float>(step)});
+		world.Frame();
+		CHECK(world.Peak < last);
+		last = world.Peak;
+	}
+	CHECK(std::abs(last - loud * 0.2f) < 0.001f);
+	CHECK(world.Stage.Find(world.Sound_)->Player == player);
+	CHECK(world.Cursor() > 0.0);
+}
+
+TEST_CASE("a clip is heard to its end, also when its sound is destroyed there", "[client][sounds]") {
+	Playing world("sounds_test.tail", 0.5);
+	REQUIRE(engine::scene::PlaySound(world.World, world.Sound_));
+	int heard = 0;
+	for (int frame = 0; frame < 60; frame++) {
+		world.Frame();
+		heard += world.Peak > 0.0f ? 1 : 0;
+		if (world.World.Alive(world.Sound_) && frame > 5 &&
+			!engine::scene::SoundPlaying(world.World, world.Sound_))
+			world.World.Destroy(world.Sound_);
+	}
+	// Half a second is thirty frames, and one more when it starts inside one.
+	CHECK(heard >= 30);
+	CHECK(heard <= 31);
+	world.Mixer.ApplyPending();
+	CHECK(world.Mixer.Graph().Count() == 1);
+
+	// One that is stopped is cut at once.
+	world.Sound_ = NewSound(world.World, "audio/track.mp3");
+	for (int frame = 0; frame < 12; frame++)
+		world.Frame();
+	REQUIRE(world.Peak > 0.0f);
+	REQUIRE(engine::scene::StopSound(world.World, world.Sound_));
+	world.Frame();
+	CHECK(world.Peak == 0.0f);
+}
+
+TEST_CASE("a click shorter than a slow frame is still heard, once", "[client][sounds]") {
+	Playing world("sounds_test.click", 0.05);
+	world.Frame();
+	REQUIRE(engine::scene::PlaySound(world.World, world.Sound_));
+	world.Frame(12);
+	float loudest = world.Peak;
+	for (int frame = 0; frame < 4; frame++) {
+		world.Frame(6);
+		if (frame == 3) CHECK(world.Peak == 0.0f);
+		loudest = std::max(loudest, world.Peak);
+	}
+	CHECK(loudest > 0.0f);
+	CHECK(world.Stage.Count() == 0);
 }

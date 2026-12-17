@@ -422,13 +422,17 @@ declare interface UserInputService {
 // `script/src/UserInputService.cpp` names each one and what closing it would
 // take.
 
-// What a world decides about how it is heard. See the Luau half for the eleven
+// What a world decides about how it is heard. See the Luau half for the ten
 // Roblox members that are absent and what each would need first.
 declare interface SoundService {
-	// **Not a Roblox property**, which has a `SoundGroup` instead and this
-	// engine has no such class. Linear, 1 being every sound as authored, and
-	// above 1 is legal for the reason `Sound.Volume` is.
+	// **Not a Roblox property.** The level of the whole world, multiplied into
+	// every sound's and every group's. Linear, 1 being every sound as authored,
+	// and above 1 is legal for the reason `Sound.Volume` is.
 	Volume: number;
+
+	// Plays a copy of the sound for this client alone, heard at one level
+	// wherever the sound is. From a client only.
+	PlayLocalSound(sound: Sound): void;
 
 	// **A pair and not two values, which is the one place this surface reads
 	// differently from Luau's.** A method with more than one answer is a Luau
@@ -2832,16 +2836,35 @@ declare interface SurfaceCamera extends Camera {
 }
 
 declare interface Sound extends Instance {
+	readonly IsLoaded: boolean;
+	readonly IsPaused: boolean;
+	readonly IsPlaying: boolean;
 	Looped: boolean;
 	Pan: number;
+	PlaybackSpeed: number;
 	Playing: boolean;
 	RollOffMaxDistance: number;
 	RollOffMinDistance: number;
+	SoundGroup: SoundGroup | null;
 	SoundId: string;
+	readonly TimeLength: number;
+	TimePosition: number;
 	Volume: number;
+	Play(): void;
+	Pause(): void;
+	Resume(): void;
+	Stop(): void;
+	readonly Loaded: SoundSignal;
+	readonly Played: SoundSignal;
+	readonly Paused: SoundSignal;
+	readonly Resumed: SoundSignal;
+	readonly Stopped: SoundSignal;
+	readonly Ended: SoundSignal;
+	readonly DidLoop: SoundLoopSignal;
 }
 
 declare interface SoundGroup extends Instance {
+	Volume: number;
 }
 
 declare interface Attachment extends Instance {
@@ -6087,6 +6110,17 @@ declare interface AnimationTrackSignal {
 declare interface VideoSignal {
 	Connect(handler: (video: string) => void): RBXScriptConnection;
 	Once(handler: (video: string) => void): RBXScriptConnection;
+}
+
+// A `Sound`'s signals, matching the Luau half.
+declare interface SoundSignal {
+	Connect(handler: (soundId: string) => void): RBXScriptConnection;
+	Once(handler: (soundId: string) => void): RBXScriptConnection;
+}
+
+declare interface SoundLoopSignal {
+	Connect(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+	Once(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
 }
 
 // A humanoid's state signals, matching the Luau half.

@@ -13,11 +13,13 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/examples/PackagedAssets.hpp>
 #include <engine/game/CollisionContent.hpp>
+#include <engine/game/SoundLengths.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/AutomaticMeshLod.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
@@ -67,18 +69,8 @@ namespace client {
 	void Client::IndexPackagedAudio() {
 		ENGINE_PROFILE_CAT("client.packaged audio index", engine::core::ProfileCategory::Assets);
 		PackagedAudio.clear();
-		std::filesystem::path directory = engine::core::Paths::Assets() / "audio";
+		const std::filesystem::path directory = engine::game::PackagedAudioDirectory();
 		std::error_code error;
-		if (!std::filesystem::is_directory(directory, error)) {
-			const std::filesystem::path staged =
-				engine::core::Paths::Base().parent_path() / "assets" / "audio";
-			error.clear();
-			if (std::filesystem::is_directory(staged, error)) directory = staged;
-		}
-		if (error) {
-			ENGINE_WARN("audio: cannot find packaged sounds in {}", directory.string());
-			return;
-		}
 
 		std::vector<std::filesystem::path> files;
 		for (std::filesystem::directory_iterator entries(directory, error), end; entries != end && !error;
@@ -101,7 +93,8 @@ namespace client {
 		if (PackagedAudio.empty()) return;
 		size_t registered = 0;
 		const engine::audio::AudioFormat target = Sound ? Sound->Format() : engine::audio::AudioFormat{};
-		store.Each<const engine::scene::Sound>([&](engine::ecs::Entity, const engine::scene::Sound &sound) {
+		store.Each<const engine::scene::Sound>([&](engine::ecs::Entity instance, const engine::scene::Sound &) {
+			const engine::scene::Sound sound = engine::scene::HeardSound(store, instance);
 			const auto pending = PackagedAudio.find(sound.SoundId.Id());
 			if (pending == PackagedAudio.end()) return;
 			const std::filesystem::path path = std::move(pending->second);

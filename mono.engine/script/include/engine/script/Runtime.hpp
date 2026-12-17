@@ -1287,6 +1287,8 @@ namespace engine::script {
 		// The next `gui::VideoEvents` sequence this runtime has not delivered.
 		// Starts at the log's end when the runtime is made.
 		uint64_t VideoEventCursor = 1;
+		// The same for `scene::SoundEvents`.
+		uint64_t SoundEventCursor = 1;
 		// What this runtime has heard of the character state changes. The log
 		// holds one tick, as the animation log does.
 		scene::CharacterStateCursor StateCursor;

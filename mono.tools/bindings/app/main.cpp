@@ -1202,6 +1202,18 @@ declare extern type VideoSignal with
 	function Once(self, handler: (video: string) -> ()): RBXScriptConnection
 end
 
+-- A `Sound`'s signals, each called with the `SoundId` it is about.
+declare extern type SoundSignal with
+	function Connect(self, handler: (soundId: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string) -> ()): RBXScriptConnection
+end
+
+-- `sound.DidLoop`, which adds how many times it has looped since `Play`.
+declare extern type SoundLoopSignal with
+	function Connect(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+end
+
 -- `humanoid.StateChanged`, called with the state left and the state entered.
 declare extern type StateChangedSignal with
 	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
@@ -2636,7 +2648,7 @@ declare extern type HttpService with
 	function UrlEncode(self, text: string): string
 end
 
--- A master volume and where the ear is - **and eleven Roblox members that are
+-- A master volume, where the ear is and `PlayLocalSound` - **and ten Roblox members that are
 -- absent on purpose rather than missing.**
 --
 -- `engine::audio` is L12 `client` and the script layer is L9 `shared`, so
@@ -2646,18 +2658,17 @@ end
 -- graph does not have is therefore not here - reverb needs a filter node,
 -- `DopplerScale` and `DistanceFactor` need a Doppler one, `VolumetricAudio`
 -- needs a shape in the emitter, and `RolloffScale` needs a rolloff curve where
--- the engine has two distances. `script/src/SoundService.cpp` lists all eleven
+-- the engine has two distances. `script/src/SoundService.cpp` lists all ten
 -- with what each would take.
---
--- `PlayLocalSound` is absent for a different reason: `sound.Playing = true`
--- already is it.
 declare extern type SoundService with
-	-- **Not a Roblox property.** Roblox turns a group of sounds down with a
-	-- `SoundGroup`, this engine has no such class - every `Sound` gets one fader
-	-- straight into the output - and a whole-world level is the honest one-line
-	-- version of what a group is for. Linear, 1 being every sound as authored,
-	-- and above 1 is legal for the reason `Sound.Volume` is.
+	-- **Not a Roblox property.** The level of the whole world, multiplied into
+	-- every `Sound.Volume` and `SoundGroup.Volume`. Linear, 1 being every sound as
+	-- authored, and above 1 is legal for the reason `Sound.Volume` is.
 	Volume: number
+
+	-- Plays a copy of the sound for this client alone, heard at one level
+	-- wherever the sound is. From a client only.
+	function PlayLocalSound(self, sound: Sound): ()
 
 	-- The mode, then whatever it points at. `Camera` points at nothing and hands
 	-- back nil, which is also what `SetListener` takes for it.
@@ -4143,6 +4154,13 @@ declare task: {
 				out << "\tInsertRequested: NodeInsertSignal\n";
 			}
 			if (name == "RenderCamera") out << "\tfunction Render(self): ()\n";
+			if (name == "Sound") {
+				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
+					out << "\tfunction " << method << "(self): ()\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "Resumed", "Stopped", "Ended"})
+					out << "\t" << signal << ": SoundSignal\n";
+				out << "\tDidLoop: SoundLoopSignal\n";
+			}
 			if (name == "VideoFrame") {
 				out << "\tfunction Pause(self): ()\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
@@ -5043,13 +5061,17 @@ declare interface UserInputService {
 // `script/src/UserInputService.cpp` names each one and what closing it would
 // take.
 
-// What a world decides about how it is heard. See the Luau half for the eleven
+// What a world decides about how it is heard. See the Luau half for the ten
 // Roblox members that are absent and what each would need first.
 declare interface SoundService {
-	// **Not a Roblox property**, which has a `SoundGroup` instead and this
-	// engine has no such class. Linear, 1 being every sound as authored, and
-	// above 1 is legal for the reason `Sound.Volume` is.
+	// **Not a Roblox property.** The level of the whole world, multiplied into
+	// every sound's and every group's. Linear, 1 being every sound as authored,
+	// and above 1 is legal for the reason `Sound.Volume` is.
 	Volume: number;
+
+	// Plays a copy of the sound for this client alone, heard at one level
+	// wherever the sound is. From a client only.
+	PlayLocalSound(sound: Sound): void;
 
 	// **A pair and not two values, which is the one place this surface reads
 	// differently from Luau's.** A method with more than one answer is a Luau
@@ -6689,6 +6711,17 @@ declare interface VideoSignal {
 	Once(handler: (video: string) => void): RBXScriptConnection;
 }
 
+// A `Sound`'s signals, matching the Luau half.
+declare interface SoundSignal {
+	Connect(handler: (soundId: string) => void): RBXScriptConnection;
+	Once(handler: (soundId: string) => void): RBXScriptConnection;
+}
+
+declare interface SoundLoopSignal {
+	Connect(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+	Once(handler: (soundId: string, numOfTimesLooped: number) => void): RBXScriptConnection;
+}
+
 // A humanoid's state signals, matching the Luau half.
 declare interface StateChangedSignal {
 	Connect(handler: (old: string, next: string) => void): RBXScriptConnection;
@@ -7531,6 +7564,13 @@ declare const task: {
 				out << "\treadonly InsertRequested: NodeInsertSignal;\n";
 			}
 			if (name == "RenderCamera") out << "\tRender(): void;\n";
+			if (name == "Sound") {
+				for (const char *method : {"Play", "Pause", "Resume", "Stop"})
+					out << "\t" << method << "(): void;\n";
+				for (const char *signal : {"Loaded", "Played", "Paused", "Resumed", "Stopped", "Ended"})
+					out << "\treadonly " << signal << ": SoundSignal;\n";
+				out << "\treadonly DidLoop: SoundLoopSignal;\n";
+			}
 			if (name == "VideoFrame") {
 				out << "\tPause(): void;\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {

@@ -42,6 +42,8 @@
 //
 // @tier L9 · shared
 
+#include "SoundMethods.hpp"
+
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
@@ -809,8 +811,9 @@ namespace engine::script {
 		// something paints, and then this pair is the transparency of that paint.
 
 		void PauseVideo(ScriptCall &call) {
+			if (PauseSoundMethod(call)) return;
 			if (!call.World().Has<gui::VideoSource>(call.Subject())) {
-				call.Raise("Pause needs a VideoFrame");
+				call.Raise("Pause needs a VideoFrame or a Sound");
 			}
 			call.World().Set(call.Subject(), gui::VideoPlaying{false});
 		}

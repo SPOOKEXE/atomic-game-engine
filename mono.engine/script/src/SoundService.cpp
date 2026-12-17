@@ -1,12 +1,12 @@
 // What a world decides about how it is heard - **and almost nothing else**.
 //
-// Three of Roblox's `SoundService` are here - `GetListener`, `SetListener` and
-// `Volume` - and every other member of it is absent rather than stubbed, for
-// `HttpService.cpp`'s reason: a member that exists and does nothing is a surface
-// an author writes against and then finds does nothing, and worse, it *looks*
-// decided, so the next reader assumes somebody thought about it. Everything left
-// out is listed at the bottom of this comment with the one thing that would have
-// to exist first.
+// Three of Roblox's `SoundService` are here, `GetListener`, `SetListener` and
+// `PlayLocalSound`, with a `Volume` of this engine's. Every other member of it is
+// absent rather than stubbed, for `HttpService.cpp`'s reason: a member that exists
+// and does nothing is a surface an author writes against and then finds does
+// nothing, and worse, it *looks* decided, so the next reader assumes somebody
+// thought about it. Everything left out is listed at the bottom of this comment
+// with the one thing that would have to exist first.
 //
 // ## The tier is the whole shape of this file
 //
@@ -25,16 +25,10 @@
 // ## `Volume` is not a Roblox property, and that is deliberate
 //
 // Roblox has no `SoundService.Volume`. Its answer to "turn the music down" is a
-// `SoundGroup` - an instance sounds join through `Sound.SoundGroup`, with a
-// `Volume` of its own - and this engine has no such class: `client::SoundStage`
-// builds one fader per `Sound` straight into the output, and there is no node in
-// between for a group to be. A master gain is the honest one-line version of what
-// a group is for, and naming it something Roblox does not use is better than
-// naming it `SoundGroup` and having it not be one.
-//
-// **The day `SoundGroup` exists this stays**, because it is a different question:
-// a group is authored content that some sounds are in, and this is the whole
-// world's level.
+// `SoundGroup`, an instance sounds join through `Sound.SoundGroup` with a
+// `Volume` of its own, and this engine has that too. This is a different
+// question: a group is authored content that some sounds are in, and this is the
+// whole world's level. `client::SoundStage` multiplies the two.
 //
 // ## Both languages, since v0.16
 //
@@ -47,14 +41,6 @@
 //
 // ## What is absent, and what each would need first
 //
-// - **`PlayLocalSound(sound)`** - `sound.Playing = true` already *is* it. A
-//   `Sound` with no parent plays and is heard everywhere at one level, and a
-//   client's own world is not replicated upward, so on the side where "local"
-//   means anything the property is already the whole method. Roblox's version
-//   plays a *copy*, which would need something that reports a sound has finished
-//   so the copy can be reaped - this engine has no such signal, so a
-//   fire-and-forget copy is an entity nobody deletes. The non-replicated half
-//   would need a property write the wire skips, and there is not one.
 // - **`GetMixerTime()`** - the mixer's sample clock is read live, which is
 //   what `script/AGENTS.md` refuses Luau's own `os.clock` for: a script
 //   branching on it produces a run that does not replay, and `just
@@ -82,6 +68,8 @@
 //
 // @tier L9 · shared
 // @since v0.16
+
+#include "SoundMethods.hpp"
 
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/ecs/Store.hpp>
@@ -218,8 +206,9 @@ namespace engine::script {
 	}
 
 	const ServiceSurface &SoundServiceSurface() {
-		static constexpr std::array<ServiceMethod, 2> METHODS{{
+		static constexpr std::array<ServiceMethod, 3> METHODS{{
 			{"GetListener", GetListener},
+			{"PlayLocalSound", PlayLocalSound},
 			{"SetListener", SetListener},
 		}};
 

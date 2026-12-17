@@ -264,6 +264,11 @@ namespace engine::replication {
 		if (component == "ecs.ClientLocal" || component == "ecs.InstanceProjection" ||
 			component == "ecs.MembershipJournal")
 			return true;
+		// What this machine hears and has reported of its sounds.
+		if (component == "scene.SoundProgress" || component == "scene.LocalSound" ||
+			component == "scene.LocalSoundGroup" || component == "scene.SoundLengths" ||
+			component == "scene.SoundEvents")
+			return true;
 		// How far this machine has got with loading a streaming cell.
 		if (component == "scene.CellResidency") return true;
 		// And what its own scripts asked of that and have been told.

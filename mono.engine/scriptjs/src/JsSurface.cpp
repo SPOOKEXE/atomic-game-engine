@@ -41,6 +41,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -1647,6 +1648,27 @@ namespace engine::script {
 		return firstError;
 	}
 
+	std::string PumpJsSoundEvents(JSContext *context, uint64_t &cursor) {
+		JsContext &bound = JsOf(context);
+		std::string firstError;
+		for (const scene::SoundEvent &event : scene::TakeSoundEvents(*bound.World, cursor)) {
+			if (!InstanceAlive(*bound.World, event.Instance)) continue;
+			const std::string_view clip =
+				event.SoundId.IsValid() ? event.SoundId.Text() : std::string_view("");
+			JSValue arguments[] = {
+				JS_NewStringLen(context, clip.data(), clip.size()),
+				JS_NewFloat64(context, static_cast<double>(event.Loops))
+			};
+			const int count = event.Kind == scene::SoundEventKind::DidLoop ? 2 : 1;
+			std::string failed =
+				FireJsSignal(context, SoundSignalOf(event.Kind), event.Instance, count, arguments);
+			JS_FreeValue(context, arguments[0]);
+			JS_FreeValue(context, arguments[1]);
+			if (firstError.empty() && !failed.empty()) firstError = std::move(failed);
+		}
+		return firstError;
+	}
+
 	std::string PumpJsCharacterStates(JSContext *context, scene::CharacterStateCursor &cursor) {
 		JsContext &bound = JsOf(context);
 		const std::vector<scene::CharacterStateEvent> events =
@@ -1985,6 +2007,21 @@ namespace engine::script {
 			JS_CGETSET_DEF("OnClientEvent", RemoteEventSignal<SignalKind::RemoteClientEvent>, nullptr),
 		};
 		JS_SetPropertyFunctionList(context, prototype, entries, static_cast<int>(std::size(entries)));
+	}
+
+	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype) {
+		static const JSCFunctionListEntry MEMBERS[] = {
+			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::SoundLoaded>, nullptr),
+			JS_CGETSET_DEF("Played", InstanceTreeSignal<SignalKind::SoundPlayed>, nullptr),
+			JS_CGETSET_DEF("Paused", InstanceTreeSignal<SignalKind::SoundPaused>, nullptr),
+			JS_CGETSET_DEF("Resumed", InstanceTreeSignal<SignalKind::SoundResumed>, nullptr),
+			JS_CGETSET_DEF("Stopped", InstanceTreeSignal<SignalKind::SoundStopped>, nullptr),
+			JS_CGETSET_DEF("DidLoop", InstanceTreeSignal<SignalKind::SoundDidLoop>, nullptr),
+			JS_CGETSET_DEF("Ended", InstanceTreeSignal<SignalKind::SoundEnded>, nullptr),
+		};
+		JS_SetPropertyFunctionList(
+			context, prototype, MEMBERS, static_cast<int>(sizeof(MEMBERS) / sizeof(MEMBERS[0]))
+		);
 	}
 
 	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype) {

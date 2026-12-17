@@ -977,13 +977,18 @@ namespace engine::scene {
 	// **This module holds what a sound *is*; it plays nothing.** `scene` is
 	// `shared` and a server has no mixer - it decides what is audible and
 	// replicates that, and the sound is produced where somebody is listening.
-	// The client walks these rows and drives `engine::audio`.
+	// The client walks these rows and drives `engine::audio`. Whether it plays,
+	// and from where, is `SoundPlayback` in `scene/Sounds.hpp`.
 	//
 	// Widest-first with the flags last, so the object representation a snapshot
 	// writes holds no uninitialised bytes between fields.
 	//
 	// @since v0.9
 	struct Sound {
+		// The `SoundGroup` whose volume multiplies this sound's, or null. The
+		// parent decides where a sound is heard from, and never its group.
+		ecs::Entity Group = ecs::NULL_ENTITY;
+
 		// The published asset that plays - a manifest name, extension
 		// included, exactly as `Visual::Mesh` names a mesh.
 		//
@@ -1021,16 +1026,8 @@ namespace engine::scene {
 		// Whether it starts again when it ends.
 		bool Looped = false;
 
-		// Whether it should be sounding now.
-		//
-		// **A property rather than a `Play()` method, and that is a statement
-		// about the binding rather than about audio.** Script methods live on
-		// one metatable shared by every instance - `script/src/LuauInstances.cpp` -
-		// so a `Play` there would be a method on every `Part` in the world.
-		// Roblox has this property too and `sound.Playing = true` is what it
-		// means; the day classes can carry their own methods, `Play()` sets
-		// this and nothing else changes.
-		bool Playing = false;
+		// Explicit padding, for the reason every other `Reserved` gives.
+		uint8_t Reserved[3] = {};
 	};
 
 	// A camera that renders into a texture rather than onto the screen.

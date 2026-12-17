@@ -129,7 +129,11 @@ namespace engine::replication {
 	// Version 23 sends a `scene.RenderPass`'s `Output` and `Stage`.
 	// Version 24 packs a snapshot (`PackSnapshot`) before it is cut into chunks.
 	// Version 25 says how many rows each created entity has (`Structure::Owed`).
-	inline constexpr uint16_t PROTOCOL_VERSION = 25;
+	// Version 26 sends a `game::MoveInput`'s edits of its character's `HipHeight`
+	// and `PlatformStand`, and the same fields of `scene.Humanoid`.
+	// Version 27 sends where a sound is in its clip as `scene.SoundPlayback`, and
+	// a sound's group.
+	inline constexpr uint16_t PROTOCOL_VERSION = 27;
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.

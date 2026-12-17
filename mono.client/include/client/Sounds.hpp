@@ -42,6 +42,7 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
+#include <engine/scene/Sounds.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -100,6 +101,12 @@ namespace client {
 		//         streaming, not an error.
 		std::shared_ptr<const engine::audio::SampleBuffer> Find(engine::core::Name name) const;
 
+		// How long each registered sound is, for the worlds that play them. A
+		// forgotten sound keeps its entry: its length has not changed.
+		const engine::scene::SoundLengths &Lengths() const {
+			return Seconds;
+		}
+
 		// How many sounds are registered.
 		size_t Count() const {
 			return ByName.size();
@@ -107,6 +114,7 @@ namespace client {
 
 	  private:
 		std::unordered_map<uint32_t, std::shared_ptr<const engine::audio::SampleBuffer>> ByName;
+		engine::scene::SoundLengths Seconds;
 		// Forgotten sounds a voice may still hold.
 		std::vector<std::shared_ptr<const engine::audio::SampleBuffer>> Retired;
 	};
@@ -154,6 +162,21 @@ namespace client {
 		// The signed stereo position last sent. Two is outside Sound.Pan's
 		// closed range, so the first pass always posts the authored centre.
 		float Pan = 2.0f;
+
+		// The speed last sent, or a negative number before the first one.
+		float Rate = -1.0f;
+
+		// The jump in the row's playback this voice has followed, from
+		// `SoundJump`. Another one is a seek.
+		uint64_t Jump = 0;
+
+		// Seconds of the clip this voice is behind the row. A start is scheduled
+		// ahead, and one a late frame found begins at the beginning all the same.
+		double Behind = 0.0;
+
+		// The mixer sample its clip runs out at, or 0 for a loop. The row ends
+		// first, and the voice is kept until then.
+		uint64_t EndsAt = 0;
 
 		// Whether the player was last told to loop, and whether it was told at
 		// all. The second is not redundant: `false` is a legal value, so
@@ -304,6 +327,20 @@ namespace client {
 		}
 
 	  private:
+		// Posts what differs between a row and what its voice was last told.
+		void Follow(
+			const engine::ecs::Store &store,
+			engine::audio::AudioMixer &mixer,
+			engine::ecs::Entity instance,
+			const engine::scene::Sound &sound,
+			float master,
+			Voice &voice
+		);
+
+		// Closes a voice whose row stopped or went, or keeps it to its end when
+		// the clip ran out by itself.
+		void Release(engine::audio::AudioMixer &mixer, const Voice &voice, bool ended);
+
 		// Builds the chain for one row and posts it.
 		//
 		// **All of it or none of it, decided before anything is posted.** A
@@ -314,13 +351,15 @@ namespace client {
 		// allocated only once it is there. `audio/Commands.hpp` calls this the
 		// repairable class.
 		//
+		// @param from Where in the samples it starts, in seconds.
 		// @return The voice, or nothing when there was no room - in which case
 		//         nothing was posted, no id was spent, and the caller should
 		//         leave the row without a voice so the next pass tries again.
 		std::optional<Voice> Open(
 			engine::audio::AudioMixer &mixer,
 			const std::shared_ptr<const engine::audio::SampleBuffer> &samples,
-			bool positional
+			bool positional,
+			double from
 		);
 
 		// Tears one down.
@@ -351,6 +390,12 @@ namespace client {
 		// voice whose row has gone is remembered by nothing else - so it is
 		// remembered here.
 		std::vector<Voice> Closing;
+
+		// Voices playing out the end of a clip their row is already past.
+		std::vector<Voice> Draining;
+
+		// Where this stage is in the world's sound events, from its first pass.
+		std::optional<uint64_t> Events;
 		std::vector<Voice> CompletedObservation;
 		uint64_t NextObservationGeneration = 1;
 
@@ -367,5 +412,8 @@ namespace client {
 		// Scratch, reused: the entities visited this pass, so one that has gone
 		// away can be closed without allocating a set every frame.
 		std::vector<uint64_t> Seen;
+
+		// Scratch: the sounds that ended since the last pass and never had a voice.
+		std::vector<engine::ecs::Entity> Brief;
 	};
 }

@@ -59,6 +59,7 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
+#include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
@@ -3031,6 +3032,7 @@ namespace engine::script {
 			{"LoadAnimation", AnimatorLoadAnimation},
 			{"Play", AnimationTrackPlay},
 			{"Stop", AnimationTrackStop},
+			{"Resume", SoundResume},
 			{"AdjustSpeed", AnimationTrackAdjustSpeed},
 			{"AdjustWeight", AnimationTrackAdjustWeight},
 			{"GetMarkerReachedSignal", AnimationTrackGetMarkerReachedSignal},

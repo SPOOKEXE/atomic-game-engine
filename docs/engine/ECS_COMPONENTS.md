@@ -311,6 +311,8 @@ state until v0.19.
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
 | `scene.LocalMoveIntent` | 60 | 4 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
+| `scene.LocalSound` | 120 | 8 | yes | . | . | . | . | What a client's own scripts changed on a server's sound, kept until the server changes the same field. Local and never saved. |
+| `scene.LocalSoundGroup` | 8 | 4 | yes | . | . | . | . | `scene.LocalSound` for a sound group's volume. |
 | `scene.LocalTagNames` | 24 | 8 | yes | . | . | . | yes | Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each time the authority's arrives. |
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | yes | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
 | `scene.LocalWeldOffsets` | 56 | 8 | yes | . | . | . | yes | Resource: on a replica, the offset each `WeldConstraint` the client made holds its parts at. Never saved or replicated. |
@@ -395,7 +397,12 @@ state until v0.19.
 | `scene.SoftBodyLayer` | 24 | 4 | yes | yes | . | . | . | A sphere in its parent SoftBody's mesh frame whose vertices give way more or crease more than the rest of the body. |
 | `scene.SoftTissue` | 52 | 4 | yes | yes | . | . | . | Soft tissue on its parent part: the surface follows the part's pose closely by Recovery, except in its SoftTissueRegion children, which lag and jiggle as lumps. |
 | `scene.SoftTissueRegion` | 56 | 8 | yes | yes | . | . | . | A sphere of its SoftTissue's part that follows loosely by Softness and keeps its own shape as one lump by Jiggle. |
-| `scene.Sound` | 24 | 4 | yes | . | yes | . | . | What a sound is rather than a sound playing: asset name, volume, stereo pan, roll-off distances, looped and playing. The client's mixer walks these rows every frame. |
+| `scene.Sound` | 32 | 8 | yes | . | . | . | . | What a sound is rather than a sound playing: asset name, sound group, volume, stereo pan, roll-off distances and looped. The client's mixer walks these rows every frame. |
+| `scene.SoundEvents` | 88 | 8 | yes | . | . | . | . | The latest plays, pauses, loops and ends, read by the script runtimes. Local and never saved. |
+| `scene.SoundGroup` | 4 | 4 | yes | yes | . | . | . | On a `SoundGroup`: the volume multiplied into every sound that names it and every group inside it. |
+| `scene.SoundLengths` | 64 | 8 | yes | . | . | . | . | Length in seconds of each clip this machine holds, filled by its host. Local and never saved. |
+| `scene.SoundPlayback` | 48 | 8 | yes | yes | . | . | . | Whether a sound plays and from where: a position, the tick it was at and the speed from there. Written on a play, pause, seek or speed change, so nothing crosses while a sound plays. |
+| `scene.SoundProgress` | 88 | 8 | yes | . | yes | . | . | What this machine has reported about a sound: its last playback, loops and loaded clip. Local and never saved. |
 | `scene.SpawnLocation` | 16 | 4 | yes | yes | . | . | . | On a spawn pad: which team colour it serves, whether it takes anyone regardless, and whether it is a spawn at all. `FindSpawn` reads all three. |
 | `scene.SplitCollisionCell` | 32 | 8 | yes | yes | . | . | yes | One cell of a split mesh collider: the owning part, the `EditableMesh` it names and the revision it was cut from. Cells bake on their own, only when a body is near. |
 | `scene.SpringBoneChain` | 48 | 8 | yes | yes | . | . | . | A SpringBoneController's swing: gravity, stiffness back to the animated pose, damping, an angle limit and a blend weight for the bone chain its IKHierarchyChain names, and the SkinMesh part it dual-quaternion skins onto that chain. |

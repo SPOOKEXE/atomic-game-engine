@@ -18,6 +18,7 @@
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
@@ -123,6 +124,7 @@ namespace server {
 		// move input.
 		engine::physics::RegisterCharacterSystems(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		engine::scene::RegisterSoundClockSystem(scheduler);
 		// Root motion moves bodies here, so clients receive it as movement.
 		engine::game::RegisterRootMotionSystem(scheduler);
 

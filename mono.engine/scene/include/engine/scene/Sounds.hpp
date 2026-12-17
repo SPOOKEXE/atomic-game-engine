@@ -14,6 +14,7 @@
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Components.hpp>
 
@@ -85,6 +86,10 @@ namespace engine::scene {
 
 	// What this machine has noticed about a sound. Local and never saved.
 	struct SoundProgress {
+		// The sound this is about. A clone carries its original's row, which says
+		// nothing about the clone.
+		ecs::Entity Of = ecs::NULL_ENTITY;
+
 		// The playback whose changes have been reported.
 		SoundPlayback Seen;
 
@@ -188,6 +193,10 @@ namespace engine::scene {
 	// The playback this machine follows.
 	SoundPlayback HeardPlayback(const ecs::Store &store, ecs::Entity sound);
 
+	// Names the last jump in the playback this machine follows: a start, a seek,
+	// or a change of whose playback it is. The same value means it only ran on.
+	uint64_t SoundJump(const ecs::Store &store, ecs::Entity sound);
+
 	// Whether it is playing here.
 	bool SoundPlaying(const ecs::Store &store, ecs::Entity sound);
 
@@ -224,6 +233,11 @@ namespace engine::scene {
 
 	// Destroys the sound once it has ended.
 	void DisposeSoundWhenEnded(ecs::Store &store, ecs::Entity sound);
+
+	// Plays a copy of a sound that only this machine has, with no parent, and
+	// destroys it once it has ended. It stays out of saves and off the wire.
+	// @return The copy, or `NULL_ENTITY` when the world refused one.
+	ecs::Entity PlaySoundCopy(ecs::Store &store, ecs::Entity sound);
 
 	// Records the length of one clip, or replaces the world's table when another
 	// one is newer.

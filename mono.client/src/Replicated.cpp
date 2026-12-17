@@ -30,6 +30,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Sounds.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
@@ -915,6 +916,8 @@ namespace client {
 		// markers here, while the authority's tracks keep what was sent.
 		engine::game::RegisterRootMotionSystem(scheduler);
 		engine::scene::RegisterAnimationClockSystem(scheduler);
+		// And its own sounds, and where the server's are.
+		engine::scene::RegisterSoundClockSystem(scheduler);
 
 		// **The two resources that make a replica somewhere a player stands
 		// rather than somewhere they watch.** Both are on

@@ -581,6 +581,18 @@ declare extern type VideoSignal with
 	function Once(self, handler: (video: string) -> ()): RBXScriptConnection
 end
 
+-- A `Sound`'s signals, each called with the `SoundId` it is about.
+declare extern type SoundSignal with
+	function Connect(self, handler: (soundId: string) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string) -> ()): RBXScriptConnection
+end
+
+-- `sound.DidLoop`, which adds how many times it has looped since `Play`.
+declare extern type SoundLoopSignal with
+	function Connect(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+	function Once(self, handler: (soundId: string, numOfTimesLooped: number) -> ()): RBXScriptConnection
+end
+
 -- `humanoid.StateChanged`, called with the state left and the state entered.
 declare extern type StateChangedSignal with
 	function Connect(self, handler: (old: string, new: string) -> ()): RBXScriptConnection
@@ -3075,17 +3087,36 @@ declare extern type SurfaceCamera extends Camera with
 end
 
 declare extern type Sound extends Instance with
+	read IsLoaded: boolean
+	read IsPaused: boolean
+	read IsPlaying: boolean
 	Looped: boolean
 	Pan: number
+	PlaybackSpeed: number
 	Playing: boolean
 	RollOffMaxDistance: number
 	RollOffMinDistance: number
+	SoundGroup: SoundGroup?
 	read SoundId: string
 	write SoundId: string?
+	read TimeLength: number
+	TimePosition: number
 	Volume: number
+	function Play(self): ()
+	function Pause(self): ()
+	function Resume(self): ()
+	function Stop(self): ()
+	Loaded: SoundSignal
+	Played: SoundSignal
+	Paused: SoundSignal
+	Resumed: SoundSignal
+	Stopped: SoundSignal
+	Ended: SoundSignal
+	DidLoop: SoundLoopSignal
 end
 
 declare extern type SoundGroup extends Instance with
+	Volume: number
 end
 
 declare extern type Attachment extends Instance with
@@ -6424,7 +6455,7 @@ declare extern type HttpService with
 	function UrlEncode(self, text: string): string
 end
 
--- A master volume and where the ear is - **and eleven Roblox members that are
+-- A master volume, where the ear is and `PlayLocalSound` - **and ten Roblox members that are
 -- absent on purpose rather than missing.**
 --
 -- `engine::audio` is L12 `client` and the script layer is L9 `shared`, so
@@ -6434,18 +6465,17 @@ end
 -- graph does not have is therefore not here - reverb needs a filter node,
 -- `DopplerScale` and `DistanceFactor` need a Doppler one, `VolumetricAudio`
 -- needs a shape in the emitter, and `RolloffScale` needs a rolloff curve where
--- the engine has two distances. `script/src/SoundService.cpp` lists all eleven
+-- the engine has two distances. `script/src/SoundService.cpp` lists all ten
 -- with what each would take.
---
--- `PlayLocalSound` is absent for a different reason: `sound.Playing = true`
--- already is it.
 declare extern type SoundService with
-	-- **Not a Roblox property.** Roblox turns a group of sounds down with a
-	-- `SoundGroup`, this engine has no such class - every `Sound` gets one fader
-	-- straight into the output - and a whole-world level is the honest one-line
-	-- version of what a group is for. Linear, 1 being every sound as authored,
-	-- and above 1 is legal for the reason `Sound.Volume` is.
+	-- **Not a Roblox property.** The level of the whole world, multiplied into
+	-- every `Sound.Volume` and `SoundGroup.Volume`. Linear, 1 being every sound as
+	-- authored, and above 1 is legal for the reason `Sound.Volume` is.
 	Volume: number
+
+	-- Plays a copy of the sound for this client alone, heard at one level
+	-- wherever the sound is. From a client only.
+	function PlayLocalSound(self, sound: Sound): ()
 
 	-- The mode, then whatever it points at. `Camera` points at nothing and hands
 	-- back nil, which is also what `SetListener` takes for it.

@@ -1585,6 +1585,18 @@ namespace client {
 	}
 
 	void Client::PumpSounds() {
+		// **Every world learns the lengths, heard or not.** A sound's position and
+		// its end are read by scripts on a machine with no device as well.
+		const auto learn = [&](engine::world::WorldId id) {
+			Universe_->Enter(id, [&](engine::ecs::Store &store) {
+				LoadPackagedAudio(store);
+				engine::scene::PublishSoundLengths(store, Audible.Lengths());
+			});
+		};
+		for (const engine::world::WorldId id : Simulated)
+			learn(id);
+		if (ReportedJoin) learn(Replicated);
+
 		// **Runs with or without a device.** A null device drains the queue like
 		// a real one, so a machine with no output still exercises every hop but
 		// the last - which is the property that keeps this path from only working

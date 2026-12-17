@@ -2017,6 +2017,10 @@ namespace engine::script {
 			note(PumpVideoEvents(State, VideoEventCursor));
 		}
 		{
+			ENGINE_PROFILE_CAT("script sounds", core::ProfileCategory::Script);
+			note(PumpSoundEvents(State, SoundEventCursor));
+		}
+		{
 			// The character step's state changes, beside the animation reports
 			// they usually explain.
 			ENGINE_PROFILE_CAT("script character states", core::ProfileCategory::Script);

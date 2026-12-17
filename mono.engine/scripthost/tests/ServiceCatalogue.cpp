@@ -316,7 +316,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "WindowFocused",
 		  "WindowFocusReleased",
 		  "LastInputTypeChanged"}},
-		{"SoundService", {"GetListener", "SetListener"}, {"Volume"}},
+		{"SoundService", {"GetListener", "PlayLocalSound", "SetListener"}, {"Volume"}},
 		{"PhysicsService",
 		 {"CollisionGroupSetCollidable",
 		  "CollisionGroupsAreCollidable",

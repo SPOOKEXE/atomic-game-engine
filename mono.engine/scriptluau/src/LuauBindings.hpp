@@ -1279,6 +1279,10 @@ namespace engine::script {
 	// the reports in `gui::VideoEvents` since `cursor`.
 	std::string PumpVideoEvents(lua_State *state, uint64_t &cursor);
 
+	// Fires a `Sound`'s signals for the reports in `scene::SoundEvents` since
+	// `cursor`.
+	std::string PumpSoundEvents(lua_State *state, uint64_t &cursor);
+
 	// Fires `Humanoid.StateChanged` and the per-state signals beside it for
 	// the character step's committed changes since `cursor`.
 	std::string PumpCharacterStates(lua_State *state, scene::CharacterStateCursor &cursor);

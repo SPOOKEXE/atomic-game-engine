@@ -99,6 +99,10 @@ mono_add_library(game
 		Engine::collision
 		Engine::assets
 
+		# L8, `shared`. The length of a clip, read from its header, for a host
+		# that says where sounds are and never plays one.
+		Engine::audiocodec
+
 	# MIT-licensed ZIP reader/writer. Private so no archive-library type enters
 	# the project-format API. `Project.cpp` supplies all limits and path policy;
 	# miniz supplies the byte codec and streaming callbacks.
