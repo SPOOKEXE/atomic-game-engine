@@ -197,14 +197,16 @@ request and nothing places the camera.
 On a touch screen (`UserInputService.TouchEnabled`), or after the first
 `TouchStarted`, the module builds `PlayerGui.TouchGui`: a `ScreenGui` with
 `ThumbstickBase` and `ThumbstickKnob` frames and a `JumpButton` text button at
-the bottom right, laid out inside the device's safe area. They are plain instances; a game restyles them in place, or
+the bottom right, laid out inside the device's safe area. The jump button is 70
+pixels on a phone and 120 on a screen whose short side is over 500, and is
+placed again when the area changes size. They are plain instances; a game restyles them in place, or
 puts its own `TouchGui` with those names in `PlayerGui` first and the module
 uses it. `LastInputTypeChanged` to `Touch` shows the controls and to the
 keyboard or mouse hides them.
 
 | `Player.DevTouchMovementMode` | Touch control |
 |---|---|
-| `UserChoice`, `DynamicThumbstick` | A finger landing on the left half, not on a GUI element, becomes the stick's centre |
+| `UserChoice`, `DynamicThumbstick` | A finger landing in the left two fifths of the lower two thirds (the bottom two fifths of an upright screen), not on a GUI element, becomes the stick's centre |
 | `Thumbstick` | The stick stays at the bottom left; a finger within two radii of it takes it |
 | `ClickToMove` | No stick or jump button; a `TouchTap` not on the GUI walks to the tapped point |
 | `Scriptable` | No touch controls and no touch movement |
@@ -491,7 +493,7 @@ With `LoadDefaultPlayerScripts = false` the characters only fall (see
 - Controls (`engine.game.playermodule`): WASD relative to the camera reaches
   the authority's intent through the move-input codec, focus loss stops
   movement, `Player:Move` on the server steers the active character, a thumb
-  on the left half walks and the jump button jumps, a pinch zooms and a
+  in the lower left walks and the jump button jumps, a pinch zooms and a
   right-half drag turns the camera, a wall past a wormhole's far mouth
   pulls the arm in while one behind the near mouth does not, and a wall past
   a cross-world mouth's far mouth, in the far world, pulls it in once the

@@ -471,7 +471,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"a thumb on the left half walks, the jump button jumps, a pinch zooms and a drag turns",
+	"a thumb in the lower left walks, the jump button jumps, a pinch zooms and a drag turns",
 	"[game][playermodule][touch]"
 ) {
 	using namespace game_player_module_test;
@@ -483,7 +483,7 @@ TEST_CASE(
 	REQUIRE(touchGui != ecs::NULL_ENTITY);
 	REQUIRE(client.Store.FindFirstChild(touchGui, "JumpButton") != ecs::NULL_ENTITY);
 
-	// A thumb lands on the left half and pushes up the full stick radius:
+	// A thumb lands in the lower left and pushes up the full stick radius:
 	// forward, away from the camera.
 	client.Touch(scene::TouchEventKind::Started, 1, {200.0f, 600.0f}, {200.0f, 600.0f});
 	client.Touch(scene::TouchEventKind::Moved, 1, {200.0f, 540.0f}, {200.0f, 600.0f}, {0.0f, -60.0f});
@@ -500,8 +500,18 @@ TEST_CASE(
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
 
-	// A finger on the jump button, at the bottom right, holds jump.
-	const core::Vector2 jump{1600.0f - 30.0f - 45.0f, 900.0f - 30.0f - 45.0f};
+	// Above that corner, and right of it, a finger is the camera's.
+	client.Touch(scene::TouchEventKind::Started, 1, {200.0f, 200.0f}, {200.0f, 200.0f});
+	client.Touch(scene::TouchEventKind::Moved, 1, {200.0f, 140.0f}, {200.0f, 200.0f}, {0.0f, -60.0f});
+	client.Touch(scene::TouchEventKind::Ended, 1, {200.0f, 140.0f}, {200.0f, 200.0f});
+	client.Touch(scene::TouchEventKind::Started, 1, {700.0f, 600.0f}, {700.0f, 600.0f});
+	client.Touch(scene::TouchEventKind::Moved, 1, {700.0f, 660.0f}, {700.0f, 600.0f}, {0.0f, 60.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+	client.Touch(scene::TouchEventKind::Ended, 1, {700.0f, 660.0f}, {700.0f, 600.0f});
+
+	// A finger on the jump button, low on the right, holds jump.
+	const core::Vector2 jump{1600.0f - 110.0f, 900.0f - 150.0f};
 	client.Touch(scene::TouchEventKind::Started, 2, jump, jump);
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Jump);

@@ -8,9 +8,10 @@
 -- once and then nothing.
 --
 -- Touch: on a touch screen, or after the first touch, it builds a ScreenGui
--- named TouchGui in the player's PlayerGui. A thumb landing on the left half
--- of the screen (outside any GUI button) walks; JumpButton holds jump while a
--- finger is on it. Both sit inside the device's safe area. A game restyles them
+-- named TouchGui in the player's PlayerGui. A thumb landing in the walking
+-- corner (the lower left; the bottom of an upright screen), outside any GUI
+-- button, walks; every other finger is the camera's. JumpButton holds jump while
+-- a finger is on it. Both sit inside the device's safe area. A game restyles them
 -- by editing the TouchGui instances.
 --
 -- Movement modes, from the local player's settings:
@@ -40,9 +41,8 @@ local ControlModule = {}
 local STICK_DEADZONE = 0.2
 -- How far, in pixels, the thumb travels from the stick's centre for full speed.
 local THUMBSTICK_RADIUS = 60
--- The jump button's side, in pixels, and its gap from the screen's corner.
-local JUMP_SIZE = 90
-local JUMP_MARGIN = 30
+-- The fixed stick's gap from the screen's corner, in pixels.
+local THUMBSTICK_MARGIN = 30
 -- A click or tap shorter than this, in seconds, sets a click-to-move target.
 local CLICK_SECONDS = 0.3
 -- How close, in metres along the ground, counts as arrived.
@@ -172,12 +172,39 @@ local function inside(gui: GuiObject?, point: Vector2): boolean
 	return point.X >= low.X and point.Y >= low.Y and point.X <= high.X and point.Y <= high.Y
 end
 
+-- The corner and size of the safe area TouchGui is laid out in, in screen pixels.
+local function touchArea(): (Vector2, Vector2)
+	if touchGui ~= nil then
+		return touchGui.AbsolutePosition, touchGui.AbsoluteSize
+	end
+	return Vector2.new(), screenSize()
+end
+
+-- Whether a finger landing at `point` takes the dynamic thumbstick: the left two
+-- fifths of the lower two thirds, or the bottom two fifths of an upright screen.
+-- Out to the screen's own edges, past the safe area.
+local function inWalkingCorner(point: Vector2): boolean
+	local low, size = touchArea()
+	if size.Y > size.X then
+		return point.Y >= low.Y + size.Y * 0.6
+	end
+	return point.X <= low.X + size.X * 0.4 and point.Y >= low.Y + size.Y / 3
+end
+
+-- Sizes the jump button for the screen: 70 pixels in a phone's corner, 120 and
+-- higher up the side on a tablet.
+local function layoutJump(gui: ScreenGui, jump: TextButton)
+	local small = math.min(gui.AbsoluteSize.X, gui.AbsoluteSize.Y) <= 500
+	local side = if small then 70 else 120
+	jump.Size = UDim2.fromOffset(side, side)
+	jump.Position = UDim2.new(1, 10 - side * 1.5, 1, if small then -side - 20 else -side * 1.75)
+end
+
 -- Where a fixed thumbstick sits: its centre in screen pixels, at the bottom left
 -- of the safe area TouchGui is laid out in.
 local function fixedOrigin(): Vector2
-	local low = if touchGui ~= nil then touchGui.AbsolutePosition else Vector2.new()
-	local size = if touchGui ~= nil then touchGui.AbsoluteSize else screenSize()
-	local gap = JUMP_MARGIN + THUMBSTICK_RADIUS * 1.5
+	local low, size = touchArea()
+	local gap = THUMBSTICK_MARGIN + THUMBSTICK_RADIUS * 1.5
 	return low + Vector2.new(gap, size.Y - gap)
 end
 
@@ -258,9 +285,6 @@ local function buildTouchGui()
 
 	local jump = Instance.new("TextButton")
 	jump.Name = "JumpButton"
-	jump.AnchorPoint = Vector2.new(1, 1)
-	jump.Position = UDim2.new(1, -JUMP_MARGIN, 1, -JUMP_MARGIN)
-	jump.Size = UDim2.fromOffset(JUMP_SIZE, JUMP_SIZE)
 	jump.BackgroundColor3 = Color3.new(0, 0, 0)
 	jump.BackgroundTransparency = 0.5
 	jump.TextColor3 = Color3.new(1, 1, 1)
@@ -272,6 +296,10 @@ local function buildTouchGui()
 	jumpCorner.Parent = jump
 
 	gui.Parent = playerGui
+	layoutJump(gui, jump)
+	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		layoutJump(gui, jump)
+	end)
 	touchGui = gui
 	thumbBase = base
 	thumbKnob = knob
@@ -371,7 +399,7 @@ local function onTouchStarted(input: InputObject, processed: boolean)
 		end
 		thumbOrigin = origin
 	else
-		if point.X >= screenSize().X / 2 then
+		if not inWalkingCorner(point) then
 			return
 		end
 		thumbOrigin = point
