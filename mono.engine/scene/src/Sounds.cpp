@@ -576,12 +576,12 @@ namespace engine::scene {
 			{"Volume", "Multiplies every sound in the group and every group inside it, 0 to 10."},
 		};
 
-		template <class Row> void RegisterLocalRow(const char *name) {
-			ecs::Components::Register<Row>(
+		template <class T> void RegisterLocalRow(const char *name) {
+			ecs::Components::Register<T>(
 				name,
 				[](core::ByteWriter &, const void *, size_t) {},
 				[](core::ByteReader &, void *destination, size_t count) {
-					auto *rows = static_cast<Row *>(destination);
+					auto *rows = static_cast<T *>(destination);
 					for (size_t index = 0; index < count; index++)
 						rows[index] = {};
 				}
