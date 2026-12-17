@@ -2369,6 +2369,7 @@ TEST_CASE("an arrival moved before its tick is whole goes where it was moved", "
 	REQUIRE(pair.Join());
 	for (const Entity entity : {first, second})
 		pair.Client.Set<engine::ecs::Hierarchy>(entity, engine::ecs::Hierarchy{});
+	pair.Client.ObserveTree();
 
 	const Entity child = pair.Server.Create();
 	const uint64_t tick = pair.Now + 1;
@@ -2385,6 +2386,15 @@ TEST_CASE("an arrival moved before its tick is whole goes where it was moved", "
 		) == ApplyStatus::Ok
 	);
 	CHECK(pair.Client.ParentOf(child) == moved);
+
+	// Whoever watches the tree hears where it went, and nothing of the holding.
+	std::vector<engine::ecs::TreeChange> heard;
+	pair.Client.TakeTreeChanges(heard);
+	REQUIRE(heard.size() == (moved == Entity{} ? 0 : 1));
+	if (!heard.empty()) {
+		CHECK(heard.front().From == Entity{});
+		CHECK(heard.front().To == moved);
+	}
 }
 
 TEST_CASE(

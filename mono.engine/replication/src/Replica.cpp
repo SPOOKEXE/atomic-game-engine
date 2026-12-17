@@ -465,6 +465,8 @@ namespace engine::replication {
 	}
 
 	void Replica::HoldArrivals(ecs::Store &store) {
+		static thread_local std::vector<ecs::Entity> held;
+		held.clear();
 		for (Arrival &arriving : Arriving_) {
 			if (arriving.Parent != ecs::NULL_ENTITY) {
 				// Already held. The server goes on sending this entity's rows
@@ -480,7 +482,10 @@ namespace engine::replication {
 
 			arriving.Parent = parent;
 			store.SetParent(arriving.Entity, ecs::NULL_ENTITY);
+			held.push_back(arriving.Entity);
 		}
+		// Scripts hear of an arrival once, when it is put back for good.
+		store.ForgetTreeChanges(held);
 	}
 
 	void Replica::ReleaseArrivals(ecs::Store &store) {

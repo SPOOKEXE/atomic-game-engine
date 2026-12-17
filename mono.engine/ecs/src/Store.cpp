@@ -1148,6 +1148,17 @@ namespace engine::ecs {
 		if (held != readers.end()) out.swap(held->Pending);
 	}
 
+	void Store::ForgetTreeChanges(std::span<const Entity> instances) {
+		RequireOwningThread("ForgetTreeChanges");
+
+		if (instances.empty()) return;
+		State->EachTreeList([&](std::vector<TreeChange> &list) {
+			std::erase_if(list, [&](const TreeChange &change) {
+				return std::ranges::binary_search(instances, change.Instance.Id, {}, &Entity::Id);
+			});
+		});
+	}
+
 	void Store::OnDescendantRemoving(std::function<void(Entity, Entity)> body, const void *owner) {
 		RequireOwningThread("OnDescendantRemoving");
 

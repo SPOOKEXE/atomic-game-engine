@@ -1794,6 +1794,14 @@ namespace engine::ecs {
 		//               handed nothing while a named reader exists.
 		void TakeTreeChanges(std::vector<TreeChange> &out, const void *reader = nullptr);
 
+		// Drops every recorded change of these instances that no reader has
+		// taken yet. For a caller that put them in the tree and took them out
+		// again before anyone may know they came, as a replica does with an
+		// arrival it holds back until the rest of its tick is here.
+		//
+		// @param instances Sorted by id.
+		void ForgetTreeChanges(std::span<const Entity> instances);
+
 		// Installs a listener told about a removal *before* it happens.
 		//
 		// **The only synchronous signal in the engine, and the only one that
