@@ -1,10 +1,12 @@
 # Cloth performance
 
 Where a cloth tick goes in `ClothBench.luau` and `Cloth.luau`, which tool
-answers which question, and what is worth changing. Figures are from the `bench`
-preset on a 12 core, 24 thread Ryzen 9 9900X that other builds kept at a load of
-20 to 47. Solver figures are one thread's own CPU time, the least of 20 runs, so
-the load moves them little. Frame figures move with it.
+answers which question, what is done about it and what was tried and refused.
+Figures are from the `bench` preset on a 12 core, 24 thread Ryzen 9 9900X that
+other work kept at a load of 40 to 70, so compare ratios and not milliseconds.
+Frame figures are the mean of five runs, with the least and the most. Solver
+figures are one thread's own CPU time, the least of 20 runs. "Before" is commit
+`a1cf42a85`, whose solver is as it was before any of this.
 
 ## Who steps the cloth
 
@@ -20,47 +22,109 @@ the load moves them little. Frame figures move with it.
 
 ## Where a tick goes
 
-Client, headless, ClothBench, 35 frames at load 47: frame 144 ms, of it
-`deform.softbody` (every `MeshCloth`) 50, `deform.cloth` 40, the demo's own
-checks in Luau 18, strands 2.8, drawing 3. Cloth is the cost, not its picture.
+Server, 300 ticks without pacing, ms a tick:
 
-Solver time a tick, one of each cloth (`just cloth-replay-bench`): ClothBench
-71.4 ms, Cloth 34.6 ms.
-
-| Phase, ms | ClothBench | Cloth |
+| ClothBench | before | after |
 |---|---|---|
-| links and tethers | 15.9 | 20.7 |
-| shapes against faces | 22.7 | 0 |
-| shapes against links | 8.5 | 0 |
-| shapes against particles | 18.3 | 5.6 |
-| stretch limit | 7.7 | 0 |
-| self contact | 5.0 | 11.3 |
-| volumes and clusters | 1.9 | 0 |
+| tick | 98.9 (96.9 to 100.6) | 32.3 (29.0 to 36.1) |
+| `deform.softbody` | 42.3 (41.5 to 42.7) | 8.1 (7.2 to 9.4) |
+| `deform.cloth` | 40.8 (40.1 to 41.7) | 11.4 (10.4 to 12.6) |
+| `script-heartbeat` | 13.5 (13.1 to 14.0) | 11.4 (9.9 to 12.7) |
+| `deform.strands` | 1.54 (1.50 to 1.58) | 0.72 (0.69 to 0.75) |
 
-A cloth on a Body also meets its surface after every substep, which the replay
-leaves out: about 10% of all samples in ClothBench.
+| Cloth | before | after |
+|---|---|---|
+| tick | 30.9 (30.0 to 31.5) | 9.6 (8.7 to 10.5) |
+| `deform.cloth` | 27.1 (26.4 to 27.7) | 8.1 (7.4 to 8.9) |
+| `deform.softbody` | 3.0 (2.9 to 3.0) | 0.8 (0.7 to 0.9) |
 
-Contact looks at far more than it meets. The net tries 1,039,200 links and
-342,240 faces a step against five shapes and moves 0 and 21. A near list is
-everything whenever the shape's bounding sphere is as large as the cloth, which
-a floor's always is.
+Client, headless, ClothBench, ms a frame: 110.7 (92.7 to 120.6) before, 49.8
+(44.7 to 51.6) after; its `simulation` 91.6 and 29.2. In a client's table a span
+is the worst single reading of a frame, and a frame this long holds two ticks.
 
-Most of it waits in a line. A group that pushes parts is solved alone before
-the next is readied, and so is every cloth on a Body.
+Solver time a tick, one of each cloth, the same captured steps at a load of 67:
 
-## Candidates, by expected gain
+| Phase, ms | ClothBench before | after | Cloth before | after |
+|---|---|---|---|---|
+| links and tethers | 17.6 | 6.9 | 22.0 | 4.3 |
+| shapes against faces | 28.8 | 14.7 | 0 | 0 |
+| shapes against links | 10.7 | 6.0 | 0 | 0 |
+| shapes against particles | 24.9 | 9.7 | 7.8 | 2.4 |
+| stretch limit | 8.9 | 5.0 | 0 | 0 |
+| self contact | 6.8 | 2.7 | 13.8 | 5.5 |
+| volumes and clusters | 2.0 | 1.9 | 0 | 0 |
+| all | 84.6 | 42.2 | 39.7 | 9.9 |
 
-1. Near lists by distance to the shape and not to its centre: most of the 50 ms
-   of contact in ClothBench. Same bits.
-2. Links four at a time, in an order that gives the one-by-one answer: half of
-   links, tethers and the stretch limit. Same bits.
-3. Cloths that cannot meet solved side by side, bodies on surfaces included:
-   the frame, not the CPU time. Same bits.
-4. Self contact: cheaper rejection of pairs.
-5. Cheaper nearest point on a body's surface.
-6. One group of many separate sheets split over workers.
-7. Wider device rules, sleep for settled cloth, and better convergence change
-   what is simulated or drawn, so they come last and need quality figures.
+Links in Cloth count the caller's share only: its largest group is split over
+workers.
+
+A plain sheet (`just cloth-solver-bench`, load 60), ms a step:
+
+| | before | after |
+|---|---|---|
+| XPBD 32 x 32 | 1.06 | 0.41 |
+| XPBD 32 x 32, self collision | 1.89 | 0.64 |
+| XPBD 64 x 64 | 4.01 | 1.80 |
+| XPBD 64 x 64, self collision | 7.45 | 2.87 |
+| VBD 32 x 32 | 2.58 | 2.73 |
+| VBD 32 x 32, offset self contact | 9.5 | 7.4 |
+| VBD 64 x 64 | 13.2 | 12.5 |
+| VBD 64 x 64, offset self contact | 102 | 92 |
+
+VBD's own sweeps are as they were: what moves in those rows is the load.
+
+## What is done
+
+Same bits as solving one by one, at any number of workers, unless it says so.
+
+| What | Where | Gain |
+|---|---|---|
+| Near lists by distance to the shape's own box, not to its centre | `NearLists` | replay: ClothBench 0.77, Cloth 0.93 of the time |
+| Links, tethers and the stretch limit four at a time, in an order that answers as one by one | `LinkBatches` | 0.77 and 0.53 |
+| Self collision read by columns of cells, four particles at a time; slack tethers passed over | `SelfGrid` | 0.92 and 0.67 |
+| Cloths on different Bodies side by side, those on one Body in a chain on one worker | `SoftBodySystem` | `deform.softbody` 33.7 to 8.6 ms; the chain 10.2 to 6.7 |
+| Groups that push parts side by side unless they may meet the same part | `ClothSystem` | `deform.cloth` 18.9 to 10.3 ms |
+| A cloth particle's place on a body's surface found once a query | `BodySurface` | within that of the two above |
+| Each particle's side of a shape worked out four at a time, so a face or link wholly past one side is passed over | `ShapeCodes` | 0.89 and 0.99 |
+| Faces between the points of a large box passed over | `ShapeCodes::NearGrid` | tablecloth 0.89, net 0.91 |
+| `ShowParticles` sheets and bodies move their drawn vertices | `ParticleView` | client: finishing cloth 4.7 to 1.2 ms |
+| Sheets of one group that nothing joins, with no shape near, on a worker each for a whole substep | `LinkOrder` | the Cloth tick 10.2 to 8.9 ms |
+| The VBD search tests boxes four at a time | `OffsetContact` | replay under VBD 0.81 |
+
+Results that differ from the one by one solver:
+
+- Self collision meets a pair in another order where two cells share a bucket.
+  Over the captured sail pile 15,503 particles are met for 15,506, with the same
+  stretch and depth.
+- A part that one cloth shoves more than 4 studs in a step toward another cloth
+  is met by that one a step late.
+- With `LayerCoupling` above 0, a lower layer is drawn after the layer over it
+  has pushed it back.
+- A particle's drawn sphere keeps the normals it was first drawn with.
+
+## What limits it now
+
+- ClothBench's cloth waits for the trampoline: 7 ms in one line, 12 substeps
+  against 35 shapes. Of that 28% is the stretch limit (65 passes a substep) and
+  45% faces and links against bricks. No two of its passes may overlap.
+- ClothBench's soft bodies wait for the soft ball and the cover worn on it, 3.5
+  and 2.7 ms one after the other, since the cover reads the ball.
+- Cloth waits for the sail pile, 3.8 ms: half of it self contact, and half six
+  shapes against 2,376 particles.
+- A third of the ClothBench tick is the demo's own measuring in Luau.
+
+## Tried and refused
+
+| What | Why |
+|---|---|
+| The stretch limit begun from the last substep's pulls | Halves the passes (trampoline 0.92, tablecloth 0.85), but a yanked cloth drags a cup 1.0 studs where it dragged it 0.18 under XPBD, and 3.8 for 0.20 under VBD |
+| A list of self collision pairs kept over steps | Wring 3.8 times slower, the soft cover 1.6 times: the cloth moves too far between steps |
+| Volumes four at a time | Every tetrahedron of a ball shares its centre particle, so none may go together |
+| Links of the sail pile split over workers | Its shapes need a join every iteration: links 0.5 ms become 0.65 to 1.0, the tick 10.0 (9.2 to 10.5) becomes 10.4 (9.6 to 11.3) |
+| Sleep for settled cloth | Of 31 cloths five are ever still (the metal, silk and shirt cloths, the stall and the tarp): 3.3 of 30 ms of solver time in ClothBench and 0.25 of 8 in Cloth, none on what the tick waits for |
+| Wider rules for what the device solves | Every ClothBench group draws particles, is read by the script, or uses edge contact, self collision or pushed parts. In Cloth, what is left once self collision and tearing are in is under 1.5 ms of CPU a tick, spread over workers |
+| Colours of 256 particles a range in VBD | 29.5 and 31.2 ms for 29.7 and 30.5 |
+| Leaving out of the VBD search what was built beside a particle before finding its nearest point | No change: what remains is pairs that are near |
 
 ## Tools
 
@@ -68,6 +132,7 @@ the next is readied, and so is every cloth on a Body.
 |---|---|
 | What does each phase of each demo cloth cost, and did a bit change? | `just cloth-capture`, then `just cloth-replay-bench` |
 | Do two builds simulate whole demos alike, surfaces and pushed parts too? | `just cloth-capture <directory>` with each, then `diff -r` |
+| What does a tick cost by span? | a bench server with `--game`, `--ticks 300 --unpaced --profile-out PATH --profile-window 1`, five times, or `just ab-bench` for two builds |
 | What does a plain sheet cost at each size and solver? | `just cloth-solver-bench`, `just device-cloth-bench` |
 | What is hot in a demo? | `perf record -m 16 -e cycles:u` on the bench server with `--game`, `--ticks` and `--unpaced` |
 | What does a frame cost? | `client --script <demo> --headless --frames N --max-fps 60 --profile-snapshot PATH` |

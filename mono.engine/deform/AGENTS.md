@@ -25,9 +25,18 @@ from the same inputs.
   when released.
 - More compliance to hide an explosion. Look for too few substeps or a
   degenerate rest length.
+- Work done four at a time or on another worker that does not give the answer of
+  one by one, to the bit. `LinkBatches`, `NearLists`, `ShapeCodes` and `SelfGrid`
+  each have a test that holds them to it.
+- Two cloths solved side by side that may touch the same part or Body. Groups
+  wait by `MeetsPushed` in `ClothSystem.cpp`, and cloths on one Body are a chain
+  in `SoftBodySystem.cpp`.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old
   and serves only the drawn box and the hand back to the CPU.
 
 Measure with `just cloth-solver-bench`, and the GPU with `just device-cloth-bench`.
+`just cloth-capture` then `just cloth-replay-bench` gives each demo cloth's cost
+by phase and a hash of its answer. What limits cloth, and what was refused, is in
+[cloth-performance.md](../../docs/system-plans/cloth-performance.md).
