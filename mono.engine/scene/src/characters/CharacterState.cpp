@@ -1,4 +1,5 @@
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/characters/Controls.hpp>
 
@@ -25,6 +26,15 @@ namespace engine::scene {
 	bool RequestCharacterState(ecs::Store &store, ecs::Entity humanoid, core::Name state) {
 		if (!state.IsValid()) return false;
 		CharacterState *row = StateRow(store, humanoid);
+		// `PlatformStand` is this state's switch, so a request turns it: on for
+		// the state itself, off for any other it could enter.
+		if (row != nullptr && CharacterStateEnabled(store, humanoid, state)) {
+			if (state == core::Name(PLATFORM_STATE)) return SetPlatformStand(store, humanoid, true);
+			if (store.Get<Humanoid>(humanoid)->PlatformStand) {
+				(void)SetPlatformStand(store, humanoid, false);
+				row = StateRow(store, humanoid);
+			}
+		}
 		if (row == nullptr || row->RequestCount >= MAXIMUM_STATE_REQUESTS) return false;
 		const auto end = row->Requests + row->RequestCount;
 		if (std::find(row->Requests, end, state) != end) return false;
@@ -93,7 +103,7 @@ namespace engine::scene {
 			committed.Revision++;
 			if (!store.HasResource<CharacterStateEvents>()) store.SetResource(CharacterStateEvents{});
 			CharacterStateEvents &events = *store.ResourceMutable<CharacterStateEvents>();
-			if (events.Log.size() < CharacterStateEvents::MAXIMUM_PER_TICK)
+			if (events.NextSequence - events.StepSequence < CharacterStateEvents::MAXIMUM_PER_TICK)
 				events.Log.push_back({events.NextSequence++, humanoid, committed.Previous, next, speed});
 			else
 				events.Dropped++;
@@ -106,7 +116,12 @@ namespace engine::scene {
 	}
 
 	void BeginCharacterStateTick(ecs::Store &store) {
-		if (CharacterStateEvents *events = store.ResourceMutable<CharacterStateEvents>()) events->Log.clear();
+		CharacterStateEvents *events = store.ResourceMutable<CharacterStateEvents>();
+		if (events == nullptr) return;
+		std::erase_if(events->Log, [&](const CharacterStateEvent &event) {
+			return event.Sequence < events->StepSequence;
+		});
+		events->StepSequence = events->NextSequence;
 	}
 
 	std::vector<CharacterStateEvent>

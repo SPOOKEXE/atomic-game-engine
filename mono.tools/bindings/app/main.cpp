@@ -1266,7 +1266,7 @@ declare extern type CellFailedSignal with
 	function Once(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
 end
 
--- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+-- `humanoid.Jumping`, `FreeFalling` and `PlatformStanding`, called with whether the state began.
 declare extern type StateActiveSignal with
 	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
 	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
@@ -4241,13 +4241,14 @@ declare task: {
 				out << "\tfunction Move(self, direction: Vector3, relativeToCamera: boolean?): ()\n";
 				// The state row and its signals. See `script/CharacterController.hpp`.
 				out << "\tfunction GetState(self): string\n";
-				out << "\tfunction ChangeState(self, state: string): boolean\n";
-				out << "\tfunction SetStateEnabled(self, state: string, enabled: boolean): ()\n";
-				out << "\tfunction GetStateEnabled(self, state: string): boolean\n";
+				out << "\tfunction ChangeState(self, state: string | EnumItem): boolean\n";
+				out << "\tfunction SetStateEnabled(self, state: string | EnumItem, enabled: boolean): ()\n";
+				out << "\tfunction GetStateEnabled(self, state: string | EnumItem): boolean\n";
 				out << "\tStateChanged: StateChangedSignal\n";
 				out << "\tDied: DiedSignal\n";
 				out << "\tJumping: StateActiveSignal\n";
 				out << "\tFreeFalling: StateActiveSignal\n";
+				out << "\tPlatformStanding: StateActiveSignal\n";
 				out << "\tRunning: RunningSignal\n";
 			}
 			if (name == "Player") {
@@ -7660,13 +7661,14 @@ declare const task: {
 			if (name == "Humanoid") {
 				out << "\tMove(direction: Vector3, relativeToCamera?: boolean): void;\n";
 				out << "\tGetState(): string;\n";
-				out << "\tChangeState(state: string): boolean;\n";
-				out << "\tSetStateEnabled(state: string, enabled: boolean): void;\n";
-				out << "\tGetStateEnabled(state: string): boolean;\n";
+				out << "\tChangeState(state: string | EnumItem): boolean;\n";
+				out << "\tSetStateEnabled(state: string | EnumItem, enabled: boolean): void;\n";
+				out << "\tGetStateEnabled(state: string | EnumItem): boolean;\n";
 				out << "\treadonly StateChanged: StateChangedSignal;\n";
 				out << "\treadonly Died: DiedSignal;\n";
 				out << "\treadonly Jumping: StateActiveSignal;\n";
 				out << "\treadonly FreeFalling: StateActiveSignal;\n";
+				out << "\treadonly PlatformStanding: StateActiveSignal;\n";
 				out << "\treadonly Running: RunningSignal;\n";
 			}
 			if (name == "Player") {

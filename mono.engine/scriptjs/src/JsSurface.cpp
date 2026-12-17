@@ -1739,10 +1739,14 @@ namespace engine::script {
 			JS_FreeValue(context, names[1]);
 			if (signals.LeftJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_FALSE);
 			if (signals.LeftFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_FALSE);
+			if (signals.LeftPlatformStand)
+				fire(SignalKind::HumanoidPlatformStanding, event.Humanoid, JS_FALSE);
 			if (signals.Died)
 				note(FireJsSignal(context, SignalKind::HumanoidDied, event.Humanoid, 0, nullptr));
 			if (signals.EnteredJumping) fire(SignalKind::HumanoidJumping, event.Humanoid, JS_TRUE);
 			if (signals.EnteredFreefall) fire(SignalKind::HumanoidFreeFalling, event.Humanoid, JS_TRUE);
+			if (signals.EnteredPlatformStand)
+				fire(SignalKind::HumanoidPlatformStanding, event.Humanoid, JS_TRUE);
 			if (signals.Running)
 				fire(
 					SignalKind::HumanoidRunning, event.Humanoid, JS_NewFloat64(context, signals.RunningSpeed)
@@ -2106,6 +2110,9 @@ namespace engine::script {
 			JS_CGETSET_DEF("Died", InstanceTreeSignal<SignalKind::HumanoidDied>, nullptr),
 			JS_CGETSET_DEF("Jumping", InstanceTreeSignal<SignalKind::HumanoidJumping>, nullptr),
 			JS_CGETSET_DEF("FreeFalling", InstanceTreeSignal<SignalKind::HumanoidFreeFalling>, nullptr),
+			JS_CGETSET_DEF(
+				"PlatformStanding", InstanceTreeSignal<SignalKind::HumanoidPlatformStanding>, nullptr
+			),
 			JS_CGETSET_DEF("Running", InstanceTreeSignal<SignalKind::HumanoidRunning>, nullptr),
 			// `WorldStreamingService`'s.
 			JS_CGETSET_DEF("CellActivated", InstanceTreeSignal<SignalKind::CellActivated>, nullptr),

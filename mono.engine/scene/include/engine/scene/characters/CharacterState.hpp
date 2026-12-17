@@ -86,15 +86,18 @@ namespace engine::scene {
 		float Speed = 0.0f;
 	};
 
-	// The state changes the last step committed, as a world resource. Cleared
-	// at the start of each step and never saved; each runtime reads it with a
-	// cursor after the barrier, so each sees every change once.
+	// The state changes of the last two steps, as a world resource, never saved.
+	// Each runtime reads it with a cursor after the barrier, so each sees every
+	// change once, those a seat, a ragdoll or a platform stand commits after the
+	// barrier on the tick after.
 	struct CharacterStateEvents {
 		// Changes kept per tick; later ones are counted in `Dropped`.
 		static constexpr size_t MAXIMUM_PER_TICK = 4096;
 
 		std::vector<CharacterStateEvent> Log;
 		uint64_t NextSequence = 1;
+		// The first sequence of the step under way.
+		uint64_t StepSequence = 1;
 		uint64_t Dropped = 0;
 	};
 
@@ -104,9 +107,10 @@ namespace engine::scene {
 
 	// Queues a request for the policy to enter `state` on the next step. The
 	// authority's call. Refused for an invalid name, a full queue, or a name
-	// already queued.
+	// already queued. `PlatformStanding` is not queued: it sets
+	// `Humanoid::PlatformStand`, and any other enabled state clears it.
 	//
-	// @return Whether the request was queued.
+	// @return Whether the request was taken.
 	bool RequestCharacterState(ecs::Store &store, ecs::Entity humanoid, core::Name state);
 
 	// Turns `state` on or off for the policy. Re-enabling removes it from the
@@ -135,7 +139,8 @@ namespace engine::scene {
 		float speed
 	);
 
-	// Empties the event log; the step calls it once per tick before it commits.
+	// Drops the events from before the last step; the step calls it once per tick
+	// before it commits.
 	void BeginCharacterStateTick(ecs::Store &store);
 
 	// What one reader has heard of the state changes.

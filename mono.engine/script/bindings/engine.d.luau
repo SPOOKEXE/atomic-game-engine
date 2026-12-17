@@ -645,7 +645,7 @@ declare extern type CellFailedSignal with
 	function Once(self, handler: (cell: string, reason: string) -> ()): RBXScriptConnection
 end
 
--- `humanoid.Jumping` and `FreeFalling`, called with whether the state began.
+-- `humanoid.Jumping`, `FreeFalling` and `PlatformStanding`, called with whether the state began.
 declare extern type StateActiveSignal with
 	function Connect(self, handler: (active: boolean) -> ()): RBXScriptConnection
 	function Once(self, handler: (active: boolean) -> ()): RBXScriptConnection
@@ -904,6 +904,9 @@ declare extern type Enum_HighlightDepthMode extends EnumItem with
 end
 
 declare extern type Enum_HorizontalAlignment extends EnumItem with
+end
+
+declare extern type Enum_HumanoidStateType extends EnumItem with
 end
 
 declare extern type Enum_IKSolver extends EnumItem with
@@ -1399,6 +1402,26 @@ declare Enum: {
 		Left: Enum_HorizontalAlignment,
 		Center: Enum_HorizontalAlignment,
 		Right: Enum_HorizontalAlignment,
+	},
+	HumanoidStateType: {
+		FallingDown: Enum_HumanoidStateType,
+		Ragdoll: Enum_HumanoidStateType,
+		GettingUp: Enum_HumanoidStateType,
+		Jumping: Enum_HumanoidStateType,
+		Swimming: Enum_HumanoidStateType,
+		Freefall: Enum_HumanoidStateType,
+		Flying: Enum_HumanoidStateType,
+		Landed: Enum_HumanoidStateType,
+		Running: Enum_HumanoidStateType,
+		RunningNoPhysics: Enum_HumanoidStateType,
+		StrafingNoPhysics: Enum_HumanoidStateType,
+		Climbing: Enum_HumanoidStateType,
+		Seated: Enum_HumanoidStateType,
+		PlatformStanding: Enum_HumanoidStateType,
+		Dead: Enum_HumanoidStateType,
+		Physics: Enum_HumanoidStateType,
+		None: Enum_HumanoidStateType,
+		Idle: Enum_HumanoidStateType,
 	},
 	IKSolver: {
 		TwoBone: Enum_IKSolver,
@@ -3180,6 +3203,7 @@ declare extern type Humanoid extends Instance with
 	MaxHealth: number
 	MaxSlopeAngle: number
 	read MoveDirection: Vector3
+	PlatformStand: boolean
 	RootPart: Instance
 	read SimulationTier: string
 	StepHeight: number
@@ -3187,13 +3211,14 @@ declare extern type Humanoid extends Instance with
 	-- Steers through a script lease taken when nothing else drives it. relativeToCamera is ignored where there is no camera (a dedicated server).
 	function Move(self, direction: Vector3, relativeToCamera: boolean?): ()
 	function GetState(self): string
-	function ChangeState(self, state: string): boolean
-	function SetStateEnabled(self, state: string, enabled: boolean): ()
-	function GetStateEnabled(self, state: string): boolean
+	function ChangeState(self, state: string | EnumItem): boolean
+	function SetStateEnabled(self, state: string | EnumItem, enabled: boolean): ()
+	function GetStateEnabled(self, state: string | EnumItem): boolean
 	StateChanged: StateChangedSignal
 	Died: DiedSignal
 	Jumping: StateActiveSignal
 	FreeFalling: StateActiveSignal
+	PlatformStanding: StateActiveSignal
 	Running: RunningSignal
 end
 

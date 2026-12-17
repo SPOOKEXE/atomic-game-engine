@@ -468,6 +468,12 @@ namespace engine::script {
 		// @since v0.26
 		HumanoidFreeFalling,
 
+		// `humanoid.PlatformStanding(active)` - `PlatformStanding` was entered or
+		// left.
+		//
+		// @since v0.27
+		HumanoidPlatformStanding,
+
 		// `humanoid.Running(speed)` - `Running` was entered, with the
 		// horizontal speed, or `Idle` was entered from it, with zero.
 		//

@@ -658,6 +658,7 @@ namespace studio {
 						hasInput = engine::game::DecodeMoveInput(encoded, arrived);
 						if (hasInput) {
 							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
+							engine::scene::NoteLocalEditsSent(store, link->MoveSequence_);
 							if (link->Moves_.Ahead() <= MAXIMUM_PREDICTED_MOVES) {
 								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
 							}

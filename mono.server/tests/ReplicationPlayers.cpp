@@ -5,6 +5,7 @@
 
 #include "fixtures/ReplicationRemote.hpp"
 
+#include <engine/scene/characters/CharacterState.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -147,6 +148,25 @@ TEST_CASE("WASD on a client walks its character on the server", "[server][replic
 	}
 
 	CHECK(apex > ground + WALKED);
+
+	// What this player sets on its own body goes with its moves, and comes back
+	// as the server's word: raised, let go, stood up, put down.
+	const auto humanoid =
+		client.World.Get<engine::scene::Character>(engine::scene::CharacterOf(client.World, client.Mine))
+			->Humanoid;
+	// Long enough for the last jump to have landed.
+	const float standing = client.Hold({}, HELD * 6).Y;
+	REQUIRE(engine::scene::SetLocalHipHeight(client.World, humanoid, 2.0f));
+	CHECK(std::abs(client.Hold({}, HELD).Y - standing - 2.0f) < 0.1f);
+	CHECK(client.World.Get<engine::scene::Humanoid>(humanoid)->HipHeight == 2.0f);
+	REQUIRE(engine::scene::SetLocalPlatformStand(client.World, humanoid, true));
+	const float lying = client.Hold({KeyCode::W}, HELD * 2).Y;
+	CHECK(lying < standing + 0.1f);
+	CHECK(engine::scene::CharacterStateOf(client.World, humanoid).Text() == engine::scene::PLATFORM_STATE);
+	REQUIRE(engine::scene::SetLocalHipHeight(client.World, humanoid, 0.0f));
+	REQUIRE(engine::scene::SetLocalPlatformStand(client.World, humanoid, false));
+	CHECK(std::abs(client.Hold({}, HELD * 2).Y - standing) < 0.1f);
+	CHECK(engine::scene::CharacterStateOf(client.World, humanoid).Text() != engine::scene::PLATFORM_STATE);
 
 	std::error_code ignored;
 	std::filesystem::remove(scene, ignored);

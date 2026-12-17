@@ -40,6 +40,8 @@ Same binary, same platform, same result. Nothing more is promised.
 - **Never stamp a `Transform` every tick where a body may be still.** Integrate,
   the sweep and `Publish` write through the reference a query gives.
   `Store::Set` is for a real jump (a seat, a wormhole, a teleport).
+- `StepPlatformBody` writes the root's rows, steps, and puts them back. Call it only
+  for the local predicted character, between systems.
   `MarkAllChanged<Transform>` covers still rows as well. Either one edits the
   static set every tick, with no wrong answer to show for it.
   `PhysicsWorld::StaticPatches()` climbing with the tick count is the symptom.

@@ -198,7 +198,9 @@ namespace engine::scene {
 		// nothing else has hold of it.
 		Entity FreeBodyOf(const ecs::Store &store, Entity player) {
 			const auto *rig = store.Get<Character>(CharacterOf(store, player));
-			if (rig == nullptr || !store.Has<Transform>(rig->Root) || store.Has<CharacterHold>(rig->Root) ||
+			if (rig == nullptr) return NULL_ENTITY;
+			const auto *hold = store.Get<CharacterHold>(rig->Root);
+			if (!store.Has<Transform>(rig->Root) || (hold != nullptr && hold->Kind != HoldKind::Platform) ||
 				store.Has<WormholeRiding>(rig->Root) || store.Has<OutsideWorld>(rig->Root))
 				return NULL_ENTITY;
 			return rig->Root;

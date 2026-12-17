@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace engine::ecs {
 	class Store;
@@ -108,12 +109,20 @@ namespace engine::scene {
 		// h = 2.5 m gives 7.
 		float JumpSpeed = 7.0f;
 
-		// `Humanoid.HipHeight`, Roblox's meaning: the gap in metres between
-		// the ground and the bottom of the root part's legs. An R6 rig stands
-		// on its legs, so it is 0. Movement does not read it; the capsule's
-		// size is `Collider::Extent` on the root, the one source of radius and
-		// half segment.
+		// `Humanoid.HipHeight`, in metres. On a rig that stands on its legs
+		// (R6) it is how much higher than that the body is held, so 0 is
+		// standing. On one that states a height (R15) it is the gap between the
+		// ground and the bottom of the root part. The character step holds the
+		// capsule `HoverOf` above the ground.
 		float HipHeight = 0.0f;
+
+		// The part of `HipHeight` the root's capsule already reaches down for:
+		// what a motor rig was bound with, and 0 for the built-in R6 rig.
+		float CapsuleHipHeight = 0.0f;
+
+		// The `HipHeight` the last step stood at, so a character whose height is
+		// lowered keeps its feet on the ground.
+		float StoodHipHeight = 0.0f;
 
 		// How far below the feet walkable ground is still stood on, in metres.
 		// `physics::MoveCharacter` snaps a walking body down onto it, which is
@@ -169,13 +178,26 @@ namespace engine::scene {
 		// @since v0.18
 		bool AutoRotate = true;
 
-		// Explicit padding. An `ecs::Entity` aligns to eight, so this object
-		// rounds up to a multiple of eight: 16 + 36 + 32 + 3 + 1 is 88.
-		// `engine.scene.controls` measures the size against the sum of the
-		// members, so a field added in the middle fails there rather than
-		// writing uninitialised bytes into a snapshot.
-		uint8_t Reserved = 0;
+		// Whether the character is let go as a loose body: no walking, no
+		// upright hold, no ground snap and no jump until it is false again.
+		// `physics/PlatformStand.hpp` acts on it. Like the members above it
+		// fills the object to a multiple of eight with no padding, which
+		// `engine.scene.controls` measures.
+		bool PlatformStand = false;
 	};
+
+	// The most `Humanoid.HipHeight` may be, in metres.
+	inline constexpr float MAXIMUM_HIP_HEIGHT = 100.0f;
+
+	// The state a character with `PlatformStand` is in.
+	inline constexpr std::string_view PLATFORM_STATE = "PlatformStanding";
+
+	// How far above the ground the bottom of the root's capsule is held, in
+	// metres. Negative when a rig's `HipHeight` is under what its capsule was made
+	// for.
+	inline float HoverOf(const Humanoid &humanoid) {
+		return humanoid.HipHeight - humanoid.CapsuleHipHeight;
+	}
 
 	// Whether a humanoid has run out of life.
 	//

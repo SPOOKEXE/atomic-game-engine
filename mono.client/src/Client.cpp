@@ -2606,8 +2606,9 @@ namespace client {
 			// was read. A submission that failed has not told the server
 			// anything, and forgetting the jump there is the dropped press this
 			// latch exists to prevent.
-			Universe_->Enter(Replicated, [](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [tick](engine::ecs::Store &store) {
 				engine::scene::ConsumeLocalJump(store);
+				engine::scene::NoteLocalEditsSent(store, tick);
 				if (auto *input = store.ResourceMutable<engine::scene::InputState>(); input != nullptr) {
 					input->ConsumeKeyTaps();
 				}

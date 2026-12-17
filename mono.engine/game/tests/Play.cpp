@@ -51,6 +51,20 @@ namespace {
 		extra.push_back(std::byte{0});
 		CHECK_FALSE(game::DecodeMoveInput(extra, decoded));
 	}
+	TEST_CASE("movement carries what its player set on the body", "[game][play][move-input]") {
+		using namespace engine;
+		game::MoveInput input{{1, 0, 0}, false, 1.0 / 60};
+		game::MoveInput decoded;
+		REQUIRE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
+		CHECK_FALSE((decoded.EditsHipHeight || decoded.EditsPlatformStand));
+		input.EditsHipHeight = input.EditsPlatformStand = input.PlatformStand = true;
+		input.HipHeight = 1e9f;
+		REQUIRE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
+		CHECK((decoded.EditsHipHeight && decoded.EditsPlatformStand && decoded.PlatformStand));
+		CHECK(decoded.HipHeight == scene::MAXIMUM_HIP_HEIGHT);
+		input.HipHeight = std::numeric_limits<float>::quiet_NaN();
+		CHECK_FALSE(game::DecodeMoveInput(game::EncodeMoveInput(input), decoded));
+	}
 	TEST_CASE("movement carries the crossing its view had followed", "[game][play][move-input]") {
 		using namespace engine;
 		game::MoveInput input{{1, 0, 0}, false, 1.0 / 60};

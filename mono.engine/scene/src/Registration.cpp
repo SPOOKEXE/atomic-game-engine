@@ -2594,7 +2594,7 @@ namespace engine::scene {
 		 "and replicated as text.",
 		 true},
 		{"scene.CharacterStateEvents",
-		 "Resource: the state changes the last character step committed, read by each script runtime "
+		 "Resource: the state changes of the last two character steps, read by each script runtime "
 		 "with a cursor for `Humanoid.StateChanged` and its siblings. Never saved.",
 		 true},
 		{"scene.CharacterLimb",
@@ -2722,15 +2722,15 @@ namespace engine::scene {
 		 "population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead."},
 		{"scene.Humanoid",
 		 "On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, "
-		 "slope limit, ground snap, auto-rotate), health, and the ground facts, move direction and "
-		 "external velocity the character step commits."},
+		 "slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground "
+		 "facts, move direction and external velocity the character step commits."},
 		{"scene.InputState",
 		 "Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame "
 		 "copies and sticky press edges. It is a machine's own input, never another's.",
 		 true},
 		{"scene.TouchState",
 		 "Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, "
-		 "tap, pinch) with a write count each script runtime reads up to, plus whether touch is present. "
+		 "tap, long press, pan, swipe, pinch, rotate) with a write count each script runtime reads up to, plus whether touch is present. "
 		 "It is a machine's own input, never another's.",
 		 true},
 		{"scene.ImageGraph",
@@ -2920,7 +2920,8 @@ namespace engine::scene {
 		{"scene.LocalMoveIntent",
 		 "Resource on a client: the local player's move, facing and jump request from `Player:Move`, "
 		 "`Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read "
-		 "against. Sent as a move input or applied through the player's lease; never replicated.",
+		 "against, and the `HipHeight` and `PlatformStand` a script set on its own character. Sent as a "
+		 "move input or applied through the player's lease; never replicated.",
 		 true},
 		{"scene.RenderPose",
 		 "Resource on a predicting client: where its own character's root is drawn this frame, read by "

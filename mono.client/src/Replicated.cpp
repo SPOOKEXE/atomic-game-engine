@@ -27,6 +27,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/LocalWelds.hpp>
 #include <engine/scene/MakeDrawInstance.hpp>
+#include <engine/scene/Ownership.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -168,6 +169,8 @@ namespace client {
 			// The move as the authority's intent row will hold it.
 			const engine::scene::IntentCommand command{move.Direction, move.FacingDirection, move.Jump};
 			prediction.Humanoid.MoveDirection = move.Direction;
+			if (move.EditsHipHeight) prediction.Humanoid.HipHeight = move.HipHeight;
+			if (move.EditsPlatformStand) prediction.Humanoid.PlatformStand = move.PlatformStand;
 			const auto crossed = [&prediction](const std::optional<CFrame> &map) {
 				if (!map) return;
 				prediction.PendingTransit = (*map * prediction.PendingTransit).Orthonormalize();
@@ -182,7 +185,7 @@ namespace client {
 						prediction.Throat,
 						prediction.Frame,
 						prediction.Linear,
-						move.Direction,
+						prediction.Humanoid.PlatformStand ? engine::core::Vector3{} : move.Direction,
 						prediction.Humanoid.WalkSpeed,
 						delta
 					)
@@ -207,7 +210,8 @@ namespace client {
 					prediction.Linear,
 					prediction.Angular,
 					prediction.Humanoid,
-					prediction.State
+					prediction.State,
+					prediction.Resting
 				};
 				if (engine::script::PredictCharacter(*store, prediction.Root, character, command, delta)) {
 					prediction.Frame = character.Frame;
@@ -215,12 +219,32 @@ namespace client {
 					prediction.Angular = character.Angular;
 					prediction.Humanoid = character.Humanoid;
 					prediction.State = character.State;
+					prediction.Resting = character.Resting;
 					return enter(true);
 				}
 			}
 			prediction.Frame =
 				engine::physics::Advanced(prediction.Frame, prediction.Linear, prediction.Angular, delta);
 			return enter(false);
+		}
+
+		// Whether a seat or a ragdoll carries the character, so it goes where the
+		// authority says. A platform standing one is predicted while it lives and
+		// nothing else that moves is joined to it.
+		bool Carried(Store &store, const engine::scene::Character &rig) {
+			const auto *hold = store.Get<engine::scene::CharacterHold>(rig.Root);
+			if (hold == nullptr) return false;
+			const auto *humanoid = store.Get<engine::scene::Humanoid>(rig.Humanoid);
+			return hold->Kind != engine::scene::HoldKind::Platform || humanoid == nullptr ||
+				   engine::scene::IsDead(*humanoid) ||
+				   engine::scene::ConstrainedAssembly(store, rig.Root).size() != 1;
+		}
+
+		// Whether the authority has let a platform standing body go to sleep, which
+		// takes its `Motion` away.
+		bool RestingThere(const Store &store, const engine::scene::Character &rig) {
+			return store.Has<engine::scene::CharacterHold>(rig.Root) &&
+				   !store.Has<engine::scene::Motion>(rig.Root);
 		}
 
 		// Takes the authority's riding of the predicted root, if it publishes
@@ -1256,6 +1280,7 @@ namespace client {
 	void ReconcileLocalPlayerPrediction(
 		Store &store, uint64_t tick, std::span<const engine::replication::Input> unconfirmed
 	) {
+		engine::scene::SettleLocalEdits(store, unconfirmed.empty() ? 0 : unconfirmed.front().Tick);
 		if (tick == 0) {
 			return;
 		}
@@ -1285,8 +1310,7 @@ namespace client {
 			prediction = {};
 			return;
 		}
-		// Carried by a seat or a ragdoll, it goes where the authority says.
-		if (store.Has<engine::scene::CharacterHold>(rig->Root)) {
+		if (Carried(store, *rig)) {
 			if (prediction.Active)
 				if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
 					buffer->Predict(engine::ecs::NULL_ENTITY);
@@ -1318,6 +1342,7 @@ namespace client {
 			prediction.Linear = motion->Linear;
 			prediction.Angular = motion->Angular;
 		}
+		prediction.Resting = RestingThere(store, *rig);
 		SeedPredictedThroat(store, prediction);
 
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>(); buffer != nullptr) {
@@ -1389,7 +1414,7 @@ namespace client {
 			if (local == nullptr) return;
 			const auto *rig =
 				store.Get<engine::scene::Character>(engine::scene::CharacterOf(store, local->Instance));
-			if (rig == nullptr || !store.Has<engine::scene::CharacterHold>(rig->Root)) return;
+			if (rig == nullptr || !Carried(store, *rig)) return;
 			const auto *frame = store.Get<Transform>(rig->Root);
 			const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
 			const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid);
@@ -1596,6 +1621,7 @@ namespace client {
 	std::optional<uint64_t> ReconcileNativePlayerPrediction(
 		Store &store, std::span<const engine::replication::Input> inputs, uint64_t coveredThrough
 	) {
+		engine::scene::SettleLocalEdits(store, inputs.empty() ? 0 : inputs.front().Tick);
 		auto *native = store.ResourceMutable<NativePlayerPrediction>();
 		const auto refused = [](std::string_view reason) {
 			engine::core::Metrics::Count(
@@ -1650,6 +1676,7 @@ namespace client {
 		if (const auto *state = store.Get<engine::scene::CharacterState>(rig->Humanoid))
 			prediction.State = *state;
 		prediction.AuthorityTick = sample.Motion.DestinationTick;
+		prediction.Resting = RestingThere(store, *rig);
 		prediction.Active = true;
 		SeedPredictedThroat(store, prediction);
 		double acknowledgedSeconds = 0;
@@ -1687,7 +1714,7 @@ namespace client {
 			RetainPositionCorrection(*previous, prediction);
 		}
 		// A carried character's input is acknowledged and its pose is not predicted.
-		if (store.Has<engine::scene::CharacterHold>(sample.Root)) prediction.Active = false;
+		if (Carried(store, *rig)) prediction.Active = false;
 		store.SetResource(prediction);
 		if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
 			buffer->Predict(prediction.Active ? prediction.Root : engine::ecs::NULL_ENTITY);

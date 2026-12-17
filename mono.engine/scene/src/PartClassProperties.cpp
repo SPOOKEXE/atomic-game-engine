@@ -893,7 +893,11 @@ namespace engine::scene::part_detail {
 		{"SimulationTier", "Detail level the character is simulated at: Full, Reduced, Coarse or Dormant."},
 		{"WalkSpeed", "Walking speed in metres per second."},
 		{"JumpPower", "Upward speed at take-off in metres per second."},
-		{"HipHeight", "Gap in metres between the ground and the bottom of the root part's legs."},
+		{"HipHeight",
+		 "How high the body is held, in metres: above standing on its legs for R6, from the ground to the "
+		 "bottom of the root part for a rig that states one."},
+		{"PlatformStand",
+		 "Lets the character go as a loose body that falls and tumbles; false stands it up again."},
 		{"Enabled", "Whether the controller may move the character."},
 		{"AutoRotate", "Turns the body to face where it walks."},
 		{"StepHeight", "Tallest ledge walked up without jumping, in metres."},
@@ -1475,7 +1479,8 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(humanoidClass, SimulationTierProperty());
 		ecs::Classes::ClampedProperty<&Humanoid::WalkSpeed, 0.0f, 1000.0f>(humanoidClass, "WalkSpeed");
 		ecs::Classes::ClampedProperty<&Humanoid::JumpSpeed, 0.0f, 1000.0f>(humanoidClass, "JumpPower");
-		ecs::Classes::ClampedProperty<&Humanoid::HipHeight, 0.0f, 100.0f>(humanoidClass, "HipHeight");
+		ecs::Classes::Computed(humanoidClass, HipHeightProperty());
+		ecs::Classes::Computed(humanoidClass, PlatformStandProperty());
 		ecs::Classes::Property<&Humanoid::Enabled>(humanoidClass, "Enabled");
 		ecs::Classes::Property<&Humanoid::AutoRotate>(humanoidClass, "AutoRotate");
 

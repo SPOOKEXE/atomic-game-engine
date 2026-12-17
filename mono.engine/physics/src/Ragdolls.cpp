@@ -20,6 +20,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/scene/vehicles/Seats.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -41,9 +42,6 @@ namespace engine::physics {
 
 		// Steps between two tries to get up where there was no room.
 		constexpr uint64_t RETRY_TICKS = 15;
-
-		// How far above the ground a character is put down, in metres.
-		constexpr float STANDING_GAP = 0.05f;
 
 		// The last pose `ReportLimbPose` took for a controller's character.
 		struct ReportedPose {
@@ -79,11 +77,6 @@ namespace engine::physics {
 			});
 			std::sort(found.begin(), found.end(), OlderBody);
 			return found;
-		}
-
-		float CapsuleHalfHeight(const scene::Collider &collider) {
-			return collider.Extent.Y +
-				   (collider.Shape == scene::ShapeKind::Capsule ? collider.Extent.X : 0.0f);
 		}
 
 		// How far `turn` goes about each axis, as the solver measures it.
@@ -239,9 +232,7 @@ namespace engine::physics {
 			if (limbs.empty() || placed == nullptr) return false;
 			const CFrame at = placed->Frame;
 			const Vector3 velocity = LinearVelocity(store, root), spin = AngularVelocity(store, root);
-			const Entity seat = scene::HoldOf(store, humanoid) == nullptr
-									? ecs::NULL_ENTITY
-									: scene::HoldOf(store, humanoid)->By;
+			const Entity seat = scene::SeatOf(store, humanoid);
 			if (!scene::HoldCharacter(store, humanoid, scene::HoldKind::Ragdoll, controller)) return false;
 			const std::vector<CFrame> bones = LimbBones(store, controller, limbs);
 			store.Remove<ReportedPose>(controller);
@@ -278,26 +269,15 @@ namespace engine::physics {
 		// Stands the character up over its first body, or leaves everything as it is.
 		bool GetUp(ecs::Store &store, Entity humanoid, const std::vector<Entity> &bodies) {
 			const Entity root = scene::RootOfHumanoid(store, humanoid);
-			const scene::Collider *capsule = store.Get<scene::Collider>(root);
 			const scene::CharacterHold *hold = store.Get<scene::CharacterHold>(root);
-			if (capsule == nullptr || hold == nullptr || !HasPhysicsWorld(store)) return false;
+			if (hold == nullptr) return false;
 			std::vector<Entity> ignored = bodies;
 			ignored.push_back(root);
 			std::sort(ignored.begin(), ignored.end(), OlderBody);
 
-			StandingSearch search;
-			search.Ignore = ignored;
-			search.From = RootOf(store, bodies.front());
-			search.From.Position = store.Get<scene::Transform>(bodies.front())->Frame.Position;
-			PhysicsQueryParams ground;
-			ground.Mask = hold->Mask;
-			ground.Triggers = QueryTriggers::Exclude;
-			ground.Ignore = ignored;
-			const float height = CapsuleHalfHeight(*capsule) + STANDING_GAP;
-			if (const auto hit =
-					Raycast(store, core::Ray{search.From.Position, {0.0f, -1.0f, 0.0f}}, height, ground))
-				search.Lift = height - hit->Distance;
-			const std::optional<CFrame> at = FindStandingFrame(store, root, search);
+			CFrame from = RootOf(store, bodies.front());
+			from.Position = store.Get<scene::Transform>(bodies.front())->Frame.Position;
+			const std::optional<CFrame> at = FindGetUpFrame(store, root, from, hold->Mask, ignored);
 			if (!at) return false;
 			const Vector3 velocity = WholeVelocity(store, bodies);
 			for (const Entity body : bodies)

@@ -36,6 +36,14 @@ namespace engine::physics {
 		// Kept between the capsule and what it stands beside, in metres.
 		constexpr float CLEARANCE = 0.02f;
 
+		// How far above the ground a character is put down, in metres.
+		constexpr float STANDING_GAP = 0.05f;
+
+		float CapsuleHalfHeight(const scene::Collider &collider) {
+			return collider.Extent.Y +
+				   (collider.Shape == scene::ShapeKind::Capsule ? collider.Extent.X : 0.0f);
+		}
+
 		bool ById(Entity a, Entity b) {
 			return a.Id < b.Id;
 		}
@@ -79,6 +87,8 @@ namespace engine::physics {
 				const scene::Seat *seat = store.Get<scene::Seat>(hold.By);
 				return seat != nullptr && seat->Occupant == hold.Humanoid;
 			}
+			// Getting up from a platform stand is `StepPlatformStands`'s.
+			if (hold.Kind == scene::HoldKind::Platform) return true;
 			const auto *ragdoll = store.Get<scene::RagdollController>(hold.By);
 			return ragdoll != nullptr && ragdoll->Limp &&
 				   scene::RagdollHumanoid(store, hold.By) == hold.Humanoid;
@@ -166,6 +176,28 @@ namespace engine::physics {
 				if (const auto at = around(reach, level)) return at;
 		}
 		return ring(0.0f);
+	}
+
+	std::optional<CFrame> FindGetUpFrame(
+		const ecs::Store &store,
+		Entity root,
+		const CFrame &from,
+		const spatial::LayerMask &mask,
+		std::span<const Entity> ignore
+	) {
+		const scene::Collider *capsule = store.Get<scene::Collider>(root);
+		if (capsule == nullptr || !HasPhysicsWorld(store)) return std::nullopt;
+		StandingSearch search;
+		search.Ignore = ignore;
+		search.From = from;
+		PhysicsQueryParams ground;
+		ground.Mask = mask;
+		ground.Triggers = QueryTriggers::Exclude;
+		ground.Ignore = ignore;
+		const float height = CapsuleHalfHeight(*capsule) + STANDING_GAP;
+		if (const auto hit = Raycast(store, core::Ray{from.Position, {0.0f, -1.0f, 0.0f}}, height, ground))
+			search.Lift = height - hit->Distance;
+		return FindStandingFrame(store, root, search);
 	}
 
 	size_t CarrySeated(ecs::Store &store) {

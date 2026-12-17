@@ -1008,7 +1008,7 @@ namespace engine::physics {
 				if (const scene::Humanoid *humanoid = HumanoidOf(store, entity, &row)) {
 					core::Vector3 move = humanoid->MoveDirection;
 					if (!store.AdoptOnly()) {
-						move = scene::CommandOf(store, row).Move;
+						move = humanoid->PlatformStand ? core::Vector3{} : scene::CommandOf(store, row).Move;
 						store.GetMutable<scene::Humanoid>(row)->MoveDirection = move;
 						humanoid = store.Get<scene::Humanoid>(row);
 					}
@@ -1100,7 +1100,9 @@ namespace engine::physics {
 				store.Has<scene::Camera>(entity) || store.Has<scene::CharacterLimb>(entity))
 				continue;
 			// A seat or a ragdoll takes its character through with it.
-			if (store.Has<scene::CharacterHold>(entity)) continue;
+			if (const auto *hold = store.Get<scene::CharacterHold>(entity);
+				hold != nullptr && hold->Kind != scene::HoldKind::Platform)
+				continue;
 			const scene::Motion *motion = store.Get<scene::Motion>(entity);
 			if (motion == nullptr || !store.Has<scene::Simulated>(entity)) continue;
 			const PathEntry path = FirstEntryOf(

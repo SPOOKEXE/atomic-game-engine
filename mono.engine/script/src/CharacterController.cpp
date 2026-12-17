@@ -7,6 +7,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/MoveCharacter.hpp>
+#include <engine/physics/PlatformStand.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
@@ -166,6 +167,56 @@ namespace engine::script {
 			return copy != ecs::NULL_ENTITY ? copy : module;
 		}
 
+		// The commit `scene::CommitCharacterState` makes, on a predicted copy.
+		void CommitPredicted(scene::CharacterState &state, core::Name next, size_t consumed, float seconds) {
+			std::fill(state.Requests, state.Requests + scene::MAXIMUM_STATE_REQUESTS, core::Name{});
+			state.RequestCount =
+				static_cast<uint8_t>(state.RequestCount - std::min<size_t>(consumed, state.RequestCount));
+			if (next.IsValid() && next != state.Name) {
+				state.Previous = state.Name;
+				state.Name = next;
+				state.Elapsed = 0.0f;
+				state.Revision++;
+			} else {
+				state.Elapsed += seconds;
+			}
+		}
+
+		// One input of a copy that is, or becomes, platform standing: what
+		// `physics::StepPlatformStands` and the solver do to the authority's.
+		//
+		// @return `false` when the copy is on its feet and the controller steps it.
+		bool PredictPlatformStand(
+			ecs::Store &store, ecs::Entity root, PredictedCharacter &character, float seconds
+		) {
+			static const core::Name STANDING(scene::PLATFORM_STATE);
+			const bool wanted = scene::WantsPlatformStand(character.Humanoid, character.State);
+			if (character.State.Name == STANDING) {
+				if (!wanted) {
+					if (const auto up = physics::FindPlatformStandEnd(store, root, character.Frame)) {
+						character.Frame = *up;
+						character.Angular = {};
+						character.Resting = false;
+						return false;
+					}
+				}
+			} else if (wanted) {
+				character.Velocity = scene::LoosenedVelocity(
+					store, character.Humanoid, character.Frame.Position, character.Velocity
+				);
+				character.Resting = false;
+			} else {
+				return false;
+			}
+			if (!character.Resting)
+				(void)physics::StepPlatformBody(
+					store, root, character.Frame, character.Velocity, character.Angular
+				);
+			character.Humanoid.MoveDirection = {};
+			CommitPredicted(character.State, STANDING, character.State.RequestCount, seconds);
+			return true;
+		}
+
 		size_t HandedRequests(const CharacterStepFrame &frame) {
 			return frame.State.RequestCount;
 		}
@@ -183,11 +234,14 @@ namespace engine::script {
 		params.StepHeight = Tuning.StepHeight;
 		params.MaxSlopeAngle = Tuning.MaxSlopeAngle;
 		params.GroundSnapDistance = Tuning.GroundSnapDistance;
+		params.Hover = scene::HoverOf(Tuning);
+		params.StoodHover = Tuning.StoodHipHeight - Tuning.CapsuleHipHeight;
 		params.GroundEntity = Grounded ? GroundEntity : ecs::NULL_ENTITY;
 		// The support carries the body once a step, on its first move.
 		params.CarrySupport = Moves == 0;
 		Last = physics::MoveCharacter(*World, Root, *Collider, Frame, velocity, DeltaTime, params);
 		LastRequested = velocity;
+		Tuning.StoodHipHeight = Tuning.HipHeight;
 		Frame = Last.Frame;
 		Velocity = Last.Velocity;
 		Grounded = Last.Grounded;
@@ -341,6 +395,9 @@ namespace engine::script {
 		signals.LeftJumping = event.From == jumping;
 		signals.EnteredFreefall = event.To == freefall;
 		signals.LeftFreefall = event.From == freefall;
+		const core::Name standing(scene::PLATFORM_STATE);
+		signals.EnteredPlatformStand = event.To == standing;
+		signals.LeftPlatformStand = event.From == standing;
 		signals.Running = event.To == running || (event.To == idle && event.From == running);
 		signals.RunningSpeed = event.To == running ? event.Speed : 0.0f;
 		return signals;
@@ -592,6 +649,7 @@ namespace engine::script {
 	) {
 		const std::shared_ptr<Runtime> owner = CharacterControllerOf(store);
 		if (owner == nullptr) return false;
+		if (PredictPlatformStand(store, root, character, seconds)) return true;
 		CharacterControllerBinding &binding = owner->CharacterController();
 		const bool bound = binding.Refresh(store);
 		// A root held for the camera across a crossing has no collider of its
@@ -634,26 +692,14 @@ namespace engine::script {
 		character.Frame = ended;
 		character.Velocity = frame.Velocity;
 		character.Angular = Vector3{0.0f, YawRate(before, ended, seconds), 0.0f};
+		character.Humanoid.StoodHipHeight = frame.Tuning.StoodHipHeight;
 		character.Humanoid.Grounded = frame.Grounded;
 		character.Humanoid.GroundNormal = frame.GroundNormal;
 		character.Humanoid.GroundEntity = frame.Grounded ? frame.GroundEntity : ecs::NULL_ENTITY;
 		character.Humanoid.MoveDirection = intent.Move;
 		character.Humanoid.ExternalVelocity = frame.ExternalVelocity;
 
-		// The commit `scene::CommitCharacterState` makes, on the copy.
-		scene::CharacterState &state = character.State;
-		const size_t consumed = HandedRequests(frame);
-		std::fill(state.Requests, state.Requests + scene::MAXIMUM_STATE_REQUESTS, core::Name{});
-		state.RequestCount =
-			static_cast<uint8_t>(state.RequestCount - std::min<size_t>(consumed, state.RequestCount));
-		if (frame.StagedState.IsValid() && frame.StagedState != state.Name) {
-			state.Previous = state.Name;
-			state.Name = frame.StagedState;
-			state.Elapsed = 0.0f;
-			state.Revision++;
-		} else {
-			state.Elapsed += seconds;
-		}
+		CommitPredicted(character.State, frame.StagedState, HandedRequests(frame), seconds);
 		return true;
 	}
 

@@ -135,6 +135,8 @@ namespace client {
 		// camera turns, and a move is read, when the body is drawn through.
 		engine::core::CFrame PendingTransit;
 		uint32_t PendingTransits = 0;
+		// Whether the authority has the platform standing body asleep.
+		bool Resting = false;
 		// Whether this state is currently active.
 		bool Active = false;
 	};

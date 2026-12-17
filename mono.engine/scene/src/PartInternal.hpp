@@ -131,6 +131,28 @@ namespace engine::scene::part_detail {
 		"Ball", "Block", "Cylinder", "Wedge", "CornerWedge"
 	};
 
+	// Roblox's `HumanoidStateType`, and `Idle`, which is this engine's.
+	inline constexpr std::array<std::string_view, 18> HUMANOID_STATES{
+		"FallingDown",
+		"Ragdoll",
+		"GettingUp",
+		"Jumping",
+		"Swimming",
+		"Freefall",
+		"Flying",
+		"Landed",
+		"Running",
+		"RunningNoPhysics",
+		"StrafingNoPhysics",
+		"Climbing",
+		"Seated",
+		"PlatformStanding",
+		"Dead",
+		"Physics",
+		"None",
+		"Idle"
+	};
+
 	// The surface effect's enum name, interned for `NormalIdEnum`'s reason.
 	inline const core::Name &SurfaceEffectEnum() {
 		static const core::Name name("SurfaceEffect");
@@ -259,6 +281,8 @@ namespace engine::scene::part_detail {
 	PropertyDescriptor GroundedProperty();
 	PropertyDescriptor MoveDirectionProperty();
 	PropertyDescriptor HumanoidCommittedVector(std::string_view name, core::Vector3 Humanoid::*field);
+	PropertyDescriptor HipHeightProperty();
+	PropertyDescriptor PlatformStandProperty();
 	PropertyDescriptor JumpProperty();
 	PropertyDescriptor SimulationTierProperty();
 	PropertyDescriptor HealthProperty();

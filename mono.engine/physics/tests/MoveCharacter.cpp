@@ -102,6 +102,7 @@ namespace {
 			Vector3 velocity = walk;
 			velocity.Y = last.Grounded ? 0.0f : vertical.Y - GRAVITY * TICK;
 			params.GroundEntity = last.GroundEntity;
+			params.StoodHover = params.Hover;
 			last = MoveCharacter(world.Rows, world.Body, world.Capsule, frame, velocity, TICK, params);
 			frame = last.Frame;
 			vertical = last.Velocity;
@@ -220,6 +221,51 @@ TEST_CASE("a ceiling takes a rise away and the capsule falls back", "[physics][c
 	CHECK_FALSE(result.Grounded);
 	REQUIRE(result.HitCount == 1);
 	CHECK(result.Hits[0].Normal.Y == Approx(-1.0f).margin(1e-3f));
+}
+
+TEST_CASE("a capsule hovers over the ground it stands on", "[physics][characters]") {
+	World world;
+	const Entity floor = world.Floor();
+	world.Box(Vector3{20.0f, 1.0f, 20.0f}, Vector3{14.0f, 0.5f, 0.0f});
+	world.Index();
+	const CFrame stood = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+
+	// Raised and lowered in one move each, standing on the floor throughout.
+	CharacterMoveParams params;
+	params.GroundEntity = floor;
+	params.Hover = 2.0f;
+	const auto raised = MoveCharacter(world.Rows, world.Body, world.Capsule, stood, Vector3{}, TICK, params);
+	CHECK(raised.Grounded);
+	CHECK(raised.GroundEntity == floor);
+	CHECK(FeetOf(raised.Frame) == Approx(2.0f).margin(0.02f));
+	params.Hover = 0.5f;
+	params.StoodHover = 2.0f;
+	const auto lowered =
+		MoveCharacter(world.Rows, world.Body, world.Capsule, raised.Frame, Vector3{}, TICK, params);
+	CHECK(lowered.Grounded);
+	CHECK(FeetOf(lowered.Frame) == Approx(0.5f).margin(0.02f));
+
+	// It climbs the ledge it would climb on its feet, and keeps its height.
+	CFrame frame = raised.Frame;
+	params.Hover = 2.0f;
+	const CharacterMoveResult climbed = Walk(world, frame, Vector3{8.0f, 0.0f, 0.0f}, 90, params);
+	CHECK(climbed.Grounded);
+	CHECK(frame.Position.X > 6.0f);
+	CHECK(FeetOf(frame) == Approx(3.0f).margin(0.02f));
+}
+
+TEST_CASE("a hover is as high as the ceiling leaves room for", "[physics][characters]") {
+	World world;
+	world.Floor();
+	world.Box(Vector3{40.0f, 1.0f, 40.0f}, Vector3{0.0f, 6.5f, 0.0f});
+	world.Index();
+	CFrame frame = World::Standing(Vector3{0.0f, 0.0f, 0.0f});
+	CharacterMoveParams params;
+	params.Hover = 3.0f;
+	const CharacterMoveResult result = Walk(world, frame, Vector3{4.0f, 0.0f, 0.0f}, 60, params);
+	CHECK(result.Grounded);
+	CHECK(frame.Position.X == Approx(4.0f).margin(0.1f));
+	CHECK(FeetOf(frame) == Approx(0.9f).margin(0.05f));
 }
 
 TEST_CASE("walking down stairs keeps the feet on every tread", "[physics][characters]") {

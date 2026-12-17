@@ -865,6 +865,7 @@ declare namespace Enum {
 	interface GuiState extends EnumItem { readonly __enum: "GuiState"; }
 	interface HighlightDepthMode extends EnumItem { readonly __enum: "HighlightDepthMode"; }
 	interface HorizontalAlignment extends EnumItem { readonly __enum: "HorizontalAlignment"; }
+	interface HumanoidStateType extends EnumItem { readonly __enum: "HumanoidStateType"; }
 	interface IKSolver extends EnumItem { readonly __enum: "IKSolver"; }
 	interface InitialDockState extends EnumItem { readonly __enum: "InitialDockState"; }
 	interface InputPortLayout extends EnumItem { readonly __enum: "InputPortLayout"; }
@@ -1184,6 +1185,26 @@ declare namespace Enum {
 		readonly Left: HorizontalAlignment;
 		readonly Center: HorizontalAlignment;
 		readonly Right: HorizontalAlignment;
+	};
+	const HumanoidStateType: {
+		readonly FallingDown: HumanoidStateType;
+		readonly Ragdoll: HumanoidStateType;
+		readonly GettingUp: HumanoidStateType;
+		readonly Jumping: HumanoidStateType;
+		readonly Swimming: HumanoidStateType;
+		readonly Freefall: HumanoidStateType;
+		readonly Flying: HumanoidStateType;
+		readonly Landed: HumanoidStateType;
+		readonly Running: HumanoidStateType;
+		readonly RunningNoPhysics: HumanoidStateType;
+		readonly StrafingNoPhysics: HumanoidStateType;
+		readonly Climbing: HumanoidStateType;
+		readonly Seated: HumanoidStateType;
+		readonly PlatformStanding: HumanoidStateType;
+		readonly Dead: HumanoidStateType;
+		readonly Physics: HumanoidStateType;
+		readonly None: HumanoidStateType;
+		readonly Idle: HumanoidStateType;
 	};
 	const IKSolver: {
 		readonly TwoBone: IKSolver;
@@ -2917,19 +2938,21 @@ declare interface Humanoid extends Instance {
 	MaxHealth: number;
 	MaxSlopeAngle: number;
 	readonly MoveDirection: Vector3;
+	PlatformStand: boolean;
 	RootPart: Instance;
 	readonly SimulationTier: string;
 	StepHeight: number;
 	WalkSpeed: number;
 	Move(direction: Vector3, relativeToCamera?: boolean): void;
 	GetState(): string;
-	ChangeState(state: string): boolean;
-	SetStateEnabled(state: string, enabled: boolean): void;
-	GetStateEnabled(state: string): boolean;
+	ChangeState(state: string | EnumItem): boolean;
+	SetStateEnabled(state: string | EnumItem, enabled: boolean): void;
+	GetStateEnabled(state: string | EnumItem): boolean;
 	readonly StateChanged: StateChangedSignal;
 	readonly Died: DiedSignal;
 	readonly Jumping: StateActiveSignal;
 	readonly FreeFalling: StateActiveSignal;
+	readonly PlatformStanding: StateActiveSignal;
 	readonly Running: RunningSignal;
 }
 

@@ -269,8 +269,10 @@ namespace engine::script {
 		// an arbitrarily long string.
 		constexpr size_t MAXIMUM_STATE_NAME = 64;
 
-		// A state name argument: a non-empty string.
+		// A state name argument: an `Enum.HumanoidStateType`, or a non-empty string.
 		core::Name ReadState(ScriptCall &call, size_t index, const char *method) {
+			core::Name member;
+			if (call.ReadEnum(index, core::Name("HumanoidStateType"), member)) return member;
 			const std::string name = call.AsString(index);
 			if (name.empty() || name.size() > MAXIMUM_STATE_NAME)
 				call.Raise((std::string(method) + " needs a state name of 1 to 64 characters").c_str());
@@ -285,8 +287,18 @@ namespace engine::script {
 
 	void HumanoidChangeState(ScriptCall &call) {
 		RequireClass(call, "Humanoid", "ChangeState");
-		RequireAuthority(call, "Humanoid:ChangeState");
 		const core::Name state = ReadState(call, 0, "Humanoid:ChangeState");
+		// The one state a client decides for its own character, and leaving it.
+		ecs::Store &store = call.World();
+		if (store.AdoptOnly() && scene::CharacterStateEnabled(store, call.Subject(), state)) {
+			const bool standing = state == core::Name(scene::PLATFORM_STATE);
+			if ((standing || scene::PlatformStandOf(store, call.Subject())) &&
+				scene::SetLocalPlatformStand(store, call.Subject(), standing)) {
+				call.ReturnBoolean(true);
+				return;
+			}
+		}
+		RequireAuthority(call, "Humanoid:ChangeState");
 		call.ReturnBoolean(scene::RequestCharacterState(call.World(), call.Subject(), state));
 	}
 

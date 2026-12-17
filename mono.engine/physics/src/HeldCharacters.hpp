@@ -10,6 +10,7 @@
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/spatial/LayerMask.hpp>
 
 #include <cstddef>
 #include <optional>
@@ -53,6 +54,17 @@ namespace engine::physics {
 	// @return Nothing when there is no room, or the world was never prepared.
 	std::optional<core::CFrame>
 	FindStandingFrame(const ecs::Store &store, ecs::Entity root, const StandingSearch &search);
+
+	// Where `root` gets up from lying at `from`: the nearest place it fits, with its
+	// feet on the ground under it. `mask` is what it stands on, and `ignore`
+	// what does not count, sorted by id.
+	std::optional<core::CFrame> FindGetUpFrame(
+		const ecs::Store &store,
+		ecs::Entity root,
+		const core::CFrame &from,
+		const spatial::LayerMask &mask,
+		std::span<const ecs::Entity> ignore
+	);
 
 	// Puts every seated character where its seat is, at its speed. After a step.
 	//

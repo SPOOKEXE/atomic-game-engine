@@ -261,6 +261,17 @@ namespace engine::game {
 		// current possession, so input meant for a body the player has since
 		// left never reaches the one they now hold.
 		uint32_t PossessionRevision = 0;
+
+		// `Humanoid.HipHeight` and `Humanoid.PlatformStand` as the sender's script
+		// set them on this body, and which of the two it did. Repeated in every
+		// move until the host answers one that carried them, since a move may be
+		// lost.
+		//@{
+		float HipHeight = 0.0f;
+		bool EditsHipHeight = false;
+		bool EditsPlatformStand = false;
+		bool PlatformStand = false;
+		//@}
 	};
 
 	// Packs a join notice.
@@ -315,7 +326,8 @@ namespace engine::game {
 	// and `Humanoid.Jump` wrote): direction, facing, the portal crossing the
 	// direction was read against, the possession revision and the step. The
 	// pending jump stays latched: the caller clears it with
-	// `scene::ConsumeLocalJump` once the move is actually sent, so a failed
+	// `scene::ConsumeLocalJump`, and notes its edits with
+	// `scene::NoteLocalEditsSent`, once the move is actually sent, so a failed
 	// send does not drop a tap. The client and the studio both read it.
 	//
 	// @since v0.26

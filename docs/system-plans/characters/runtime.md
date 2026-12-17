@@ -257,11 +257,35 @@ reads tuning through `ctx.Humanoid`; nothing in C++ interprets it except
 | `StepHeight` | 1.0 m | `MoveCharacter` |
 | `MaxSlopeAngle` | 53.13 degrees (a normal with 0.6 up) | `MoveCharacter` walkable test |
 | `GroundSnapDistance` | 0.5 m | `MoveCharacter` |
-| `HipHeight` | 0 (Roblox R6: the legs reach the ground) | scripts only |
+| `HipHeight` | 0 m (Roblox R6: the legs reach the ground), at most 100 | `MoveCharacter` hover |
+| `PlatformStand` | false | `physics::StepPlatformStands` |
 | `Health`, `MaxHealth` | 100 | State policy, `Players` |
 | `MoveDirection` | read-only | committed intent direction |
 | `Grounded`, `GroundNormal`, `ExternalVelocity` | read-only | committed by the step |
 | `SimulationTier` | read-only | `"Full"`, `"Reduced"`, `"Coarse"` or `"Dormant"` |
+
+`HipHeight` is how far above the ground the body stands. The built-in capsule
+reaches from head to feet, so at 0 it stands on its feet and at 2 it hovers 2 m
+up: grounded, walking, climbing the same steps and jumping as high. A rig with
+motor joints (R15 and the like) has its authored `HipHeight`, the ground to the
+bottom of the root, built into the capsule when it is bound
+(`CapsuleHipHeight`); what is set after that raises or lowers it from there.
+`MoveCharacter` sweeps the capsule and the gap under it as one longer capsule, so
+a low wall the feet would meet still stops a hovering body, and a ceiling limits
+the hover.
+
+`PlatformStand` lets go of the body. The root becomes an ordinary dynamic body
+under a `CharacterHold` of kind `Platform`: it falls, tumbles and takes
+velocities, forces, joints and a script's `CFrame`, and no `Step` runs. The state
+is `PlatformStanding`. Set false, the character gets up upright where it lies,
+through the same search a ragdoll uses, and stays loose while there is no room.
+Disabling the `PlatformStanding` state keeps the property from acting.
+
+A client's script may set both on its own active character. The edit is kept in
+`LocalMoveIntent`, read back at once, sent in every `MoveInput` until the server
+has answered one that carried it, and applied to the predicted copy; the
+replicated row is never written. On another character, or a replica's row, the
+write is refused.
 
 `GroundEntity` (the support the next step rides) is a committed field with no
 script property. `BasePart:ApplyImpulse` on a character's root adds
@@ -353,6 +377,12 @@ The predicting client runs the same bound module the authority runs.
   another world's coordinates carry the pose on at its velocity. With no
   controller bound, a replayed input falls as the authority does.
 
+A platform standing character is predicted too: `script::PredictCharacter` moves
+the copy with `physics::StepPlatformBody`, the solver's step of that one body in
+the replica's world. A seated or limp character, and a platform standing one that
+is joined to another moving part, goes where the server says. A platform standing
+body is never claimed for client simulation, so a server script's push counts.
+
 `Step` must be a pure function of `ctx` ([player-scripts.md](player-scripts.md#the-step-contract)).
 Replays are bounded by the input window; beyond it the client snaps.
 
@@ -376,13 +406,16 @@ Unknown custom names round-trip through save, replication and portal transfer
 as text. The engine stores and replicates the row; `ctx:SetState(name)` is the
 only writer of `Name`, and the last call in a step wins. At most one state
 change commits per character per tick. Each change appends to the bounded
-`CharacterStateEvents` resource (cleared each step); after the barrier each
+`CharacterStateEvents` resource (the last two steps); after the barrier each
 script runtime reads it with a cursor and fires `Humanoid.StateChanged(old,
-new)`, then `Jumping(false)` / `FreeFalling(false)` when leaving those states,
-`Died()` entering `Dead`, `Jumping(true)` and `FreeFalling(true)` entering
-them, and `Running(speed)` entering `Running` (or `Running(0)` entering `Idle`
+new)`, then `Jumping(false)`, `FreeFalling(false)` or `PlatformStanding(false)`
+when leaving those states, `Died()` entering `Dead`, the same three with `true`
+entering them, and `Running(speed)` entering `Running` (or `Running(0)` entering `Idle`
 from it), in Luau and JavaScript alike. `Humanoid:GetState()` returns the
-name.
+name as a string. `ChangeState`, `SetStateEnabled` and `GetStateEnabled` take an
+`Enum.HumanoidStateType` or a name. `ChangeState` to `PlatformStanding` sets
+`PlatformStand`, and to any other enabled state clears it; those two are what a
+client may ask for on its own character.
 
 ### Default state policy
 
@@ -587,8 +620,7 @@ Luau and JavaScript), `engine.game.charactercontroller` (the binding),
   scale, an accessory list on the outfit, and a `StarterCharacter` model under
   `StarterPlayer` overriding the preset.
 - **Humanoid compatibility.** A checked-in manifest classifying every Roblox
-  `Humanoid` member, `Humanoid:LoadAnimation`, `FloorMaterial`, and
-  `Enum.HumanoidStateType` accepted beside state names.
+  `Humanoid` member, `Humanoid:LoadAnimation` and `FloorMaterial`.
 - **Tier budgets.** A per-world tier budget, a promotion budget per tick and
   waking on contact.
 - **Profiling.** A release profile reporting `Step` time per tier, `ctx:Move`

@@ -359,20 +359,22 @@ namespace engine::physics {
 
 		const float skin = capsule.Radius * CHARACTER_SKIN_FRACTION;
 		const float stepHeight = std::max(params.StepHeight, 0.0f);
-		const float snapDistance = std::max(params.GroundSnapDistance, 0.0f);
+		const bool wasGrounded = params.GroundEntity != ecs::NULL_ENTITY;
+		float hover = std::max(params.Hover, -2.0f * capsule.HalfSegment);
+		const float lowered = wasGrounded ? std::max(params.StoodHover - hover, 0.0f) : 0.0f;
+		const float snapDistance = std::max(params.GroundSnapDistance, 0.0f) + lowered;
 		const float slope =
 			std::clamp(params.MaxSlopeAngle, 0.0f, 90.0f) * (std::numbers::pi_v<float> / 180.0f);
 		const float walkableY = std::cos(slope) - 1e-4f;
 		const auto walkable = [walkableY](const Vector3 &normal) { return normal.Y >= walkableY; };
 
 		// The support's carry, measured at the feet.
-		const Vector3 feet = frame.Position - Vector3{0.0f, capsule.FeetOffset(), 0.0f};
+		const Vector3 feet = frame.Position - Vector3{0.0f, capsule.FeetOffset() + hover, 0.0f};
 		float yawRate = 0.0f;
 		if (params.CarrySupport)
 			result.SupportVelocity = SupportVelocityAt(store, params.GroundEntity, feet, yawRate);
 
 		Vector3 travel = (velocity + result.SupportVelocity) * delta;
-		const bool wasGrounded = params.GroundEntity != ecs::NULL_ENTITY;
 
 		// One gather for the whole move: the travel, a step's lift and the
 		// ground probe beneath, all inside one box.
@@ -384,7 +386,8 @@ namespace engine::physics {
 				scene::ShapeKind::Capsule
 			};
 			const core::AABB reach = ShapeReach(start);
-			const float margin = travel.Magnitude() + stepHeight + snapDistance + 2.0f * skin;
+			const float margin =
+				travel.Magnitude() + stepHeight + snapDistance + 2.0f * skin + std::abs(hover);
 			const Vector3 grow{margin, margin, margin};
 			std::array<SolidShape, MAXIMUM_MOVE_SHAPES> found;
 			const SolidGather gathered = GatherSolidShapes(
@@ -398,8 +401,28 @@ namespace engine::physics {
 			}
 		}
 
-		const Mover mover(world, capsule);
-		Vector3 position = mover.Depenetrate(frame.Position);
+		// A body that is to stand higher than it does is lifted first, as far as
+		// what is over it lets it; the gap is then what there is room for.
+		Vector3 start = frame.Position;
+		if (hover > 0.0f) {
+			const Mover body(world, capsule);
+			const SweepHit under = body.Sweep(start, Vector3{0.0f, -hover, 0.0f}, true);
+			if (under.Hit && hover - under.Distance > 2.0f * GROUND_CONTACT_OFFSET) {
+				const float wanted = hover - under.Distance + GROUND_CONTACT_OFFSET;
+				const SweepHit over = body.Sweep(start, Vector3{0.0f, wanted, 0.0f});
+				const float lift = over.Hit ? std::clamp(over.Distance - skin, 0.0f, wanted) : wanted;
+				start.Y += lift;
+				hover = std::clamp(under.Distance + lift - GROUND_CONTACT_OFFSET, 0.0f, hover);
+			}
+		}
+
+		// The move itself is of a capsule that reaches over the gap to the ground,
+		// with its middle half the gap lower.
+		const Vector3 sunk{0.0f, hover * 0.5f, 0.0f};
+		const Capsule standing{capsule.Radius, std::max(capsule.HalfSegment + hover * 0.5f, 0.0f)};
+		const Mover mover(world, standing);
+		const Vector3 begun = start - sunk;
+		Vector3 position = mover.Depenetrate(begun);
 		Vector3 resolved = velocity;
 		const bool rising = velocity.Y > RISING_SPEED;
 
@@ -448,8 +471,8 @@ namespace engine::physics {
 					// neither is one whose contact is higher than a step: a rounded
 					// base resting on the edge of a taller ledge sits lower than
 					// the edge, and would ride up it on the next tick.
-					const float feetBefore = position.Y - capsule.FeetOffset();
-					const float contact = landed.Y - capsule.HalfSegment - down.Normal.Y * capsule.Radius;
+					const float feetBefore = position.Y - standing.FeetOffset();
+					const float contact = landed.Y - standing.HalfSegment - down.Normal.Y * capsule.Radius;
 					if (forward > skin && down.Hit && walkable(mover.StoodOn(landed, down.Normal)) &&
 						rise > STEP_TOLERANCE && contact - feetBefore <= stepHeight + STEP_TOLERANCE) {
 						position = landed;
@@ -503,6 +526,8 @@ namespace engine::physics {
 
 		result.Velocity = resolved;
 		result.Frame = frame;
+		// A body that did not move keeps its very bytes.
+		position = position == begun ? start : position + sunk;
 		result.Frame.Position = position;
 		if (yawRate != 0.0f && delta > 0.0f)
 			result.Frame = CFrame(position) *

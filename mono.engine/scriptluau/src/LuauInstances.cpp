@@ -218,6 +218,7 @@ namespace engine::script {
 			{"OnParticleCollision", SignalKind::ParticleCollision},
 			{"OnTeleport", SignalKind::PlayerTeleport},
 			{"OriginMoved", SignalKind::OriginMoved},
+			{"PlatformStanding", SignalKind::HumanoidPlatformStanding},
 			{"PlayerAdded", SignalKind::PlayerAdded},
 			{"PlayerEnteredRegion", SignalKind::PlayerEnteredRegion},
 			{"PlayerLeftRegion", SignalKind::PlayerLeftRegion},
@@ -1219,9 +1220,13 @@ namespace engine::script {
 			note(FireSignal(state, SignalKind::HumanoidStateChanged, event.Humanoid, 2));
 			if (signals.LeftJumping) toggle(SignalKind::HumanoidJumping, event.Humanoid, false);
 			if (signals.LeftFreefall) toggle(SignalKind::HumanoidFreeFalling, event.Humanoid, false);
+			if (signals.LeftPlatformStand)
+				toggle(SignalKind::HumanoidPlatformStanding, event.Humanoid, false);
 			if (signals.Died) note(FireSignal(state, SignalKind::HumanoidDied, event.Humanoid, 0));
 			if (signals.EnteredJumping) toggle(SignalKind::HumanoidJumping, event.Humanoid, true);
 			if (signals.EnteredFreefall) toggle(SignalKind::HumanoidFreeFalling, event.Humanoid, true);
+			if (signals.EnteredPlatformStand)
+				toggle(SignalKind::HumanoidPlatformStanding, event.Humanoid, true);
 			if (signals.Running) {
 				lua_pushnumber(state, signals.RunningSpeed);
 				note(FireSignal(state, SignalKind::HumanoidRunning, event.Humanoid, 1));

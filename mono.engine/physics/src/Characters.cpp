@@ -5,6 +5,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Clock.hpp>
+#include <engine/physics/PlatformStand.hpp>
 #include <engine/physics/Ragdolls.hpp>
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -86,6 +87,25 @@ namespace engine::physics {
 			ecs::Phase::PostSimulation,
 			[](ecs::Store &store) {
 				if (!IsPhysicsPaused(store)) (void)CarrySeated(store);
+			},
+			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
+		);
+
+		// A platform standing character is loose for the whole step, and is seen in
+		// that state after it.
+		scheduler.Add(
+			"character.platform",
+			ecs::Phase::PreSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)StepPlatformStands(store);
+			},
+			ecs::SystemOrder{{}, {"character.seats"}, {"character.step", "scene.gravity"}}
+		);
+		scheduler.Add(
+			"character.platform.carry",
+			ecs::Phase::PostSimulation,
+			[](ecs::Store &store) {
+				if (!IsPhysicsPaused(store)) (void)CarryPlatformStands(store);
 			},
 			ecs::SystemOrder{{}, {}, {"wormhole.ride"}, {"physics.contacts"}}
 		);

@@ -4,8 +4,12 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/CollisionGroups.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+
+#include <algorithm>
+#include <cmath>
 
 namespace engine::scene::part_detail {
 
@@ -810,6 +814,62 @@ namespace engine::scene::part_detail {
 		};
 		return property;
 	}
+
+	// `Humanoid.HipHeight` and `Humanoid.PlatformStand`: fields the authority
+	// writes. On a replica a script may set them on its own active character,
+	// which sends the edit with its moves (`SetLocalHipHeight`), and on a rig it
+	// made itself.
+	//@{
+	PropertyDescriptor HipHeightProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("HipHeight");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Field;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			*static_cast<float *>(out) = HipHeightOf(store, instance);
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float asked = *static_cast<const float *>(value);
+			if (!store.Has<Humanoid>(instance) || std::isnan(asked)) return false;
+			const float height = std::clamp(asked, 0.0f, MAXIMUM_HIP_HEIGHT);
+			if (store.AdoptOnly() && !ecs::Store::IsPredicted(instance))
+				return SetLocalHipHeight(store, instance, height);
+			store.GetMutable<Humanoid>(instance)->HipHeight = height;
+			return true;
+		};
+		return property;
+	}
+
+	PropertyDescriptor PlatformStandProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("PlatformStand");
+		property.Type = PropertyType::Bool;
+		property.Size = sizeof(bool);
+		property.Kind = PropertyKind::Structural;
+		property.ReplicaLocalWrite = true;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Humanoid>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			*static_cast<bool *>(out) = PlatformStandOf(store, instance);
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			if (!store.Has<Humanoid>(instance)) return false;
+			const bool standing = *static_cast<const bool *>(value);
+			if (store.AdoptOnly() && !ecs::Store::IsPredicted(instance))
+				return SetLocalPlatformStand(store, instance, standing);
+			return SetPlatformStand(store, instance, standing);
+		};
+		return property;
+	}
+	//@}
 
 	// `Humanoid.Jump`: whether a jump is latched for the next step.
 	//

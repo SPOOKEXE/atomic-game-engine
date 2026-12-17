@@ -64,6 +64,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
@@ -2553,7 +2554,8 @@ namespace server {
 			// A character is moved from its player's intent, so its owner has no
 			// place to claim for it.
 			return engine::scene::NetworkOwnerOf(store, entity) == found->second.Instance &&
-				   !store.Has<engine::scene::CharacterRoot>(entity);
+				   !store.Has<engine::scene::CharacterRoot>(entity) &&
+				   !store.Has<engine::scene::CharacterHold>(entity);
 		});
 		// An owner says where its bodies are and how they move, and nothing else
 		// about them. `OwnedState` judges what it says.

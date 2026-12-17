@@ -23,7 +23,7 @@
 -- (BlendSpace2D over the velocity in the character's frame: Walk and Run
 -- forward, and WalkBackward, StrafeLeft and StrafeRight at both walk and run
 -- radius; speed-matched, sync group "Locomotion"), Jump, Fall, Land, Climb,
--- Sit and Dead (no clip, every track fades out; a ragdoll uses it too); an
+-- Sit and Dead (no clip, every track fades out; a ragdoll and a platform stand use it too); an
 -- "UpperBody" layer at Action priority holding the "Action" slot, masked to
 -- `Animate.UpperBody`; and a
 -- "FullBody" layer at Override priority holding the "FullBody" slot. Facing
@@ -116,6 +116,7 @@ function Animate.DefaultGraph(): AnimationGraph.Node
 				{ From = "*", To = "Dead", When = onState("Dead"), Duration = 0.2 },
 				{ From = "*", To = "Sit", When = onState("Seated"), Duration = 0.2 },
 				{ From = "*", To = "Dead", When = onState("Ragdoll"), Duration = 0.1 },
+				{ From = "*", To = "Dead", When = onState("PlatformStanding"), Duration = 0.1 },
 				{ From = "*", To = "Jump", When = onState("Jumping"), Duration = 0.1 },
 				{ From = "*", To = "Fall", When = onState("Freefall"), Duration = 0.2 },
 				{ From = "*", To = "Climb", When = onState("Climbing"), Duration = 0.2 },

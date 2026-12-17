@@ -618,13 +618,13 @@
 			"tags": [],
 			"members": [
 				{"kind":"property","name":"AutoRotate","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
-				{"kind":"method","name":"ChangeState","parameters":[{"name":"state","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"ChangeState","parameters":[{"name":"state","type":"EnumItem | string"}],"returns":"boolean"},
 				{"kind":"event","name":"Died","type":"DiedSignal","parameters":[]},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ExternalVelocity","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
 				{"kind":"event","name":"FreeFalling","type":"StateActiveSignal","parameters":[{"name":"active","type":"boolean"}]},
 				{"kind":"method","name":"GetState","parameters":[],"returns":"string"},
-				{"kind":"method","name":"GetStateEnabled","parameters":[{"name":"state","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"GetStateEnabled","parameters":[{"name":"state","type":"EnumItem | string"}],"returns":"boolean"},
 				{"kind":"property","name":"GroundNormal","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"GroundSnapDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Grounded","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
@@ -637,9 +637,11 @@
 				{"kind":"property","name":"MaxSlopeAngle","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"Move","parameters":[{"name":"direction","type":"Vector3"},{"name":"relativeToCamera","type":"boolean?"}],"returns":"()"},
 				{"kind":"property","name":"MoveDirection","type":"Vector3","writable":false,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"PlatformStand","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"event","name":"PlatformStanding","type":"StateActiveSignal","parameters":[{"name":"active","type":"boolean"}]},
 				{"kind":"property","name":"RootPart","type":"Instance","writable":true,"valueType":"Instance","storage":"computed"},
 				{"kind":"event","name":"Running","type":"RunningSignal","parameters":[{"name":"speed","type":"number"}]},
-				{"kind":"method","name":"SetStateEnabled","parameters":[{"name":"state","type":"string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
+				{"kind":"method","name":"SetStateEnabled","parameters":[{"name":"state","type":"EnumItem | string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
 				{"kind":"property","name":"SimulationTier","type":"string","writable":false,"valueType":"Name","storage":"computed"},
 				{"kind":"event","name":"StateChanged","type":"StateChangedSignal","parameters":[{"name":"old","type":"string"},{"name":"new","type":"string"}]},
 				{"kind":"property","name":"StepHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -5399,6 +5401,29 @@
 				{"name":"Left","value":0},
 				{"name":"Center","value":1},
 				{"name":"Right","value":2}
+			]
+		},
+		{
+			"name": "HumanoidStateType",
+			"items": [
+				{"name":"FallingDown","value":0},
+				{"name":"Ragdoll","value":1},
+				{"name":"GettingUp","value":2},
+				{"name":"Jumping","value":3},
+				{"name":"Swimming","value":4},
+				{"name":"Freefall","value":5},
+				{"name":"Flying","value":6},
+				{"name":"Landed","value":7},
+				{"name":"Running","value":8},
+				{"name":"RunningNoPhysics","value":9},
+				{"name":"StrafingNoPhysics","value":10},
+				{"name":"Climbing","value":11},
+				{"name":"Seated","value":12},
+				{"name":"PlatformStanding","value":13},
+				{"name":"Dead","value":14},
+				{"name":"Physics","value":15},
+				{"name":"None","value":16},
+				{"name":"Idle","value":17}
 			]
 		},
 		{

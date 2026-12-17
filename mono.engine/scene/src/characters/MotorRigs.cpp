@@ -117,9 +117,8 @@ namespace engine::scene {
 		}
 
 		// Gives a humanoid's root the capsule it stands on.
-		void StandOnCapsule(
-			ecs::Store &store, Entity root, const Humanoid &humanoid, const std::vector<Entity> &limbs
-		) {
+		void
+		StandOnCapsule(ecs::Store &store, Entity root, Humanoid &humanoid, const std::vector<Entity> &limbs) {
 			Collider *collider = store.GetMutable<Collider>(root);
 			const auto *bounds = store.Get<Bounds>(root);
 			const auto *placed = store.Get<Transform>(root);
@@ -135,6 +134,8 @@ namespace engine::scene {
 					reach = std::max(reach, size->HalfExtent.Y - centre.Y);
 				}
 			}
+			humanoid.CapsuleHipHeight = humanoid.HipHeight;
+			humanoid.StoodHipHeight = humanoid.HipHeight;
 			const float radius = std::min(std::max(bounds->HalfExtent.X, bounds->HalfExtent.Z), reach);
 			collider->Shape = ShapeKind::Capsule;
 			collider->Extent = Vector3{radius, reach - radius, radius};

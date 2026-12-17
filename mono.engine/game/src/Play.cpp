@@ -2,6 +2,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
@@ -24,11 +25,14 @@ namespace engine::game {
 				   script::ValidPortalTransferMotion(sample.Motion);
 		}
 		// A tag, three floats, a flag, the input step duration, three facing
-		// floats and the possession revision. Stated as a constant because
-		// `DecodeMoveInput` refuses anything else - see the header for why the
-		// length and not the tag alone is what separates this from a shot.
-		constexpr size_t MOVE_BYTES =
-			1 + 3 * sizeof(float) + 1 + sizeof(double) + 3 * sizeof(float) + sizeof(uint32_t);
+		// floats, the possession revision, and the edits: their flags and a height. Stated as a constant
+		// because `DecodeMoveInput` refuses anything else - see the header for why the length and not the tag
+		// alone is what separates this from a shot.
+		constexpr size_t MOVE_BYTES = 1 + 3 * sizeof(float) + 1 + sizeof(double) + 3 * sizeof(float) +
+									  sizeof(uint32_t) + 1 + sizeof(float);
+		// The bits of a move's edit flags.
+		constexpr uint8_t EDITS_HIP_HEIGHT = 1, EDITS_PLATFORM_STAND = 2, PLATFORM_STANDS = 4;
+
 		// The same, then the sender's followed crossing: a serial and a rotation.
 		constexpr size_t MOVE_TRANSIT_BYTES = MOVE_BYTES + sizeof(uint64_t) + 4 * sizeof(float);
 
@@ -88,6 +92,12 @@ namespace engine::game {
 		if (intent == nullptr) return move;
 		move.Direction = intent->Direction;
 		move.FacingDirection = intent->Facing;
+		if (const auto *edits = scene::LocalEditsOf(store, scene::LocalActiveHumanoid(store))) {
+			move.HipHeight = edits->HipHeight;
+			move.EditsHipHeight = edits->EditsHipHeight;
+			move.EditsPlatformStand = edits->EditsPlatformStand;
+			move.PlatformStand = edits->PlatformStand;
+		}
 		if (intent->HasTransit) {
 			const glm::quat seen = intent->TransitFrame.Rotation();
 			move.HasTransit = true;
@@ -112,6 +122,14 @@ namespace engine::game {
 		writer.WriteFloat(input.FacingDirection.Y);
 		writer.WriteFloat(input.FacingDirection.Z);
 		writer.WriteUInt32(input.PossessionRevision);
+		writer.WriteUInt8(
+			static_cast<uint8_t>(
+				(input.EditsHipHeight ? EDITS_HIP_HEIGHT : 0) |
+				(input.EditsPlatformStand ? EDITS_PLATFORM_STAND : 0) |
+				(input.PlatformStand ? PLATFORM_STANDS : 0)
+			)
+		);
+		writer.WriteFloat(input.HipHeight);
 		if (input.HasTransit) {
 			writer.WriteUInt64(input.TransitSerial);
 			for (const float lane : input.TransitRotation)
@@ -140,6 +158,11 @@ namespace engine::game {
 		input.FacingDirection.Y = reader.ReadFloat();
 		input.FacingDirection.Z = reader.ReadFloat();
 		input.PossessionRevision = reader.ReadUInt32();
+		const uint8_t edits = reader.ReadUInt8();
+		input.EditsHipHeight = (edits & EDITS_HIP_HEIGHT) != 0;
+		input.EditsPlatformStand = (edits & EDITS_PLATFORM_STAND) != 0;
+		input.PlatformStand = (edits & PLATFORM_STANDS) != 0;
+		input.HipHeight = reader.ReadFloat();
 		if (bytes.size() == MOVE_TRANSIT_BYTES) {
 			input.HasTransit = true;
 			input.TransitSerial = reader.ReadUInt64();
@@ -158,9 +181,10 @@ namespace engine::game {
 		if (!std::isfinite(input.Direction.X) || !std::isfinite(input.Direction.Y) ||
 			!std::isfinite(input.Direction.Z) || !std::isfinite(input.StepSeconds) || input.StepSeconds < 0 ||
 			!std::isfinite(input.FacingDirection.X) || !std::isfinite(input.FacingDirection.Y) ||
-			!std::isfinite(input.FacingDirection.Z)) {
+			!std::isfinite(input.FacingDirection.Z) || !std::isfinite(input.HipHeight)) {
 			return false;
 		}
+		input.HipHeight = std::clamp(input.HipHeight, 0.0f, scene::MAXIMUM_HIP_HEIGHT);
 		if (input.HasTransit) {
 			float length = 0.0f;
 			for (const float lane : input.TransitRotation) {
@@ -256,6 +280,13 @@ namespace engine::game {
 		if (move.PossessionRevision != scene::PossessionRevisionOf(store, player)) {
 			return forwarded;
 		}
+
+		// A player decides these two for its own character, as on Roblox.
+		if (move.EditsHipHeight && store.Get<scene::Humanoid>(rig->Humanoid)->HipHeight != move.HipHeight)
+			store.GetMutable<scene::Humanoid>(rig->Humanoid)->HipHeight = move.HipHeight;
+		if (move.EditsPlatformStand &&
+			store.Get<scene::Humanoid>(rig->Humanoid)->PlatformStand != move.PlatformStand)
+			(void)scene::SetPlatformStand(store, rig->Humanoid, move.PlatformStand);
 
 		const auto disposition = script::SchedulePortalPlayerMove(
 			store, player, move.Direction, move.Jump, inputTick, move.StepSeconds

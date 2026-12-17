@@ -5,6 +5,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Ownership.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
@@ -32,7 +33,8 @@ namespace engine::physics {
 		}
 
 		// The bodies `player` owns, whole assemblies in id order, at most
-		// `MAXIMUM_OWNED_BODIES`.
+		// `MAXIMUM_OWNED_BODIES`. Not one a platform standing character is part of,
+		// which the server moves and the character's prediction follows.
 		std::vector<Entity> OwnedBy(ecs::Store &store, Entity player, bool &full) {
 			std::vector<Entity> owned;
 			full = false;
@@ -41,7 +43,9 @@ namespace engine::physics {
 				if (assembly.Player != player) continue;
 				const bool whole =
 					std::all_of(assembly.Parts.begin(), assembly.Parts.end(), [&](Entity part) {
-						return store.Has<scene::Transform>(part) && !store.Has<scene::OutsideWorld>(part);
+						const auto *hold = store.Get<scene::CharacterHold>(part);
+						return store.Has<scene::Transform>(part) && !store.Has<scene::OutsideWorld>(part) &&
+							   (hold == nullptr || hold->Kind != scene::HoldKind::Platform);
 					});
 				if (!whole) continue;
 				if (owned.size() + assembly.Parts.size() > MAXIMUM_OWNED_BODIES) {

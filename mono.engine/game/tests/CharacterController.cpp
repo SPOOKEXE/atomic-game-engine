@@ -36,6 +36,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -321,6 +322,135 @@ TEST_CASE("a JavaScript world steps its characters in the Luau companion", "[gam
 	world.Tick(30);
 	CHECK(walker.Pose(world).Position.Z < -6.0f);
 	CHECK(walker.State(world) == "Running");
+}
+
+TEST_CASE("a script raises a character with HipHeight and lowers it again", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	World world(language);
+	world.Part(CFrame(Vector3{0.0f, 0.5f, -14.0f}), Vector3{20.0f, 1.0f, 20.0f});
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(5);
+	const auto set = [&](const std::string &height) {
+		const std::string call = language == script::Language::Luau ? ":" : ".";
+		const bool ran = world.Runtime->Run(
+			"workspace" + call + "FindFirstChildWhichIsA('Model')" + call +
+			"FindFirstChildWhichIsA('Humanoid').HipHeight = " + height
+		);
+		INFO(world.Runtime->LastError());
+		REQUIRE(ran);
+	};
+
+	set("2");
+	world.Tick(2);
+	CHECK(Feet(walker.Pose(world)) == Approx(2.0f).margin(0.05f));
+	CHECK(walker.Row(world).Grounded);
+	CHECK(walker.State(world) == "Idle");
+
+	// Up the kerb, over it, and off the ground in a jump as high as any.
+	walker.Steer(world, Vector3{0.0f, 0.0f, -1.0f});
+	world.Tick(45);
+	CHECK(walker.State(world) == "Running");
+	CHECK(Feet(walker.Pose(world)) == Approx(3.0f).margin(0.05f));
+	walker.Steer(world, Vector3{}, true);
+	world.Tick(10);
+	CHECK(Feet(walker.Pose(world)) > 3.5f);
+	walker.Steer(world, Vector3{});
+	world.Tick(120);
+	CHECK(walker.Row(world).Grounded);
+
+	// Let down onto the same ground, never in the air.
+	set("0");
+	world.Tick(1);
+	CHECK(walker.Row(world).Grounded);
+	CHECK(Feet(walker.Pose(world)) == Approx(1.0f).margin(0.05f));
+}
+
+TEST_CASE("a platform standing character is a loose body until it is let up", "[game][charactercontroller]") {
+	using namespace game_character_controller_test;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	World world(language);
+	scene::PrepareGravity(world.Store);
+	scene::RegisterGravitySystem(world.Systems);
+	const Walker walker(world, Vector3{0.0f, 0.0f, 0.0f});
+	world.Tick(5);
+	const auto run = [&](const std::string &luau, const std::string &javascript) {
+		const bool ran = world.Runtime->Run(
+			language == script::Language::Luau
+				? "local humanoid = "
+				  "workspace:FindFirstChildWhichIsA('Model'):FindFirstChildWhichIsA('Humanoid')\n" +
+					  luau
+				: "{ const humanoid = workspace.FindFirstChildWhichIsA('Model')"
+				  ".FindFirstChildWhichIsA('Humanoid');\n" +
+					  javascript + "}"
+		);
+		INFO(world.Runtime->LastError());
+		REQUIRE(ran);
+	};
+	run(R"(
+humanoid:SetAttribute('Heard', '')
+local function hear(what) humanoid:SetAttribute('Heard', humanoid:GetAttribute('Heard') .. what .. ' ') end
+humanoid.StateChanged:Connect(function(_, new) hear(new) end)
+humanoid.PlatformStanding:Connect(function(active) hear(tostring(active)) end)
+humanoid.PlatformStand = true
+humanoid.RootPart:SetLinearVelocity(Vector3.new(6, 8, 0))
+humanoid.RootPart:SetAngularVelocity(Vector3.new(0, 0, 4))
+)",
+		R"(
+humanoid.SetAttribute('Heard', '');
+const hear = (what) => humanoid.SetAttribute('Heard', humanoid.GetAttribute('Heard') + what + ' ');
+humanoid.StateChanged.Connect((before, after) => hear(after));
+humanoid.PlatformStanding.Connect((active) => hear(String(active)));
+humanoid.PlatformStand = true;
+humanoid.RootPart.SetLinearVelocity(Vector3.new(6, 8, 0));
+humanoid.RootPart.SetAngularVelocity(Vector3.new(0, 0, 4));
+)");
+	// Thrown, spinning, and deaf to its driver.
+	walker.Steer(world, Vector3{0.0f, 0.0f, -1.0f}, true);
+	world.Tick(20);
+	CHECK(walker.State(world) == "PlatformStanding");
+	CHECK(walker.Pose(world).Position.X == Approx(2.0f).margin(0.3f));
+	CHECK(std::abs(walker.Pose(world).Position.Z) < 0.1f);
+	CHECK(Feet(walker.Pose(world)) > 1.0f);
+	CHECK(walker.Pose(world).UpVector().Y < 0.8f);
+
+	// A script puts it somewhere and it falls from there, to lie on its side.
+	walker.Steer(world, Vector3{});
+	run("humanoid.RootPart.CFrame = CFrame.new(20, 8, 0) * CFrame.Angles(0, 0, math.rad(80))",
+		"humanoid.RootPart.CFrame = CFrame.new(20, 8, 0).mul(CFrame.Angles(0, 0, 80 * Math.PI / 180));");
+	world.Tick(1);
+	CHECK(walker.Pose(world).Position.X == Approx(20.0f).margin(0.5f));
+	world.Tick(180);
+	CHECK(std::abs(walker.Pose(world).UpVector().Y) < 0.3f);
+	CHECK(walker.State(world) == "PlatformStanding");
+
+	run("humanoid.PlatformStand = false", "humanoid.PlatformStand = false;");
+	world.Tick(30);
+	CHECK(walker.State(world) == "Idle");
+	CHECK(walker.Pose(world).UpVector().Y == Approx(1.0f).margin(1e-3f));
+	CHECK(Feet(walker.Pose(world)) == Approx(0.0f).margin(0.05f));
+	walker.Steer(world, Vector3{0.0f, 0.0f, -1.0f});
+	world.Tick(30);
+	CHECK(walker.Pose(world).Position.Z < -4.0f);
+
+	// The state and the property are one thing.
+	run(R"(
+local heard = humanoid:GetAttribute('Heard')
+assert(string.find(heard, '^PlatformStanding true ') and string.find(heard, ' false '), heard)
+assert(humanoid:ChangeState(Enum.HumanoidStateType.PlatformStanding))
+assert(humanoid.PlatformStand)
+)",
+		R"(
+const heard = humanoid.GetAttribute('Heard');
+if (!heard.startsWith('PlatformStanding true ') || !heard.includes(' false ')) throw new Error(heard);
+if (!humanoid.ChangeState(Enum.HumanoidStateType.PlatformStanding)) throw new Error('refused');
+if (!humanoid.PlatformStand) throw new Error('not set');
+)");
+	world.Tick(2);
+	run("assert(humanoid:GetState() == 'PlatformStanding'); humanoid:ChangeState('GettingUp'); "
+		"assert(not humanoid.PlatformStand)",
+		"if (humanoid.GetState() !== 'PlatformStanding') throw new Error('state'); "
+		"humanoid.ChangeState('GettingUp'); if (humanoid.PlatformStand) throw new Error('still');");
 }
 
 TEST_CASE("two characters walking at each other stop at each other", "[game][charactercontroller]") {

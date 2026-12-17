@@ -450,6 +450,10 @@ namespace engine::scene {
 			const std::array body{ecs::Components::Of<Humanoid>()};
 			const ecs::ClassId humanoidClass = ecs::Classes::Register("Humanoid", instance, body);
 
+			// Roblox's `HumanoidStateType`, accepted wherever a state name is. The
+			// state itself is a name, so a controller may have others.
+			ecs::EnumTable::Register("HumanoidStateType", HUMANOID_STATES);
+
 			// The key names, so a script can say `Enum.KeyCode.Space` and be told
 			// when it is wrong. **Generated from `Describe` rather than typed out
 			// beside the enum**, which is the rule `NormalId` already follows here

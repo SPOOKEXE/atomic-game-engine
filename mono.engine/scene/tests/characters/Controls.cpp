@@ -195,12 +195,11 @@ TEST_CASE("consuming taps clears both latches", "[scene][controls][aim]") {
 // that from `mono.server` with no clue which type is at fault; this reports it
 // by name.
 //
-// The two entities align the object to eight, so the three bools and the one
-// named `Reserved` byte land exactly on a boundary.
+// The two entities align the object to eight, so the four bools
+// land exactly on a boundary.
 TEST_CASE("a humanoid carries no unnamed padding", "[scene][controls]") {
 	CHECK(
-		sizeof(Humanoid) ==
-		2 * sizeof(Entity) + 3 * sizeof(Vector3) + 8 * sizeof(float) + 3 * sizeof(bool) + sizeof(uint8_t)
+		sizeof(Humanoid) == 2 * sizeof(Entity) + 3 * sizeof(Vector3) + 10 * sizeof(float) + 4 * sizeof(bool)
 	);
 	CHECK(sizeof(Humanoid) % alignof(Humanoid) == 0);
 }

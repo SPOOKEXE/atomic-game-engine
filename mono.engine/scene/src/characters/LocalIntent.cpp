@@ -108,6 +108,80 @@ namespace engine::scene {
 			intent->JumpPending = false;
 	}
 
+	namespace {
+		// The intent to write an edit of `humanoid` into, starting over when the
+		// last edits were another body's.
+		LocalMoveIntent *EditsFor(ecs::Store &store, ecs::Entity humanoid) {
+			if (humanoid == ecs::NULL_ENTITY || humanoid != LocalActiveHumanoid(store)) return nullptr;
+			LocalMoveIntent *intent = LocalIntentOf(store);
+			if (intent == nullptr) return nullptr;
+			if (intent->EditedHumanoid != humanoid) {
+				intent->EditsHipHeight = false;
+				intent->EditsPlatformStand = false;
+			}
+			intent->EditedHumanoid = humanoid;
+			intent->EditTick = 0;
+			return intent;
+		}
+	}
+
+	bool SetLocalHipHeight(ecs::Store &store, ecs::Entity humanoid, float height) {
+		LocalMoveIntent *intent = EditsFor(store, humanoid);
+		if (intent == nullptr) return false;
+		intent->HipHeight = height;
+		intent->EditsHipHeight = true;
+		return true;
+	}
+
+	bool SetLocalPlatformStand(ecs::Store &store, ecs::Entity humanoid, bool standing) {
+		LocalMoveIntent *intent = EditsFor(store, humanoid);
+		if (intent == nullptr) return false;
+		intent->PlatformStand = standing;
+		intent->EditsPlatformStand = true;
+		return true;
+	}
+
+	const LocalMoveIntent *LocalEditsOf(const ecs::Store &store, ecs::Entity humanoid) {
+		const auto *intent = store.Resource<LocalMoveIntent>();
+		if (intent == nullptr || humanoid == ecs::NULL_ENTITY || intent->EditedHumanoid != humanoid ||
+			!(intent->EditsHipHeight || intent->EditsPlatformStand))
+			return nullptr;
+		return intent;
+	}
+
+	float HipHeightOf(const ecs::Store &store, ecs::Entity humanoid) {
+		if (const auto *edits = LocalEditsOf(store, humanoid); edits != nullptr && edits->EditsHipHeight)
+			return edits->HipHeight;
+		const Humanoid *row = store.Get<Humanoid>(humanoid);
+		return row != nullptr ? row->HipHeight : 0.0f;
+	}
+
+	bool PlatformStandOf(const ecs::Store &store, ecs::Entity humanoid) {
+		if (const auto *edits = LocalEditsOf(store, humanoid); edits != nullptr && edits->EditsPlatformStand)
+			return edits->PlatformStand;
+		const Humanoid *row = store.Get<Humanoid>(humanoid);
+		return row != nullptr && row->PlatformStand;
+	}
+
+	void NoteLocalEditsSent(ecs::Store &store, uint64_t tick) {
+		const auto *intent = store.Resource<LocalMoveIntent>();
+		if (intent == nullptr || intent->EditTick != 0 ||
+			LocalEditsOf(store, intent->EditedHumanoid) == nullptr)
+			return;
+		store.ResourceMutable<LocalMoveIntent>()->EditTick = tick;
+	}
+
+	void SettleLocalEdits(ecs::Store &store, uint64_t oldestPending) {
+		const auto *held = store.Resource<LocalMoveIntent>();
+		if (held == nullptr || held->EditTick == 0 || (oldestPending != 0 && oldestPending <= held->EditTick))
+			return;
+		LocalMoveIntent *intent = store.ResourceMutable<LocalMoveIntent>();
+		intent->EditsHipHeight = false;
+		intent->EditsPlatformStand = false;
+		intent->EditedHumanoid = ecs::NULL_ENTITY;
+		intent->EditTick = 0;
+	}
+
 	Vector3 CameraRelative(const ecs::Store &store, const Vector3 &direction) {
 		const auto *active = store.Resource<ActiveCamera>();
 		const auto *placed = active == nullptr ? nullptr : store.Get<Transform>(active->Entity);
