@@ -244,6 +244,24 @@ TEST_CASE("PartitionCasters moves casters to the front and keeps world order", "
 	CHECK(engine::scene::PartitionCasters(instances, order) == 0);
 }
 
+TEST_CASE(
+	"OrderByLabel gives one order whatever order the world lists its rows in", "[scene][drawinstance]"
+) {
+	std::vector<DrawInstance> instances(6);
+	const uint32_t labels[] = {3, 0, 1, 2, 0, 1};
+	for (size_t index = 0; index < instances.size(); index++)
+		instances[index].ObjectLabel = labels[index];
+	std::vector<uint32_t> order = {0, 1, 2, 3, 4, 5};
+	engine::scene::OrderByLabel(instances, order);
+	// Rows without a label, and rows that share one, stay in world order.
+	CHECK(order == std::vector<uint32_t>{1, 4, 2, 5, 3, 0});
+
+	// An index past the end counts as a row without a label.
+	order = {0, 9, 2};
+	engine::scene::OrderByLabel(instances, order);
+	CHECK(order == std::vector<uint32_t>{9, 2, 0});
+}
+
 TEST_CASE("GroupByLook gathers each look and keeps its own order", "[scene][drawinstance]") {
 	constexpr uint32_t COUNT = 900;
 	std::vector<DrawInstance> instances(COUNT);

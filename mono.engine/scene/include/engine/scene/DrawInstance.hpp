@@ -478,6 +478,20 @@ namespace engine::scene {
 	// @return How many at the front of `order` cast a shadow.
 	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order);
 
+	// Orders opaque entries by their capture label, in place.
+	//
+	// The draw list follows the archetypes, whose order depends on everything the
+	// world held before. Two surfaces at one depth are decided by which is drawn
+	// first, so a labelled scene is drawn in the order of its authored ids and its
+	// captures do not depend on what came before it. Entries without a label keep
+	// their order and come first.
+	//
+	// Only for opaque instances: a blended order is back to front.
+	//
+	// @param instances The draw list the indices refer to.
+	// @param order     Indices into `instances`, reordered in place.
+	void OrderByLabel(std::span<const DrawInstance> instances, std::span<uint32_t> order);
+
 	// Storage `GroupByLook` reuses from one call to the next.
 	struct LookGrouping {
 		std::vector<uint64_t> Looks;

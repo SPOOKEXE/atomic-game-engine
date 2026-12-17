@@ -700,6 +700,13 @@ namespace engine::render {
 			State->VisibleInstances = Prepared.Instances;
 			State->DrawOrder.assign(ordered.begin(), ordered.end());
 		}
+		if (!source.ObjectLabels.empty()) {
+			ENGINE_PROFILE_CAT("order by label", core::ProfileCategory::Render);
+			const size_t opaque = std::min<size_t>(Prepared.OpaqueCount, State->DrawOrder.size());
+			scene::OrderByLabel(
+				State->VisibleInstances, std::span<uint32_t>(State->DrawOrder.data(), opaque)
+			);
+		}
 		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
 			ENGINE_PROFILE_CAT("eye body selection", core::ProfileCategory::Render);
 			size_t kept = 0, opaqueKept = 0;

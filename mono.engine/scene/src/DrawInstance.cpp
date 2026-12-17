@@ -539,6 +539,16 @@ namespace engine::scene {
 		}
 	}
 
+	void OrderByLabel(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
+		const auto label = [instances](uint32_t index) {
+			return index < instances.size() ? instances[index].ObjectLabel : 0;
+		};
+		const auto before = [&label](uint32_t left, uint32_t right) { return label(left) < label(right); };
+		if (!std::is_sorted(order.begin(), order.end(), before)) {
+			std::stable_sort(order.begin(), order.end(), before);
+		}
+	}
+
 	bool
 	GroupByLook(std::span<const DrawInstance> instances, std::span<uint32_t> order, LookGrouping &storage) {
 		// Fewer draws than this cost a frame next to nothing.
