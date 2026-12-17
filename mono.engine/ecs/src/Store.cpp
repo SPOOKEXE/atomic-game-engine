@@ -661,7 +661,7 @@ namespace engine::ecs {
 				}
 
 				QueryPlan::Match match;
-				match.Table = static_cast<uint32_t>(index);
+				match.Table = &State->Tables[index];
 				match.Positions.reserve(terms.Bound.size());
 
 				// Resolved in the caller's term order, so the iteration code
@@ -691,7 +691,7 @@ namespace engine::ecs {
 		}
 
 		for (const QueryPlan::Match &match : plan.Matches) {
-			Archetype &table = State->Tables[match.Table];
+			Archetype &table = *match.Table;
 			if (table.Rows() == 0) {
 				continue;
 			}

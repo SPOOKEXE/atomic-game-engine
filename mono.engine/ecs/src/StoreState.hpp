@@ -250,7 +250,11 @@ namespace engine::ecs {
 
 		// One entry per matching table.
 		struct Match {
-			uint32_t Table = 0;
+			// Held by address: `StoreState::Tables` only grows at its end, which
+			// moves none of them, and clearing it clears the plans too. A plan
+			// walks its empty tables on every visit, so finding one has to cost
+			// nothing.
+			Archetype *Table = nullptr;
 
 			// Where each term's column sits in that table, in the *caller's*
 			// term order rather than sorted order - so the iteration code can
@@ -283,7 +287,7 @@ namespace engine::ecs {
 		std::deque<std::string> DiagnosticNames;
 
 		// The tables. A deque so that a reference to one survives another being
-		// created - a query plan holds indices, but the flush path holds
+		// created: query plans keep their addresses, and the flush path holds
 		// references across an append.
 		std::deque<Archetype> Tables;
 
