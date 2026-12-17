@@ -252,7 +252,8 @@ namespace engine::spatial {
 		// Refuses generated cell entries before histogram or entry allocation. Failure
 		// empties the index; callers must abort the transaction that needed it.
 		bool Rebuild(std::span<const Proxy> proxies, TraversalBudget &budget, size_t maximumEntries);
-		// Runs the bounded serial rebuild; dispatcher is deliberately unused.
+		// The bounded `RebuildParallel`: the same index, charges and refusals as the
+		// bounded `Rebuild`.
 		// maximumEntries includes classified coarse entries later rejected by density.
 		// Fuel or entry-limit refusal returns false and clears the index, retaining capacity.
 		bool RebuildParallel(
@@ -287,7 +288,7 @@ namespace engine::spatial {
 			return BuildIndexBounded(budget, maximumEntries);
 		}
 
-		// Delegates to the bounded serial generated rebuild; dispatcher is unused.
+		// The bounded `RebuildGeneratedParallel`.
 		// Admits proxyCount before fill; the caller accounts for callback work.
 		// maximumEntries includes classified coarse entries later rejected by density.
 		// Fuel or entry-limit refusal returns false and clears the index, retaining capacity.
@@ -295,22 +296,31 @@ namespace engine::spatial {
 		bool RebuildGeneratedParallel(
 			size_t proxyCount,
 			Fill &&fill,
-			const RangeDispatcher &,
+			const RangeDispatcher &dispatcher,
 			bool suggestCellSize,
 			TraversalBudget &budget,
 			size_t maximumEntries
 		) {
-			return RebuildGenerated(
-				proxyCount, std::forward<Fill>(fill), suggestCellSize, budget, maximumEntries
-			);
+			if (!budget.Consume(proxyCount)) {
+				Clear();
+				return false;
+			}
+			Proxies.resize(proxyCount);
+			std::forward<Fill>(fill)(std::span<Proxy>(Proxies));
+			if (suggestCellSize) {
+				Spacing = SuggestGeneratedCellSize();
+				InverseSpacing = 1.0f / Spacing;
+			}
+			return BuildIndexParallel(dispatcher, &budget, maximumEntries);
 		}
 
-		// Replaces the contents through deterministic parallel classification and
-		// stable bucket radix passes when the scene is large enough for it to pay.
+		// Replaces the contents on the dispatcher's workers when the scene is large
+		// enough for it to pay: each shard of proxies puts its entries in the part
+		// of the table they belong to, then each part is sorted by bucket.
 		//
 		// The result is byte-for-byte equivalent to `Rebuild`: task order cannot
-		// change a bucket's proxy or cell order. A hierarchy or scratch-cap route
-		// that cannot use several logical shards rebuilds serially instead.
+		// change a bucket's proxy or cell order. A scene that needs a coarse level,
+		// or more scratch than the cap, rebuilds serially instead.
 		//
 		// @param proxies    Everything the index should hold, in any order.
 		// @param dispatcher Blocking range execution supplied by the caller.
@@ -448,25 +458,27 @@ namespace engine::spatial {
 		// index into `Proxies`. Every query tests all of them exactly once.
 		std::vector<uint32_t> Oversized;
 
-		// The radix path retains one temporary entry array, two key arrays, and
-		// 1024 counters per logical shard. The cap is checked against retained
-		// capacity before use, so a large grid falls back rather than keeping an
-		// unbounded rebuild workspace.
-		static constexpr size_t MAXIMUM_PARALLEL_SHARDS = 16;
-		std::vector<uint32_t> ParallelBucketScratch;
+		// What the parallel build keeps: the entries by part of the table, and how
+		// many each shard has for each part. A grid with more entries than fit in
+		// the cap builds serially, so this never grows past 8 MiB.
+		static constexpr size_t MAXIMUM_PARALLEL_SHARDS = 64;
+		static constexpr size_t MAXIMUM_PARALLEL_ENTRIES =
+			((size_t{8} << 20) - MAXIMUM_PARALLEL_SHARDS * 64 * sizeof(uint32_t)) / sizeof(Entry);
+		std::vector<uint32_t> ParallelHistogram;
 		std::vector<Entry> ParallelEntryScratch;
-		std::vector<uint32_t> ParallelKeys;
-		std::vector<uint32_t> ParallelKeyScratch;
+		std::array<uint32_t, 65> ParallelPartitionStart{};
 		std::array<size_t, MAXIMUM_PARALLEL_SHARDS> ParallelShardEntries{};
-		std::array<size_t, MAXIMUM_PARALLEL_SHARDS> ParallelShardEntryStarts{};
 		std::array<uint8_t, MAXIMUM_PARALLEL_SHARDS> ParallelShardBaseOnly{};
-		std::array<uint16_t, 1024> ParallelHighBins{};
+
+		struct ParallelBuild;
 
 		void BuildIndex();
 		bool BuildIndexBounded(TraversalBudget &budget, size_t maximumEntries);
 		template <bool Bounded> bool BuildIndexImpl(TraversalBudget *budget, size_t maximumEntries);
 		float SuggestGeneratedCellSize();
-		void BuildIndexParallel(const RangeDispatcher &dispatcher);
+		// @param budget What a bounded build is charged to, or null for an unbounded one.
+		bool
+		BuildIndexParallel(const RangeDispatcher &dispatcher, TraversalBudget *budget, size_t maximumEntries);
 
 		// The walk, the tests and the benchmark all read the arrays above, and
 		// not one of them is another module. Publishing the storage to reach it
@@ -541,6 +553,6 @@ namespace engine::spatial {
 			}
 		}
 
-		BuildIndexParallel(dispatcher);
+		BuildIndexParallel(dispatcher, nullptr, 0);
 	}
 }

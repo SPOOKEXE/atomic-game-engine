@@ -191,17 +191,13 @@ namespace engine::spatial {
 		}
 
 		static size_t ParallelScratchCapacity(const HashGrid &grid) {
-			return grid.ParallelBucketScratch.capacity() * sizeof(uint32_t) +
-				   grid.ParallelEntryScratch.capacity() * sizeof(HashGrid::Entry) +
-				   grid.ParallelKeys.capacity() * sizeof(uint32_t) +
-				   grid.ParallelKeyScratch.capacity() * sizeof(uint32_t);
+			return grid.ParallelHistogram.capacity() * sizeof(uint32_t) +
+				   grid.ParallelEntryScratch.capacity() * sizeof(HashGrid::Entry);
 		}
 
 		static size_t ParallelScratchBytes(const HashGrid &grid) {
-			return grid.ParallelBucketScratch.size() * sizeof(uint32_t) +
-				   grid.ParallelEntryScratch.size() * sizeof(HashGrid::Entry) +
-				   grid.ParallelKeys.size() * sizeof(uint32_t) +
-				   grid.ParallelKeyScratch.size() * sizeof(uint32_t);
+			return grid.ParallelHistogram.size() * sizeof(uint32_t) +
+				   grid.ParallelEntryScratch.size() * sizeof(HashGrid::Entry);
 		}
 
 		// Which bucket a cell lands in, for a test that needs to force a collision.

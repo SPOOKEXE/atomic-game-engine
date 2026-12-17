@@ -449,6 +449,7 @@ namespace engine::physics {
 			falling,
 		};
 		if (dynamicSweep) {
+			ENGINE_PROFILE_CAT("physics.continuous.index", core::ProfileCategory::Physics);
 			RebuildPhysicsGridParallel(scope, movingIndex, proxies, GRID_DISPATCHER);
 		}
 		// Every proxy of one index, so no query can overflow.

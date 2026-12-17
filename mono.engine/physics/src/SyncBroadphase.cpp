@@ -132,11 +132,6 @@ namespace engine::physics {
 		std::vector<core::AABB> &previous = PipelineInternals::PreviousDynamicBounds(*world);
 		std::vector<ecs::Entity> &previousOwners = PipelineInternals::PreviousDynamicOwners(*world);
 		const bool treeWasActive = PipelineInternals::DynamicTreeActive(*world);
-		dynamicBounds.clear();
-		speculativeBounds.clear();
-		dynamicProxies.clear();
-		dynamicRecords.clear();
-		dynamicShapes.clear();
 
 		// Resolved once for the walk rather than per collider, which is the same
 		// decision the solver makes about `scene::SurfaceTable`.
@@ -211,6 +206,8 @@ namespace engine::physics {
 					// place in the iteration is its proxy index and rows fill on
 					// workers. The result is the same arrays the serial walk writes.
 					if (localCounts.Total == 0 && exactRows) {
+						// The last tick's rows stay until they are written over. Making
+						// empty ones first is serial work as large as the fill.
 						dynamicRecords.reserve(dynamicCount);
 						dynamicShapes.reserve(dynamicCount);
 						dynamicRecords.resize(dynamicCount);
@@ -247,6 +244,8 @@ namespace engine::physics {
 							);
 						return;
 					}
+					dynamicRecords.clear();
+					dynamicShapes.clear();
 					size_t written = 0;
 					Scoped(
 						store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(),
@@ -285,6 +284,8 @@ namespace engine::physics {
 			}
 			const auto gather = [&](auto &&writeProxy) {
 				ENGINE_PROFILE_CAT("physics.gather-dynamic", core::ProfileCategory::Physics);
+				dynamicRecords.clear();
+				dynamicShapes.clear();
 				size_t written = 0;
 				Scoped(
 					store.Query<const scene::Transform, const scene::Collider, const scene::Motion>(), scope
