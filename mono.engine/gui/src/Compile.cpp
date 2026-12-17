@@ -36,6 +36,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::gui {
@@ -1103,21 +1104,73 @@ namespace engine::gui {
 			return running;
 		}
 
+		// Which collector each instance was found under. Open addressing in one
+		// block: it is filled with every instance of the interface and dropped
+		// again, and a node for each would cost more than the folding it is for.
+		class CollectorIndex {
+		  public:
+			static constexpr int32_t UNKNOWN = -2;
+
+			// What `Set` was told about `entity`, or `UNKNOWN`.
+			int32_t Find(Entity entity) const {
+				if (Slots.empty()) return UNKNOWN;
+				const Slot &slot = Slots[At(entity)];
+				return slot.Key == entity ? slot.Value : UNKNOWN;
+			}
+
+			// `entity` is not null and has not been set before.
+			void Set(Entity entity, int32_t value) {
+				if ((Count + 1) * 2 > Slots.size()) Grow();
+				Slots[At(entity)] = {entity, value};
+				Count++;
+			}
+
+		  private:
+			struct Slot {
+				Entity Key;
+				int32_t Value = UNKNOWN;
+			};
+
+			// Where `entity` is, or the empty slot it would take.
+			size_t At(Entity entity) const {
+				const size_t mask = Slots.size() - 1;
+				size_t at = static_cast<size_t>((entity.Id * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+				while (Slots[at].Key != ecs::NULL_ENTITY && Slots[at].Key != entity)
+					at = (at + 1) & mask;
+				return at;
+			}
+
+			void Grow() {
+				std::vector<Slot> old(std::max<size_t>(Slots.size() * 2, 1024));
+				old.swap(Slots);
+				for (const Slot &slot : old) {
+					if (slot.Key != ecs::NULL_ENTITY) Slots[At(slot.Key)] = slot;
+				}
+			}
+
+			std::vector<Slot> Slots;
+			size_t Count = 0;
+		};
+
 		// One running stamp per collector, filled by walking the rows once.
 		//
 		// A row belongs to every collector at or above it. The nearest one is
 		// remembered per instance, so the climb up the tree happens once rather
 		// than once for each component and each collector. A null collector
 		// stands for the whole world and has to be the only one.
+		//
+		// With `shared`, rows under none of the collectors are folded into every
+		// stamp: a theme, the focused element or a template may be read by any of
+		// them.
 		class CollectorStamps {
 		  public:
-			CollectorStamps(Store &store, std::span<const Entity> collectors)
-				: Source(store), Collectors(collectors), Values(collectors.size()), Moving(collectors.size()),
-				  Outer(collectors.size(), NONE),
-				  Whole(collectors.size() == 1 && collectors[0] == ecs::NULL_ENTITY) {
+			CollectorStamps(Store &store, std::span<const Entity> collectors, bool shared = false)
+				: Source(store), Collectors(collectors), Values(collectors.size() + (shared ? 1 : 0)),
+				  Moving(Values.size()), Outer(collectors.size(), NONE),
+				  Whole(collectors.size() == 1 && collectors[0] == ecs::NULL_ENTITY), Shared(shared) {
 				if (Whole) return;
 				for (size_t index = 0; index < collectors.size(); index++) {
-					Nearest.emplace(collectors[index], static_cast<int32_t>(index));
+					Nearest.Set(collectors[index], static_cast<int32_t>(index));
 				}
 				for (size_t index = 0; index < collectors.size(); index++) {
 					Outer[index] = NearestTo(store.ParentOf(collectors[index]));
@@ -1129,9 +1182,25 @@ namespace engine::gui {
 					visit(size_t{0});
 					return;
 				}
-				for (int32_t at = NearestTo(entity); at != NONE; at = Outer[static_cast<size_t>(at)]) {
+				int32_t at = NearestTo(entity);
+				if (at == NONE && Shared) visit(Collectors.size());
+				for (; at != NONE; at = Outer[static_cast<size_t>(at)]) {
 					visit(static_cast<size_t>(at));
 				}
+			}
+
+			// Folds what every collector shares into each of them.
+			void Share() {
+				if (!Shared) return;
+				for (size_t index = 0; index < Collectors.size(); index++) {
+					Values[index] = Fold(Values[index], Values.back());
+					Moving[index] |= Moving.back();
+				}
+			}
+
+			// The collector this one sits inside, or a negative number.
+			int32_t OuterOf(size_t index) const {
+				return Outer[index];
 			}
 
 			template <class T> void Rows() {
@@ -1160,22 +1229,23 @@ namespace engine::gui {
 				Climbed.clear();
 				int32_t found = NONE;
 				for (Entity at = entity; at != ecs::NULL_ENTITY; at = Source.ParentOf(at)) {
-					if (const auto known = Nearest.find(at); known != Nearest.end()) {
-						found = known->second;
+					if (const int32_t known = Nearest.Find(at); known != CollectorIndex::UNKNOWN) {
+						found = known;
 						break;
 					}
 					Climbed.push_back(at);
 				}
 				for (const Entity at : Climbed) {
-					Nearest.emplace(at, found);
+					Nearest.Set(at, found);
 				}
 				return found;
 			}
 
 			std::vector<int32_t> Outer;
-			std::unordered_map<Entity, int32_t> Nearest;
+			CollectorIndex Nearest;
 			std::vector<Entity> Climbed;
 			bool Whole;
+			bool Shared;
 		};
 
 		// --- the flatten -----------------------------------------------------
@@ -3176,7 +3246,8 @@ namespace engine::gui {
 				work.SignaturePlans++;
 			}
 
-			for (size_t index = 0; index < stamps.Values.size(); index++) {
+			stamps.Share();
+			for (size_t index = 0; index < stamps.Collectors.size(); index++) {
 				if (stamps.Moving[index] != 0) {
 					stamps.Values[index] = Fold(stamps.Values[index], static_cast<float>(request.Seconds));
 				}
@@ -3263,6 +3334,40 @@ namespace engine::gui {
 		}
 	}
 
+	// Moves one collector's commands out of the last list, rebasing the indices
+	// its operations and gradients are held by.
+	void Compiled::KeepCommands(const PaintedCollector &kept, DrawList &from, DrawList &to) {
+		const size_t firstCommand = to.Commands.size();
+		const size_t firstGradient = to.Gradients.size();
+		const auto move =
+			[]<class T>(std::vector<T> &source, size_t first, size_t count, std::vector<T> &out) {
+				const auto begin = source.begin() + static_cast<std::ptrdiff_t>(first);
+				out.insert(
+					out.end(),
+					std::make_move_iterator(begin),
+					std::make_move_iterator(begin + static_cast<std::ptrdiff_t>(count))
+				);
+			};
+		move(from.Commands, kept.FirstCommand, kept.Commands, to.Commands);
+		move(from.Gradients, kept.FirstGradient, kept.Gradients, to.Gradients);
+		move(from.Operations, kept.FirstOperation, kept.Operations, to.Operations);
+		to.Elements += kept.Elements;
+
+		if (firstGradient != kept.FirstGradient) {
+			for (size_t index = firstCommand; index < to.Commands.size(); index++) {
+				int32_t &gradient = to.Commands[index].Gradient;
+				if (gradient >= 0) {
+					gradient +=
+						static_cast<int32_t>(firstGradient) - static_cast<int32_t>(kept.FirstGradient);
+				}
+			}
+		}
+		for (size_t index = to.Operations.size() - kept.Operations; index < to.Operations.size(); index++) {
+			to.Operations[index].Command += firstCommand;
+			to.Operations[index].Command -= kept.FirstCommand;
+		}
+	}
+
 	bool Compiled::Rebuild(Store &store, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui compile", engine::core::ProfileCategory::ECS);
 		const auto commitDamage = [&] {
@@ -3272,25 +3377,11 @@ namespace engine::gui {
 			// changed, so a rebuild does not scan every row a second time. A
 			// stamp folds more than the collector does, which can only damage
 			// more often - the safe direction.
-			const bool single = store.CountMatching<Layer>() == 1;
 			if (BuildDamage(List, DamagePrevious, next, regions, [&](std::vector<DamageBaseline> &painted) {
-					if (single) {
-						for (DamageBaseline &region : painted)
-							region.Signature = Stamp;
-						return;
-					}
-					std::vector<Entity> collectors;
-					for (const DamageBaseline &region : painted) {
-						// One collector can paint both on screen and in space.
-						if (std::ranges::find(collectors, region.Collector) == collectors.end()) {
-							collectors.push_back(region.Collector);
-						}
-					}
-					CollectorStamps stamps(store, collectors);
-					ScanSignatures(stamps, request, Plan, WorkDone);
 					for (DamageBaseline &region : painted) {
-						const auto at = std::ranges::find(collectors, region.Collector);
-						region.Signature = stamps.Values[static_cast<size_t>(at - collectors.begin())];
+						const auto at =
+							std::ranges::find(Painted, region.Collector, &PaintedCollector::Collector);
+						region.Signature = at != Painted.end() ? at->Signature : Stamp;
 					}
 				})) {
 				DamagePrevious = std::move(next);
@@ -3315,6 +3406,7 @@ namespace engine::gui {
 			// next valid request rebuild from an invalid cache state.
 			Fresh = false;
 			NoCollectors = true;
+			Painted.clear();
 			List.Commands.clear();
 			List.Operations.clear();
 			List.Gradients.clear();
@@ -3363,6 +3455,7 @@ namespace engine::gui {
 			NoCollectors = true;
 			Stamp = 0;
 			Fresh = false;
+			Painted.clear();
 			Built++;
 			List.Commands.clear();
 			List.Operations.clear();
@@ -3414,6 +3507,44 @@ namespace engine::gui {
 		core::Metrics::Count(moving ? "gui.compile.built.moving" : "gui.compile.built.changed", 1.0);
 		ENGINE_TRACE("rebuilding: signature {} -> {}, {}", Stamp, stamp, moving ? "animating" : "changed");
 
+		// Which collectors have to be built again. A change usually sits in one
+		// `ScreenGui` while the others, often the larger part of the interface,
+		// read nothing that moved.
+		std::vector<PaintedCollector> painted;
+		std::vector<Entity> dirty;
+		{
+			std::vector<Entity> layers;
+			store.Each<const Layer>([&](Entity entity, const Layer &) {
+				if (!SourceRow(store, entity)) layers.push_back(entity);
+			});
+			if (layers.size() > 1) {
+				CollectorStamps stamps(store, layers, true);
+				ScanSignatures(stamps, request, Plan, WorkDone);
+				std::vector<uint8_t> changed(layers.size());
+				for (size_t index = 0; index < layers.size(); index++) {
+					// A host resolves the canvas of a collector in the world, and
+					// layout reads it.
+					uint64_t signature = stamps.Values[index];
+					if (const SpatialCanvas *canvas = store.Get<SpatialCanvas>(layers[index])) {
+						signature = Fold(Fold(signature, canvas->Size), canvas->Visible);
+					}
+					painted.push_back({.Collector = layers[index], .Signature = signature});
+					const auto before =
+						std::ranges::find(Painted, layers[index], &PaintedCollector::Collector);
+					changed[index] = !Fresh || before == Painted.end() || before->Signature != signature;
+				}
+				for (size_t index = 0; index < layers.size(); index++) {
+					// Laying out a collector lays out the ones inside it.
+					bool build = changed[index] != 0;
+					for (int32_t outer = stamps.OuterOf(index); outer >= 0 && !build;
+						 outer = stamps.OuterOf(static_cast<size_t>(outer))) {
+						build = changed[static_cast<size_t>(outer)] != 0;
+					}
+					if (build) dirty.push_back(layers[index]);
+				}
+			}
+		}
+
 		Stamp = stamp;
 		const bool layoutChanged = !Fresh || layoutStamp != LayoutStamp;
 		LayoutStamp = layoutStamp;
@@ -3425,11 +3556,25 @@ namespace engine::gui {
 		};
 		if (layoutChanged) {
 			WorkDone.Layouts++;
-			Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
+			// Another compiler may have laid this world out for another screen
+			// since, and then no row can be trusted to be this one's.
+			const LayoutMemory *memory = store.Resource<LayoutMemory>();
+			if (memory != nullptr && memory->Passes == LayoutPass && dirty.size() < painted.size()) {
+				detail::LayoutChanged(
+					store, request.Display, request.Seconds, resolution, request.PluginOverlays, dirty
+				);
+			} else {
+				Layout(store, request.Display, request.Seconds, resolution, request.PluginOverlays);
+			}
+			LayoutPass = store.Resource<LayoutMemory>()->Passes;
 		} else {
 			detail::ConfirmLayout(store);
 		}
 
+		// Taken out first, so a walk that throws leaves nothing that claims to
+		// describe the half-built list.
+		const std::vector<PaintedCollector> last = std::exchange(Painted, {});
+		std::swap(List, Previous);
 		List.Commands.clear();
 		List.Operations.clear();
 		List.Gradients.clear();
@@ -3480,6 +3625,27 @@ namespace engine::gui {
 
 			const size_t first = List.Commands.size();
 
+			const auto record = std::ranges::find(painted, collector, &PaintedCollector::Collector);
+			if (record != painted.end()) {
+				record->Painted = true;
+				record->FirstCommand = first;
+				record->FirstOperation = List.Operations.size();
+				record->FirstGradient = List.Gradients.size();
+				const auto before = std::ranges::find(last, collector, &PaintedCollector::Collector);
+				if (before != last.end() && before->Painted &&
+					std::ranges::find(dirty, collector) == dirty.end()) {
+					record->Elements = before->Elements;
+					record->Commands = before->Commands;
+					record->Operations = before->Operations;
+					record->Gradients = before->Gradients;
+					KeepCommands(*before, Previous, List);
+					WorkDone.CollectorsKept++;
+					continue;
+				}
+			}
+			const size_t elements = List.Elements;
+			WorkDone.CollectorsWalked++;
+
 			std::vector<Entity> roots;
 			store.EachChild(collector, [&](Entity child) {
 				if (store.IsA(child, ids.Object)) {
@@ -3515,7 +3681,14 @@ namespace engine::gui {
 					}
 				);
 			}
+			if (record != painted.end()) {
+				record->Elements = List.Elements - elements;
+				record->Commands = List.Commands.size() - first;
+				record->Operations = List.Operations.size() - record->FirstOperation;
+				record->Gradients = List.Gradients.size() - record->FirstGradient;
+			}
 		}
+		Painted = std::move(painted);
 
 		RestoreVirtualFocus(store, List);
 
@@ -3606,8 +3779,12 @@ namespace engine::gui {
 		// The paint position, written back so a panel or a test can ask why one
 		// element covered another. Read by nothing on the drawing path.
 		for (size_t index = 0; index < List.Commands.size(); index++) {
-			if (Resolved *value = store.GetMutable<Resolved>(List.Commands[index].Source)) {
-				value->Order = static_cast<int32_t>(index);
+			const Entity source = List.Commands[index].Source;
+			// The last of an element's commands is the one that names its place.
+			if (index + 1 < List.Commands.size() && List.Commands[index + 1].Source == source) continue;
+			const Resolved *value = store.Get<Resolved>(source);
+			if (value != nullptr && value->Order != static_cast<int32_t>(index)) {
+				store.GetMutable<Resolved>(source)->Order = static_cast<int32_t>(index);
 			}
 		}
 
@@ -3632,6 +3809,8 @@ namespace engine::gui {
 
 	bool Compiled::RebuildCollector(Store &store, Entity collector, const CompileRequest &request) {
 		ENGINE_PROFILE_CAT("gui collector compile", engine::core::ProfileCategory::ECS);
+		// `List` is this collector's alone now, whatever `Rebuild` left in it.
+		Painted.clear();
 		detail::ArrangeNodeCanvases(store);
 		const auto commitDamage = [&] {
 			std::vector<DamageBaseline> next;

@@ -38,6 +38,11 @@ replicates it.
 - When in doubt, change the signature. A spurious rebuild is cheap, a collision
   shows a stale interface.
 - Honour `false` from `Compiled::Rebuild` and upload nothing.
+- `Rebuild` keeps the commands and the layout of a collector whose own stamp
+  repeats. If a collector starts to read a row that is in a different collector,
+  fold that row into the stamp of the reader. Rows that are in no collector go
+  into every stamp. `tests/CompileCollectors.cpp` compares the kept list with a
+  full compile.
 - A production caller sets `CompileRequest::ScreenGuis`. The default admits
   templates and live copies together. `PlayerGui` also needs `Viewer`, and a null
   viewer admits nothing.

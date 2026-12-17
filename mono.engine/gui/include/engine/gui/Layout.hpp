@@ -33,6 +33,7 @@
 #include <engine/gui/TextResolution.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -267,6 +268,10 @@ namespace engine::gui {
 
 		// What the layout components had been through when it finished.
 		uint64_t Versions = 0;
+
+		// How many times the world's collectors have been laid out. A caller that
+		// remembers its own pass can tell whether the rows are still its answer.
+		uint64_t Passes = 0;
 	};
 
 	// Where an element is now, with every write since the last layout counted.
@@ -288,5 +293,20 @@ namespace engine::gui {
 		// Says the last layout still describes the world. A compile that found
 		// nothing to lay out calls it, so a read does not resolve again.
 		void ConfirmLayout(ecs::Store &store);
+
+		// `Layout` for some of the world's collectors. The rest keep the rows
+		// they have, so this is only for a caller that knows the last pass was
+		// its own and that nothing the others read has changed.
+		//
+		// @param changed The collectors to lay out, any nested in one included.
+		// @return The elements placed.
+		size_t LayoutChanged(
+			ecs::Store &store,
+			const Screen &screen,
+			double seconds,
+			const TextResolutionRequest &text,
+			bool pluginOverlays,
+			std::span<const ecs::Entity> changed
+		);
 	}
 }

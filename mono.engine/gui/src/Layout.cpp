@@ -2926,7 +2926,10 @@ namespace engine::gui {
 			memory.Locale = text.Locale;
 			memory.StudioMissingLocalizationMarker = text.StudioMissingLocalizationMarker;
 			// A panel is one collector, so it says nothing about the rest.
-			if (panel == ecs::NULL_ENTITY) memory.Versions = LayoutVersions(store);
+			if (panel == ecs::NULL_ENTITY) {
+				memory.Versions = LayoutVersions(store);
+				memory.Passes++;
+			}
 		}
 
 		// Resolves one element without writing. Returns whether it has a place.
@@ -3097,6 +3100,151 @@ namespace engine::gui {
 		}
 	}
 
+	namespace {
+		// Every collector, or the ones in `changed` when it is given.
+		size_t LayoutWorld(
+			Store &store,
+			const Screen &screen,
+			double seconds,
+			const TextResolutionRequest &text,
+			bool pluginOverlays,
+			const std::span<const Entity> *changed
+		) {
+			ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::ECS);
+
+			// Forces the class table up before the first `IsA` below, which is
+			// what makes a store that has never seen this module still lay out.
+			LayoutClasses();
+			PublishScreen(store, screen);
+			// Node canvases place their `Rows` ports and widgets before anything
+			// resolves. A compile has already done so; a host laying out alone has not.
+			detail::ArrangeNodeCanvases(store);
+			TextResolutionRequest scaledText = text;
+			if (ValidDisplay(screen)) {
+				scaledText.LayoutScale *= screen.TextScale;
+			}
+
+			// **The only two places in this module that read the clock, and both
+			// are here rather than in the walk.** Each turns elapsed seconds into a
+			// number - a page's `Alpha`, a canvas's spring - so everything below
+			// places rectangles exactly as it did before any of this existed.
+			ReconcileVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
+			AdvancePages(store, seconds);
+			AdvanceScrolling(store, seconds);
+			AdvancePresentationAnimations(store, seconds);
+
+			// **Cleared first, then set by the walk.** Anything the walk does not
+			// reach is an orphan - an element a script created and has not
+			// parented, one under a `Part`, one beneath a disabled collector or an
+			// invisible ancestor - and Roblox draws none of those.
+			//
+			// A sweep rather than a hook on every parenting path, which is
+			// `scene::Visibility`'s argument in as many words: ancestry is not
+			// local, and the path that gets missed is the one where an element
+			// draws after being detached. One pass over a packed column, against a
+			// recursion per hidden subtree.
+			//
+			// **Only the flag is cleared.** The rectangles stay, so an element
+			// scrolled out of view is distinguishable from one never laid out -
+			// `Resolved`'s own comment gives the reason.
+			//
+			// Plugin overlays left out of this pass keep their flags too: another
+			// view of this world lays them out and draws them.
+			std::vector<Entity> keptOverlays;
+			if (!pluginOverlays) {
+				store.Each<const Layer>([&](Entity entity, const Layer &) {
+					if (IsPluginOverlay(store, entity)) keptOverlays.push_back(entity);
+				});
+			}
+			const auto kept = [&](Entity entity) {
+				return std::any_of(keptOverlays.begin(), keptOverlays.end(), [&](Entity overlay) {
+					return entity == overlay || store.IsDescendantOf(entity, overlay);
+				});
+			};
+			const auto hide = [&](Entity entity, Resolved &resolved) {
+				if (!IsPlayerGuiSource(store, entity) && (keptOverlays.empty() || !kept(entity)))
+					resolved.Rendered = false;
+			};
+			if (changed == nullptr) {
+				store.Each<Resolved>(hide);
+			} else {
+				const auto hideRow = [&](Entity entity) {
+					if (Resolved *resolved = store.GetMutable<Resolved>(entity)) hide(entity, *resolved);
+				};
+				for (const Entity collector : *changed) {
+					hideRow(collector);
+					store.EachDescendant(collector, hideRow);
+				}
+			}
+
+			// **Collected before anything is written.** `Place` writes `Resolved`,
+			// which can move a row between archetypes the first time a node gets
+			// one - and moving a row out from under the query walking it is exactly
+			// what `Store::Each`'s deferral exists to prevent. A vector of handles
+			// costs one allocation per frame against a class of bug that only
+			// appears once a UI is big enough to span two archetypes.
+			std::vector<Entity> collectors;
+			{
+				ENGINE_HEAP_SCOPE("gui collector handle snapshot");
+				store.Each<const Layer>([&](Entity entity, const Layer &) {
+					if (changed != nullptr && std::ranges::find(*changed, entity) == changed->end()) return;
+					if (!IsPlayerGuiSource(store, entity)) collectors.push_back(entity);
+				});
+				// Draw order, and stable so two collectors sharing a `DisplayOrder`
+				// keep the order the store held them in rather than swapping between
+				// frames as archetypes reshuffle.
+				std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
+					const Layer *a = store.Get<Layer>(left);
+					const Layer *b = store.Get<Layer>(right);
+					return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
+				});
+			}
+
+			size_t placed = 0;
+
+			const LayoutIds &ids = LayoutClasses();
+			const Pass walk{.Text = scaledText, .Output = &store};
+
+			for (const Entity collector : collectors) {
+				const Layer *layer = store.Get<Layer>(collector);
+				Canvas canvas;
+				Rect clip;
+				CanvasTransform transform;
+
+				// **Where it sits decides whether it draws at all**, before
+				// anything asks how big it is. A `SurfaceGui` or a `BillboardGui`
+				// hangs off something in the world, so `Workspace` is a legal home
+				// for it; a `ScreenGui` is the viewer's own overlay and is not in
+				// the world at all, so it is not.
+				const bool spatial =
+					store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
+
+				const bool drawn = layer != nullptr && layer->Enabled &&
+								   Contained(store, collector, spatial) &&
+								   (pluginOverlays || !IsPluginOverlay(store, collector)) &&
+								   CanvasFor(store, collector, screen, canvas, clip, transform);
+
+				if (!drawn) {
+					continue;
+				}
+
+				placed += PlaceCollector(store, collector, canvas, clip, transform, walk);
+			}
+
+			// Per layout pass rather than per frame: `Compiled::Rebuild` only calls
+			// this when the signature moved, so the rate reads as work done rather
+			// than as a number multiplied by the frame rate.
+			//
+			// **Nothing at all when nothing was placed**, because a client with no
+			// interface lays out zero elements on every frame and neither the
+			// counter's lock nor the line is worth paying for that.
+			RefreshVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
+			Remember(store, ecs::NULL_ENTITY, screen, text);
+			ReportPlaced(placed);
+			return placed;
+		}
+	}
+
 	size_t Layout(
 		Store &store,
 		const Screen &screen,
@@ -3104,125 +3252,20 @@ namespace engine::gui {
 		const TextResolutionRequest &text,
 		bool pluginOverlays
 	) {
-		ENGINE_PROFILE_CAT("gui layout", engine::core::ProfileCategory::ECS);
+		return LayoutWorld(store, screen, seconds, text, pluginOverlays, nullptr);
+	}
 
-		// Forces the class table up before the first `IsA` below, which is
-		// what makes a store that has never seen this module still lay out.
-		LayoutClasses();
-		PublishScreen(store, screen);
-		// Node canvases place their `Rows` ports and widgets before anything
-		// resolves. A compile has already done so; a host laying out alone has not.
-		detail::ArrangeNodeCanvases(store);
-		TextResolutionRequest scaledText = text;
-		if (ValidDisplay(screen)) {
-			scaledText.LayoutScale *= screen.TextScale;
+	namespace detail {
+		size_t LayoutChanged(
+			Store &store,
+			const Screen &screen,
+			double seconds,
+			const TextResolutionRequest &text,
+			bool pluginOverlays,
+			std::span<const Entity> changed
+		) {
+			return LayoutWorld(store, screen, seconds, text, pluginOverlays, &changed);
 		}
-
-		// **The only two places in this module that read the clock, and both
-		// are here rather than in the walk.** Each turns elapsed seconds into a
-		// number - a page's `Alpha`, a canvas's spring - so everything below
-		// places rectangles exactly as it did before any of this existed.
-		ReconcileVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
-		AdvancePages(store, seconds);
-		AdvanceScrolling(store, seconds);
-		AdvancePresentationAnimations(store, seconds);
-
-		// **Cleared first, then set by the walk.** Anything the walk does not
-		// reach is an orphan - an element a script created and has not
-		// parented, one under a `Part`, one beneath a disabled collector or an
-		// invisible ancestor - and Roblox draws none of those.
-		//
-		// A sweep rather than a hook on every parenting path, which is
-		// `scene::Visibility`'s argument in as many words: ancestry is not
-		// local, and the path that gets missed is the one where an element
-		// draws after being detached. One pass over a packed column, against a
-		// recursion per hidden subtree.
-		//
-		// **Only the flag is cleared.** The rectangles stay, so an element
-		// scrolled out of view is distinguishable from one never laid out -
-		// `Resolved`'s own comment gives the reason.
-		//
-		// Plugin overlays left out of this pass keep their flags too: another
-		// view of this world lays them out and draws them.
-		std::vector<Entity> keptOverlays;
-		if (!pluginOverlays) {
-			store.Each<const Layer>([&](Entity entity, const Layer &) {
-				if (IsPluginOverlay(store, entity)) keptOverlays.push_back(entity);
-			});
-		}
-		const auto kept = [&](Entity entity) {
-			return std::any_of(keptOverlays.begin(), keptOverlays.end(), [&](Entity overlay) {
-				return entity == overlay || store.IsDescendantOf(entity, overlay);
-			});
-		};
-		store.Each<Resolved>([&](Entity entity, Resolved &resolved) {
-			if (!IsPlayerGuiSource(store, entity) && (keptOverlays.empty() || !kept(entity)))
-				resolved.Rendered = false;
-		});
-
-		// **Collected before anything is written.** `Place` writes `Resolved`,
-		// which can move a row between archetypes the first time a node gets
-		// one - and moving a row out from under the query walking it is exactly
-		// what `Store::Each`'s deferral exists to prevent. A vector of handles
-		// costs one allocation per frame against a class of bug that only
-		// appears once a UI is big enough to span two archetypes.
-		std::vector<Entity> collectors;
-		{
-			ENGINE_HEAP_SCOPE("gui collector handle snapshot");
-			store.Each<const Layer>([&](Entity entity, const Layer &) {
-				if (!IsPlayerGuiSource(store, entity)) collectors.push_back(entity);
-			});
-			// Draw order, and stable so two collectors sharing a `DisplayOrder`
-			// keep the order the store held them in rather than swapping between
-			// frames as archetypes reshuffle.
-			std::stable_sort(collectors.begin(), collectors.end(), [&](Entity left, Entity right) {
-				const Layer *a = store.Get<Layer>(left);
-				const Layer *b = store.Get<Layer>(right);
-				return (a != nullptr ? a->DisplayOrder : 0) < (b != nullptr ? b->DisplayOrder : 0);
-			});
-		}
-
-		size_t placed = 0;
-
-		const LayoutIds &ids = LayoutClasses();
-		const Pass walk{.Text = scaledText, .Output = &store};
-
-		for (const Entity collector : collectors) {
-			const Layer *layer = store.Get<Layer>(collector);
-			Canvas canvas;
-			Rect clip;
-			CanvasTransform transform;
-
-			// **Where it sits decides whether it draws at all**, before
-			// anything asks how big it is. A `SurfaceGui` or a `BillboardGui`
-			// hangs off something in the world, so `Workspace` is a legal home
-			// for it; a `ScreenGui` is the viewer's own overlay and is not in
-			// the world at all, so it is not.
-			const bool spatial =
-				store.IsA(collector, ids.SurfaceGui) || store.IsA(collector, ids.BillboardGui);
-
-			const bool drawn = layer != nullptr && layer->Enabled && Contained(store, collector, spatial) &&
-							   (pluginOverlays || !IsPluginOverlay(store, collector)) &&
-							   CanvasFor(store, collector, screen, canvas, clip, transform);
-
-			if (!drawn) {
-				continue;
-			}
-
-			placed += PlaceCollector(store, collector, canvas, clip, transform, walk);
-		}
-
-		// Per layout pass rather than per frame: `Compiled::Rebuild` only calls
-		// this when the signature moved, so the rate reads as work done rather
-		// than as a number multiplied by the frame rate.
-		//
-		// **Nothing at all when nothing was placed**, because a client with no
-		// interface lays out zero elements on every frame and neither the
-		// counter's lock nor the line is worth paying for that.
-		RefreshVirtualCollectionAnchors(store, ecs::NULL_ENTITY);
-		Remember(store, ecs::NULL_ENTITY, screen, text);
-		ReportPlaced(placed);
-		return placed;
 	}
 
 	size_t LayoutCollector(
