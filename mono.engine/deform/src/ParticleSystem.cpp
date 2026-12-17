@@ -5,6 +5,7 @@
 #include "LinkSearch.hpp"
 #include "NearLists.hpp"
 #include "ParticleGeometry.hpp"
+#include "SelfGrid.hpp"
 #include "StepProfile.hpp"
 
 #include <engine/core/math/Segments.hpp>
@@ -301,6 +302,7 @@ namespace engine::deform {
 		ColliderTurns.assign(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 		ColliderSpins.assign(colliders.size(), Vector3());
 		Grounds.assign(Positions.size(), Vector3());
+		GridFollows = false;
 		MarkWholeFaces();
 		if (!Near) Near = std::make_unique<detail::NearLists>();
 		const uint64_t listsBefore = Near->Builds;
@@ -1500,105 +1502,27 @@ namespace engine::deform {
 		if (n < 2 || !(thickness > 0.0f)) return;
 		const PhaseTimer timer(Profile, StepPhase::Self);
 
-		// Linked neighbours never push each other; rebuilt when links change.
-		if (NeighbourLinks != Links.size()) {
-			std::vector<std::vector<uint32_t>> lists(n);
-			for (const Link &link : Links) {
-				lists[link.A].push_back(link.B);
-				lists[link.B].push_back(link.A);
-			}
-			NeighbourStart.assign(n + 1, 0);
-			Neighbours.clear();
-			for (size_t i = 0; i < n; ++i) {
-				std::sort(lists[i].begin(), lists[i].end());
-				NeighbourStart[i] = uint32_t(Neighbours.size());
-				Neighbours.insert(Neighbours.end(), lists[i].begin(), lists[i].end());
-			}
-			NeighbourStart[n] = uint32_t(Neighbours.size());
-			NeighbourLinks = Links.size();
-		}
-		auto linked = [&](uint32_t a, uint32_t b) {
-			return std::binary_search(
-				Neighbours.begin() + NeighbourStart[a], Neighbours.begin() + NeighbourStart[a + 1], b
-			);
-		};
-
-		// A spatial hash filled by counting sort in particle order, so the
-		// visiting order never depends on memory layout. `bucketOf` and the
-		// search below hash a cell the same way.
 		const float minimum = thickness * 2.0f;
-		const float cell = minimum;
-		const uint32_t buckets = uint32_t(std::max<size_t>(64, n * 2));
-		auto bucketOf = [&](int64_t x, int64_t y, int64_t z) {
-			const uint64_t h =
-				uint64_t(x) * 73856093ull ^ uint64_t(y) * 19349663ull ^ uint64_t(z) * 83492791ull;
-			return uint32_t(h % buckets);
-		};
-		auto cellOf = [&](const Vector3 &p, int64_t &x, int64_t &y, int64_t &z) {
-			x = int64_t(std::floor(p.X / cell));
-			y = int64_t(std::floor(p.Y / cell));
-			z = int64_t(std::floor(p.Z / cell));
-		};
-		BucketStart.assign(buckets + 1, 0);
-		// Padded so a short bucket is copied whole in one move of fixed size.
-		BucketItems.resize(n + 8);
-		std::vector<uint32_t> bucket(n);
-		for (uint32_t i = 0; i < n; ++i) {
-			int64_t x, y, z;
-			cellOf(Positions[i], x, y, z);
-			bucket[i] = bucketOf(x, y, z);
-			++BucketStart[bucket[i] + 1];
-		}
-		for (uint32_t b = 0; b < buckets; ++b)
-			BucketStart[b + 1] += BucketStart[b];
-		{
-			std::vector<uint32_t> fill(BucketStart.begin(), BucketStart.end() - 1);
-			for (uint32_t i = 0; i < n; ++i)
-				BucketItems[fill[bucket[i]]++] = i;
-		}
+		if (!Grid) Grid = std::make_unique<detail::SelfGrid>();
+		// The links hold for the step.
+		if (!GridFollows) Grid->Follow(*this);
+		GridFollows = true;
+		const uint64_t tried = Grid->Tried;
+		Grid->Sort(Positions, minimum);
 
 		const float mu = std::max(0.0f, friction);
 		// Past this squared distance a pair is surely at least `minimum` apart.
 		const float reject = minimum * minimum * 1.001f;
-		BucketSeen.assign(buckets, 0);
 		for (uint32_t i = 0; i < n; ++i) {
-			int64_t cx, cy, cz;
-			cellOf(Positions[i], cx, cy, cz);
-			// Every item of the buckets of its cell and the 26 round it, x
-			// then y then z, in one list: two neighbouring cells can share a
-			// bucket, which is listed once, where it is first met.
-			uint64_t hx[3], hy[3], hz[3];
-			for (int64_t k = 0; k < 3; ++k) {
-				hx[k] = uint64_t(cx + k - 1) * 73856093ull;
-				hy[k] = uint64_t(cy + k - 1) * 19349663ull;
-				hz[k] = uint64_t(cz + k - 1) * 83492791ull;
-			}
-			uint32_t count = 0;
-			for (int k = 0; k < 27; ++k) {
-				const uint32_t b = uint32_t((hx[k / 9] ^ hy[k / 3 % 3] ^ hz[k % 3]) % buckets);
-				const bool fresh = BucketSeen[b] != i + 1;
-				BucketSeen[b] = i + 1;
-				const uint32_t first = BucketStart[b], size = fresh ? BucketStart[b + 1] - first : 0;
-				if (count + std::max(size, 8u) > Gathered.size()) Gathered.resize(count + std::max(size, 8u));
-				std::memcpy(&Gathered[count], &BucketItems[first], std::max(size, 8u) * sizeof(uint32_t));
-				count += size;
-			}
-			if (Profile != nullptr) [[unlikely]]
-				Profile->Counts.PairsTried += count;
-			for (uint32_t c = 0; c < count; ++c) {
-				const uint32_t j = Gathered[c];
-				if (j <= i) continue;
-				// Most candidates are out of reach: rejected on the squared
-				// distance (with room for rounding) before the costlier tests.
+			Grid->Each(i, Positions, reject, [&](uint32_t j) {
 				const Vector3 d = Positions[j] - Positions[i];
-				if (d.MagnitudeSquared() > reject) continue;
-				if (linked(i, j)) continue;
+				if (Grid->Linked(i, j)) return false;
 				// Pairs built close together are a surface's own neighbours.
-				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) continue;
+				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) return false;
 				const float wi = Weights[i], wj = Weights[j];
-				if (wi + wj == 0.0f) continue;
+				if (wi + wj == 0.0f) return false;
 				const float distance = ParticleLength(d);
-				if (distance >= minimum || distance < 1e-9f) continue;
+				if (distance >= minimum || distance < 1e-9f) return false;
 				if (Profile != nullptr) [[unlikely]]
 					++Profile->Counts.PairsMet;
 				const Vector3 normal = d / distance;
@@ -1623,8 +1547,13 @@ namespace engine::deform {
 					Positions[i] = Positions[i] + hold * wi;
 					Positions[j] = Positions[j] - hold * wj;
 				}
-			}
+				Grid->Moved(i, Positions[i]);
+				Grid->Moved(j, Positions[j]);
+				return true;
+			});
 		}
+		if (Profile != nullptr) [[unlikely]]
+			Profile->Counts.PairsTried += Grid->Tried - tried;
 	}
 
 }

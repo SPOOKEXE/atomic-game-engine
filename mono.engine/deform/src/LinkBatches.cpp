@@ -207,9 +207,15 @@ namespace engine::deform::detail {
 		const Four zero = Four::Of(0.0f), least = Four::Of(1e-9f), back = Four::Of(-1.0f);
 		for (Batch &batch : Batches) {
 			const Gather ends(places.data(), batch.A, batch.B);
-			const Four length = Four::Sqrt(ends.Squared());
+			const Four squared = ends.Squared(), rest = Four::Load(batch.Rest);
 			const Four lambda = Four::Load(batch.Lambda);
-			const Four c = length - Four::Load(batch.Rest);
+			// Most hang slack and have not pulled: nothing to do. The room is
+			// for what the square root rounds.
+			if ((Four::MaskUpTo(squared * Four::Of(1.00001f), rest * rest) & Four::MaskUpTo(zero, lambda)) ==
+				15u)
+				continue;
+			const Four length = Four::Sqrt(squared);
+			const Four c = length - rest;
 			const Four total = AtMost(lambda + c * back / Four::Load(batch.Weight), zero);
 			const Four change = Four::WhereOver(least, length, zero, total - lambda);
 			(lambda + change).Store(batch.Lambda);
@@ -242,12 +248,9 @@ namespace engine::deform::detail {
 			const Four squared = ends.Squared(), most = Four::Load(batch.Alpha);
 			const Four before = Four::Load(batch.Lambda);
 			// A link that neither pulls nor is past its longest is left alone.
-			const Four idle = Four::WhereUpTo(
-				squared, most * most, Four::WhereUpTo(Four::Abs(before), zero, one, zero), zero
-			);
-			float idles[4];
-			idle.Store(idles);
-			if (idles[0] + idles[1] + idles[2] + idles[3] == 4.0f) continue;
+			if ((Four::MaskUpTo(squared, most * most) & Four::MaskUpTo(before, zero)) == 15u) continue;
+			const Four idle =
+				Four::WhereUpTo(squared, most * most, Four::WhereUpTo(before, zero, one, zero), zero);
 			const Four length = Four::Sqrt(squared);
 			const Four left = Four::WhereOver(least, length, one, idle);
 			const Four pull = AtLeast(zero, before + Four::Of(relax) * (length - most));

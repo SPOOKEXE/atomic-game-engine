@@ -57,6 +57,7 @@ namespace engine::deform {
 		struct LinkOrder;
 		struct FrameMath;
 		class NearLists;
+		class SelfGrid;
 		struct StepProfile;
 	}
 
@@ -502,16 +503,10 @@ namespace engine::deform {
 		std::vector<uint32_t> TetherHeld;
 		float TetherSlack = 0.0f;
 		bool TetherAlongLinks = false;
-		// Self collision's spatial hash: particle indices sorted by bucket.
-		std::vector<uint32_t> BucketStart;
-		std::vector<uint32_t> BucketItems;
-		// One more than the particle whose search last listed each bucket,
-		// and that search's items.
-		std::vector<uint32_t> BucketSeen;
-		std::vector<uint32_t> Gathered;
-		std::vector<uint32_t> Neighbours;
-		std::vector<uint32_t> NeighbourStart;
-		size_t NeighbourLinks = SIZE_MAX;
+		// Finds the particles that press on each other, made on the first step
+		// that asks, and whether it has read this step's links.
+		std::unique_ptr<detail::SelfGrid> Grid;
+		bool GridFollows = false;
 		// What lies near each collider; made on the first step.
 		std::unique_ptr<detail::NearLists> Near;
 		// Which links go together; made on the first step.

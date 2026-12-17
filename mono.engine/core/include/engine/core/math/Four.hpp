@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -67,6 +68,10 @@ namespace engine::core {
 			const __m128 mask = _mm_cmpgt_ps(a.V, b.V);
 			return {_mm_or_ps(_mm_and_ps(mask, yes.V), _mm_andnot_ps(mask, no.V))};
 		}
+		// A bit per lane, the first lowest, set where a <= b.
+		static uint32_t MaskUpTo(Four a, Four b) {
+			return uint32_t(_mm_movemask_ps(_mm_cmple_ps(a.V, b.V)));
+		}
 #elif defined(__aarch64__)
 		float32x4_t V;
 		static Four Of(float v) {
@@ -113,6 +118,11 @@ namespace engine::core {
 		// Per lane, `yes` where a > b and `no` elsewhere.
 		static Four WhereOver(Four a, Four b, Four yes, Four no) {
 			return {vbslq_f32(vcgtq_f32(a.V, b.V), yes.V, no.V)};
+		}
+		// A bit per lane, the first lowest, set where a <= b.
+		static uint32_t MaskUpTo(Four a, Four b) {
+			const uint32_t bits[4] = {1, 2, 4, 8};
+			return vaddvq_u32(vandq_u32(vcleq_f32(a.V, b.V), vld1q_u32(bits)));
 		}
 #else
 		float V[4];
@@ -163,6 +173,13 @@ namespace engine::core {
 		// Per lane, `yes` where a > b and `no` elsewhere.
 		static Four WhereOver(const Four &a, const Four &b, const Four &yes, const Four &no) {
 			return Make([&](int k) { return a.V[k] > b.V[k] ? yes.V[k] : no.V[k]; });
+		}
+		// A bit per lane, the first lowest, set where a <= b.
+		static uint32_t MaskUpTo(const Four &a, const Four &b) {
+			uint32_t mask = 0;
+			for (int k = 0; k < 4; ++k)
+				mask |= a.V[k] <= b.V[k] ? 1u << k : 0u;
+			return mask;
 		}
 #endif
 

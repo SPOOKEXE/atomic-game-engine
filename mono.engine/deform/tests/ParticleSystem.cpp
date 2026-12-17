@@ -7,6 +7,7 @@
 #include "../src/LinkBatches.hpp"
 #include "../src/LinkSearch.hpp"
 #include "../src/NearLists.hpp"
+#include "../src/SelfGrid.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/testing/Suite.hpp>
@@ -794,4 +795,47 @@ TEST_CASE("links solved four at a time answer as one after another, to the bit",
 			  pull = std::max(0.0f, before + RELAX * (length - link.Rest));
 			  return (before - pull) / (length * w);
 		  }));
+}
+
+TEST_CASE("the self grid gives every later particle in reach once, where the pass has left it", "[deform]") {
+	std::mt19937 random(3);
+	auto between = [&](float low, float high) {
+		return low + (high - low) * float(random() % 100001) / 100000.0f;
+	};
+	constexpr float CELL = 0.5f;
+	ParticleSystem system;
+	// A dense block across the origin, and a few strays far out.
+	for (int i = 0; i < 700; ++i) {
+		const float most = i % 50 == 0 ? 4000.0f : 2.0f;
+		system.AddParticle(Vector3(between(-most, most), between(-most, most), between(-most, most)), 1.0f);
+	}
+	std::vector<Vector3> &p = system.Positions;
+	detail::SelfGrid grid;
+	grid.Follow(system);
+	grid.Sort(p, CELL);
+	size_t wrong = 0, met = 0;
+	auto reaches = [&](uint32_t i, uint32_t j) { return (p[j] - p[i]).MagnitudeSquared() <= CELL * CELL; };
+	for (uint32_t i = 0; i < p.size(); ++i) {
+		std::vector<uint32_t> found, wanted;
+		grid.Each(i, p, CELL * CELL, [&](uint32_t j) {
+			found.push_back(j);
+			return false;
+		});
+		for (uint32_t j = i + 1; j < p.size(); ++j)
+			if (reaches(i, j)) wanted.push_back(j);
+		std::sort(found.begin(), found.end());
+		wrong += found == wanted ? 0 : 1;
+		met += wanted.size();
+	}
+	CHECK(wrong == 0);
+	CHECK(met > 1000);
+	for (uint32_t i = 0; i < p.size(); ++i)
+		grid.Each(i, p, CELL * CELL, [&](uint32_t j) {
+			wrong += reaches(i, j) ? 0 : 1;
+			p[j] = p[j] + (p[j] - p[i]) * 0.2f;
+			grid.Moved(i, p[i]);
+			grid.Moved(j, p[j]);
+			return true;
+		});
+	CHECK(wrong == 0);
 }
