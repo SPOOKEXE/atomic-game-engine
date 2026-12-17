@@ -32,6 +32,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -758,6 +759,19 @@ TEST_CASE(
 		REQUIRE(plainBox != nullptr);
 		REQUIRE(wideBox != nullptr);
 		CHECK(wideBox->AbsoluteSize.Y > plainBox->AbsoluteSize.Y * 1.5f);
+
+		// On glass the bottom left is the thumbstick's, so the window leaves it.
+		const Entity window = replica.World.FindFirstChild(screen, "Window");
+		const auto box = [&] { return *replica.World.Get<engine::gui::Resolved>(window); };
+		const float keyboardTop = box().AbsolutePosition.Y;
+		engine::scene::DeviceProfile phone;
+		phone.Inputs = static_cast<uint8_t>(engine::scene::DeviceInput::Touch);
+		replica.World.SetResource(phone);
+		replica.Tick();
+		engine::gui::Layout(replica.World, request.Display);
+		CHECK(keyboardTop > request.Display.Height * 0.5f);
+		CHECK(box().AbsolutePosition.Y + box().AbsoluteSize.Y < request.Display.Height * 0.5f);
+		CHECK(box().AbsoluteSize.X <= request.Display.Width * 0.4f);
 
 		const Entity installed = replica.World.FindFirstChild(
 			engine::scene::ServiceOf(replica.World, engine::ecs::Classes::Find(Name("ReplicatedFirst"))),

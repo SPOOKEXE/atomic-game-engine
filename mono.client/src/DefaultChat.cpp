@@ -50,8 +50,6 @@ screen.DisplayOrder = 100
 
 local window = Instance.new('Frame')
 window.Name = 'Window'
-window.Position = UDim2.new(0, 12, 1, -(VISIBLE_LINES + 2) * LINE_HEIGHT - 84)
-window.Size = UDim2.new(0, WIDTH, 0, (VISIBLE_LINES + 2) * LINE_HEIGHT + 12)
 window.BackgroundColor3 = Color3.new(0, 0, 0)
 window.BackgroundTransparency = 1
 window.BorderSizePixel = 0
@@ -71,7 +69,6 @@ tabLayout.Parent = tabs
 local log = Instance.new('ScrollingFrame')
 log.Name = 'Log'
 log.Position = UDim2.new(0, 0, 0, LINE_HEIGHT + 4)
-log.Size = UDim2.new(1, 0, 0, VISIBLE_LINES * LINE_HEIGHT)
 log.BackgroundTransparency = 1
 log.BorderSizePixel = 0
 log.ScrollBarThickness = 4
@@ -107,7 +104,8 @@ end
 
 local entry = Instance.new('TextBox')
 entry.Name = 'Entry'
-entry.Position = UDim2.new(0, 0, 0, (VISIBLE_LINES + 1) * LINE_HEIGHT + 8)
+entry.AnchorPoint = Vector2.new(0, 1)
+entry.Position = UDim2.new(0, 0, 1, -4)
 entry.Size = UDim2.new(1, 0, 0, LINE_HEIGHT)
 entry.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
 entry.BackgroundTransparency = 0.2
@@ -116,9 +114,26 @@ entry.TextColor3 = Color3.new(1, 1, 1)
 entry.TextSize = 16
 entry.TextXAlignment = Enum.TextXAlignment.Left
 entry.ClearTextOnFocus = true
-entry.PlaceholderText = 'To chat click here or press "/"'
 entry.Text = ''
 entry.Parent = window
+
+-- The bottom left corner beside a keyboard. On a phone or a tablet that corner is
+-- the thumbstick's, so the window is smaller and hangs under the top bar's strip.
+local function place()
+	local onGlass = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+	local room = screen.AbsoluteSize.X
+	local lines = onGlass and 4 or VISIBLE_LINES
+	local height = (lines + 2) * LINE_HEIGHT + 12
+	local width = if room <= 0 then WIDTH else math.min(WIDTH, room - 24, if onGlass then math.max(room * 0.4, 280) else WIDTH)
+	window.Size = UDim2.new(0, width, 0, height)
+	window.Position = if onGlass then UDim2.new(0, 12, 0, 62) else UDim2.new(0, 12, 1, -height - 72)
+	log.Size = UDim2.new(1, 0, 0, lines * LINE_HEIGHT)
+	entry.PlaceholderText = if onGlass then 'Tap here to chat' else 'To chat click here or press "/"'
+end
+screen:GetPropertyChangedSignal('AbsoluteSize'):Connect(place)
+UserInputService:GetPropertyChangedSignal('TouchEnabled'):Connect(place)
+UserInputService:GetPropertyChangedSignal('KeyboardEnabled'):Connect(place)
+place()
 
 -- Every channel's recent lines, and which channel the entry sends to.
 local history = {}
@@ -315,8 +330,6 @@ screen.DisplayOrder = 100;
 
 const window = Instance.new('Frame');
 window.Name = 'Window';
-window.Position = UDim2.new(0, 12, 1, -(VISIBLE_LINES + 2) * LINE_HEIGHT - 84);
-window.Size = UDim2.new(0, WIDTH, 0, (VISIBLE_LINES + 2) * LINE_HEIGHT + 12);
 window.BackgroundColor3 = Color3.new(0, 0, 0);
 window.BackgroundTransparency = 1;
 window.BorderSizePixel = 0;
@@ -336,7 +349,6 @@ tabLayout.Parent = tabs;
 const log = Instance.new('ScrollingFrame');
 log.Name = 'Log';
 log.Position = UDim2.new(0, 0, 0, LINE_HEIGHT + 4);
-log.Size = UDim2.new(1, 0, 0, VISIBLE_LINES * LINE_HEIGHT);
 log.BackgroundTransparency = 1;
 log.BorderSizePixel = 0;
 log.ScrollBarThickness = 4;
@@ -371,7 +383,8 @@ function labelAt(index) {
 
 const entry = Instance.new('TextBox');
 entry.Name = 'Entry';
-entry.Position = UDim2.new(0, 0, 0, (VISIBLE_LINES + 1) * LINE_HEIGHT + 8);
+entry.AnchorPoint = Vector2.new(0, 1);
+entry.Position = UDim2.new(0, 0, 1, -4);
 entry.Size = UDim2.new(1, 0, 0, LINE_HEIGHT);
 entry.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1);
 entry.BackgroundTransparency = 0.2;
@@ -380,9 +393,26 @@ entry.TextColor3 = Color3.new(1, 1, 1);
 entry.TextSize = 16;
 entry.TextXAlignment = Enum.TextXAlignment.Left;
 entry.ClearTextOnFocus = true;
-entry.PlaceholderText = 'To chat click here or press "/"';
 entry.Text = '';
 entry.Parent = window;
+
+// The bottom left corner beside a keyboard. On a phone or a tablet that corner is
+// the thumbstick's, so the window is smaller and hangs under the top bar's strip.
+function place() {
+	const onGlass = UserInputService.TouchEnabled && !UserInputService.KeyboardEnabled;
+	const room = screen.AbsoluteSize.X;
+	const lines = onGlass ? 4 : VISIBLE_LINES;
+	const height = (lines + 2) * LINE_HEIGHT + 12;
+	const width = room <= 0 ? WIDTH : Math.min(WIDTH, room - 24, onGlass ? Math.max(room * 0.4, 280) : WIDTH);
+	window.Size = UDim2.new(0, width, 0, height);
+	window.Position = onGlass ? UDim2.new(0, 12, 0, 62) : UDim2.new(0, 12, 1, -height - 72);
+	log.Size = UDim2.new(1, 0, 0, lines * LINE_HEIGHT);
+	entry.PlaceholderText = onGlass ? 'Tap here to chat' : 'To chat click here or press "/"';
+}
+screen.GetPropertyChangedSignal('AbsoluteSize').Connect(place);
+UserInputService.GetPropertyChangedSignal('TouchEnabled').Connect(place);
+UserInputService.GetPropertyChangedSignal('KeyboardEnabled').Connect(place);
+place();
 
 // Every channel's recent lines, and which channel the entry sends to.
 const history = {};
