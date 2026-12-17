@@ -422,12 +422,12 @@ namespace engine::delivery {
 
 				if (CatalogueCursor >= Sources.size() && !CatalogueFetch.IsValid()) {
 					CatalogueExhausted = true;
-					// Every source being an empty local store is a fresh
-					// install with nothing published yet, which is not a failure.
+					// Every source being empty is a fresh install with nothing
+					// published yet, which is not a failure.
 					if (CatalogueFault) {
 						ENGINE_ERROR("delivery: no source produced a manifest that verified");
 					} else {
-						ENGINE_INFO("delivery: nothing published yet - every source is an empty local store");
+						ENGINE_INFO("delivery: nothing published yet - every source is empty");
 					}
 					return;
 				}
@@ -455,7 +455,9 @@ namespace engine::delivery {
 						}
 						Passed(source, manifest.has_value());
 					} else {
-						Passed(source, false);
+						// A source that answers that it has none is one nothing has
+						// been published to.
+						Passed(source, false, answer && answer->Code == net::http::Status::NotFound);
 					}
 				} else {
 					source.Fetcher->Cancel(CatalogueFetch);
@@ -553,18 +555,19 @@ namespace engine::delivery {
 			}
 
 			// Records a source that produced no usable manifest. A local store
-			// with no manifest file is only empty; a manifest that did not parse
-			// or verify, or a remote source that did not answer with one, is a
-			// fault.
-			void Passed(const Resolved &source, bool parsed) {
+			// with no manifest file, or a remote one that answered that it has
+			// none (`absent`), is only empty; a manifest that did not parse or
+			// verify, or a remote source that did not answer, is a fault.
+			void Passed(const Resolved &source, bool parsed, bool absent = false) {
 				++Tally.SourceFailures;
 				std::error_code missing;
-				const bool emptyStore =
-					!parsed && source.Store &&
-					!std::filesystem::exists(
-						source.Store->Directory() / assets::ChunkStore::MANIFEST_FILE, missing
-					);
-				if (!emptyStore) {
+				const bool empty =
+					!parsed &&
+					(absent || (source.Store &&
+								!std::filesystem::exists(
+									source.Store->Directory() / assets::ChunkStore::MANIFEST_FILE, missing
+								)));
+				if (!empty) {
 					CatalogueFault = true;
 				}
 				if (parsed) {
