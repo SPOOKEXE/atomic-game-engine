@@ -1257,7 +1257,7 @@ namespace client {
 		// geometry the replica draws. Meshes made at run time, terrain among
 		// them, have their shapes built first.
 		engine::physics::SyncMeshCollision(store);
-		engine::physics::SyncBroadphase(store);
+		engine::physics::SyncQueryIndex(store);
 	}
 
 	void ForgetReplicatedRows(Store &store, std::span<const Entity> forgotten) {

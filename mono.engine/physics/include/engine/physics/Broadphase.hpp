@@ -69,6 +69,13 @@ namespace engine::physics {
 	// @tick
 	void SyncBroadphase(ecs::Store &store);
 
+	// `SyncBroadphase` for a world that is only asked rays, sweeps and overlaps
+	// until it is indexed again, such as a replica that has received a tick.
+	// Every query answers the same; `BroadPhase` must not read it.
+	//
+	// @param store The world to index.
+	void SyncQueryIndex(ecs::Store &store);
+
 	// Reads the candidate pairs out of the indexes.
 	//
 	// `Phase::PostSimulation`. Writes `PhysicsWorld::Pairs`, **sorted by

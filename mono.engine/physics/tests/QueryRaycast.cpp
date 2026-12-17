@@ -45,6 +45,7 @@ using engine::physics::Raycast;
 using engine::physics::RaycastBatch;
 using engine::physics::RaycastRequest;
 using engine::physics::ShapeInstance;
+using engine::physics::SyncQueryIndex;
 using engine::scene::Collider;
 using engine::scene::Motion;
 using engine::scene::ShapeKind;
@@ -186,6 +187,21 @@ TEST_CASE("raycasts match a brute-force exact scan through both dynamic indexes"
 		Index(store);
 		REQUIRE_FALSE(TreeActive(store));
 		CheckAgainstBruteForce(store, seed);
+
+		// Indexed for queries alone a world leaves its tree and makes no other,
+		// though nothing moves, and a step may follow.
+		Store replica("query.raycast.replica");
+		PreparePhysicsWorld(replica, 4.0f);
+		RandomScene(replica, seed);
+		Index(replica);
+		REQUIRE(TreeActive(replica));
+		for (int tick = 0; tick < 3; tick++) {
+			SyncQueryIndex(replica);
+			REQUIRE_FALSE(TreeActive(replica));
+		}
+		CheckAgainstBruteForce(replica, seed);
+		Index(replica);
+		CheckAgainstBruteForce(replica, seed);
 	}
 }
 

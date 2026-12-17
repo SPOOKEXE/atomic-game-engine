@@ -98,11 +98,10 @@ namespace engine::physics {
 		constexpr size_t DYNAMIC_FILL_GRAIN = 1024;
 	}
 
-	void SyncBroadphase(ecs::Store &store) {
-		SyncBroadphase(store, PrimaryScope(store));
-	}
-
-	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope) {
+	// @param pairs Whether `BroadPhase` may be asked for pairs. Without, the
+	//              moving colliders always go into the grid: the tree keeps the
+	//              pairs of a heap, which costs many grids to find.
+	static void IndexColliders(ecs::Store &store, const PhysicsScope &scope, bool pairs) {
 		ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 0);
 		ENGINE_PROFILE_CAT("physics.sync-broadphase", core::ProfileCategory::Physics);
 		StageRecord observed(store, scope, PhysicsObservationBoundary::BroadPhaseIndex);
@@ -131,6 +130,7 @@ namespace engine::physics {
 		std::vector<PlacedCollider> &dynamicShapes = PipelineInternals::DynamicShapes(*world);
 		std::vector<core::AABB> &previous = PipelineInternals::PreviousDynamicBounds(*world);
 		std::vector<ecs::Entity> &previousOwners = PipelineInternals::PreviousDynamicOwners(*world);
+		if (!pairs) PipelineInternals::DynamicTreeActive(*world) = false;
 		const bool treeWasActive = PipelineInternals::DynamicTreeActive(*world);
 
 		// Resolved once for the walk rather than per collider, which is the same
@@ -184,8 +184,8 @@ namespace engine::physics {
 				) -
 				localCounts.Dynamic;
 			const bool recoveryProbe =
-				!treeWasActive && PipelineInternals::DynamicTreeSettledFrames(*world) <= 1;
-			const bool gatherProxies = treeWasActive || tree.ProxyCount() == 0;
+				pairs && !treeWasActive && PipelineInternals::DynamicTreeSettledFrames(*world) <= 1;
+			const bool gatherProxies = pairs ? treeWasActive || tree.ProxyCount() == 0 : dynamicCount == 0;
 			dynamicBounds.resize(dynamicCount);
 			speculativeBounds.resize(dynamicCount);
 			dynamicProxies.resize(gatherProxies ? dynamicCount : 0);
@@ -368,7 +368,7 @@ namespace engine::physics {
 			bool preflightSampled = false;
 			bool useTree = PipelineInternals::DynamicTreeActive(*world) && !treeWasActive;
 			if (directGridGather) {
-				PipelineInternals::DynamicTreeSettledFrames(*world)--;
+				if (pairs) PipelineInternals::DynamicTreeSettledFrames(*world)--;
 			} else if (!gatherProxies) {
 				if (!useTree && recoveryProbe) {
 					PipelineInternals::DynamicTreeSettledFrames(*world) = DYNAMIC_TREE_SETTLED_FRAMES;
@@ -456,5 +456,17 @@ namespace engine::physics {
 				localCounts.Total;
 		}
 		SyncStaticColliders(store, scope, admitted, colliders - dynamicRecords.size(), baked);
+	}
+
+	void SyncBroadphase(ecs::Store &store) {
+		SyncBroadphase(store, PrimaryScope(store));
+	}
+
+	void SyncBroadphase(ecs::Store &store, const PhysicsScope &scope) {
+		IndexColliders(store, scope, true);
+	}
+
+	void SyncQueryIndex(ecs::Store &store) {
+		IndexColliders(store, PrimaryScope(store), false);
 	}
 }
