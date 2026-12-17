@@ -98,6 +98,15 @@
           "tools": []
         },
         {
+          "id": "client.screenshot",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "screenshot"
+          ]
+        },
+        {
           "id": "builtin.discovery",
           "limits": {},
           "revision": "v1",
@@ -747,6 +756,12 @@
             "type": "object"
           },
           "name": "metrics_read"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "screenshot"
         },
         {
           "input_schema": {
@@ -7526,6 +7541,13 @@
           "type": "object"
         },
         "name": "render_observation_records"
+      },
+      "screenshot": {
+        "description": "Queues one 1920x1080 PNG of the shown world and its interface, as F2 does, without pressing a key the game would see. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "screenshot"
       }
     }
   },
@@ -7626,6 +7648,15 @@
           "revision": "v1",
           "state": "active",
           "tools": []
+        },
+        {
+          "id": "client.screenshot",
+          "limits": {},
+          "revision": "v1",
+          "state": "active",
+          "tools": [
+            "screenshot"
+          ]
         },
         {
           "id": "builtin.discovery",
@@ -8147,6 +8178,12 @@
             "type": "object"
           },
           "name": "metrics_read"
+        },
+        {
+          "input_schema": {
+            "type": "object"
+          },
+          "name": "screenshot"
         },
         {
           "input_schema": {
@@ -9491,6 +9528,13 @@
           "type": "object"
         },
         "name": "render_observation_records"
+      },
+      "screenshot": {
+        "description": "Queues one 1920x1080 PNG of the shown world and its interface, as F2 does, without pressing a key the game would see. Answers the folder it is written to; the newest file there is the picture once the log says it was saved.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "name": "screenshot"
       }
     }
   }

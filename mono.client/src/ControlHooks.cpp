@@ -79,6 +79,7 @@
 #include <client/Client.hpp>
 #include <client/RenderObservation.hpp>
 #include <client/Replicated.hpp>
+#include <client/Screenshot.hpp>
 #include <cmath>
 #include <cstddef>
 #include <fstream>
@@ -273,6 +274,32 @@ namespace client {
 			PermanentHook{"builtin.diagnostics", [this] { ControlSurface.AddDiagnosticTools(); }},
 			PermanentHook{"builtin.resources", [this] { ControlSurface.AddStandardResources(); }},
 			PermanentHook{"builtin.prompts", [this] { ControlSurface.AddStandardPrompts(); }},
+			PermanentHook{
+				"client.screenshot",
+				[this] {
+					ControlSurface.Add(
+						engine::control::Tool{
+							"screenshot",
+							"Queues one 1920x1080 PNG of the shown world and its interface, as F2 does, "
+							"without "
+							"pressing a key the game would see. Answers the folder it is written to; the "
+							"newest "
+							"file there is the picture once the log says it was saved.",
+							[] { return nlohmann::json{{"type", "object"}}; },
+							[this](const nlohmann::json &, std::string &failure) -> nlohmann::json {
+								if (ScreenshotRequested || ScreenshotToken != 0) {
+									failure = "a screenshot is already in progress";
+									return nullptr;
+								}
+								ScreenshotRequested = true;
+								return nlohmann::json{
+									{"queued", true}, {"directory", ScreenshotDirectory().string()}
+								};
+							},
+						}
+					);
+				}
+			},
 			PermanentHook{"builtin.discovery", [this] { ControlSurface.AddDiscoveryTools(); }},
 		};
 		PermanentControlHooks.reserve(manifest.size());
