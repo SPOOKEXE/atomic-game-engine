@@ -146,6 +146,9 @@ knows that:
   Sweeping one against the other's start pose misses what the sweep is for.
 - A pair already touching is stopped `CONTINUOUS_TOUCHING_DEPTH` deeper, or a
   ball goes through the ball it rests on. Two moving bodies are reported once.
+- The plain distance search calls a millimetre a touch, which is all of
+  `CONTINUOUS_BITE`. Past its start the sweep measures with `SweptGap`, or a
+  grazing pair stops short of its contact and goes through a step later.
 - A `Continuous` body solves at most `CONTINUOUS_SEGMENTS` impacts with
   `ResponseOf`, the solver's own rule. A pair it cannot search falls back to the
   sweep and is counted in `ImpactFallbacks`. `PlacedBody::Carried` stops the same

@@ -229,6 +229,46 @@ namespace {
 	};
 }
 
+TEST_CASE("two fast bodies that graze each other always meet", "[physics][ccd]") {
+	// A round surface turns away as it is approached, so a sweep closes on it in
+	// ever smaller steps. Wherever in the step it ends, it has to leave a
+	// contact behind, and a pair that begins within a hair of touching too.
+	constexpr float RADIUS = 0.25f, SPEED = 100.0f, OFFSET = 0.45f;
+	const float touch = std::sqrt(4.0f * RADIUS * RADIUS - OFFSET * OFFSET);
+	Collider barrel;
+	barrel.Shape = ShapeKind::Cylinder;
+	barrel.Extent = {RADIUS, RADIUS, RADIUS};
+	const CFrame alongZ = CFrame::Angles(0.5f * std::numbers::pi_v<float>, 0.0f, 0.0f);
+	const Surface lively{0.0f, 1.0f};
+	for (const CollisionDetection mode : {CollisionDetection::Swept, CollisionDetection::Continuous}) {
+		for (const bool round : {true, false}) {
+			for (int shot = 0; shot < 48; shot++) {
+				// The first eight begin up to a millimetre and a half apart.
+				const float away = shot < 8
+									   ? 0.0004f * static_cast<float>(shot + 1)
+									   : 2.0f * SPEED * STEP * 1.9f * static_cast<float>(shot - 7) / 40.0f;
+				INFO("mode " << int(mode) << (round ? " ball" : " barrel") << " from " << away);
+				World world;
+				CFrame at = round ? CFrame{} : alongZ;
+				at.Position = {0.5f * (touch + away), 0.5f * OFFSET, 0.0f};
+				const Entity first = world.Body(
+					Ball(RADIUS),
+					CFrame{Vector3{-0.5f * (touch + away), -0.5f * OFFSET, 0.0f}},
+					Motion{{SPEED, 0.0f, 0.0f}, {}},
+					mode,
+					lively
+				);
+				const Entity second = world.Body(
+					round ? Ball(RADIUS) : barrel, at, Motion{{-SPEED, 0.0f, 0.0f}, {}}, mode, lively
+				);
+				world.Run(4);
+				CHECK(world.Moving(first).Linear.Y < -0.5f * SPEED);
+				CHECK(world.Moving(second).Linear.Y > 0.5f * SPEED);
+			}
+		}
+	}
+}
+
 TEST_CASE("no shape crosses a thin wall unless it is discrete", "[physics][ccd]") {
 	struct Shot {
 		const char *Name;

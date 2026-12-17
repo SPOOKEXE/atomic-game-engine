@@ -1079,6 +1079,33 @@ namespace engine::physics {
 		// How far back a pair that only just touches is moved to find its normal.
 		constexpr float TOUCH_PROBE = 0.001f;
 
+		// The gap between two shapes, told apart from touching down to the sweep's
+		// skin. The plain search calls a millimetre a touch, which is all of
+		// `CONTINUOUS_BITE`: a body stopped there is left short of the contact.
+		// A round side is measured from its core, where the search is exact.
+		//
+		// @param toward Set to the direction from the first to the second, when
+		// they are apart. The points between two surfaces this close no longer
+		// give it.
+		ConvexSeparation SweptGap(
+			const ShapeInstance &first, const ShapeInstance &second, float beyond, core::Vector3 &toward
+		) {
+			ShapeInstance firstCore = first, secondCore = second;
+			const float firstRadius = PeelRound(firstCore), secondRadius = PeelRound(secondCore);
+			const float radii = firstRadius + secondRadius;
+			ConvexSeparation gap = ClosestPoints(
+				firstCore, secondCore, beyond + radii, radii > 0.0f ? 1e-12f : SWEEP_SKIN * SWEEP_SKIN
+			);
+			if (gap.Overlapping) return gap;
+			toward = (gap.OnSecond - gap.OnFirst).Unit();
+			if (!(radii > 0.0f)) return gap;
+			gap.OnFirst = gap.OnFirst + toward * firstRadius;
+			gap.OnSecond = gap.OnSecond - toward * secondRadius;
+			gap.Overlapping = gap.Distance <= radii;
+			gap.Distance = std::max(gap.Distance - radii, 0.0f);
+			return gap;
+		}
+
 		ConvexSweep SweepConvexMotionOnly(
 			const ShapeInstance &first,
 			const core::Vector3 &firstLinear,
@@ -1123,7 +1150,16 @@ namespace engine::physics {
 
 				// A gap that what is left of the motion cannot close is no hit.
 				const float reach = SWEEP_SKIN + (relativeSpeed + angularBound) * (seconds - elapsed);
-				ConvexSeparation gap = ClosestPoints(placedFirst, placedSecond, reach);
+				// A pair that begins within a millimetre is one that already
+				// touches, such as a ball resting on the floor it rolls along.
+				core::Vector3 toward;
+				ConvexSeparation gap;
+				if (elapsed == 0) {
+					gap = ClosestPoints(placedFirst, placedSecond, reach);
+					if (!gap.Overlapping) toward = (gap.OnSecond - gap.OnFirst).Unit();
+				} else {
+					gap = SweptGap(placedFirst, placedSecond, reach, toward);
+				}
 				if (!gap.Overlapping && gap.Distance > reach) return answer;
 				// Two overlapping boxes ask the exact pair here and, at the start
 				// of the walk, again below for its normal. Only whether they touch
@@ -1141,6 +1177,7 @@ namespace engine::physics {
 						gap.OnSecond = exact.OnSecond;
 						gap.Distance = exact.Distance;
 						gap.Overlapping = false;
+						toward = (gap.OnSecond - gap.OnFirst).Unit();
 					}
 				}
 				if (gap.Overlapping) {
@@ -1163,6 +1200,14 @@ namespace engine::physics {
 							contact.Overlapping = true;
 						} else {
 							contact = PenetrationBetween(placedFirst, placedSecond);
+						}
+						// Not quite touching yet, so the gap that is left has a direction.
+						if (!contact.Overlapping) {
+							core::Vector3 nearer;
+							if (!SweptGap(placedFirst, placedSecond, reach, nearer).Overlapping) {
+								contact.Normal = nearer;
+								contact.Overlapping = true;
+							}
 						}
 						// Two curved surfaces meeting at exactly one point give both of
 						// those nothing. A millimetre back along the motion they are
@@ -1208,9 +1253,8 @@ namespace engine::physics {
 					return answer;
 				}
 
-				lastNormal = (gap.OnFirst - gap.OnSecond).Unit();
+				lastNormal = toward * -1.0f;
 				lastPosition = gap.OnSecond;
-				const core::Vector3 toward = (gap.OnSecond - gap.OnFirst).Unit();
 				const core::Vector3 firstPointVelocity =
 					firstLinear + firstAngular.Cross(gap.OnFirst - firstFrame.Position);
 				const core::Vector3 secondPointVelocity =
