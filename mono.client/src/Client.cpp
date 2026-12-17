@@ -5160,7 +5160,11 @@ namespace client {
 					// a list cache hit. Its renderer owns that narrower cache, while the
 					// outer interface submission only changes with the compiled list.
 					(void)ViewportImages.Render(
-						Renderer, store, InterfaceList.Commands(), 1, Universe_->NameOf(interfaceWorld)
+						Renderer,
+						store,
+						InterfaceList.Commands(),
+						engine::render::VIEWPORT_FRAME_SLOT,
+						Universe_->NameOf(interfaceWorld)
 					);
 					if (interfaceRebuilt) {
 						Interface.Submit(

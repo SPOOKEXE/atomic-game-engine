@@ -30,6 +30,11 @@ namespace engine::render {
 
 	class Renderer;
 
+	// The first of the 64 scene slots a host's viewport frames draw into when its
+	// own views take slots from zero up: a game client's other worlds, captures
+	// and screenshots do. They end where `RENDER_CAMERA_SLOT` begins.
+	inline constexpr size_t VIEWPORT_FRAME_SLOT = 64;
+
 	// Every `ViewportFrame` in one interface, rendered into scene slots.
 	//
 	// **A pass of its own rather than part of the interface pass**, because each

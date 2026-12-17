@@ -7,6 +7,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
+#include <engine/render/presentation/RenderCameras.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -22,6 +23,7 @@ namespace engine::render {
 		constexpr uint32_t MAX_VIEWPORT_EDGE = 2048;
 		// A bag or a shop shelf shows one frame per item.
 		constexpr size_t MAX_VIEWPORT_FRAMES = 64;
+		static_assert(VIEWPORT_FRAME_SLOT + MAX_VIEWPORT_FRAMES <= RENDER_CAMERA_SLOT);
 
 		// The most frames that get their first picture in one render, so opening
 		// a full bag fills over a few frames instead of holding one up.
