@@ -595,6 +595,9 @@ namespace engine::scene {
 			const std::array vectorValue{ecs::Components::Of<Vector3Value>()};
 			const ecs::ClassId vector3Value = ecs::Classes::Register("Vector3Value", valueBase, vectorValue);
 
+			const std::array rayValue{ecs::Components::Of<RayValue>()};
+			(void)ecs::Classes::Register("RayValue", valueBase, rayValue);
+
 			// --- the forward-declared classes --------------------------------
 			//
 			// Registered rather than left until something reads them, which is

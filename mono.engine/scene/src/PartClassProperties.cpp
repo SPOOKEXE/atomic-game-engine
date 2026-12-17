@@ -756,6 +756,10 @@ namespace engine::scene::part_detail {
 		{"Value", "The instance referenced, or empty."},
 	};
 
+	constexpr ecs::PropertyDoc RAY_VALUE_PROPERTY_DOCS[] = {
+		{"Value", "The ray held."},
+	};
+
 	constexpr ecs::PropertyDoc VECTOR3_VALUE_PROPERTY_DOCS[] = {
 		{"Value", "The vector held."},
 	};
@@ -1224,6 +1228,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&CFrameValue::Value>(cframeValue, "Value");
 		ecs::Classes::Property<&Color3Value::Value>(color3Value, "Value");
 		ecs::Classes::Property<&IntValue::Value>(intValue, "Value");
+		ecs::Classes::Property<&RayValue::Value>(ecs::Classes::Find(core::Name("RayValue")), "Value");
 		ecs::Classes::Property<&NumberValue::Value>(numberValue, "Value");
 		ecs::Classes::Property<&ObjectValue::Value>(objectValue, "Value");
 		ecs::Classes::Property<&Vector3Value::Value>(vector3Value, "Value");
@@ -1543,6 +1548,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Document(numberValue, NUMBER_VALUE_PROPERTY_DOCS);
 		ecs::Classes::Document(objectValue, OBJECT_VALUE_PROPERTY_DOCS);
 		ecs::Classes::Document(vector3Value, VECTOR3_VALUE_PROPERTY_DOCS);
+		ecs::Classes::Document(ecs::Classes::Find(core::Name("RayValue")), RAY_VALUE_PROPERTY_DOCS);
 		ecs::Classes::Document(meshPart, MESH_PART_PROPERTY_DOCS);
 		ecs::Classes::Document(spawnLocation, SPAWN_LOCATION_PROPERTY_DOCS);
 		ecs::Classes::Document(cameraClass, CAMERA_PROPERTY_DOCS);

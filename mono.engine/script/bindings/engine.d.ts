@@ -3025,6 +3025,10 @@ declare interface Vector3Value extends ValueBase {
 	Value: Vector3;
 }
 
+declare interface RayValue extends ValueBase {
+	Value: Ray;
+}
+
 declare interface Bone extends Instance {
 	InverseBindCFrame: CFrame;
 	RestCFrame: CFrame;
@@ -6597,6 +6601,7 @@ declare const Instance: {
 		(className: "NumberValue", parent?: Instance): NumberValue;
 		(className: "ObjectValue", parent?: Instance): ObjectValue;
 		(className: "Vector3Value", parent?: Instance): Vector3Value;
+		(className: "RayValue", parent?: Instance): RayValue;
 		(className: "Bone", parent?: Instance): Bone;
 		(className: "RigKeypoint", parent?: Instance): RigKeypoint;
 		(className: "AnimationBuffer", parent?: Instance): AnimationBuffer;

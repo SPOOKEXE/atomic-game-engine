@@ -107,6 +107,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Opaque:
 			break;
 		}
@@ -206,6 +208,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Reference:
 			return "Instance";
 		case PropertyType::Enum:
@@ -267,6 +271,8 @@ namespace {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Reference:
 			return "Instance";
 		case PropertyType::Enum:

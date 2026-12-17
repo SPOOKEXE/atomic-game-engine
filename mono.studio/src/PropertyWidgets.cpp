@@ -266,7 +266,8 @@ namespace studio {
 		case PropertyType::Rect:
 		case PropertyType::NumberRange:
 		case PropertyType::NumberSequence:
-		case PropertyType::ColorSequence: {
+		case PropertyType::ColorSequence:
+		case PropertyType::Ray: {
 			draft = FormatValue(value);
 			TextField("##value", draft);
 			if (!ImGui::IsItemDeactivatedAfterEdit()) return false;

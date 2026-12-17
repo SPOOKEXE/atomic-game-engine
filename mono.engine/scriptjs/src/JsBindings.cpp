@@ -244,6 +244,8 @@ namespace engine::script {
 			return MakeNumberSequence(context, *static_cast<const core::NumberSequence *>(bytes));
 		case PropertyType::ColorSequence:
 			return MakeColorSequence(context, *static_cast<const core::ColorSequence *>(bytes));
+		case PropertyType::Ray:
+			return MakeDataValue(context, *static_cast<const core::Ray *>(bytes));
 		case PropertyType::Reference: {
 			// **Null, and it means nil rather than "a root".** This handed
 			// back `workspace` before v0.7, because `workspace` *was* the
@@ -408,6 +410,13 @@ namespace engine::script {
 				return false;
 			}
 			*static_cast<core::ColorSequence *>(out) = *gradient;
+			return true;
+		}
+		case PropertyType::Ray: {
+			ScriptValue read;
+			const core::Ray *ray = ReadDataValue(context, value, read) ? read.As<core::Ray>() : nullptr;
+			if (ray == nullptr) return false;
+			*static_cast<core::Ray *>(out) = *ray;
 			return true;
 		}
 		case PropertyType::Reference: {

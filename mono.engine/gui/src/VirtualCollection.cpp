@@ -50,6 +50,7 @@ namespace engine::gui {
 			case ecs::PropertyType::ColorSequence:
 				return true;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				return false;
 			}
@@ -130,6 +131,7 @@ namespace engine::gui {
 				}
 				return true;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				return false;
 			}
@@ -179,6 +181,7 @@ namespace engine::gui {
 			case ecs::PropertyType::ColorSequence:
 				return AddBytes(total, 4 + 16 * value.ColorSequence.Count);
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				return false;
 			}
@@ -295,6 +298,7 @@ namespace engine::gui {
 				}
 				break;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}
@@ -412,6 +416,7 @@ namespace engine::gui {
 				break;
 			}
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}

@@ -237,6 +237,9 @@ namespace studio {
 			case PropertyType::ColorSequence:
 				value.ColorSequence = *reinterpret_cast<const engine::core::ColorSequence *>(source);
 				return true;
+			case PropertyType::Ray:
+				value.Ray = *reinterpret_cast<const engine::core::Ray *>(source);
+				return true;
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -283,6 +286,8 @@ namespace studio {
 				return Schemas::WriteField(component, field, &value.NumberSequence);
 			case PropertyType::ColorSequence:
 				return Schemas::WriteField(component, field, &value.ColorSequence);
+			case PropertyType::Ray:
+				return Schemas::WriteField(component, field, &value.Ray);
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -1533,6 +1538,22 @@ namespace studio {
 						break;
 					}
 
+					case PropertyType::Ray: {
+						// The origin above the direction.
+						engine::core::Vector3 *const halves[]{&changed.Ray.Origin, &changed.Ray.Direction};
+						for (engine::core::Vector3 *half : halves) {
+							float parts[3]{half->X, half->Y, half->Z};
+							ImGui::SetNextItemWidth(-FLT_MIN);
+							ImGui::PushID(half);
+							if (ImGui::DragFloat3("##v", parts, 0.1f)) {
+								*half = {parts[0], parts[1], parts[2]};
+								wrote = true;
+							}
+							ImGui::PopID();
+						}
+						break;
+					}
+
 					case PropertyType::Enum: {
 						// **The registered set, not a text field.** That is
 						// the whole reason `PropertyType::Enum` exists: a
@@ -1711,6 +1732,7 @@ namespace studio {
 											  descriptor->Type == PropertyType::UDim ||
 											  descriptor->Type == PropertyType::UDim2 ||
 											  descriptor->Type == PropertyType::Rect ||
+											  descriptor->Type == PropertyType::Ray ||
 											  descriptor->Type == PropertyType::NumberRange ||
 											  descriptor->Type == PropertyType::Color3;
 						if (dragType && ImGui::IsMouseDown(ImGuiMouseButton_Left))

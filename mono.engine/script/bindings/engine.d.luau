@@ -3291,6 +3291,10 @@ declare extern type Vector3Value extends ValueBase with
 	Value: Vector3
 end
 
+declare extern type RayValue extends ValueBase with
+	Value: Ray
+end
+
 declare extern type Bone extends Instance with
 	InverseBindCFrame: CFrame
 	RestCFrame: CFrame
@@ -7256,6 +7260,7 @@ type CreatableInstances = {
 	NumberValue: NumberValue,
 	ObjectValue: ObjectValue,
 	Vector3Value: Vector3Value,
+	RayValue: RayValue,
 	Bone: Bone,
 	RigKeypoint: RigKeypoint,
 	AnimationBuffer: AnimationBuffer,

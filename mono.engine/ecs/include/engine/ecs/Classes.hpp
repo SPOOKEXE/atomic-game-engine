@@ -57,6 +57,7 @@ namespace engine::core {
 	struct ColorSequence;
 	struct NumberRange;
 	struct NumberSequence;
+	struct Ray;
 	struct Rect;
 	struct UDim;
 	struct UDim2;
@@ -746,6 +747,8 @@ namespace engine::ecs {
 				return PropertyType::NumberSequence;
 			} else if constexpr (std::is_same_v<Bare, core::ColorSequence>) {
 				return PropertyType::ColorSequence;
+			} else if constexpr (std::is_same_v<Bare, core::Ray>) {
+				return PropertyType::Ray;
 			} else if constexpr (std::is_same_v<Bare, bool>) {
 				return PropertyType::Bool;
 			} else if constexpr (std::is_same_v<Bare, int32_t> || std::is_same_v<Bare, uint32_t>) {

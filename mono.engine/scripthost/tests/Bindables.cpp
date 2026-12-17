@@ -163,6 +163,29 @@ TEST_CASE("a BindableFunction answers now, later, or with its error", "[script][
 	);
 }
 
+TEST_CASE("a RayValue holds a ray and nothing else", "[script][bindable]") {
+	Host host(GENERATE(script::Language::Luau, script::Language::JavaScript));
+	host.Run(
+		R"(
+		local value = Instance.new("RayValue")
+		value.Value = Ray.new(Vector3.new(1, 2, 3), Vector3.new(0, 1, 0))
+		assert(value.Value == Ray.new(Vector3.new(1, 2, 3), Vector3.new(0, 1, 0)))
+		assert(not pcall(function() value.Value = Vector3.new(1, 2, 3) end))
+		assert(not pcall(value.SetAttribute, value, "Aim", value.Value))
+		Instance.new("Part").Name = "done"
+	)",
+		R"(
+		const value = Instance.new("RayValue");
+		const refused = (act) => { try { act(); } catch { return true; } return false; };
+		value.Value = Ray.new(Vector3.new(1, 2, 3), Vector3.new(0, 1, 0));
+		if (value.Value.Origin.Z !== 3 || value.Value.Direction.Y !== 1) throw new Error("another ray");
+		if (!refused(() => { value.Value = Vector3.new(1, 2, 3); })) throw new Error("a vector was taken");
+		if (!refused(() => value.SetAttribute("Aim", value.Value))) throw new Error("an attribute took it");
+		Instance.new("Part").Name = "done";
+	)"
+	);
+}
+
 TEST_CASE("an attribute gives back the EnumItem it was set to", "[script][attribute]") {
 	Host host(GENERATE(script::Language::Luau, script::Language::JavaScript));
 	host.Run(

@@ -682,6 +682,9 @@ namespace engine::script {
 		case PropertyType::ColorSequence:
 			*PushColorSequence(state) = *static_cast<const core::ColorSequence *>(bytes);
 			return true;
+		case PropertyType::Ray:
+			PushDataValue(state, *static_cast<const core::Ray *>(bytes));
+			return true;
 		case PropertyType::Reference: {
 			// **Nil, and this is where "an orphan is not in the world"
 			// begins.** This used to hand back `workspace` for a null
@@ -784,6 +787,15 @@ namespace engine::script {
 		case PropertyType::ColorSequence:
 			*static_cast<core::ColorSequence *>(out) = CheckColorSequence(state, index);
 			return true;
+		case PropertyType::Ray: {
+			ScriptValue read;
+			const core::Ray *ray = ReadDataValue(state, index, read) ? read.As<core::Ray>() : nullptr;
+			if (ray == nullptr) luaL_typeerrorL(state, index, "Ray");
+			const core::Ray held = *ray;
+			read = {};
+			*static_cast<core::Ray *>(out) = held;
+			return true;
+		}
 		case PropertyType::Reference:
 			// `part.Parent = nil` detaches. `part.Parent = workspace` is now
 			// an ordinary instance reference and needs no case of its own -

@@ -143,6 +143,7 @@ namespace studio {
 				return value == RobloxValueKind::NumberRange;
 			case PropertyType::Reference:
 				return value == RobloxValueKind::Reference;
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -778,6 +779,7 @@ namespace studio {
 				out.NumberRange = source.As<engine::core::NumberRange>();
 				return true;
 			case PropertyType::Reference:
+			case PropertyType::Ray:
 			case PropertyType::Opaque:
 				return false;
 			}

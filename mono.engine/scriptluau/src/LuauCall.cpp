@@ -208,6 +208,7 @@ namespace engine::script {
 				*PushColorSequence(state) = value.ColorSequence;
 				return true;
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}

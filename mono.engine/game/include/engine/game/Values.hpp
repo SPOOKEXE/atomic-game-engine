@@ -25,6 +25,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/NumberRange.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Rect.hpp>
 #include <engine/core/types/Sequence.hpp>
 #include <engine/core/types/UDim.hpp>
@@ -129,6 +130,9 @@ namespace engine::game {
 
 		// A `PropertyType::ColorSequence` value.
 		core::ColorSequence ColorSequence;
+
+		// A `PropertyType::Ray` value.
+		core::Ray Ray;
 	};
 
 	// Reads one property off an instance.

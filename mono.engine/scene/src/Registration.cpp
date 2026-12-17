@@ -3144,6 +3144,7 @@ namespace engine::scene {
 		{"scene.IntValue", "The signed 64-bit integer stored by an `IntValue` instance."},
 		{"scene.NumberValue", "The double-precision number stored by a `NumberValue` instance."},
 		{"scene.ObjectValue", "The entity reference stored by an `ObjectValue` instance."},
+		{"scene.RayValue", "The ray stored by a `RayValue` instance."},
 		{"scene.Vector3Value", "The vector stored by a `Vector3Value` instance."},
 		{"scene.Terrain",
 		 "Component: the authored recipe on the generated Terrain instance under Workspace. It stores "
@@ -4252,6 +4253,7 @@ namespace engine::scene {
 		RegisterUnsaved<MotorRigState>("scene.MotorRigState");
 		// Appended for the same reason: where sounds are in their clips.
 		RegisterSoundComponents();
+		ecs::Components::Register<RayValue>("scene.RayValue");
 	}
 
 	void RegisterSceneClasses() {

@@ -187,6 +187,13 @@ namespace engine::control {
 					{"Max", json{{"X", value.Max.X}, {"Y", value.Max.Y}}},
 				};
 			}
+			case PropertyType::Ray: {
+				const auto &value = *reinterpret_cast<const core::Ray *>(bytes);
+				const auto point = [](const core::Vector3 &at) {
+					return json{{"X", at.X}, {"Y", at.Y}, {"Z", at.Z}};
+				};
+				return json{{"Origin", point(value.Origin)}, {"Direction", point(value.Direction)}};
+			}
 			// A curve is an array of named stops, by the same rule again: an array
 			// of bare triples would need a schema to read and this does not.
 			//
@@ -661,6 +668,21 @@ namespace engine::control {
 					number(max.value("X", json(0.0)), 0.0f),
 					number(max.value("Y", json(0.0)), 0.0f),
 				};
+				break;
+			}
+			case PropertyType::Ray: {
+				if (!fields(value, {}, {"Origin", "Direction"})) return false;
+				const json origin = value.value("Origin", json::object());
+				const json direction = value.value("Direction", json::object());
+				if (!fields(origin, {"X", "Y", "Z"}) || !fields(direction, {"X", "Y", "Z"})) return false;
+				const auto point = [&](const json &at) {
+					return core::Vector3{
+						number(at.value("X", json(0.0)), 0.0f),
+						number(at.value("Y", json(0.0)), 0.0f),
+						number(at.value("Z", json(0.0)), 0.0f),
+					};
+				};
+				*reinterpret_cast<core::Ray *>(bytes) = core::Ray{point(origin), point(direction)};
 				break;
 			}
 			case PropertyType::NumberRange:

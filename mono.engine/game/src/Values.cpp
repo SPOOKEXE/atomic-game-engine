@@ -170,6 +170,8 @@ namespace engine::game {
 			return store.GetProperty(instance, descriptor, &out.NumberSequence, sizeof(out.NumberSequence));
 		case PropertyType::ColorSequence:
 			return store.GetProperty(instance, descriptor, &out.ColorSequence, sizeof(out.ColorSequence));
+		case PropertyType::Ray:
+			return store.GetProperty(instance, descriptor, &out.Ray, sizeof(out.Ray));
 		case PropertyType::Opaque:
 			// Readable as bytes and not as a value. Nothing here can show
 			// it and nothing here should pretend to.
@@ -250,6 +252,8 @@ namespace engine::game {
 				return set(&value.NumberSequence, sizeof(value.NumberSequence));
 			case PropertyType::ColorSequence:
 				return set(&value.ColorSequence, sizeof(value.ColorSequence));
+			case PropertyType::Ray:
+				return set(&value.Ray, sizeof(value.Ray));
 			case PropertyType::Opaque:
 				return false;
 			}
@@ -329,6 +333,11 @@ namespace engine::game {
 		case PropertyType::NumberRange:
 			// `NumberRange.new`'s order.
 			return Number(value.NumberRange.Minimum) + ", " + Number(value.NumberRange.Maximum);
+		case PropertyType::Ray:
+			// The origin, then the direction.
+			return Number(value.Ray.Origin.X) + ", " + Number(value.Ray.Origin.Y) + ", " +
+				   Number(value.Ray.Origin.Z) + ", " + Number(value.Ray.Direction.X) + ", " +
+				   Number(value.Ray.Direction.Y) + ", " + Number(value.Ray.Direction.Z);
 
 		// --- the two curves ---------------------------------------------------
 		//
@@ -532,6 +541,16 @@ namespace engine::game {
 			return true;
 		}
 
+		case PropertyType::Ray: {
+			float parts[6]{};
+			if (!Numbers(text, 6, parts)) {
+				reason = "expected originX, originY, originZ, directionX, directionY, directionZ";
+				return false;
+			}
+			out.Ray = core::Ray{{parts[0], parts[1], parts[2]}, {parts[3], parts[4], parts[5]}};
+			return true;
+		}
+
 		// The two curves. See `FormatValue` for the syntax; this is its inverse,
 		// and it reuses `Numbers` per stop rather than growing a second parser.
 		case PropertyType::NumberSequence:
@@ -640,6 +659,14 @@ namespace engine::game {
 			case PropertyType::NumberRange:
 				to.NumberRange = from.NumberRange;
 				return true;
+			case PropertyType::Ray:
+				// An attribute holds no ray.
+				if constexpr (requires { to.Ray = from.Ray; }) {
+					to.Ray = from.Ray;
+					return true;
+				} else {
+					return false;
+				}
 			case PropertyType::NumberSequence:
 				to.NumberSequence = from.NumberSequence;
 				return true;
@@ -709,6 +736,8 @@ namespace engine::game {
 			return left.Rect == right.Rect;
 		case PropertyType::NumberRange:
 			return left.NumberRange == right.NumberRange;
+		case PropertyType::Ray:
+			return left.Ray == right.Ray;
 
 		// **The unused tail is not compared**, which is `Sequence.hpp`'s own
 		// rule and matters here more than there: this decides whether a property
@@ -773,6 +802,8 @@ namespace engine::game {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		case PropertyType::Opaque:
 			return "opaque";
 		}
@@ -780,7 +811,7 @@ namespace engine::game {
 	}
 
 	bool TypeFromTag(std::string_view tag, ecs::PropertyType &out) {
-		static constexpr std::array<std::pair<std::string_view, PropertyType>, 19> TAGS{{
+		static constexpr std::array<std::pair<std::string_view, PropertyType>, 20> TAGS{{
 			{"bool", PropertyType::Bool},
 			{"int", PropertyType::Int32},
 			{"int64", PropertyType::Int64},
@@ -799,6 +830,7 @@ namespace engine::game {
 			{"NumberRange", PropertyType::NumberRange},
 			{"NumberSequence", PropertyType::NumberSequence},
 			{"ColorSequence", PropertyType::ColorSequence},
+			{"Ray", PropertyType::Ray},
 			{"opaque", PropertyType::Opaque},
 		}};
 
@@ -849,6 +881,8 @@ namespace engine::game {
 			return &value.NumberSequence;
 		case PropertyType::ColorSequence:
 			return &value.ColorSequence;
+		case PropertyType::Ray:
+			return &value.Ray;
 		case PropertyType::Opaque:
 			return nullptr;
 		}
@@ -901,6 +935,8 @@ namespace engine::game {
 			return take(out.NumberSequence);
 		case PropertyType::ColorSequence:
 			return take(out.ColorSequence);
+		case PropertyType::Ray:
+			return take(out.Ray);
 		case PropertyType::Opaque:
 			return false;
 		}

@@ -30,6 +30,7 @@
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
+#include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/Enums.hpp>
@@ -785,6 +786,12 @@ namespace engine::scene {
 	struct Color3Value {
 		// The value scripts and authored files read and write.
 		core::Color3 Value;
+	};
+
+	// A ray carried by a `RayValue` instance.
+	struct RayValue {
+		// The value scripts and authored files read and write.
+		core::Ray Value;
 	};
 
 	// A signed 64-bit integer carried by an `IntValue` instance.

@@ -620,6 +620,8 @@ namespace engine::ecs {
 			return "NumberSequence";
 		case PropertyType::ColorSequence:
 			return "ColorSequence";
+		case PropertyType::Ray:
+			return "Ray";
 		}
 		return "?";
 	}

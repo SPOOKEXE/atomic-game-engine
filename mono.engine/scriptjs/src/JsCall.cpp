@@ -106,6 +106,7 @@ namespace engine::script {
 			case ecs::PropertyType::ColorSequence:
 				return MakeColorSequence(context, value.ColorSequence);
 			case ecs::PropertyType::Reference:
+			case ecs::PropertyType::Ray:
 			case ecs::PropertyType::Opaque:
 				break;
 			}
