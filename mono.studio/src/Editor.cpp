@@ -1193,6 +1193,7 @@ namespace studio {
 		}
 		RetireAllGuiInput();
 		ShutdownPending = false;
+		if (FrameGraphState.Sampler) engine::core::FrameGraph::SetSink({});
 		PendingRuns.clear();
 		ReadyRuns.clear();
 		struct ShutdownScope {
@@ -1785,7 +1786,7 @@ namespace studio {
 	}
 
 	void Editor::PreviewEditAnimations(float frameSeconds) {
-		ENGINE_PROFILE_CAT("edit animation preview", engine::core::ProfileCategory::Simulation);
+		ENGINE_PROFILE_CAT("edit animation preview", engine::core::ProfileCategory::Animation);
 		// **Only a copy of the tracks' clock, never the world's or the rows'.**
 		// An edited world does not tick (see `Simulate`), so a plugin previewing
 		// a clip would otherwise hold its first pose for ever. The preview lives
@@ -3243,7 +3244,7 @@ namespace studio {
 				// be a second thing to keep in step with what `SurfaceSize` and
 				// `Surface` mean.
 				{
-					ENGINE_PROFILE_CAT("collect surfaces", engine::core::ProfileCategory::Render);
+					ENGINE_PROFILE_CAT("collect surfaces", engine::core::ProfileCategory::Portals);
 					(void)client::CollectSurfaceViews(store, Surfaces);
 				}
 
@@ -3258,7 +3259,7 @@ namespace studio {
 				// that worked under `client --script` and looked broken in the
 				// one program they are authored in.
 				{
-					ENGINE_PROFILE_CAT("collect effects", engine::core::ProfileCategory::Render);
+					ENGINE_PROFILE_CAT("collect effects", engine::core::ProfileCategory::Particles);
 
 					if (particlesEnabled) {
 						// Edit worlds run PreRender but no simulation phases. Advance
@@ -3268,9 +3269,7 @@ namespace studio {
 						// world already owns its particle clock and is never stepped
 						// here.
 						{
-							ENGINE_PROFILE_CAT(
-								"preview particles", engine::core::ProfileCategory::Simulation
-							);
+							ENGINE_PROFILE_CAT("preview particles", engine::core::ProfileCategory::Particles);
 							(void)AdvanceStudioParticlePreview(
 								store, frameSeconds, particleWorldRunning, particlesEnabled
 							);
@@ -3283,7 +3282,7 @@ namespace studio {
 					// the moment the tick resumes. Copying the batches alone would
 					// copy the pointers.
 					{
-						ENGINE_PROFILE_CAT("effect particles", engine::core::ProfileCategory::Render);
+						ENGINE_PROFILE_CAT("effect particles", engine::core::ProfileCategory::Particles);
 						engine::render::ParticleFrame &frame = ParticleFrames[Universe->NameOf(visual)];
 						(void)CollectStudioParticleBatches(
 							store, frame, particlesEnabled, particleWorldRunning
@@ -3292,12 +3291,14 @@ namespace studio {
 					}
 					particleFrameCollected = true;
 					{
-						ENGINE_PROFILE_CAT("effect particles detach", engine::core::ProfileCategory::Render);
+						ENGINE_PROFILE_CAT(
+							"effect particles detach", engine::core::ProfileCategory::Particles
+						);
 						DrawnParticles->Detach();
 					}
 
 					{
-						ENGINE_PROFILE_CAT("effect ribbons", engine::core::ProfileCategory::Render);
+						ENGINE_PROFILE_CAT("effect ribbons", engine::core::ProfileCategory::Particles);
 						const std::span<const engine::effects::RibbonVertex> vertices =
 							engine::effects::RibbonStream(store);
 						RibbonVertices.assign(vertices.begin(), vertices.end());
@@ -3415,7 +3416,7 @@ namespace studio {
 						}
 					}
 					{
-						ENGINE_PROFILE_CAT("editable images", engine::core::ProfileCategory::Assets);
+						ENGINE_PROFILE_CAT("editable images", engine::core::ProfileCategory::Images);
 						if (!clientPresentation || ClientSettings.EnableEditableImages) {
 							const auto uploaded =
 								EditableImages.Refresh(store, Renderer, Universe->NameOf(visual));
@@ -3583,7 +3584,7 @@ namespace studio {
 
 		if (visual.IsValid() && !remoteEye) {
 			// The image host reuses these completed destination presentations.
-			ENGINE_PROFILE_CAT("viewport portal destinations", engine::core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("viewport portal destinations", engine::core::ProfileCategory::Portals);
 			PresentPortalDestinations(visual, frameSeconds);
 
 			instances = &DrawnInstances;
@@ -3806,7 +3807,7 @@ namespace studio {
 		}
 
 		if (PortalImages && drawingWorld && remoteEye && shown.IsValid() && target.IsValid()) {
-			ENGINE_PROFILE_CAT("viewport portal images", engine::core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("viewport portal images", engine::core::ProfileCategory::Portals);
 			engine::render::View remote;
 			diagnostics.ApplyCameraFrames(remote, eye, cullingEye);
 			remote.Camera = lens;

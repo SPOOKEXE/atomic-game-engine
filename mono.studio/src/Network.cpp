@@ -864,7 +864,7 @@ namespace studio {
 	}
 
 	void Editor::CollectImageGraphReferences() {
-		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("content.demand.imagegraphs", engine::core::ProfileCategory::Images);
 		Universe->EachWorld([this](engine::world::WorldId world) {
 			Universe->Enter(world, [this, world](engine::ecs::Store &store) {
 				const uint64_t revision = client::WantedContentRevision(store);
@@ -947,7 +947,7 @@ namespace studio {
 	}
 
 	bool Editor::RefreshLiveImageGraphs() {
-		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Assets);
+		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Images);
 		using namespace engine;
 		bool changed = false;
 		struct Demand {

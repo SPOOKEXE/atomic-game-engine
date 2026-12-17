@@ -213,16 +213,21 @@ namespace studio {
 				engine::ui::AccentColour()
 			)[static_cast<size_t>(category)];
 			const auto &vertices = window->DrawList->VtxBuffer;
+			// The widest, since the category switches carry the same colour.
+			float width = 0.0f;
+			ImVec2 widest;
 			for (int index = 0; index + 3 < vertices.Size; index++) {
 				if (vertices[index].col != colour || vertices[index + 2].col != colour) continue;
 				const ImVec2 upper = vertices[index].pos;
 				const ImVec2 lower = vertices[index + 2].pos;
 				const ImVec2 centre((upper.x + lower.x) * .5f, (upper.y + lower.y) * .5f);
-				if (lower.x > upper.x && lower.y > upper.y && window->ClipRect.Contains(centre))
-					return centre;
+				if (lower.x - upper.x > width && lower.y > upper.y && window->ClipRect.Contains(centre)) {
+					width = lower.x - upper.x;
+					widest = centre;
+				}
 			}
-			FAIL("no visible measured ECS flame bar");
-			return {};
+			if (width == 0.0f) FAIL("no visible measured flame bar");
+			return widest;
 		}
 		static void CacheOpen(Editor &editor) {
 			editor.FrameGraphState.ShowCascadedCaches = true;

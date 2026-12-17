@@ -1131,6 +1131,7 @@ namespace studio {
 		void DrawGpuFrameGraph();
 		// The body both frame graph panels share; `gpu` picks the source.
 		void DrawFrameGraphPanel(bool gpu);
+		void DrawProfileCategories(bool gpu);
 		// "GPU Traffic": bytes up and down and CPU waits per frame, by source,
 		// from `core::GpuTraffic`.
 		void DrawGpuTraffic();
@@ -7646,7 +7647,7 @@ namespace studio {
 		// rather than one because they answer different questions: freeze what
 		// is on screen now, look less often, or look at what is typical rather
 		// than at whichever frame happened to be last.
-		struct FrameGraphView {
+		struct FrameGraphView : FrameGraphDisplay {
 			// Timing snapshots and their headline counters stop sampling while set.
 			// Cache decisions continue collecting with their own sampled display.
 			bool Paused = false;
@@ -7658,129 +7659,41 @@ namespace studio {
 			// the old sampled-frame behaviour; average is a structural mean.
 			DiagnosticAggregation Mode = DiagnosticAggregation::Latest;
 
-			// `ImGui::GetTime()` at which the next publish is due.
-			double NextPublish = 0.0;
+			// Reads frames on whichever thread finishes them and publishes ready
+			// displays into this view. Created when the panel first draws.
+			std::shared_ptr<FrameGraphSampler> Sampler;
+			// Whether the sampler has been taking frames since the last repaint.
+			bool Sampling = false;
+
 			// Latest image graph evaluation totals included in this view.
 			engine::render::ImageGraphStatistics ImageGraphProfile{};
 			// Time the next image graph profile snapshot is due.
 			double NextImageGraphProfile = 0.0;
 
-			// The published snapshot - what is drawn.
-			//@{
-			std::vector<DiagnosticSpan> Spans;
-			// Owner-only view of `Spans`, rebuilt without allocations when the
-			// published snapshot or owner selection changes.
-			std::vector<DiagnosticSpan> FilteredSpans;
-			// Display-only copy with synthetic `unaccounted` children. Retained so
-			// an open profiler does not allocate a second tree every repaint.
-			std::vector<DiagnosticSpan> DisplaySpans;
-			std::vector<uint32_t> Rows;
-			uint32_t DisplayRows = 0;
 			// Re-rooted copy drawn after a flame-graph bar is selected.
+			//@{
 			std::vector<DiagnosticSpan> FocusedSpans;
 			std::vector<uint32_t> FocusedRows;
 			std::vector<uint32_t> FocusedSourceIndices;
 			uint32_t FocusRoot = engine::core::FrameGraph::NO_PARENT;
 			uint32_t FocusedDisplayRows = 0;
-			// Flat row buckets and retained clipped indices for one flame paint pass.
-			struct FlamePass {
-				//@{
-				// Prefix offsets that group span indices by display row.
-				std::vector<uint32_t> RowOffsets;
-				// Per-row cursors used while filling the row buckets.
-				std::vector<uint32_t> WriteOffsets;
-				// Span indices arranged by row for clipped painting.
-				std::vector<uint32_t> Indices;
-				// Span indices in their original order for this pass.
-				std::vector<uint32_t> OriginalIndices;
-				// Retained span indices inside the current clipped row range.
-				std::vector<uint32_t> Visible;
-				// First row included by the last clipping pass.
-				uint32_t FirstRow = 0;
-				// Exclusive end row included by the last clipping pass.
-				uint32_t EndRow = 0;
-				// Whether `Visible` matches the stored clipped row range.
-				bool Prepared = false;
-				//@}
-			};
-			// Snapshot metadata is rebuilt with layout, rather than rescanned during
-			// paint.
-			struct FlameCache {
-				//@{
-				// Geometry belongs to this retained snapshot, while input and layout stay
-				// live.
-				std::array<std::shared_ptr<frame_graph_detail::FlameGeometry>, 2> Geometry;
-				// Changed whenever layout or the published snapshot is rebuilt.
-				uint64_t Revision = 0;
-				// Row buckets for accounting, CPU and GPU flame spans.
-				std::array<FlamePass, 3> Passes;
-				// Number of rows occupied by non-GPU spans.
-				uint32_t CpuRows = 0;
-				// Number of rows occupied by GPU spans.
-				uint32_t GpuRows = 0;
-				// Longest GPU span in the retained snapshot.
-				float GpuMaximumMilliseconds = 0;
-				// Sample count belonging to the longest retained GPU span.
-				uint32_t GpuMaximumSamples = 0;
-				// Whether any non-GPU span was moved below its tree depth to avoid
-				// overlap.
-				bool HasOverlap = false;
-				//@}
-			};
-			FlameCache Flame;
 			FlameCache FocusedFlame;
+			//@}
+
+			// Set when a filter or `Spans` itself changed here, so the display is
+			// rebuilt before it is drawn.
 			bool DisplayDirty = true;
 			// Row indices keep table sorting out of the captured hierarchy.
 			std::vector<size_t> TableOrder;
 			// Rebuilt after a new display snapshot or changed table sort specs.
 			bool TableOrderDirty = true;
-			engine::core::ProfileOwner OwnerFilter = engine::core::ProfileOwner::All;
-			std::array<float, static_cast<size_t>(engine::core::ProfileOwner::Count)> OwnerMilliseconds{};
-			// Simulation or render work only; applied after the owner filter.
-			engine::core::ProfileDomain DomainFilter = engine::core::ProfileDomain::All;
-			std::array<float, static_cast<size_t>(engine::core::ProfileDomain::Count)> DomainMilliseconds{};
-			// Whether either filter is narrowing `Spans` into `FilteredSpans`.
-			bool Filtering() const {
-				return OwnerFilter != engine::core::ProfileOwner::All ||
-					   DomainFilter != engine::core::ProfileDomain::All;
-			}
-			// The spans the graph is built from.
-			const std::vector<DiagnosticSpan> &Selected() const {
-				return Filtering() ? FilteredSpans : Spans;
-			}
-			float FrameMilliseconds = 0.0f;
-			float IdleMilliseconds = 0.0f;
-			float UnmarkedMilliseconds = 0.0f;
-			size_t Dropped = 0;
+			// Categories seen since the panel opened, so their switches keep their
+			// places when one is missing from a frame.
+			uint32_t SeenCategories = 0;
+
 			engine::render::FrameSummary PresentationSummary{};
 			size_t DroppedGpuMarks = 0;
 			bool HasPresentationSummary = false;
-			// Frames represented by the published snapshot. Kept apart from the
-			// next interval's running count so the label does not jump back to zero
-			// immediately after publishing a mean.
-			uint32_t PublishedFrames = 0;
-			//@}
-
-			// The running sum since the last publish, and how many frames are in
-			// it. Unused outside Average mode.
-			//@{
-			std::vector<DiagnosticSpan> Summed;
-			float SummedFrameMilliseconds = 0.0f;
-			float SummedIdleMilliseconds = 0.0f;
-			float SummedUnmarkedMilliseconds = 0.0f;
-			size_t SummedDropped = 0;
-			uint32_t Frames = 0;
-			//@}
-
-			// The coherent frame chosen so far for Maximum or Minimum mode.
-			//@{
-			std::vector<DiagnosticSpan> Extreme;
-			float ExtremeFrameMilliseconds = 0.0f;
-			float ExtremeIdleMilliseconds = 0.0f;
-			float ExtremeUnmarkedMilliseconds = 0.0f;
-			size_t ExtremeDropped = 0;
-			bool HasExtreme = false;
-			//@}
 
 			// --- the scheduler ------------------------------------------------
 			//

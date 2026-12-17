@@ -17,6 +17,7 @@
 #include "FrameGraphCaches.hpp"
 #include "FrameGraphFlame.hpp"
 #include "FrameGraphGeometry.hpp"
+#include "FrameGraphSampler.hpp"
 #include "FrameGraphSnapshot.hpp"
 #include "FrameGraphTable.hpp"
 #include "ProfilerFlame.hpp"
@@ -205,6 +206,26 @@ namespace studio {
 			return "Replication, transport, or network protocol work.";
 		case engine::core::ProfileCategory::Assets:
 			return "Asset demand, delivery, verification, decoding, or registration work.";
+		case engine::core::ProfileCategory::Interface:
+			return "ScreenGui layout, compiling, typing, hover or recording.";
+		case engine::core::ProfileCategory::Particles:
+			return "Emitter, trail, beam or particle draw work.";
+		case engine::core::ProfileCategory::Animation:
+			return "Animation tracks, clips or root motion.";
+		case engine::core::ProfileCategory::Bones:
+			return "Posing, inverse kinematics, ragdolls or skin palettes.";
+		case engine::core::ProfileCategory::Cloth:
+			return "Cloth, soft body or strand work.";
+		case engine::core::ProfileCategory::Audio:
+			return "Sound mixing, emitters or playback.";
+		case engine::core::ProfileCategory::Weather:
+			return "Cloud, rain, wetness or weather clock work.";
+		case engine::core::ProfileCategory::Terrain:
+			return "Generated ground work.";
+		case engine::core::ProfileCategory::Images:
+			return "Image graph or editable image work.";
+		case engine::core::ProfileCategory::Portals:
+			return "Portal, mirror, wormhole or surface camera work.";
 		case engine::core::ProfileCategory::Idle:
 			return "Time deliberately waiting for a deadline, display, worker, or external event.";
 		case engine::core::ProfileCategory::Engine:
@@ -239,6 +260,7 @@ namespace studio {
 			target.Milliseconds += source.Milliseconds;
 			target.SelfMilliseconds += source.SelfMilliseconds;
 			target.IdleMilliseconds += source.IdleMilliseconds;
+			target.Summary = target.Summary || source.Summary;
 			target.Occurrences++;
 		};
 
@@ -374,6 +396,8 @@ namespace studio {
 						.Category = source.Category,
 						.Owner = source.Owner,
 						.Reported = source.Reported,
+						.Summary = source.Summary,
+						.Concurrent = source.Concurrent,
 					}
 				);
 				targetIndex = static_cast<uint32_t>(totals.size() - 1);
@@ -894,16 +918,6 @@ namespace studio {
 		}
 	}
 
-	namespace {
-		// One frame's headline figures from a frame graph panel's source.
-		struct FrameReading {
-			float Frame = 0.0f;
-			float Idle = 0.0f;
-			float Unmarked = 0.0f;
-			size_t Dropped = 0;
-		};
-	}
-
 	void Editor::DrawStatistics() {
 		if (!ShowStatistics) {
 			return;
@@ -1064,6 +1078,150 @@ namespace studio {
 		DrawFrameGraphPanel(false);
 	}
 
+	// One switch per category seen: its colour, its name and its time. Hiding one
+	// takes its spans off the graph and its time out of every figure above.
+	void Editor::DrawProfileCategories(bool gpu) {
+		FrameGraphView &view = gpu ? GpuFrameGraphState : FrameGraphState;
+		ENGINE_PROFILE_CAT("frame graph categories", engine::core::ProfileCategory::Render);
+		constexpr auto COUNT = static_cast<size_t>(ProfileCategory::Count);
+		static_assert(COUNT <= 32, "a category needs a bit in HiddenCategories");
+		for (size_t index = 0; index < COUNT; index++) {
+			if (view.Categories[index].Spans > 0) view.SeenCategories |= 1u << index;
+		}
+
+		const uint32_t before = view.HiddenCategories;
+		const auto &palette = frame_graph_detail::FlameCategoryPalette(engine::ui::AccentColour());
+		const auto toggle = [&](size_t index) {
+			// Shift keeps this one alone, and again brings the rest back.
+			const uint32_t bit = 1u << index;
+			if (!ImGui::GetIO().KeyShift) {
+				view.HiddenCategories ^= bit;
+			} else {
+				view.HiddenCategories = view.HiddenCategories == ~bit ? 0 : ~bit;
+			}
+		};
+		const auto swatch = [&](size_t index, bool hidden) {
+			const float side = ImGui::GetTextLineHeight() * 0.7f;
+			const ImVec2 at = ImGui::GetCursorScreenPos();
+			const ImVec2 upper(at.x, at.y + (ImGui::GetTextLineHeight() - side) * 0.5f);
+			const ImVec2 lower(upper.x + side, upper.y + side);
+			if (hidden) {
+				ImGui::GetWindowDrawList()->AddRect(upper, lower, palette[index]);
+			} else {
+				ImGui::GetWindowDrawList()->AddRectFilled(upper, lower, palette[index]);
+			}
+			ImGui::Dummy(ImVec2(side, ImGui::GetTextLineHeight()));
+			ImGui::SameLine(0.0f, engine::ui::Scaled(4.0f));
+		};
+
+		const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+		bool first = true;
+		for (size_t index = 0; index < COUNT; index++) {
+			if ((view.SeenCategories >> index & 1u) == 0) continue;
+			const bool hidden = (view.HiddenCategories >> index & 1u) != 0;
+			const std::string_view name = engine::core::GetCategoryName(static_cast<ProfileCategory>(index));
+			char label[64];
+			std::snprintf(
+				label,
+				sizeof(label),
+				"%.*s %.2f",
+				static_cast<int>(name.size()),
+				name.data(),
+				static_cast<double>(view.Categories[index].SelfMilliseconds)
+			);
+			const float width = ImGui::CalcTextSize(label).x + ImGui::GetTextLineHeight();
+			if (!first) {
+				ImGui::SameLine(0.0f, engine::ui::Scaled(12.0f));
+				if (ImGui::GetCursorScreenPos().x + width > right) ImGui::NewLine();
+			}
+			first = false;
+
+			ImGui::PushID(static_cast<int>(index));
+			ImGui::BeginGroup();
+			swatch(index, hidden);
+			ImGui::PushStyleColor(
+				ImGuiCol_Text, hidden ? engine::ui::MutedColour() : ImGui::GetColorU32(ImGuiCol_Text)
+			);
+			ImGui::TextUnformatted(label);
+			ImGui::PopStyleColor();
+			if (hidden) {
+				const ImVec2 low = ImGui::GetItemRectMin();
+				const ImVec2 high = ImGui::GetItemRectMax();
+				const float middle = (low.y + high.y) * 0.5f;
+				ImGui::GetWindowDrawList()->AddLine(
+					ImVec2(low.x, middle), ImVec2(high.x, middle), engine::ui::MutedColour()
+				);
+			}
+			ImGui::EndGroup();
+			if (ImGui::IsItemClicked()) toggle(index);
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip(
+					"Click: %s. Shift click: only this, or all again.", hidden ? "show" : "hide"
+				);
+			}
+			ImGui::PopID();
+		}
+		if (view.HiddenCategories != 0) {
+			ImGui::SameLine(0.0f, engine::ui::Scaled(12.0f));
+			if (ImGui::SmallButton("show all")) view.HiddenCategories = 0;
+			ImGui::SameLine();
+			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
+			ImGui::Text("%.2f ms hidden", static_cast<double>(view.Hidden.Milliseconds));
+			ImGui::PopStyleColor();
+		}
+
+		if (ImGui::CollapsingHeader("Systems")) {
+			constexpr ImGuiTableFlags FLAGS =
+				ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp;
+			const float busy = std::max(view.ShownFrameMilliseconds() - view.ShownIdleMilliseconds(), 0.0f);
+			if (ImGui::BeginTable("##systems", 5, FLAGS)) {
+				ImGui::TableSetupColumn("system", ImGuiTableColumnFlags_WidthStretch, 0.18f);
+				ImGui::TableSetupColumn("self", ImGuiTableColumnFlags_WidthStretch, 0.1f);
+				ImGui::TableSetupColumn("share", ImGuiTableColumnFlags_WidthStretch, 0.1f);
+				ImGui::TableSetupColumn("spans", ImGuiTableColumnFlags_WidthStretch, 0.08f);
+				ImGui::TableSetupColumn("counts", ImGuiTableColumnFlags_WidthStretch, 0.54f);
+				ImGui::TableHeadersRow();
+				for (size_t index = 0; index < COUNT; index++) {
+					if ((view.SeenCategories >> index & 1u) == 0) continue;
+					const auto category = static_cast<ProfileCategory>(index);
+					const bool hidden = (view.HiddenCategories >> index & 1u) != 0;
+					const std::string name(engine::core::GetCategoryName(category));
+					const FrameGraphDisplay::CategoryTotal &total = view.Categories[index];
+					ImGui::PushID(static_cast<int>(index));
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					swatch(index, hidden);
+					if (ImGui::Selectable(name.c_str(), false, ImGuiSelectableFlags_SpanAllColumns))
+						toggle(index);
+					ImGui::TableNextColumn();
+					ImGui::Text("%.3f", static_cast<double>(total.SelfMilliseconds));
+					ImGui::TableNextColumn();
+					if (hidden || busy <= 0.0f || category == ProfileCategory::Idle ||
+						category == ProfileCategory::Gpu) {
+						ImGui::TextUnformatted("-");
+					} else {
+						ImGui::Text("%.1f%%", static_cast<double>(total.SelfMilliseconds / busy * 100.0f));
+					}
+					ImGui::TableNextColumn();
+					ImGui::Text("%u", total.Spans);
+					ImGui::TableNextColumn();
+					std::string counts;
+					for (const DiagnosticCount &count : view.Counts) {
+						if (count.Category != category) continue;
+						char text[96];
+						std::snprintf(text, sizeof(text), "%s %.0f", count.Name.c_str(), count.Value);
+						if (!counts.empty()) counts += "   ";
+						counts += text;
+					}
+					ImGui::TextUnformatted(counts.c_str());
+					ImGui::PopID();
+				}
+				ImGui::EndTable();
+			}
+		}
+		if (view.HiddenCategories != before) view.DisplayDirty = true;
+	}
+
 	void Editor::DrawGpuFrameGraph() {
 		DrawFrameGraphPanel(true);
 	}
@@ -1077,7 +1235,18 @@ namespace studio {
 		bool &open = gpu ? ShowGpuFrameGraph : ShowFrameGraph;
 		bool &visible = gpu ? GpuFrameGraphVisible : FrameGraphVisible;
 		visible = false;
+		// Not drawn means not read, whichever way this returns below.
+		FrameGraphView &view = gpu ? GpuFrameGraphState : FrameGraphState;
+		const auto rest = [&view] {
+			if (view.Sampler) view.Sampler->Configure({});
+			view.Sampling = false;
+		};
 		if (!open) {
+			if (!gpu && view.Sampler) {
+				FrameGraph::SetSink({});
+				view.Sampler.reset();
+				view.Sampling = false;
+			}
 			return;
 		}
 
@@ -1086,12 +1255,12 @@ namespace studio {
 			ImGui::SetNextWindowFocus();
 		}
 		if (!BeginPanel(gpu ? "GPU FrameGraph" : "CPU FrameGraph###Frame Graph", &open)) {
+			rest();
 			ImGui::End();
 			return;
 		}
 		visible = true;
 
-		FrameGraphView &view = gpu ? GpuFrameGraphState : FrameGraphState;
 		frame_graph_detail::UpdateFrameGraphCounters(
 			view.PresentationSummary,
 			view.HasPresentationSummary,
@@ -1376,6 +1545,7 @@ namespace studio {
 				ImGui::TextDisabled("GPU timing unavailable");
 			}
 
+			rest();
 			ImGui::End();
 			return;
 		}
@@ -1391,33 +1561,52 @@ namespace studio {
 		// happens. Drawing the live buffer directly is what made the panel
 		// hard to use for its one job: at sixty frames a second a bar is gone
 		// before the pointer reaches it.
-		const double now = ImGui::GetTime();
-
 		const int chosen = std::clamp(view.Interval, 0, static_cast<int>(FRAME_GRAPH_INTERVALS.size()) - 1);
 		const float interval = FRAME_GRAPH_INTERVALS[static_cast<size_t>(chosen)];
-		const auto forget = [&view]() {
-			view.Summed.clear();
-			view.SummedFrameMilliseconds = 0.0f;
-			view.SummedIdleMilliseconds = 0.0f;
-			view.SummedUnmarkedMilliseconds = 0.0f;
-			view.SummedDropped = 0;
-			view.Frames = 0;
-			view.Extreme.clear();
-			view.HasExtreme = false;
-		};
 
 		{
 			ENGINE_PROFILE_CAT("frame graph sampling", engine::core::ProfileCategory::Engine);
 
-			// This frame's reading from the panel's source. The GPU source has
-			// nothing new on most CPU frames (a query pool resolves a few frames
-			// late), and a frame with nothing new is skipped instead of sampled
-			// as an empty one.
-			bool fresh = true;
-			FrameReading reading;
-			if (gpu) {
+			const bool opened = !view.Sampler;
+			if (opened) view.Sampler = std::make_shared<FrameGraphSampler>();
+			FrameGraphSampler &sampler = *view.Sampler;
+			sampler.Configure({
+				.Active = !view.Paused,
+				.Interval = static_cast<double>(interval),
+				.Mode = view.Mode,
+				.OwnerFilter = view.OwnerFilter,
+				.DomainFilter = view.DomainFilter,
+				.HiddenCategories = view.HiddenCategories,
+			});
+
+			if (!gpu) {
+				// Frames reach the sampler as they are analysed. The last one that
+				// finished before it was listening is handed over here, so opening
+				// or resuming the panel does not draw one repaint of old numbers.
+				if (!view.Paused && !view.Sampling && (interval <= 0.0f || view.Spans.empty())) {
+					FrameGraph::Flush();
+					sampler.Add({
+						.Spans = FrameGraph::Spans(),
+						.Counts = FrameGraph::Counts(),
+						.Seconds = static_cast<double>(engine::core::Clock::Nanoseconds()) / 1e9,
+						.Milliseconds = FrameGraph::FrameMilliseconds(),
+						.IdleMilliseconds = FrameGraph::CategoryMilliseconds(ProfileCategory::Idle),
+						.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds(),
+						.Dropped = FrameGraph::Dropped(),
+						.Hit = FrameGraph::Triggered(),
+					});
+				}
+				if (opened) {
+					FrameGraph::SetSink([held = view.Sampler](const engine::core::AnalysedFrame &frame) {
+						held->Add(frame);
+					});
+				}
+				view.Sampling = !view.Paused;
+			} else if (!view.Paused) {
+				// The GPU source has nothing new on most CPU frames (a query pool
+				// resolves a few frames late), and a frame with nothing new is
+				// skipped instead of sampled as an empty one.
 				engine::core::GpuFrameGraph::Drain(GpuSample);
-				fresh = GpuSample.Frames > 0;
 				const auto [first, last] = GpuSample.LastFrame;
 				GpuFrameSpans.assign(GpuSample.Spans.begin() + first, GpuSample.Spans.begin() + last);
 				float end = 0.0f;
@@ -1461,209 +1650,48 @@ namespace studio {
 					root.Category = ProfileCategory::Render;
 					GpuFrameSpans.insert(GpuFrameSpans.begin(), root);
 				}
-				reading.Frame = end;
-				reading.Unmarked = std::max(end - sum, 0.0f);
-				reading.Dropped = GpuSample.Dropped;
-			} else {
-				reading.Frame = FrameGraph::FrameMilliseconds();
-				reading.Idle = FrameGraph::CategoryMilliseconds(ProfileCategory::Idle);
-				reading.Unmarked = FrameGraph::UnmarkedMilliseconds();
-				reading.Dropped = FrameGraph::Dropped();
-			}
-			const std::vector<FrameSpan> &live = gpu ? GpuFrameSpans : FrameGraph::Spans();
-
-			// One frame's spans, names copied - see `DiagnosticSpan`.
-			//
-			// Assigned over the rows already there rather than rebuilt: a name
-			// keeps its buffer between frames, so a steady frame copies text
-			// without freeing and allocating a string per span.
-			const auto snapshot = [&live](std::vector<DiagnosticSpan> &into) {
-				into.resize(live.size());
-				for (size_t index = 0; index < live.size(); index++) {
-					const FrameSpan &span = live[index];
-					DiagnosticSpan &row = into[index];
-					row.Name.assign(span.Name);
-					row.Depth = span.Depth;
-					row.Parent = span.Parent;
-					row.StartMilliseconds = span.StartMilliseconds;
-					row.Milliseconds = span.Milliseconds;
-					row.SelfMilliseconds = span.SelfMilliseconds;
-					row.IdleMilliseconds = span.IdleMilliseconds;
-					row.Category = span.Category;
-					row.Owner = span.Owner;
-					row.Reported = span.Reported;
-					row.Occurrences = 0;
+				if (GpuSample.Frames > 0) {
+					sampler.Add({
+						.Spans = GpuFrameSpans,
+						.Counts = {},
+						.Seconds = static_cast<double>(engine::core::Clock::Nanoseconds()) / 1e9,
+						.Milliseconds = end,
+						.UnmarkedMilliseconds = std::max(end - sum, 0.0f),
+						.Dropped = GpuSample.Dropped,
+					});
 				}
-			};
+			}
 
-			const auto readScalars = [&view, &reading]() {
-				view.FrameMilliseconds = reading.Frame;
-				view.IdleMilliseconds = reading.Idle;
-				view.UnmarkedMilliseconds = reading.Unmarked;
-				view.Dropped = reading.Dropped;
-			};
-
-			// **The graph pauses itself on the frame the rule fired**, which is the
-			// frame worth reading. What is taken here is that frame rather than
-			// whatever an interval was accumulating: a mean over 250 ms with one bad
-			// frame in it is exactly the picture the rule exists to replace.
-			if (!view.Paused && !gpu) {
-				if (const engine::core::FrameTriggerHit *hit = FrameGraph::Triggered(); hit != nullptr) {
-					snapshot(view.Spans);
-					view.DisplayDirty = true;
-					readScalars();
-					view.PublishedFrames = 1;
-					forget();
+			std::optional<engine::core::FrameTriggerHit> fired;
+			bool stale = false;
+			if (!view.Paused && sampler.Take(view, stale, fired)) {
+				view.DisplayDirty = stale;
+				view.TableOrderDirty = true;
+				view.FocusRoot = FrameGraph::NO_PARENT;
+				// **The graph pauses itself on the frame the rule fired**, which is
+				// the frame worth reading, and the sampler published exactly that
+				// one.
+				if (fired) {
 					view.Paused = true;
 					view.PausedByRule = true;
-					view.Fired = *hit;
-				}
-			}
-
-			if (!view.Paused && fresh) {
-				if (interval <= 0.0f) {
-					// Every frame, which is what this panel always did.
-					snapshot(view.Spans);
-					view.DisplayDirty = true;
-					readScalars();
-					view.PublishedFrames = 1;
-					forget();
-				} else {
-					if (view.Mode == DiagnosticAggregation::Average) {
-						ENGINE_PROFILE_CAT("frame graph.average", engine::core::ProfileCategory::Engine);
-						// Structural matching keeps repeated world and phase trees
-						// separate. Matching only name and depth collapses all of their
-						// bars onto one time range.
-						{
-							ENGINE_PROFILE_CAT(
-								"frame graph.average.spans", engine::core::ProfileCategory::Engine
-							);
-							AccumulateDiagnosticSpans(live, view.Summed);
-						}
-						{
-							ENGINE_PROFILE_CAT(
-								"frame graph.average.scalars", engine::core::ProfileCategory::Engine
-							);
-							view.SummedFrameMilliseconds += reading.Frame;
-							view.SummedIdleMilliseconds += reading.Idle;
-							view.SummedUnmarkedMilliseconds += reading.Unmarked;
-							view.SummedDropped += reading.Dropped;
-						}
-						view.Frames++;
-					} else if (view.Mode != DiagnosticAggregation::Latest) {
-						const float frame = reading.Frame;
-						if (ShouldReplaceDiagnosticSnapshot(
-								view.Mode, view.HasExtreme, view.ExtremeFrameMilliseconds, frame
-							)) {
-							snapshot(view.Extreme);
-							view.ExtremeFrameMilliseconds = frame;
-							view.ExtremeIdleMilliseconds = reading.Idle;
-							view.ExtremeUnmarkedMilliseconds = reading.Unmarked;
-							view.ExtremeDropped = reading.Dropped;
-							view.HasExtreme = true;
-						}
-					}
-
-					// **Also on the first frame the panel is open**, whatever the
-					// interval says. Waiting five seconds to draw anything at all
-					// reads as a panel that does not work.
-					if (now >= view.NextPublish || view.Spans.empty()) {
-						ENGINE_PROFILE_CAT("frame graph.publish", engine::core::ProfileCategory::Engine);
-						if (view.Mode == DiagnosticAggregation::Average && view.Frames > 0) {
-							const float frames = static_cast<float>(view.Frames);
-							view.Spans = view.Summed;
-							FinishDiagnosticAverage(view.Spans, view.Frames);
-							view.FrameMilliseconds = view.SummedFrameMilliseconds / frames;
-							view.IdleMilliseconds = view.SummedIdleMilliseconds / frames;
-							view.UnmarkedMilliseconds = view.SummedUnmarkedMilliseconds / frames;
-							// A window with one lost span is partial even when its per-frame
-							// mean rounds to zero. Keep the window total for that warning.
-							view.Dropped = view.SummedDropped;
-							view.PublishedFrames = view.Frames;
-						} else if (view.HasExtreme) {
-							view.Spans = view.Extreme;
-							view.FrameMilliseconds = view.ExtremeFrameMilliseconds;
-							view.IdleMilliseconds = view.ExtremeIdleMilliseconds;
-							view.UnmarkedMilliseconds = view.ExtremeUnmarkedMilliseconds;
-							view.Dropped = view.ExtremeDropped;
-							view.PublishedFrames = 1;
-						} else {
-							snapshot(view.Spans);
-							readScalars();
-							view.PublishedFrames = 1;
-						}
-
-						view.DisplayDirty = true;
-						view.NextPublish = now + static_cast<double>(interval);
-						forget();
-					}
+					view.Fired = *fired;
 				}
 			}
 		}
 
-		const float frameMs = view.FrameMilliseconds;
-		const float idleMs = view.IdleMilliseconds;
-		const float busyMs = std::max(frameMs - idleMs, 0.0f);
-
-		std::vector<DiagnosticSpan> &graphSpans = view.DisplaySpans;
 		if (view.DisplayDirty) {
 			ENGINE_PROFILE_CAT("frame graph layout", engine::core::ProfileCategory::Engine);
-			view.OwnerMilliseconds.fill(0.0f);
-			for (const DiagnosticSpan &span : view.Spans) {
-				if (span.Category == ProfileCategory::Gpu) {
-					continue;
-				}
-				view.OwnerMilliseconds[static_cast<size_t>(ProfileOwner::All)] += span.SelfMilliseconds;
-				const auto owner = static_cast<size_t>(span.Owner);
-				if (owner > static_cast<size_t>(ProfileOwner::All) &&
-					owner < static_cast<size_t>(ProfileOwner::Count)) {
-					view.OwnerMilliseconds[owner] += span.SelfMilliseconds;
-				}
-			}
-			view.DomainMilliseconds.fill(0.0f);
-			for (const DiagnosticSpan &span : view.Spans) {
-				if (span.Category == ProfileCategory::Gpu) continue;
-				view.DomainMilliseconds[static_cast<size_t>(engine::core::DomainOf(span.Category))] +=
-					span.SelfMilliseconds;
-			}
-			if (view.Filtering()) {
-				FilterDiagnosticSpans(view.Spans, view.OwnerFilter, view.FilteredSpans);
-				if (view.DomainFilter != engine::core::ProfileDomain::All) {
-					std::vector<DiagnosticSpan> owned = std::move(view.FilteredSpans);
-					FilterDiagnosticSpans(owned, view.DomainFilter, view.FilteredSpans);
-				}
-			}
-			const std::vector<DiagnosticSpan> &selected = view.Selected();
-			{
-				ENGINE_PROFILE_CAT("frame graph layout.copy", engine::core::ProfileCategory::Engine);
-				graphSpans = selected;
-			}
-			{
-				ENGINE_PROFILE_CAT("frame graph layout.fit", engine::core::ProfileCategory::Engine);
-				FitReportedDiagnosticTimeline(graphSpans, frameMs);
-			}
-			{
-				ENGINE_PROFILE_CAT("frame graph layout.gaps", engine::core::ProfileCategory::Engine);
-				AppendUnaccountedDiagnosticSpans(graphSpans);
-			}
-			{
-				ENGINE_PROFILE_CAT("frame graph layout.rows", engine::core::ProfileCategory::Engine);
-				view.DisplayRows = LayoutDiagnosticRows(graphSpans, view.Rows);
-			}
-			{
-				ENGINE_PROFILE_CAT("frame graph layout.flame", engine::core::ProfileCategory::Engine);
-				frame_graph_detail::BuildFlameCache(
-					graphSpans, view.Rows, {}, selected.size(), view.DisplayRows, view.Flame
-				);
-			}
+			BuildFrameGraphDisplay(view);
 			view.TableOrderDirty = true;
 			view.FocusRoot = FrameGraph::NO_PARENT;
-			view.FocusedSpans.clear();
-			view.FocusedRows.clear();
-			view.FocusedSourceIndices.clear();
-			view.FocusedDisplayRows = 0;
 			view.DisplayDirty = false;
 		}
+		// Every figure below is without the hidden categories.
+		const float frameMs = view.ShownFrameMilliseconds();
+		const float idleMs = view.ShownIdleMilliseconds();
+		const float busyMs = std::max(frameMs - idleMs, 0.0f);
+
+		const std::vector<DiagnosticSpan> &graphSpans = view.DisplaySpans;
 		const std::vector<DiagnosticSpan> &spans = view.Selected();
 
 		const char *millisecondsFormat = frameMs < 1.0f ? "%.3f" : "%.2f";
@@ -1774,12 +1802,9 @@ namespace studio {
 				view.PausedByRule = false;
 				FrameGraph::ClearTrigger();
 
-				// Resuming starts the next interval from now rather than from
-				// whenever it was due when the pause began - otherwise a graph
-				// paused for a minute republishes on the frame it is resumed and
-				// the freeze appears not to have ended cleanly.
-				view.NextPublish = now + static_cast<double>(interval);
-				forget();
+				// Resuming starts the next interval from now, so the freeze ends
+				// with a whole fresh window rather than what was left of the old.
+				view.Sampler->Restart(interval <= 0.0f);
 			}
 
 			if (ImGui::IsItemHovered()) {
@@ -1796,9 +1821,6 @@ namespace studio {
 					const bool selected = index == chosen;
 					if (ImGui::Selectable(FRAME_GRAPH_INTERVAL_NAMES[static_cast<size_t>(index)], selected)) {
 						view.Interval = index;
-						view.NextPublish =
-							now + static_cast<double>(FRAME_GRAPH_INTERVALS[static_cast<size_t>(index)]);
-						forget();
 					}
 					if (selected) {
 						ImGui::SetItemDefaultFocus();
@@ -1863,7 +1885,6 @@ namespace studio {
 				for (size_t index = 0; index < MODE_NAMES.size(); index++) {
 					if (ImGui::Selectable(MODE_NAMES[index], index == mode)) {
 						view.Mode = static_cast<DiagnosticAggregation>(index);
-						forget();
 					}
 				}
 				ImGui::EndCombo();
@@ -1899,6 +1920,8 @@ namespace studio {
 			}
 		}
 
+		DrawProfileCategories(gpu);
+
 		// **The share is of busy, not of the frame.** With vsync on, fifteen of
 		// a sixteen millisecond frame are a sleep - so a span measured against
 		// the whole frame reads as one per cent whatever it costs, and the
@@ -1912,6 +1935,9 @@ namespace studio {
 		// of them is refused. Reading "overflowed the buffer" sent at least one
 		// investigation at the span budget, which was 1% used.
 		const size_t dropped = view.Dropped;
+		if (const size_t skipped = gpu ? 0 : FrameGraph::SkippedFrames(); skipped > 0) {
+			ImGui::TextDisabled("%zu frames left out - the analysis thread was behind", skipped);
+		}
 		if (dropped > 0) {
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
 			ImGui::Text(

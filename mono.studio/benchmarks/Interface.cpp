@@ -182,7 +182,6 @@ namespace studio {
 			editor.ShowFrameGraph = true;
 			editor.FrameGraphState.Interval = interval;
 			editor.FrameGraphState.Mode = mode;
-			editor.FrameGraphState.NextPublish = 0.0;
 		}
 
 		static void PauseFrameGraph(Editor &editor) {

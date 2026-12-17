@@ -8,6 +8,7 @@
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Locale.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
@@ -670,7 +671,11 @@ int main(int argc, char **argv) {
 	// declaration that disagrees with one already held is a readable refusal.
 	engine::ecs::Components::Seal();
 
+	// The profiler's sums and averages run beside the frame, not in it. A
+	// benchmark reads each frame back as it ends, so it keeps them inline.
+	engine::core::FrameGraph::SetBackgroundAnalysis(!arguments.Has("benchmark-report"));
 	const int runResult = client.Run();
+	engine::core::FrameGraph::SetBackgroundAnalysis(false);
 	if (frameChannel) {
 		const bool observationsCompleted = frameChannel->Finish(runResult);
 		client.Shutdown();

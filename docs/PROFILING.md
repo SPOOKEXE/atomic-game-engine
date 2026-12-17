@@ -37,6 +37,31 @@ Two profilers, and they are not the same thing:
   `release` for shipped-cost conclusions and name the preset, backend, scene
   count and relevant runtime settings beside every reported number.
 
+## Systems and counts
+
+- File a scope under the system it belongs to: `Interface`, `Particles`,
+  `Animation`, `Bones`, `Cloth`, `Audio`, `Weather`, `Terrain`, `Images`,
+  `Portals`, or one of the broader categories. A scheduler system is `ECS` until
+  `Scheduler::SetCategory` names another.
+- `FrameGraph::Count` adds how much a system handled in the frame: elements,
+  joints, live particles. Pass a number the code already has. It shows beside the
+  system's time, so a slow system can be told from a busy one.
+- Studio's frame graph has a switch per category. Click one to hide it, or shift
+  click to show it alone. Hidden self time leaves the tree, its ancestors, the
+  frame total and the shares. Worker time never was part of the frame total, so
+  hiding it only removes its spans.
+
+## What the profiler costs
+
+- Recording a span is two clock readings and an append. Self time, category
+  totals, history, rules and folding are worked out after the frame. Studio and
+  the client call `FrameGraph::SetBackgroundAnalysis`, which moves that to its own
+  thread. Studio averages its window and lays its panel out there too.
+- With background analysis on, a reading is one or two frames old. Call
+  `FrameGraph::Flush` to wait for the last one. A frame that ends while
+  `MAXIMUM_PENDING_FRAMES` wait is skipped and counted, never waited for.
+- Tests, the server and `--benchmark-report` runs analyse inline.
+
 ## Two builds, and what the workers did
 
 - `just ab-bench` runs two commands in interleaved pairs and reports the paired
@@ -50,10 +75,12 @@ Two profilers, and they are not the same thing:
 
 ## Asynchronous work
 
-- Tracy records every thread directly. `FrameGraph` deliberately owns one
-  thread and drops live scopes opened elsewhere. A worker measures its own work,
-  then the owner reports the completed duration with `FrameGraph::Report`,
-  `ReportNamed` or `ReportedScope` after the join. Do not put a lock in the
+- Tracy records every thread directly. `FrameGraph` owns one thread and drops
+  live scopes opened elsewhere, unless the worker holds a
+  `FrameGraph::TraceRecording`. It records into a `Trace` kept with the work, and
+  the owner calls `FrameGraph::Splice` after the join. World ticks do this, so
+  their systems appear by name. A single duration still goes through
+  `FrameGraph::Report`, `ReportNamed` or `ReportedScope`. Do not put a lock in the
   per-scope path to make worker spans appear live.
 - A reported span is producer work, not elapsed time on the frame-owning thread.
   It may overlap other reported work and must not be subtracted from its measured

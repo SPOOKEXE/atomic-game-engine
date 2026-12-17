@@ -1662,7 +1662,7 @@ namespace studio {
 		// viewport owns the current ImGui window. Drawing them after `End` makes
 		// ImGui create its fallback Debug window and detaches them from the image.
 		{
-			ENGINE_PROFILE_CAT("viewport interface", engine::core::ProfileCategory::Render);
+			ENGINE_PROFILE_CAT("viewport interface", engine::core::ProfileCategory::Interface);
 			DrawViewportGui(index, ProjectionFor(index));
 		}
 		ImGui::End();

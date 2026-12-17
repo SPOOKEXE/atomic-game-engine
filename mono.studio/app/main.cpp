@@ -10,6 +10,7 @@
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -395,5 +396,9 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 
-	return editor.Run();
+	// The profiler's sums, averages and layout run beside the frame, not in it.
+	engine::core::FrameGraph::SetBackgroundAnalysis(true);
+	const int result = editor.Run();
+	engine::core::FrameGraph::SetBackgroundAnalysis(false);
+	return result;
 }

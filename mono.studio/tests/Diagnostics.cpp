@@ -1,3 +1,4 @@
+#include "FrameGraphSampler.hpp"
 #include "FrameGraphSnapshot.hpp"
 #include "PhysicsProfiler.hpp"
 #include "ProfilerFlame.hpp"
@@ -21,6 +22,8 @@
 #include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <optional>
+#include <string>
 #include <studio/Diagnostics.hpp>
 #include <vector>
 
@@ -1235,5 +1238,169 @@ TEST_CASE("unaccounted spans fill measured gaps without inventing time", "[studi
 		AppendUnaccountedDiagnosticSpans(spans);
 
 		CHECK(spans.size() == 2);
+	}
+}
+
+namespace {
+	constexpr uint32_t Bit(engine::core::ProfileCategory category) {
+		return 1u << static_cast<uint32_t>(category);
+	}
+
+	DiagnosticSpan Measured(
+		std::string name,
+		uint32_t depth,
+		uint32_t parent,
+		float start,
+		float duration,
+		float self,
+		engine::core::ProfileCategory category
+	) {
+		DiagnosticSpan span;
+		span.Name = std::move(name);
+		span.Depth = depth;
+		span.Parent = parent;
+		span.StartMilliseconds = start;
+		span.Milliseconds = duration;
+		span.SelfMilliseconds = self;
+		span.Category = category;
+		return span;
+	}
+}
+
+TEST_CASE("hiding a category takes its time out of the frame and closes the gap", "[studio][diagnostics]") {
+	using engine::core::ProfileCategory;
+	// frame 0..10: gui 1..5 around a script at 2..3, then render at 6..8.
+	std::vector<DiagnosticSpan> spans{
+		Measured("frame", 0, FrameGraph::NO_PARENT, 0, 10, 4, ProfileCategory::Engine),
+		Measured("gui", 1, 0, 1, 4, 3, ProfileCategory::Interface),
+		Measured("handler", 2, 1, 2, 1, 1, ProfileCategory::Script),
+		Measured("draw", 1, 0, 6, 2, 2, ProfileCategory::Render),
+	};
+	std::vector<DiagnosticSpan> kept;
+
+	SECTION("measured work") {
+		const studio::HiddenTime lost =
+			studio::HideDiagnosticCategories(spans, Bit(ProfileCategory::Interface), kept);
+		CHECK(lost.Milliseconds == Catch::Approx(3));
+		REQUIRE(kept.size() == 3);
+		CHECK(kept[0].Milliseconds == Catch::Approx(7));
+		CHECK(kept[1].Name == "handler");
+		CHECK(kept[1].Parent == 0);
+		CHECK(kept[1].Depth == 1);
+		CHECK(kept[1].StartMilliseconds == Catch::Approx(1));
+		CHECK(kept[1].Milliseconds == Catch::Approx(1));
+		CHECK(kept[2].StartMilliseconds == Catch::Approx(3));
+	}
+	SECTION("waiting") {
+		spans[3].Category = ProfileCategory::Idle;
+		spans[0].IdleMilliseconds = spans[3].IdleMilliseconds = 2;
+		const studio::HiddenTime lost =
+			studio::HideDiagnosticCategories(spans, Bit(ProfileCategory::Idle), kept);
+		CHECK(lost.Milliseconds == Catch::Approx(2));
+		CHECK(lost.IdleMilliseconds == Catch::Approx(2));
+		CHECK(kept[0].IdleMilliseconds == Catch::Approx(0));
+	}
+	SECTION("a worker's work, which its parent only waited beside") {
+		DiagnosticSpan worker = Measured("cloth", 1, 0, 0, 9, 9, ProfileCategory::Cloth);
+		worker.Reported = true;
+		spans.push_back(worker);
+		const studio::HiddenTime lost =
+			studio::HideDiagnosticCategories(spans, Bit(ProfileCategory::Cloth), kept);
+		CHECK(lost.Milliseconds == 0);
+		REQUIRE(kept.size() == 4);
+		CHECK(kept[0].Milliseconds == Catch::Approx(10));
+	}
+
+	studio::FrameGraphDisplay display;
+	display.Spans = spans;
+	display.FrameMilliseconds = 11;
+	display.HiddenCategories = Bit(ProfileCategory::Interface) | Bit(ProfileCategory::Script);
+	studio::BuildFrameGraphDisplay(display);
+	CHECK(display.ShownFrameMilliseconds() == Catch::Approx(7));
+	// The switches still say what each hidden system costs.
+	CHECK(
+		display.Categories[static_cast<size_t>(ProfileCategory::Interface)].SelfMilliseconds ==
+		Catch::Approx(3)
+	);
+}
+
+TEST_CASE("the sampler builds readings from finished frames", "[studio][diagnostics]") {
+	using engine::core::AnalysedFrame;
+	using engine::core::FrameCount;
+	using engine::core::ProfileCategory;
+	studio::FrameGraphSampler sampler;
+	studio::FrameGraphSampler::Controls controls{
+		.Active = true, .Interval = 1.0, .Mode = DiagnosticAggregation::Average
+	};
+	studio::FrameGraphDisplay shown;
+	bool dirty = false;
+	std::optional<engine::core::FrameTriggerHit> fired;
+
+	const auto add =
+		[&](double seconds, float milliseconds, const engine::core::FrameTriggerHit *hit = nullptr) {
+			const FrameSpan span{
+				.Name = "work",
+				.Parent = FrameGraph::NO_PARENT,
+				.Milliseconds = milliseconds,
+				.SelfMilliseconds = milliseconds,
+				.Category = ProfileCategory::Cloth
+			};
+			const FrameCount count{"cloths", ProfileCategory::Cloth, milliseconds};
+			sampler.Add(
+				{.Spans = {&span, 1},
+				 .Counts = {&count, 1},
+				 .Seconds = seconds,
+				 .Milliseconds = milliseconds,
+				 .Hit = hit}
+			);
+		};
+
+	SECTION("an average covers every frame of its interval") {
+		sampler.Configure(controls);
+		sampler.Restart(false);
+		add(10.0, 2);
+		add(10.5, 4);
+		CHECK_FALSE(sampler.Take(shown, dirty, fired));
+		add(11.0, 6);
+		REQUIRE(sampler.Take(shown, dirty, fired));
+		CHECK(shown.PublishedFrames == 3);
+		CHECK(shown.FrameMilliseconds == Catch::Approx(4));
+		REQUIRE(shown.Spans.size() == 1);
+		CHECK(shown.Spans[0].Milliseconds == Catch::Approx(4));
+		REQUIRE(shown.Counts.size() == 1);
+		CHECK(shown.Counts[0].Value == Catch::Approx(4));
+		CHECK_FALSE(dirty);
+		CHECK_FALSE(sampler.Take(shown, dirty, fired));
+	}
+	SECTION("a worst-frame window keeps the slowest") {
+		controls.Mode = DiagnosticAggregation::Maximum;
+		sampler.Configure(controls);
+		sampler.Restart(false);
+		add(10.0, 2);
+		add(10.5, 9);
+		add(11.0, 3);
+		REQUIRE(sampler.Take(shown, dirty, fired));
+		CHECK(shown.FrameMilliseconds == Catch::Approx(9));
+	}
+	SECTION("a frame that met a rule is shown alone and stops the sampling") {
+		sampler.Configure(controls);
+		sampler.Restart(false);
+		add(10.0, 2);
+		const engine::core::FrameTriggerHit hit{.Reading = 20.0f, .Subject = "work"};
+		add(10.1, 20, &hit);
+		add(12.0, 1);
+		REQUIRE(sampler.Take(shown, dirty, fired));
+		REQUIRE(fired.has_value());
+		CHECK(fired->Subject == "work");
+		CHECK(shown.FrameMilliseconds == Catch::Approx(20));
+		CHECK_FALSE(sampler.Take(shown, dirty, fired));
+	}
+	SECTION("a reading built under old filters asks to be built again") {
+		sampler.Configure(controls);
+		add(10.0, 2);
+		shown.HiddenCategories = Bit(ProfileCategory::Cloth);
+		REQUIRE(sampler.Take(shown, dirty, fired));
+		CHECK(dirty);
+		CHECK(shown.HiddenCategories == Bit(ProfileCategory::Cloth));
 	}
 }

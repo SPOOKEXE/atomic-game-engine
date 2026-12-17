@@ -176,7 +176,7 @@ namespace studio {
 						   engine::imagegraph::Diagnostic &diagnostic
 					   ) {
 				using namespace engine;
-				ENGINE_PROFILE_CAT("image composer GPU preview", core::ProfileCategory::Render);
+				ENGINE_PROFILE_CAT("image composer GPU preview", core::ProfileCategory::Images);
 				auto &state = *ImageComposer;
 				imagegraph::Plan plan;
 				if (!imagegraph::Compile(document, plan, diagnostic)) return false;

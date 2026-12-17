@@ -59,7 +59,7 @@ namespace studio {
 	}
 
 	void Editor::PumpSounds() {
-		ENGINE_PROFILE_CAT("studio.sounds", engine::core::ProfileCategory::Engine);
+		ENGINE_PROFILE_CAT("studio.sounds", engine::core::ProfileCategory::Audio);
 		if (!Universe) return;
 		EachOpenWorld([this](engine::ecs::Store &store) { State->Sounds.Learn(store); });
 
