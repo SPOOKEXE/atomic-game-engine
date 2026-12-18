@@ -2,6 +2,8 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -78,11 +80,41 @@ namespace engine::core {
 			}
 			return registry.NextId++;
 		}
+
+		// The last id each thread interned from a text at a given address, so
+		// the same literal named again skips the hash and the shared lock.
+		//
+		// **A hit is checked against the stored text, never trusted by address.**
+		// A reused buffer can hold other text at the same address, and the
+		// comparison is what makes the answer the registry's: a text maps to
+		// one id for the life of the process, so equal text is that id.
+		struct RecentName {
+			const char *Data = nullptr;
+			size_t Size = 0;
+			uint32_t Id = Name::INVALID;
+		};
+		constexpr size_t RECENT_NAMES = 256;
+		constinit thread_local std::array<RecentName, RECENT_NAMES> Recent{};
+
+		RecentName &RecentSlot(std::string_view text) {
+			const auto address = std::bit_cast<uintptr_t>(text.data());
+			return Recent[((address >> 3) ^ (address >> 11) ^ text.size()) % RECENT_NAMES];
+		}
 	}
 
 	Name::Name(std::string_view text) {
 		if (text.empty()) {
 			return;
+		}
+
+		RecentName &recent = RecentSlot(text);
+		if (recent.Data == text.data() && recent.Size == text.size()) {
+			const std::string *const stored = StoredText(recent.Id);
+			if (stored != nullptr && stored->size() == text.size() &&
+				std::memcmp(stored->data(), text.data(), text.size()) == 0) {
+				Identifier = recent.Id;
+				return;
+			}
 		}
 
 		auto &registry = Names();
@@ -104,6 +136,7 @@ namespace engine::core {
 			const auto existing = registry.Ids.find(text);
 			if (existing != registry.Ids.end()) {
 				Identifier = existing->second;
+				recent = {text.data(), text.size(), Identifier};
 				return;
 			}
 		}
