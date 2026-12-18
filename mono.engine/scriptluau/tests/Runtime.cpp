@@ -774,3 +774,53 @@ workspace.Name = after - before > 1e-5 and 'moved' or 'held'
 		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == (plugin ? "moved" : "held"));
 	}
 }
+
+// Value fields and methods the VM reaches without `__index`: number fields
+// read directly, methods dispatched by atom. Both must answer what `__index`
+// answers, interpreted and native, including the failures.
+TEST_CASE("value fields and methods answer the same through the VM's direct paths", "[scriptluau][values]") {
+	constexpr std::string_view source = R"(
+local v, w = Vector3.new(3, 4, 12), Vector3.new(1, 0, 0)
+assert(v.X == 3 and v.y == 4 and v.Z == 12 and v.Magnitude == 13)
+assert(v:Dot(w) == 3 and v:Cross(w) == Vector3.new(0, 12, -4))
+local dot = v.Dot
+assert(dot(v, w) == 3)
+local c = Color3.new(0.25, 0.5, 1)
+assert(c.R == 0.25 and c.g == 0.5 and c.B == 1 and c:Lerp(Color3.new(0.25, 0.5, 0), 0.5).B == 0.5)
+local f = CFrame.new(1, 2, 3)
+assert(f.X == 1 and f.y == 2 and f.Z == 3 and f:Inverse().X == -1)
+-- One call site sees three types, then a table with a method of the same name.
+local seen = {}
+for _, value in {v, c, f, {Lerp = function() return 'table' end}} do
+	seen[#seen + 1] = typeof(value:Lerp(value, 0))
+end
+assert(table.concat(seen, ',') == 'Vector3,Color3,CFrame,string', table.concat(seen, ','))
+local function fails(call, needle)
+	local ok, message = pcall(call)
+	assert(not ok and string.find(tostring(message), needle, 1, true), tostring(message))
+end
+fails(function() return v:Nope() end, "Vector3 has no member 'Nope'")
+fails(function() return v:Magnitude() end, 'attempt to call')
+fails(function() return v:Dot(5) end, "'Dot'")
+fails(function() return c:Dot(w) end, "Color3 has no member 'Dot'")
+workspace.Name = 'ok'
+)";
+	const struct {
+		engine::script::ScriptOrigin Origin;
+		std::string_view Header;
+	} RUNS[] = {
+		{engine::script::ScriptOrigin::Game, ""},
+		{engine::script::ScriptOrigin::Plugin, "--!native\n"},
+	};
+	for (const auto &run : RUNS) {
+		RegisterClasses();
+		Store store("luau_value_direct");
+		engine::scene::InstallServices(store);
+		const auto runtime = MakeLuauRuntime(store, {.Role = {}, .Origin = run.Origin});
+		REQUIRE(runtime != nullptr);
+		const bool ran = runtime->Run(std::string(run.Header) + std::string(source));
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "ok");
+	}
+}

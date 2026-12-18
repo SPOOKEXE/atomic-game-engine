@@ -9,9 +9,13 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #include <lualib.h>
 #include <numbers>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace engine::script {
 
@@ -888,6 +892,128 @@ namespace engine::script {
 			return 1;
 		}
 
+		// --- what the VM reaches without `__index` ---------------------------
+		//
+		// `v:Dot(w)` through `__index` was two C calls and two string hashes:
+		// `__index` found the method in a registry table and handed back a
+		// closure the VM then called. The VM numbers a string with an atom the
+		// runtime chooses, and calls a tag's `__namecall` handler with it
+		// directly, so a method is one array read. Only the method names below
+		// get an atom; every other string answers -1 and keeps the plain path.
+
+		// Every value method name, numbered, and each type's function per number.
+		struct ValueMethodTable {
+			std::unordered_map<std::string_view, int16_t> Atoms;
+			std::vector<lua_CFunction> Vector3, Color3, CFrame;
+		};
+
+		const ValueMethodTable &ValueMethods() {
+			static const ValueMethodTable table = [] {
+				ValueMethodTable made;
+				const auto number = [&made](const luaL_Reg *methods, std::vector<lua_CFunction> &into) {
+					for (const luaL_Reg *entry = methods; entry->name != nullptr; entry++) {
+						const auto atom = static_cast<int16_t>(made.Atoms.size());
+						const auto [found, added] = made.Atoms.try_emplace(entry->name, atom);
+						const auto slot = static_cast<size_t>(found->second);
+						if (into.size() <= slot) into.resize(slot + 1, nullptr);
+						into[slot] = entry->func;
+					}
+				};
+				number(VECTOR3_METHODS, made.Vector3);
+				number(COLOR3_METHODS, made.Color3);
+				number(CFRAME_METHODS, made.CFrame);
+				return made;
+			}();
+			return table;
+		}
+
+		// The `useratom` callback: a value method's number, or -1.
+		int16_t ValueMethodAtom(lua_State *, const char *text, size_t length) {
+			const auto &atoms = ValueMethods().Atoms;
+			const auto found = atoms.find(std::string_view(text, length));
+			return found != atoms.end() ? found->second : -1;
+		}
+
+		// Calls the method a namecall names on the value at index one. A name
+		// that is no method of this type goes through `__index` and is called,
+		// which is what the VM does when a metatable has no `__namecall`, so
+		// `v:Magnitude()` still fails as calling a number.
+		int CallValueMethod(lua_State *state, const std::vector<lua_CFunction> &methods) {
+			int atom = -1;
+			const char *name = lua_namecallatom(state, &atom);
+			if (name == nullptr) luaL_errorL(state, "a method call needs a name");
+			if (atom >= 0 && static_cast<size_t>(atom) < methods.size() && methods[static_cast<size_t>(atom)])
+				return methods[static_cast<size_t>(atom)](state);
+			const int count = lua_gettop(state);
+			lua_getfield(state, 1, name);
+			lua_insert(state, 1);
+			lua_call(state, count, LUA_MULTRET);
+			return lua_gettop(state);
+		}
+
+		int Vector3Namecall(lua_State *state) {
+			return CallValueMethod(state, ValueMethods().Vector3);
+		}
+		int Color3Namecall(lua_State *state) {
+			return CallValueMethod(state, ValueMethods().Color3);
+		}
+		int CFrameNamecall(lua_State *state) {
+			return CallValueMethod(state, ValueMethods().CFrame);
+		}
+
+		// The VM's direct entry for a namecall whose name has an atom. It has
+		// already put the receiver and arguments where `__namecall` finds them.
+		template <lua_CFunction NAMECALL> int DirectNamecall(lua_State *state, void *, int, uint16_t *, int) {
+			return NAMECALL(state);
+		}
+
+		// Number fields the VM reads with no call at all: `p.X` in a loop over
+		// thousands of points was a C call per read.
+		template <class T, float T::*MEMBER> void DirectField(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const T *>(data)->*MEMBER);
+		}
+
+		void Vector3DirectMagnitude(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const Vector3 *>(data)->Magnitude());
+		}
+
+		void CFrameDirectX(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.X);
+		}
+		void CFrameDirectY(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.Y);
+		}
+		void CFrameDirectZ(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.Z);
+		}
+
+		// Gives a type's metatable to its tag, its `__namecall`, and the direct
+		// entries above. The fields must answer exactly what `__index` answers
+		// for the same names, since the VM asks them first.
+		void InstallDirectAccess(
+			lua_State *state,
+			const char *name,
+			int tag,
+			lua_CFunction namecall,
+			lua_UserdataDirectNamecall direct,
+			std::initializer_list<std::pair<const char *, lua_UserdataDirectFieldGet>> fields
+		) {
+			luaL_getmetatable(state, name);
+			PushUnprofiledFunction(state, namecall, "__namecall");
+			lua_setfield(state, -2, "__namecall");
+			lua_getuserdatametatable(state, tag);
+			const bool known = lua_istable(state, -1);
+			lua_pop(state, 1);
+			if (known) {
+				lua_pop(state, 1);
+			} else {
+				lua_setuserdatametatable(state, tag);
+			}
+			lua_registeruserdatadirectaccess(state, tag, nullptr, nullptr, direct);
+			for (const auto &[field, get] : fields)
+				lua_registeruserdatadirectfieldget(state, tag, field, get);
+		}
+
 		// Registers one value type: a metatable carrying `__index` and a global
 		// table carrying the constructors.
 		void InstallValueType(
@@ -906,7 +1032,7 @@ namespace engine::script {
 		) {
 			luaL_newmetatable(state, name);
 
-			lua_pushcfunction(state, index, "__index");
+			PushUnprofiledFunction(state, index, "__index");
 			lua_setfield(state, -2, "__index");
 
 			// **What `typeof` actually reads.** Luau's `typeof` is a fastcall
@@ -931,18 +1057,18 @@ namespace engine::script {
 
 			for (const auto &entry : METAMETHODS) {
 				if (entry.Function != nullptr) {
-					lua_pushcfunction(state, entry.Function, entry.Field);
+					PushUnprofiledFunction(state, entry.Function, entry.Field);
 					lua_setfield(state, -2, entry.Field);
 				}
 			}
 
 			if (multiply != nullptr) {
-				lua_pushcfunction(state, multiply, "__mul");
+				PushUnprofiledFunction(state, multiply, "__mul");
 				lua_setfield(state, -2, "__mul");
 			}
 
 			if (toString != nullptr) {
-				lua_pushcfunction(state, toString, "__tostring");
+				PushUnprofiledFunction(state, toString, "__tostring");
 				lua_setfield(state, -2, "__tostring");
 			}
 
@@ -1284,6 +1410,55 @@ namespace engine::script {
 		SetVectorConstant(state, "Vector3", "xAxis", core::Vector3::XAxis);
 		SetVectorConstant(state, "Vector3", "yAxis", core::Vector3::YAxis);
 		SetVectorConstant(state, "Vector3", "zAxis", core::Vector3::ZAxis);
+
+		// Before any script loads: the VM numbers a chunk's names as it loads it.
+		lua_callbacks(state)->useratom = ValueMethodAtom;
+		InstallDirectAccess(
+			state,
+			"Vector3",
+			TAG_VECTOR3,
+			Vector3Namecall,
+			DirectNamecall<Vector3Namecall>,
+			{
+				{"X", DirectField<Vector3, &Vector3::X>},
+				{"x", DirectField<Vector3, &Vector3::X>},
+				{"Y", DirectField<Vector3, &Vector3::Y>},
+				{"y", DirectField<Vector3, &Vector3::Y>},
+				{"Z", DirectField<Vector3, &Vector3::Z>},
+				{"z", DirectField<Vector3, &Vector3::Z>},
+				{"Magnitude", Vector3DirectMagnitude},
+			}
+		);
+		InstallDirectAccess(
+			state,
+			"Color3",
+			TAG_COLOR3,
+			Color3Namecall,
+			DirectNamecall<Color3Namecall>,
+			{
+				{"R", DirectField<Color3, &Color3::R>},
+				{"r", DirectField<Color3, &Color3::R>},
+				{"G", DirectField<Color3, &Color3::G>},
+				{"g", DirectField<Color3, &Color3::G>},
+				{"B", DirectField<Color3, &Color3::B>},
+				{"b", DirectField<Color3, &Color3::B>},
+			}
+		);
+		InstallDirectAccess(
+			state,
+			"CFrame",
+			TAG_CFRAME,
+			CFrameNamecall,
+			DirectNamecall<CFrameNamecall>,
+			{
+				{"X", CFrameDirectX},
+				{"x", CFrameDirectX},
+				{"Y", CFrameDirectY},
+				{"y", CFrameDirectY},
+				{"Z", CFrameDirectZ},
+				{"z", CFrameDirectZ},
+			}
+		);
 	}
 
 }

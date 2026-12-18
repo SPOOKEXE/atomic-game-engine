@@ -677,6 +677,14 @@ namespace engine::script {
 		PushProfiledClosure(state, function, name, 0);
 	}
 
+	// Pushes `function` without the profiler wrapper, for a value type's
+	// metamethods. A vector loop calls them hundreds of thousands of times a
+	// frame, each in tens of nanoseconds, and timing every call cost more
+	// than the call. Their time stays in the script span that made them.
+	inline void PushUnprofiledFunction(lua_State *state, lua_CFunction function, const char *name) {
+		lua_pushcclosurek(state, function, name, 0, nullptr);
+	}
+
 	// Installs a `luaL_Reg` array through the profiler rather than
 	// `luaL_register`, whose implementation creates raw closures inside the VM.
 	// The caller has already pushed the target table.
