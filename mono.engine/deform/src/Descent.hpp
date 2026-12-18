@@ -203,7 +203,7 @@ namespace engine::deform::detail {
 		std::vector<uint8_t> FaceAlive;
 		std::vector<uint8_t> EdgeAlive;
 		// The search's scratch: nearest distances per particle, face and edge,
-		// the grid of faces and edges, and which candidates were seen.
+		// and the grid of faces and edges.
 		std::vector<float> NearestParticle;
 		std::vector<float> NearestFace;
 		std::vector<float> NearestEdge;
@@ -211,7 +211,16 @@ namespace engine::deform::detail {
 		std::vector<uint32_t> CellItems;
 		std::vector<float> CellBoxes;
 		std::vector<uint32_t> CellKeys;
-		std::vector<uint32_t> Seen;
+		// What one share of a search found: the features it saw, the
+		// nearest gap to each face or edge from its own particles or edges,
+		// and its contacts in their order. Shares are fixed runs of the
+		// search's items, so their union is the same at any worker count.
+		struct SearchShare {
+			std::vector<uint32_t> Seen;
+			std::vector<float> Nearest;
+			std::vector<Touch> Touches;
+		};
+		std::vector<SearchShare> Shares;
 	};
 
 	// Adds the offset contacts of `system`'s own surface (particle against
