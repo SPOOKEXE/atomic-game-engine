@@ -18,6 +18,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -61,6 +63,11 @@ namespace engine::render {
 			std::vector<ImageGraphSourceBinding> &bindings,
 			imagegraph::Diagnostic &
 		);
+		// Inside the owning world. Folds what lowering a resolved graph that reads `meshes` (the
+		// references of its mesh nodes) depends on besides the graph: each mesh's entity and
+		// revision, and the names Lower has made. Equal values mean an unchanged graph would be
+		// lowered exactly as last time, so a host may keep the result.
+		uint64_t LoweringSignature(const ecs::Store &, std::span<const std::string> meshes) const;
 		// Inside the owning world. Works toward the tile `ImageGraphNeededSource`
 		// named for this graph; call again each frame until the evaluation stops asking.
 		// One tile is made at a time. False with a diagnostic when it cannot be made.
@@ -107,6 +114,8 @@ namespace engine::render {
 		std::optional<Finished> Uploading;
 		// The node each name Lower produced rasterizes.
 		std::unordered_map<uint64_t, Tile> Named;
+		// Counts every time Named was emptied, so LoweringSignature changes with it.
+		uint64_t Forgotten = 0;
 		// Rasterizes, and frees the pixels of an uploaded tile, off the calling thread.
 		parallel::TaskScope Work{
 			"render.mesh-tile", parallel::TaskLane::Background, core::ProfileCategory::Render

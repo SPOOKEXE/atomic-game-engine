@@ -1174,6 +1174,10 @@ namespace client {
 				std::optional<engine::imagegraph::Document> Runtime;
 				// Signature of the lowered mesh attribute sources last installed.
 				uint64_t Lowered = 0;
+				// Mesh references of the graph last lowered, and their LoweringSignature then;
+				// zero until a lowering is installed, so the next scan resolves and lowers again.
+				std::vector<std::string> Meshes;
+				uint64_t MeshSignature = 0;
 				// Last refusal logged for this graph.
 				std::string Reported;
 				// Whether this graph appeared in the latest scan.

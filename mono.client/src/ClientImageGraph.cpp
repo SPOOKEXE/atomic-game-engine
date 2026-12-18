@@ -197,9 +197,17 @@ namespace client {
 			}
 			const bool edited = applied.Asset != demand.Asset || applied.ContentRevision != contentRevision ||
 								applied.InputRevision != demand.Revision || applied.Outputs != demand.Outputs;
-			// Mesh revisions are not graph revisions, so mesh graphs re-lower every scan.
+			// Mesh revisions are not graph revisions, so a mesh graph is resolved and lowered again
+			// when a mesh it reads changes, and otherwise not on every scan.
 			const bool lowers = render::HasMeshAttributes(*authored);
-			if (edited || lowers) {
+			bool current = false;
+			if (lowers && !edited && applied.MeshSignature != 0)
+				Universe_->Enter(demand.World, [&](ecs::Store &store) {
+					current =
+						ImageGraphMeshes.LoweringSignature(store, applied.Meshes) == applied.MeshSignature;
+				});
+			if (edited || (lowers && !current)) {
+				applied.MeshSignature = 0;
 				imagegraph::Document resolved;
 				std::vector<std::string> sources;
 				std::vector<std::string_view> selectedOutputs;
@@ -215,12 +223,16 @@ namespace client {
 					RequestAsset(content, texture, demand.Owner);
 				}
 				std::vector<render::ImageGraphSourceBinding> bindings;
-				uint64_t lowered = 0;
+				uint64_t lowered = 0, meshSignature = 0;
+				std::vector<std::string> meshes;
 				if (lowers) {
+					for (const auto &node : resolved.Nodes)
+						if (const auto *mesh = imagegraph::MeshReference(node.Value)) meshes.push_back(*mesh);
 					bool accepted = false;
 					Universe_->Enter(demand.World, [&](ecs::Store &store) {
 						accepted =
 							ImageGraphMeshes.Lower(store, demand.Owner, resolved, bindings, diagnostic);
+						if (accepted) meshSignature = ImageGraphMeshes.LoweringSignature(store, meshes);
 					});
 					if (!accepted) {
 						report();
@@ -256,6 +268,8 @@ namespace client {
 					applied.Outputs = demand.Outputs;
 					applied.Lowered = lowered;
 				}
+				applied.Meshes = std::move(meshes);
+				applied.MeshSignature = meshSignature;
 			}
 			for (const auto output : demand.Outputs) {
 				imagegraph::Reference reference;

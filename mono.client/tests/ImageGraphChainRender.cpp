@@ -1,7 +1,8 @@
 // Two script graphs chained in a world: the consumer reads the producer's
 // output as `imagegraph-instance://producer#image`. Draw it in the client,
 // check the chain reaches the screen, and that ClearCache redraws it. A graph
-// evaluated in slices also has to finish while another graph moves every tick.
+// evaluated in slices also has to finish while another graph moves every tick, and
+// a graph read from a mesh has to follow the mesh.
 
 #include <engine/core/Paths.hpp>
 #include <engine/testing/Suite.hpp>
@@ -119,6 +120,59 @@ game:GetService("RunService").Heartbeat:Connect(function()
 end)
 )";
 
+	// A graph painted from a mesh attribute, with inputs that never move. The mesh turns
+	// from red to cyan a few ticks in, and only that edit can bring the graph's new colour.
+	constexpr const char *MESH_SCRIPT = R"(
+local STRIDE = 36
+local function quad(red, green, blue)
+	local vertices = buffer.create(4 * STRIDE)
+	for index, corner in { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } } do
+		local at = (index - 1) * STRIDE
+		buffer.writef32(vertices, at, corner[1])
+		buffer.writef32(vertices, at + 4, corner[2])
+		buffer.writef32(vertices, at + 12, corner[1])
+		buffer.writef32(vertices, at + 16, corner[2])
+		buffer.writef32(vertices, at + 20, red)
+		buffer.writef32(vertices, at + 24, green)
+		buffer.writef32(vertices, at + 28, blue)
+		buffer.writef32(vertices, at + 32, 1)
+	end
+	local order = buffer.create(24)
+	for index, corner in { 0, 1, 2, 0, 2, 3 } do
+		buffer.writeu32(order, (index - 1) * 4, corner)
+	end
+	local layout = { VertexCount = 4, IndexFormat = "u32", Stride = STRIDE, Position = 0, UV = 12, Attribute0 = 20 }
+	return layout, vertices, order
+end
+local mesh = Instance.new("EditableMesh")
+mesh.Parent = workspace
+assert(mesh:SetGeometryFromBuffer(quad(1, 0, 0)))
+local painted = NodeGraph.Graph.newImage()
+painted:SetOutput("image", painted:AddNode("image.mesh_attribute", { width = 16, height = 16, mesh = mesh.ContentId, attribute = 0, components = "xyz", padding = 0 }))
+local made = Instance.new("ImageGraph")
+made.InstanceKey = "painted"
+made.Parent = workspace
+painted:CommitTo(made)
+
+local screen = Instance.new("ScreenGui")
+screen.Parent = game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui")
+local label = Instance.new("ImageLabel")
+label.Position = UDim2.new(0, 20, 0, 20)
+label.Size = UDim2.new(0, 64, 0, 64)
+label.BackgroundTransparency = 1
+label.BorderSizePixel = 0
+label.Image = made:GetImage("image")
+label.Parent = screen
+
+local ticks = 0
+game:GetService("RunService").Heartbeat:Connect(function()
+	ticks += 1
+	if ticks == 20 then
+		assert(mesh:SetGeometryFromBuffer(quad(0, 1, 1)))
+	end
+end)
+)";
+
 	size_t Cyan(SDL_Surface *image) {
 		size_t count = 0;
 		for (int y = 20; y < 84 && y < image->h; ++y)
@@ -170,6 +224,12 @@ TEST_CASE(
 
 TEST_CASE("a sliced graph finishes while another graph moves every tick", "[client][gpu][imagegraph][.]") {
 	const size_t cyan = CyanOf("imagegraph-sliced-render", SLICED_SCRIPT, 600);
+	CAPTURE(cyan);
+	CHECK(cyan > 2000);
+}
+
+TEST_CASE("a mesh graph whose inputs stay still follows edits of its mesh", "[client][gpu][imagegraph][.]") {
+	const size_t cyan = CyanOf("imagegraph-mesh-render", MESH_SCRIPT, 120);
 	CAPTURE(cyan);
 	CHECK(cyan > 2000);
 }

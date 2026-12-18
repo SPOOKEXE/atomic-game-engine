@@ -129,7 +129,10 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("imagegraph mesh attribute lowering", core::ProfileCategory::Images);
 		const bool wide = resolved.Storage == imagegraph::Precision::Wide;
 		// Names are content keys, so forgetting old ones costs a re-lower at worst.
-		if (Named.size() > 4096) Named.clear();
+		if (Named.size() > 4096) {
+			Named.clear();
+			++Forgotten;
+		}
 		for (auto &node : resolved.Nodes) {
 			const auto *reference = imagegraph::MeshReference(node.Value);
 			if (reference == nullptr) continue;
@@ -170,6 +173,18 @@ namespace engine::render {
 		}
 		diagnostic = {};
 		return true;
+	}
+
+	uint64_t ImageGraphMeshUploader::LoweringSignature(
+		const ecs::Store &store, std::span<const std::string> meshes
+	) const {
+		uint64_t signature = FoldMeshWord(0xcbf29ce484222325ull, Forgotten);
+		for (const auto &reference : meshes) {
+			const auto *mesh = FindMesh(store, reference);
+			signature = FoldMeshWord(signature, std::hash<std::string>{}(reference));
+			signature = FoldMeshWord(signature, mesh == nullptr ? 0 : uint64_t(mesh->Revision) + 1);
+		}
+		return signature;
 	}
 
 	bool ImageGraphMeshUploader::Advance(Renderer &renderer, imagegraph::Diagnostic &diagnostic) {
