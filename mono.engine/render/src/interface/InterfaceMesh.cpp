@@ -511,6 +511,9 @@ namespace engine::render {
 		const Vector2 white = atlas.Ready() ? atlas.WhiteTexel() : Vector2{0.0f, 0.0f};
 		const Rect solid{white, white};
 		const size_t noRange = list.Commands.size();
+		// The collector range the last batch belongs to. A retained range draws
+		// the batches that start inside it, so no batch may cross its edge.
+		size_t batchRange = noRange;
 		const auto rangeFirstFor = [&](size_t command) {
 			for (const gui::CollectorRange &range : list.CollectorRanges) {
 				if (command >= range.First && command < range.First + range.Count) return range.First;
@@ -586,8 +589,8 @@ namespace engine::render {
 				const bool fresh =
 					BatchData.empty() || clipSplits(BatchData.back()) ||
 					(groupEdge && BatchData.back().FirstCommand != commandIndex) ||
-					(rangeFirst != noRange && BatchData.back().FirstCommand != rangeFirst) ||
-					BatchData.back().Image != image || BatchData.back().Collector != command.Collector ||
+					batchRange != rangeFirst || BatchData.back().Image != image ||
+					BatchData.back().Collector != command.Collector ||
 					BatchData.back().Viewport != (viewport ? command.Source : ecs::NULL_ENTITY) ||
 					BatchData.back().Shader != command.Shader ||
 					BatchData.back().Resample != command.Resample ||
@@ -607,6 +610,7 @@ namespace engine::render {
 					BatchData.back().IndexCount =
 						static_cast<uint32_t>(IndexData.size()) - BatchData.back().FirstIndex;
 				}
+				batchRange = rangeFirst;
 				InterfaceBatch batch;
 				batch.FirstIndex = static_cast<uint32_t>(IndexData.size());
 				batch.FirstCommand = commandIndex;

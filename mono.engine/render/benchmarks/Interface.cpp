@@ -16,8 +16,8 @@
 // **The batch rows price per-vertex clips.** Each vertex carries its command's
 // clip, so a list whose elements each clip to themselves is one batch, as a
 // list sharing a clip is. Before that it was one batch per element: the
-// NodeGraph demo submitted 3324 interface draws a frame and now submits 1991,
-// the rest split by texture and rounded masks.
+// NodeGraph demo submitted 3324 interface draws a frame, and 175 once batches
+// also stopped splitting at every command after a texture change in a range.
 //
 // **Text is measured separately because it is not a quad.** A glyph is a lookup,
 // an advance and a quad, per character, and a run has to be measured before it

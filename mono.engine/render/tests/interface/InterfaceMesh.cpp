@@ -281,6 +281,33 @@ TEST_CASE(
 		CHECK(mesh.Batches()[2].FirstCommand == 2);
 	}
 	{
+		// A batch never crosses a collector range's edge, and inside a range a run split by an
+		// image joins up again after it rather than splitting at every later command.
+		engine::gui::DrawList list;
+		auto picture = Rectangle(0.0f, 0.0f, 10.0f, 10.0f);
+		picture.Kind = engine::gui::DrawKind::Image;
+		picture.Image = engine::core::Name("rbxasset://textures/wall");
+		list.Commands = {
+			Rectangle(0.0f, 0.0f, 10.0f, 10.0f),
+			picture,
+			Rectangle(20.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(40.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(60.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(80.0f, 0.0f, 10.0f, 10.0f),
+		};
+		list.CollectorRanges = {
+			{.Collector = engine::ecs::Entity{}, .First = 0, .Count = 4, .Spatial = false},
+		};
+		mesh.Build(list, atlas);
+		REQUIRE(mesh.Batches().size() == 4);
+		CHECK(mesh.Batches()[0].FirstCommand == 0);
+		CHECK(mesh.Batches()[1].FirstCommand == 1);
+		CHECK(mesh.Batches()[2].FirstCommand == 2);
+		CHECK(mesh.Batches()[2].IndexCount == 12);
+		CHECK(mesh.Batches()[3].FirstCommand == 4);
+		CHECK(mesh.Batches()[3].IndexCount == 12);
+	}
+	{
 		// An image starts its own batch carrying its content name; the caller resolves it. A
 		// shader change on the same image does too, and a repeat of that shader joins it.
 		engine::gui::DrawList list;
