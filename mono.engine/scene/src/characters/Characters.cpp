@@ -1223,6 +1223,71 @@ namespace engine::scene {
 	namespace {
 		// Limbs per worker: one component lookup and a frame product each.
 		constexpr size_t LIMB_POSE_GRAIN = 1024;
+
+		// One bone of the character a worker is posing: its `Rest * Transform`
+		// and its parent, or a marker that the entity is no bone.
+		struct ChainLink {
+			ecs::Entity Entity;
+			ecs::Entity Parent;
+			CFrame Local;
+			bool IsBone = false;
+		};
+
+		// A worker's bones of the last character it posed in one pass. A
+		// character's limbs sit in adjacent rows, so most share every bone of
+		// their chain with the limb before. Bones do not change during a pass.
+		struct ChainMemo {
+			uint64_t Pass = 0;
+			ecs::Entity Root;
+			std::vector<ChainLink> Links;
+		};
+
+		// Past this many bones a rig is posed without the memo, whose search
+		// is linear.
+		constexpr size_t CHAIN_MEMO_LINKS = 64;
+
+		std::atomic<uint64_t> PosePasses{0};
+
+		// `CharacterLimbFrame` with each bone's `Rest * Transform` and parent
+		// looked up once per character instead of once per limb. The products
+		// associate exactly as there, so the frames are the same bits.
+		CFrame
+		MemoLimbFrame(const ecs::Store &store, const CharacterLimb &limb, ChainMemo &memo, uint64_t pass) {
+			if (memo.Pass != pass || memo.Root != limb.Root) {
+				memo.Pass = pass;
+				memo.Root = limb.Root;
+				memo.Links.clear();
+			}
+			CFrame frame = limb.Offset;
+			for (ecs::Entity walk = limb.Bone; walk != ecs::NULL_ENTITY;) {
+				const ChainLink *link = nullptr;
+				for (const ChainLink &known : memo.Links) {
+					if (known.Entity == walk) {
+						link = &known;
+						break;
+					}
+				}
+				if (link == nullptr) {
+					const Bone *bone = store.Get<Bone>(walk);
+					if (memo.Links.size() >= CHAIN_MEMO_LINKS) {
+						if (bone == nullptr) break;
+						frame = bone->Rest * bone->Transform * frame;
+						walk = store.ParentOf(walk);
+						continue;
+					}
+					memo.Links.push_back(
+						bone == nullptr
+							? ChainLink{walk, ecs::NULL_ENTITY, CFrame{}, false}
+							: ChainLink{walk, store.ParentOf(walk), bone->Rest * bone->Transform, true}
+					);
+					link = &memo.Links.back();
+				}
+				if (!link->IsBone) break;
+				frame = link->Local * frame;
+				walk = link->Parent;
+			}
+			return frame;
+		}
 	}
 
 	CFrame CharacterLimbFrame(const ecs::Store &store, const CharacterLimb &limb) {
@@ -1249,6 +1314,7 @@ namespace engine::scene {
 		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
 		std::atomic<size_t> placed{0};
 		const ecs::Store &reader = store;
+		const uint64_t pass = PosePasses.fetch_add(1, std::memory_order_relaxed) + 1;
 		// A rig in storage is not shown, so its limbs are not posed; one in a
 		// ViewportFrame is.
 		store.Query<const CharacterLimb, Transform>().Without<Unpresented>().EachParallel(
@@ -1260,7 +1326,8 @@ namespace engine::scene {
 					return;
 				}
 
-				placement.Frame = root->Frame * CharacterLimbFrame(reader, limb);
+				thread_local ChainMemo memo;
+				placement.Frame = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
 				placed.fetch_add(1, std::memory_order_relaxed);
 			},
 			LIMB_POSE_GRAIN

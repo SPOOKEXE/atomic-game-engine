@@ -242,6 +242,51 @@ TEST_CASE("limbs follow the root and their bones, and the root stays the only bo
 	CHECK(store.Get<Transform>(head)->Frame.Position.X == Approx(fell));
 }
 
+// The pass shares each bone's product between a character's limbs, and must
+// land every limb on the very bits the one-limb walk gives.
+TEST_CASE("posed limbs are the bits of their own bone chain walk", "[scene][characters]") {
+	World world;
+	Store &store = world.Store_;
+	std::vector<Entity> models;
+	for (int index = 0; index < 3; index++) {
+		CharacterDesc desc;
+		desc.Frame = CFrame(Vector3{static_cast<float>(index) * 5.0f, 3.0f, 0.0f});
+		models.push_back(MakeCharacter(store, desc));
+	}
+	// A different turn on every bone, so no two chains multiply alike.
+	float angle = 0.1f;
+	store.Each<engine::scene::Bone>([&](Entity, engine::scene::Bone &bone) {
+		bone.Transform =
+			CFrame::Angles(angle, angle * 0.7f, -angle * 0.3f) * CFrame(Vector3{angle, 0.0f, 0.0f});
+		angle += 0.137f;
+	});
+	for (const Entity model : models) {
+		const Character *character = store.Get<Character>(model);
+		REQUIRE(character != nullptr);
+		store.Set(
+			character->Root, Transform{CFrame(Vector3{1.25f, 7.5f, -2.0f}) * CFrame::Angles(0.0f, 0.4f, 0.0f)}
+		);
+	}
+	REQUIRE(PoseCharacters(store) == 21);
+
+	size_t compared = 0;
+	store.Each<const CharacterLimb, const Transform>(
+		[&](Entity, const CharacterLimb &limb, const Transform &placed) {
+			const CFrame expected =
+				store.Get<Transform>(limb.Root)->Frame * engine::scene::CharacterLimbFrame(store, limb);
+			CHECK(placed.Frame.Position.X == expected.Position.X);
+			CHECK(placed.Frame.Position.Y == expected.Position.Y);
+			CHECK(placed.Frame.Position.Z == expected.Position.Z);
+			CHECK(placed.Frame.QuaternionX == expected.QuaternionX);
+			CHECK(placed.Frame.QuaternionY == expected.QuaternionY);
+			CHECK(placed.Frame.QuaternionZ == expected.QuaternionZ);
+			CHECK(placed.Frame.QuaternionW == expected.QuaternionW);
+			compared++;
+		}
+	);
+	CHECK(compared == 21);
+}
+
 TEST_CASE("a cloned character is its own rig", "[scene][characters]") {
 	World world;
 	Store &store = world.Store_;
