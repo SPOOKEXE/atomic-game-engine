@@ -516,14 +516,16 @@ namespace engine::deform {
 			}
 		}
 
-		// Triangles whose edges all hold. Returns the number of torn edges.
-		size_t Untorn(BodyState &state, std::vector<uint32_t> &indices) {
+		// How many of a body's links are torn.
+		size_t TornLinks(const BodyState &state) {
+			return size_t(std::ranges::count_if(state.System.Links, [](const Link &link) {
+				return link.Torn;
+			}));
+		}
+
+		// Triangles whose edges all hold.
+		void Untorn(const BodyState &state, std::vector<uint32_t> &indices) {
 			const auto &links = state.System.Links;
-			size_t torn = 0;
-			for (const Link &link : links) {
-				if (!link.Torn) continue;
-				++torn;
-			}
 			const auto &all = state.Topology.Indices;
 			indices.clear();
 			for (size_t t = 0; t + 2 < all.size(); t += 3) {
@@ -534,7 +536,6 @@ namespace engine::deform {
 				}
 				if (holds) indices.insert(indices.end(), {all[t], all[t + 1], all[t + 2]});
 			}
-			return torn;
 		}
 
 		// How far from a body a part's frame is remembered: as far as a
@@ -736,14 +737,54 @@ namespace engine::deform {
 			}
 		}
 
-		// Writes the deformed shape (or, previewing Rest, the captured one)
-		// into the Mesh: each vertex's world offset from its posed rest place,
-		// taken back through its own local-to-world map.
+		// What a body draws, worked out from its own state alone, so the
+		// worker that solved it can make it and the stepping thread only
+		// writes it.
+		struct Picture {
+			// Each drawn vertex: in the world for a copy; in the Mesh's own
+			// space for a body deformed in place, empty when its sizes disagree.
+			std::vector<Vector3> Vertices;
+			// With ShowParticles, each particle and how it is drawn.
+			std::vector<Vector3> Centres;
+			std::vector<detail::ParticleLook> Looks;
+		};
+
+		// A body deformed in place: each vertex's world offset from its posed
+		// rest place, taken back through its own local-to-world map (or,
+		// previewing Rest, the captured shape).
+		std::vector<Vector3> InPlace(const BodyState &state, scene::SoftBodyPreview preview) {
+			const size_t n = state.Captured.Local.size();
+			if (state.Linear.size() != n || state.Rest.size() != n) return {};
+			std::vector<Vector3> local(state.Captured.Local);
+			if (preview == scene::SoftBodyPreview::Rest) return local;
+			const std::vector<Vector3> drawn = DrawnPositions(state);
+			for (size_t v = 0; v < n; ++v) {
+				const Vector3 offset = drawn[v] - state.Rest[v];
+				const std::optional<scene::VertexLinear> inverse = Inverse(state.Linear[v]);
+				if (!inverse) continue;
+				local[v] = local[v] + inverse->X * offset.X + inverse->Y * offset.Y + inverse->Z * offset.Z;
+			}
+			return local;
+		}
+
+		Picture Paint(const BodyState &state, const Job &job) {
+			Picture picture;
+			if (job.Row.DeformInPlace) {
+				picture.Vertices = InPlace(state, job.Row.PreviewMode);
+			} else {
+				picture.Vertices = DrawnPositions(state);
+				picture.Vertices.resize(state.Topology.Positions.size());
+			}
+			if (job.ShowParticles) ParticleLooks(state, picture.Centres, picture.Looks);
+			return picture;
+		}
+
+		// Writes the deformed shape into the Mesh.
 		void PublishInPlace(
 			ecs::Store &store,
 			ecs::Entity body,
 			BodyState &state,
-			scene::SoftBodyPreview preview,
+			const Picture &picture,
 			bool particles,
 			float thickness
 		) {
@@ -751,9 +792,7 @@ namespace engine::deform {
 			const scene::EditableMesh *mesh =
 				store.Alive(editable) ? store.Get<scene::EditableMesh>(editable) : nullptr;
 			const size_t n = state.Captured.Local.size();
-			if (mesh == nullptr || mesh->Positions.size() != n || state.Linear.size() != n ||
-				state.Rest.size() != n)
-				return;
+			if (mesh == nullptr || mesh->Positions.size() != n || picture.Vertices.size() != n) return;
 			if (!state.Written && store.Get<scene::EditableMeshFit>(editable) == nullptr) {
 				// Fit by the rest box from now on, so moving vertices do not
 				// move the whole mesh.
@@ -765,23 +804,15 @@ namespace engine::deform {
 				store.Set(editable, scene::EditableMeshFit{low, high});
 				state.AddedFit = true;
 			}
-			std::vector<Vector3> local(state.Captured.Local);
-			if (preview != scene::SoftBodyPreview::Rest) {
-				const std::vector<Vector3> drawn = DrawnPositions(state);
-				for (size_t v = 0; v < n; ++v) {
-					const Vector3 offset = drawn[v] - state.Rest[v];
-					const std::optional<scene::VertexLinear> inverse = Inverse(state.Linear[v]);
-					if (!inverse) continue;
-					local[v] =
-						local[v] + inverse->X * offset.X + inverse->Y * offset.Y + inverse->Z * offset.Z;
-				}
-			}
 			// A picture in the author's mesh, which replication does not take
 			// for an edit (`EditableMeshContentKey`).
 			// Read again: adding the fit above may have moved the row.
 			const uint64_t held = scene::EditableMeshContentKey(*store.Get<scene::EditableMesh>(editable));
 			(void)scene::SetEditableVertexStream(
-				store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(local))
+				store,
+				editable,
+				scene::EditableVertexStream::Position,
+				std::as_bytes(std::span(picture.Vertices))
 			);
 			scene::NotePresentedEdit(store, editable, held);
 			state.Written = true;
@@ -789,12 +820,8 @@ namespace engine::deform {
 			// The Mesh is what is seen; the body draws nothing of its own but
 			// its particles when asked.
 			(void)scene::SetLocalTransparency(store, state.Mesh, 0.0f);
-			if (particles) {
-				std::vector<Vector3> positions;
-				std::vector<detail::ParticleLook> looks;
-				ParticleLooks(state, positions, looks);
-				detail::PublishParticleSpheres(store, body, positions, looks, thickness);
-			}
+			if (particles)
+				detail::PublishParticleSpheres(store, body, picture.Centres, picture.Looks, thickness);
 			(void)scene::SetLocalTransparency(store, body, particles ? 0.0f : 1.0f);
 		}
 
@@ -802,6 +829,7 @@ namespace engine::deform {
 			ecs::Store &store,
 			ecs::Entity body,
 			BodyState &state,
+			const Picture &picture,
 			scene::SoftBodyPreview preview,
 			ecs::Entity look,
 			bool particles,
@@ -828,13 +856,12 @@ namespace engine::deform {
 				}
 			}
 			const auto &topology = state.Topology;
-			std::vector<Vector3> positions = DrawnPositions(state);
-			positions.resize(topology.Positions.size());
-			std::vector<uint32_t> indices;
-			const size_t torn = Untorn(state, indices);
-			std::vector<Vector3> centres;
-			std::vector<detail::ParticleLook> looks;
-			if (particles) ParticleLooks(state, centres, looks);
+			const std::vector<Vector3> &positions = picture.Vertices;
+			// The triangles are listed only when the mesh is built again: a
+			// step that moves its vertices keeps the ones it has.
+			const size_t torn = TornLinks(state);
+			const std::vector<Vector3> &centres = picture.Centres;
+			const std::vector<detail::ParticleLook> &looks = picture.Looks;
 			const bool moved =
 				state.MeshBuilt && torn == state.DrawnTorn && state.DrewParticles == particles &&
 				(particles ? detail::MoveParticleSpheres(store, body, positions, centres, looks, thickness)
@@ -854,7 +881,7 @@ namespace engine::deform {
 				// Opaque white: Alphas holds transparency, so the part's texture shows.
 				geometry.Colours.assign(positions.size(), core::Color3(1, 1, 1));
 				geometry.Alphas.assign(positions.size(), 0.0f);
-				geometry.Indices = std::move(indices);
+				Untorn(state, geometry.Indices);
 				if (particles) detail::AppendParticleSpheres(geometry, centres, looks, thickness);
 				state.MeshBuilt = scene::ReplaceEditableMesh(store, body, std::move(geometry)) !=
 								  scene::EditableMeshCommit::Invalid;
@@ -1024,6 +1051,8 @@ namespace engine::deform {
 			bool Limited = false;
 			std::vector<Vector3> LastPlaces, Places, PlaceNormals;
 			size_t Torn = 0;
+			// What it draws, made beside the solve when the world draws.
+			Picture Drawn;
 		};
 
 		// Gives a solved body's push back to the parts it met.
@@ -1072,12 +1101,17 @@ namespace engine::deform {
 			const Job &job = *step.Work;
 			const scene::SoftBody &row = job.Row;
 			if (row.DeformInPlace)
-				PublishInPlace(
-					store, job.Body, *step.State, row.PreviewMode, job.ShowParticles, row.Thickness
-				);
+				PublishInPlace(store, job.Body, *step.State, step.Drawn, job.ShowParticles, row.Thickness);
 			else
 				Publish(
-					store, job.Body, *step.State, row.PreviewMode, job.Look, job.ShowParticles, row.Thickness
+					store,
+					job.Body,
+					*step.State,
+					step.Drawn,
+					row.PreviewMode,
+					job.Look,
+					job.ShowParticles,
+					row.Thickness
 				);
 			step.State->Drawn = true;
 		}
@@ -1653,6 +1687,11 @@ namespace engine::deform {
 				PublishLayer(world, pending[k]);
 				Settle(pending[k]);
 			}
+			// Painted once the whole chain is solved: a layer over a cloth can
+			// still push it back until then.
+			if (present)
+				for (const size_t k : run)
+					pending[k].Drawn = Paint(*pending[k].State, *pending[k].Work);
 		};
 		auto finish = [&] {
 			if (finished == pending.size()) return;
