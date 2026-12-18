@@ -354,8 +354,16 @@ namespace engine::physics {
 		// resolved again every tick.
 		const size_t baked = scene::RefreshEditableMeshCollision(store, deferred) +
 							 scene::RefreshCompoundShapes(store, deferred);
-		if (baked != 0 || split)
-			if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+		if (baked != 0 || split) MarkCollisionShapesChanged(store);
+	}
+
+	void MarkCollisionShapesChanged(ecs::Store &store) {
+		if (PhysicsWorld *world = PreparedWorldMutable(store)) world->MarkStaticDirty();
+		// Each kept root has a static index of its own over the same table.
+		if (!ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid()) return;
+		if (PhysicsRootWorlds *roots = store.ResourceMutable<PhysicsRootWorlds>())
+			for (auto &[id, state] : roots->Roots)
+				state.World.MarkStaticDirty();
 	}
 
 	void RegisterPhysicsSystems(ecs::Scheduler &scheduler) {

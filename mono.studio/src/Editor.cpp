@@ -3434,11 +3434,14 @@ namespace studio {
 					// world never ticks, and the collider view is exactly the
 					// thing somebody opens to ask what a script-built mesh
 					// collides as. The revision check makes the second caller a
-					// walk and an integer compare.
+					// walk and an integer compare. A bake moves the shape table
+					// that a playing world's static colliders point into, so
+					// physics is told to resolve them again before it steps.
 					{
 						ENGINE_PROFILE_CAT("editable collision", engine::core::ProfileCategory::Assets);
-						(void)engine::scene::RefreshEditableMeshCollision(store);
-						(void)engine::scene::RefreshCompoundShapes(store);
+						const size_t baked = engine::scene::RefreshEditableMeshCollision(store) +
+											 engine::scene::RefreshCompoundShapes(store);
+						if (baked != 0) engine::physics::MarkCollisionShapesChanged(store);
 					}
 				}
 

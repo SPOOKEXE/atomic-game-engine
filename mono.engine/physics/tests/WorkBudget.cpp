@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.work-budget")
@@ -357,6 +358,50 @@ TEST_CASE("editable mesh bakes over a tick's share wait for later ticks", "[phys
 	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
 	CHECK(resident() == 2);
 	CHECK_FALSE(PhysicsWorkBudgetOf(store)->Blocked);
+}
+
+TEST_CASE(
+	"a static mesh collider resolves its shape again after a bake outside the tick",
+	"[physics][work-budget]"
+) {
+	// Studio bakes the shapes of the world it shows between ticks. A bake that
+	// grows the shape table moves every row, and the static index held a
+	// pointer to the old one: Terrain in Play crashed in the narrow phase.
+	ecs::Store store("work.outside-bake");
+	PreparePhysicsWorld(store);
+	scene::EditableMesh mesh;
+	for (const core::Vector3 corner : {core::Vector3{0, 0, 0}, core::Vector3{1, 0, 0}, core::Vector3{0, 0, 1}}) {
+		mesh.Indices.push_back(static_cast<uint32_t>(mesh.Positions.size()));
+		mesh.Positions.push_back(corner);
+	}
+	const ecs::Entity owner = store.Create();
+	store.Set(owner, mesh);
+	store.Set(owner, scene::Transform{});
+	scene::Collider collider;
+	collider.Shape = scene::ShapeKind::Mesh;
+	collider.Geometry = scene::EditableMeshContentName(store, owner);
+	store.Set(owner, collider);
+	ecs::Scheduler scheduler;
+	RegisterPhysicsSystems(scheduler);
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+
+	PhysicsWorld &world = *store.ResourceMutable<PhysicsWorld>();
+	const auto held = [&]() -> const collision::TriangleMesh * {
+		for (const PlacedCollider &placed : PipelineInternals::StaticShapes(world))
+			if (placed.Shape.Shape == scene::ShapeKind::Mesh) return placed.Shape.Mesh;
+		return nullptr;
+	};
+	const collision::TriangleMesh *before = scene::CollisionShapesOf(store)->FindMesh(collider.Geometry);
+	REQUIRE(before != nullptr);
+	REQUIRE(held() == before);
+
+	// Grow the table until its rows move, as a later chunk's bake does.
+	scene::CollisionShapes *shapes = store.ResourceMutable<scene::CollisionShapes>();
+	for (int extra = 0; shapes->FindMesh(collider.Geometry) == before; ++extra)
+		shapes->SetMesh(core::Name("outside-bake-" + std::to_string(extra)), collision::TriangleMesh{});
+	MarkCollisionShapesChanged(store);
+	REQUIRE_NOTHROW(scheduler.Tick(store, TICK));
+	CHECK(held() == scene::CollisionShapesOf(store)->FindMesh(collider.Geometry));
 }
 
 TEST_CASE("a large static mesh collider collides through cells cut at run time", "[physics][work-budget]") {

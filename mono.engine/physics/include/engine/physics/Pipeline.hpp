@@ -71,6 +71,19 @@ namespace engine::physics {
 	// @since v0.27
 	void SyncMeshCollision(ecs::Store &store);
 
+	// Tells every static index of the world that `scene::CollisionShapes` was
+	// written, so the next `SyncBroadphase` resolves its shapes again.
+	//
+	// **Static colliders hold pointers into the shape table**, and a bake can
+	// move or drop its rows. Anything that bakes outside `SyncMeshCollision`,
+	// such as Studio refreshing the shapes of the world it shows, has to call
+	// this, or the next step reads a freed mesh. Safe on a world with no
+	// physics.
+	//
+	// @param store The world whose shape table changed.
+	// @since v0.27
+	void MarkCollisionShapesChanged(ecs::Store &store);
+
 	// Adds the physics steps to a world's scheduler.
 	//
 	// Two systems: `physics.simulation` in `Phase::Simulation`, which
