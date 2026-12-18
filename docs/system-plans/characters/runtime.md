@@ -623,6 +623,46 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
   share), `evaluate-animations` (about 50 ms, every rendered frame: two
   descendant walks per animator) and the `Animate` Luau itself (about 45 ms),
   which compiles at level 1.
+
+  Second pass, 2026-12-18, timed in process: a `test_client` session loads
+  `CrowdStress.luau` (300 characters) on `release-tests`, ticks 120 times, then
+  calls each pass repeatedly; best of seven rounds, three interleaved runs of
+  each binary, machine shared.
+
+  | Pass | Before | After |
+  |---|---|---|
+  | `render::EvaluateAnimations` | 214 to 229 us | 172 to 182 us |
+  | `scene::PoseCharacters` | 399 to 406 us | 330 to 354 us |
+
+  Kept:
+  - Evaluation keeps each animator's tracks and its rig's bones in
+    `AnimationCatalogue::Members` while the store's identity, layout revision
+    and parent column version repeat, instead of two descendant walks per
+    animator per frame. Values are still read every frame. With the parent
+    column escaped it walks as before.
+  - The player-owned check walks up from the animator once and walks the rig
+    or the cadence owner again only when that walk did not pass it; the
+    character's own cadence names the model as owner, so it was three walks of
+    one chain.
+  - Each worker posing limbs keeps the bones of the character it is on, each
+    with its `Rest * Transform` and parent, so a character's limbs share the
+    products. The multiplication order is unchanged and a test checks every
+    limb against `CharacterLimbFrame` to the bit.
+
+  Refused: composing each bone's world frame once from the root down, which
+  would cut the limb pass further but associates the products differently,
+  so limbs would move by float rounding against `CharacterLimbFrame`.
+
+  Found in `StreamedTown.luau`: its `input` phase was 0.73 ms a frame because
+  the client's placeholder camera wrote fixed local coordinates 3,700 m out,
+  past the 2,048 m rebase distance, so `scene.world-origin` shifted the whole
+  world every tick and the origin ran away. The camera now orbits the world's
+  zero: `input` 84 down to 18 ms a second, `scene.world-origin` 67 down to
+  0.2 ms a second (release, headless, 8 s, one run each).
+
+  Left in `CrowdStress`: `CFrame` products in the limb pass (its largest share
+  it), component lookups across both passes, and
+  `UpdateAccessoryAttachments`, which rebinds every accessory every frame.
 - **Joint chains.** Long joint and weld chains against the 4,096 joint cap
   (`JointChainStress.luau`, `just joint-chain-stress`). The cap degrades, not
   faults: each scheduled tick physics counts `JointInstance`, `WeldConstraint`
