@@ -1452,6 +1452,9 @@ TEST_CASE("a device is given cloth only while it offers, and only cloth nothing 
 		CHECK(std::all_of(links.begin(), links.end(), [&](const scene::DeviceClothLink &link) {
 			return link.Damping == tuning.SpringDamping;
 		}));
+		// A tick that sized nothing sends the same shape.
+		REQUIRE(given());
+		CHECK(scene::DeviceClothOf(world.Store).at(world.Lattice.Id).Sheet->Shape == part.Sheet->Shape);
 		tuning.StretchStrength = 5.0f;
 		world.Store.Set(world.Lattice, tuning);
 		REQUIRE(given());

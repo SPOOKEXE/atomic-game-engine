@@ -466,6 +466,8 @@ namespace engine::render {
 					links(colour, LinkPass::Links);
 				links(Tethers, LinkPass::Tethers);
 				// Links against shapes first, so the particles' own test has the last word.
+				// Four coloured dispatches a substep, about 0.15 ms for 64 flags of 32 x 32
+				// where the point test's one costs 0.01: dispatch count is its limit.
 				for (const Range &colour : EdgeColours)
 					edges(colour);
 				collide(0);

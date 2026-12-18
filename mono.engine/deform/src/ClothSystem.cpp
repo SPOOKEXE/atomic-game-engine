@@ -114,6 +114,8 @@ namespace engine::deform {
 			// Something on this side reads or moves its particles, so the
 			// device does not get it again until it is rebuilt.
 			bool Asked = false;
+			// Times `Tune` gave its links new rests, compliances or tethers.
+			uint64_t Tuned = 0;
 		};
 
 		// The device's solve costs the host about half a millisecond however
@@ -428,6 +430,7 @@ namespace engine::deform {
 					(resized && tuning.StretchMode == scene::ClothStretchMode::Fixed))
 					retether = true;
 				ApplyMaterial(state.System, grid, material);
+				++state.Tuned;
 				slot.Material = material;
 				slot.Mode = tuning.StretchMode;
 				slot.Tuned = true;
@@ -1288,7 +1291,7 @@ namespace engine::deform {
 				offered && together && DeviceMaySolve(store, group, state, settingsRow, settings, colliders);
 			if (may) solvable += state.System.Count();
 			if (may && world.UsesDevice &&
-				state.Device.Send(group.Id, state.System, settings, dampers, colliders, dt)) {
+				state.Device.Send(group.Id, state.System, settings, state.Tuned, dampers, colliders, dt)) {
 				PresentDevice(store, state, settings, settingsRow.ShowParticles, deviceParts);
 				++sent;
 				continue;

@@ -34,14 +34,22 @@ namespace engine::deform::detail {
 		// What its links hold them to; a change makes a new shape of the same
 		// build, whose particles the device keeps.
 		uint64_t Tuning = 0;
+		// The caller's count of times its links were sized again, and its
+		// springs' damping, when `Tuning` was taken: a tick that changed
+		// neither is not hashed again.
+		uint64_t Tuned = 0;
+		uint64_t Damping = 0;
 
 		// Adds a step to the sheet, making its shape first if need be. False
 		// when the device cannot solve it: too many shapes to meet, a particle
-		// with two anchors, or links that take too many colours.
+		// with two anchors, or links that take too many colours. `tuned` must
+		// change whenever a link's rest, compliance or a tether does; one
+		// built again must be sent to a new DeviceGroup.
 		bool Send(
 			uint64_t group,
 			const ParticleSystem &system,
 			const Settings &settings,
+			uint64_t tuned,
 			std::span<const SpringDamper> dampers,
 			std::span<const Collider> colliders,
 			float seconds

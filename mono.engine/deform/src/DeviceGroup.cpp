@@ -18,16 +18,13 @@ namespace engine::deform::detail {
 			return (hash ^ value) * 1099511628211ull;
 		}
 
-		// Which particles and links a shape holds, and whether its edges meet
-		// shapes. Links share their settings a lattice at a time, so this is
-		// one pass over them.
+		// Which particles a shape holds and pins, and whether its edges meet
+		// shapes. Its links are not read: they are joined again only when the
+		// group is built again, which starts a new DeviceGroup.
 		uint64_t ShapeSignature(const ParticleSystem &system, bool edges) {
 			uint64_t hash = 1469598103934665603ull;
 			hash = Fold(hash, system.Count());
 			hash = Fold(hash, edges ? 1 : 0);
-			for (const std::vector<Link> *links : {&system.Links, &system.Tethers})
-				for (const Link &link : *links)
-					hash = Fold(hash, (uint64_t(link.A) << 32) | link.B);
 			for (const uint8_t collides : system.Collides)
 				hash = Fold(hash, collides);
 			for (const Anchor &anchor : system.Anchors)
@@ -41,12 +38,21 @@ namespace engine::deform::detail {
 			return std::bit_cast<uint32_t>(value) & ~0x7ffu;
 		}
 
-		// What a shape's links hold its particles to.
-		uint64_t TuningSignature(const ParticleSystem &system, std::span<const SpringDamper> dampers) {
+		// What a shape's links and tethers hold its particles to, one pass over
+		// them, so only taken when they may have changed.
+		uint64_t TuningSignature(const ParticleSystem &system) {
 			uint64_t hash = 1469598103934665603ull;
+			for (const Link &tether : system.Tethers)
+				hash = Fold(hash, (uint64_t(tether.A) << 32) | tether.B);
 			for (const std::vector<Link> *links : {&system.Links, &system.Tethers})
 				for (const Link &link : *links)
 					hash = Fold(hash, (Rounded(link.Rest) << 32) | Rounded(link.Compliance));
+			return hash;
+		}
+
+		// How fast each Spring lattice's links lose their stretching speed.
+		uint64_t DampingSignature(std::span<const SpringDamper> dampers) {
+			uint64_t hash = 1469598103934665603ull;
 			for (const SpringDamper &damper : dampers)
 				hash = Fold(
 					Fold(hash, (uint64_t(damper.FirstLink) << 32) | damper.EndLink),
@@ -132,20 +138,28 @@ namespace engine::deform::detail {
 		uint64_t group,
 		const ParticleSystem &system,
 		const Settings &settings,
+		uint64_t tuned,
 		std::span<const SpringDamper> dampers,
 		std::span<const Collider> colliders,
 		float seconds
 	) {
 		if (colliders.size() > scene::MAXIMUM_DEVICE_CLOTH_COLLIDERS || !(seconds > 0.0f)) return false;
 		const uint64_t signature = ShapeSignature(system, settings.EdgeCollision);
-		const uint64_t tuning = TuningSignature(system, dampers);
+		const uint64_t damping = DampingSignature(dampers);
 		const bool kept = Sheet != nullptr && signature == Signature;
 		auto sheet = std::make_shared<scene::DeviceClothSheet>();
 		if (kept) *sheet = *Sheet;
-		if (!kept || tuning != Tuning) {
-			sheet->Shape = DeviceShapeOf(system, dampers, settings.EdgeCollision);
-			if (sheet->Shape == nullptr) return false;
-			Tuning = tuning;
+		// Hashing every link was most of a still flag's tick (0.7 of 1.2 ms
+		// for 64 flags of 32 x 32), so it waits for the caller to size them.
+		if (!kept || tuned != Tuned || damping != Damping) {
+			const uint64_t tuning = TuningSignature(system);
+			if (!kept || tuning != Tuning || damping != Damping) {
+				sheet->Shape = DeviceShapeOf(system, dampers, settings.EdgeCollision);
+				if (sheet->Shape == nullptr) return false;
+				Tuning = tuning;
+				Damping = damping;
+			}
+			Tuned = tuned;
 		}
 		if (!kept) {
 			static std::atomic<uint64_t> builds{0};
