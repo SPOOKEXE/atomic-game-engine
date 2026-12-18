@@ -84,6 +84,12 @@ namespace engine::script {
 			options.optimizationLevel = 1;
 			options.debugLevel = 1;
 			options.mutableGlobals = MutableInstanceGlobals();
+			// `Vector3.new(x, y[, z])` with number arguments is the VM's vector
+			// builtin, since a `Vector3` is a native vector: no call at all. Any
+			// other argument list falls back to the real constructor, and the
+			// builtin builds the same three floats, so a replay matches.
+			options.vectorLib = "Vector3";
+			options.vectorCtor = "new";
 			if (context.NativeEligible) {
 				options.optimizationLevel = 2;
 				options.typeInfoLevel = 1;
@@ -1678,7 +1684,7 @@ namespace engine::script {
 		if (!guard || !ContextOf(State).Signals.Connected(SignalKind::OriginMoved, service)) return;
 		// Its own budget: a move is nobody's beat.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
-		*PushVector3(State) = shift;
+		PushVector3(State, shift);
 		Error = FireSignal(State, SignalKind::OriginMoved, service, 1);
 	}
 

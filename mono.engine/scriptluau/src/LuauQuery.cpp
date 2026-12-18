@@ -100,9 +100,9 @@ namespace engine::script {
 			lua_pushboolean(state, arm->Exits);
 			lua_setfield(state, -2, "Exits");
 			if (arm->Exits) {
-				*PushVector3(state) = arm->ExitPosition;
+				PushVector3(state, arm->ExitPosition);
 				lua_setfield(state, -2, "ExitPosition");
-				*PushVector3(state) = arm->ExitDirection;
+				PushVector3(state, arm->ExitDirection);
 				lua_setfield(state, -2, "ExitDirection");
 				lua_pushnumber(state, arm->ExitLength);
 				lua_setfield(state, -2, "ExitLength");

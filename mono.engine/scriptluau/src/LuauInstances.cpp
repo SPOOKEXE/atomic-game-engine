@@ -771,7 +771,7 @@ namespace engine::script {
 			PushEnumItem(state, enumName, *static_cast<const Name *>(bytes));
 			return true;
 		case PropertyType::Vector3:
-			*PushVector3(state) = *static_cast<const core::Vector3 *>(bytes);
+			PushVector3(state, *static_cast<const core::Vector3 *>(bytes));
 			return true;
 		case PropertyType::Color3:
 			*PushColor3(state) = *static_cast<const core::Color3 *>(bytes);

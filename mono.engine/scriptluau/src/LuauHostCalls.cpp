@@ -138,16 +138,16 @@ namespace engine::script {
 				return true;
 			}
 
+			case LUA_TVECTOR:
+				out = HostValue(HostTag::Vector3);
+				out.Vector = CheckVector3(state, index);
+				return true;
+
 			case LUA_TUSERDATA: {
 				// The three value types a host is likely to be handed, plus the
 				// one that makes the seam worth having.
 				if (void *value = lua_touserdatatagged(state, index, TAG_INSTANCE); value != nullptr) {
 					out = HostValue::Of(*static_cast<Entity *>(value));
-					return true;
-				}
-				if (void *value = lua_touserdatatagged(state, index, TAG_VECTOR3); value != nullptr) {
-					out = HostValue(HostTag::Vector3);
-					out.Vector = *static_cast<core::Vector3 *>(value);
 					return true;
 				}
 				if (void *value = lua_touserdatatagged(state, index, TAG_COLOR3); value != nullptr) {
@@ -267,7 +267,7 @@ namespace engine::script {
 				PushInstanceValue(state, value.Instance);
 				return;
 			case HostTag::Vector3:
-				*PushVector3(state) = value.Vector;
+				PushVector3(state, value.Vector);
 				return;
 			case HostTag::Color3:
 				*PushColor3(state) = value.Colour;

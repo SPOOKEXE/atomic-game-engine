@@ -23,7 +23,7 @@ namespace engine::script {
 			bool Absent(int slot) const {
 				return lua_isnoneornil(State, slot + 1);
 			}
-			const core::Vector3 &Vector(int slot) {
+			core::Vector3 Vector(int slot) {
 				return CheckVector3(State, slot + 1);
 			}
 			const core::CFrame &Frame(int slot) {
@@ -106,7 +106,7 @@ namespace engine::script {
 				lua_pushlstring(State, value.data(), value.size());
 			}
 			void Push(const core::Vector3 &value) {
-				*PushVector3(State) = value;
+				PushVector3(State, value);
 			}
 			void Push(const core::CFrame &value) {
 				*PushCFrame(State) = value;
@@ -141,10 +141,9 @@ namespace engine::script {
 
 			// One element of a list, on the top of the stack.
 			bool Element(core::Vector3 &out) {
-				const auto *value =
-					static_cast<const core::Vector3 *>(lua_touserdatatagged(State, -1, TAG_VECTOR3));
+				const float *value = lua_tovector(State, -1);
 				if (value == nullptr) return false;
-				out = *value;
+				out = core::Vector3{value[0], value[1], value[2]};
 				return true;
 			}
 			bool Element(core::CFrame &out) {

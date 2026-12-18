@@ -399,10 +399,13 @@ TEST_CASE("typeof names the Roblox type and the assembly gaps refuse by name", "
 		assert(typeof(nil) == 'nil')
 		assert(typeof(function() end) == 'function')
 
-		-- The distinction the whole thing exists for: `type` cannot tell these
-		-- apart and `typeof` can.
-		assert(type(Vector3.new()) == type(Color3.new()), 'type suddenly distinguishes them')
+		-- The distinction the whole thing exists for: `type` cannot tell two
+		-- userdata types apart and `typeof` can. A `Vector3` is the VM's own
+		-- vector, so `type` names it as one.
+		assert(type(Color3.new()) == type(CFrame.new()), 'type suddenly distinguishes them')
+		assert(type(Vector3.new()) == 'vector', type(Vector3.new()))
 		assert(typeof(Vector3.new()) ~= typeof(Color3.new()), 'typeof does not')
+		assert(typeof(Color3.new()) ~= typeof(CFrame.new()), 'typeof does not')
 
 		warn('a warning from a test')
 	)");
@@ -6270,9 +6273,9 @@ TEST_CASE("Vector3 carries Roblox's constants, members and operators in both lan
 	// A member of the wrong enum is refused rather than read as whatever it is called.
 	CHECK_FALSE(runtime->Run("return Vector3.FromAxis(Enum.NormalId.Top)"));
 	CHECK_FALSE(runtime->Run("return Vector3.FromNormalId('Sideways')"));
-	// `2 * v` is in Roblox's operator table and `2 / v` is not. Luau hands
-	// `__div` both operand orders, so answering one would invent arithmetic.
-	CHECK_FALSE(runtime->Run("return 2 / Vector3.new(1, 2, 3)"));
+	// A `Vector3` is the VM's native vector, and the VM answers `2 / v` per
+	// component with no metamethod to refuse it.
+	MustRun(*runtime, "assert(2 / Vector3.new(1, 2, 4) == Vector3.new(2, 1, 0.5))");
 
 	// The operators are methods in JavaScript because it has no overloading.
 	const auto javascript = MakeRuntime(store, Language::JavaScript);

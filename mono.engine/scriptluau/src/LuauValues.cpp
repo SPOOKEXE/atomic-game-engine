@@ -59,7 +59,7 @@ namespace engine::script {
 			const auto y = static_cast<float>(luaL_optnumber(state, 2, 0.0));
 			const auto z = static_cast<float>(luaL_optnumber(state, 3, 0.0));
 
-			*PushVector3(state) = Vector3{x, y, z};
+			PushVector3(state, Vector3{x, y, z});
 			return 1;
 		}
 
@@ -82,7 +82,7 @@ namespace engine::script {
 				luaL_errorL(state, "FromNormalId needs an Enum.NormalId");
 			}
 
-			*PushVector3(state) = direction;
+			PushVector3(state, direction);
 			return 1;
 		}
 
@@ -95,7 +95,7 @@ namespace engine::script {
 				luaL_errorL(state, "FromAxis needs an Enum.Axis");
 			}
 
-			*PushVector3(state) = direction;
+			PushVector3(state, direction);
 			return 1;
 		}
 
@@ -107,27 +107,27 @@ namespace engine::script {
 		// the two languages cannot answer differently about the same vector.
 
 		int Vector3Abs(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Abs();
+			PushVector3(state, CheckVector3(state, 1).Abs());
 			return 1;
 		}
 
 		int Vector3Ceil(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Ceil();
+			PushVector3(state, CheckVector3(state, 1).Ceil());
 			return 1;
 		}
 
 		int Vector3Floor(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Floor();
+			PushVector3(state, CheckVector3(state, 1).Floor());
 			return 1;
 		}
 
 		int Vector3Sign(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Sign();
+			PushVector3(state, CheckVector3(state, 1).Sign());
 			return 1;
 		}
 
 		int Vector3Cross(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Cross(CheckVector3(state, 2));
+			PushVector3(state, CheckVector3(state, 1).Cross(CheckVector3(state, 2)));
 			return 1;
 		}
 
@@ -144,7 +144,7 @@ namespace engine::script {
 			const Vector3 self = CheckVector3(state, 1);
 			const Vector3 other = CheckVector3(state, 2);
 
-			if (lua_touserdatatagged(state, 3, TAG_VECTOR3) != nullptr) {
+			if (lua_isvector(state, 3)) {
 				lua_pushnumber(state, self.Angle(other, CheckVector3(state, 3)));
 				return 1;
 			}
@@ -174,17 +174,17 @@ namespace engine::script {
 			const Vector3 goal = CheckVector3(state, 2);
 			const auto alpha = static_cast<float>(luaL_checknumber(state, 3));
 
-			*PushVector3(state) = self.Lerp(goal, alpha);
+			PushVector3(state, self.Lerp(goal, alpha));
 			return 1;
 		}
 
 		int Vector3Max(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Max(CheckVector3(state, 2));
+			PushVector3(state, CheckVector3(state, 1).Max(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int Vector3Min(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1).Min(CheckVector3(state, 2));
+			PushVector3(state, CheckVector3(state, 1).Min(CheckVector3(state, 2)));
 			return 1;
 		}
 
@@ -248,7 +248,7 @@ namespace engine::script {
 				if (value.Magnitude() <= 0.0f) {
 					luaL_errorL(state, "the zero vector has no Unit");
 				}
-				*PushVector3(state) = value.Unit();
+				PushVector3(state, value.Unit());
 				return 1;
 			}
 
@@ -370,7 +370,7 @@ namespace engine::script {
 			// author holding a position writes `CFrame.new(position)` far more
 			// often than they unpack it, and a binding that only took numbers
 			// made every such line a type error naming the wrong argument.
-			if (lua_touserdatatagged(state, 1, TAG_VECTOR3) != nullptr) {
+			if (lua_isvector(state, 1)) {
 				const Vector3 position = CheckVector3(state, 1);
 				*PushCFrame(state) = CFrame{position};
 				return 1;
@@ -504,8 +504,7 @@ namespace engine::script {
 		int CFrameLookAlong(lua_State *state) {
 			const Vector3 at = CheckVector3(state, 1);
 			const Vector3 direction = CheckVector3(state, 2);
-			const Vector3 up = lua_touserdatatagged(state, 3, TAG_VECTOR3) != nullptr ? CheckVector3(state, 3)
-																					  : Vector3::YAxis;
+			const Vector3 up = lua_isvector(state, 3) ? CheckVector3(state, 3) : Vector3::YAxis;
 
 			*PushCFrame(state) = CFrame::LookAt(at, at + direction, up);
 			return 1;
@@ -524,8 +523,7 @@ namespace engine::script {
 			const Vector3 from = CheckVector3(state, 1);
 			const Vector3 to = CheckVector3(state, 2);
 
-			const Vector3 up = lua_touserdatatagged(state, 3, TAG_VECTOR3) != nullptr ? CheckVector3(state, 3)
-																					  : Vector3::YAxis;
+			const Vector3 up = lua_isvector(state, 3) ? CheckVector3(state, 3) : Vector3::YAxis;
 
 			*PushCFrame(state) = CFrame::LookAt(from, to, up);
 			return 1;
@@ -540,8 +538,8 @@ namespace engine::script {
 
 			// `CFrame * Vector3` transforms a point into the frame's space,
 			// which is the other half of the same idiom.
-			if (lua_touserdatatagged(state, 2, TAG_VECTOR3) != nullptr) {
-				*PushVector3(state) = left.PointToWorldSpace(CheckVector3(state, 2));
+			if (lua_isvector(state, 2)) {
+				PushVector3(state, left.PointToWorldSpace(CheckVector3(state, 2)));
 				return 1;
 			}
 
@@ -610,22 +608,22 @@ namespace engine::script {
 		}
 
 		int CFramePointToWorld(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).PointToWorldSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).PointToWorldSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int CFramePointToObject(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).PointToObjectSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).PointToObjectSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int CFrameVectorToWorld(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).VectorToWorldSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).VectorToWorldSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
 		int CFrameVectorToObject(lua_State *state) {
-			*PushVector3(state) = CheckCFrame(state, 1).VectorToObjectSpace(CheckVector3(state, 2));
+			PushVector3(state, CheckCFrame(state, 1).VectorToObjectSpace(CheckVector3(state, 2)));
 			return 1;
 		}
 
@@ -663,7 +661,7 @@ namespace engine::script {
 			float angle = 0.0f;
 			CheckCFrame(state, 1).ToAxisAngle(axis, angle);
 
-			*PushVector3(state) = axis;
+			PushVector3(state, axis);
 			lua_pushnumber(state, angle);
 			return 2;
 		}
@@ -754,7 +752,7 @@ namespace engine::script {
 		void PushCFrameField(lua_State *state, const CFrame &value, CFrameField field) {
 			switch (field) {
 			case CFrameField::Position:
-				*PushVector3(state) = value.Position;
+				PushVector3(state, value.Position);
 				return;
 			case CFrameField::Rotation:
 				*PushCFrame(state) = value.RotationOnly();
@@ -769,16 +767,16 @@ namespace engine::script {
 				lua_pushnumber(state, value.Position.Z);
 				return;
 			case CFrameField::RightVector:
-				*PushVector3(state) = value.RightVector();
+				PushVector3(state, value.RightVector());
 				return;
 			case CFrameField::UpVector:
-				*PushVector3(state) = value.UpVector();
+				PushVector3(state, value.UpVector());
 				return;
 			case CFrameField::LookVector:
-				*PushVector3(state) = value.LookVector();
+				PushVector3(state, value.LookVector());
 				return;
 			case CFrameField::ZVector:
-				*PushVector3(state) = value.ZVector();
+				PushVector3(state, value.ZVector());
 				return;
 			}
 		}
@@ -797,17 +795,6 @@ namespace engine::script {
 			if (PushMethod(state, CFRAME_METHOD_TABLE, field)) return 1;
 
 			luaL_errorL(state, "CFrame has no member '%s'", field);
-		}
-
-		// **Value equality, not identity.** `Vector3.new(1, 2, 3) ==
-		// Vector3.new(1, 2, 3)` is true in Roblox and was false here, because
-		// two userdata are two objects - so every comparison an author wrote
-		// against a constructed value silently failed. Roblox's semantics are
-		// what a script expects, and a value type whose equality is identity is
-		// not a value type.
-		int Vector3Equal(lua_State *state) {
-			lua_pushboolean(state, CheckVector3(state, 1) == CheckVector3(state, 2));
-			return 1;
 		}
 
 		int Color3Equal(lua_State *state) {
@@ -833,64 +820,11 @@ namespace engine::script {
 			return 1;
 		}
 
-		int Vector3Add(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1) + CheckVector3(state, 2);
-			return 1;
-		}
-
-		int Vector3Sub(lua_State *state) {
-			*PushVector3(state) = CheckVector3(state, 1) - CheckVector3(state, 2);
-			return 1;
-		}
-
-		int Vector3Mul(lua_State *state) {
-			if (lua_isnumber(state, 2)) {
-				*PushVector3(state) = CheckVector3(state, 1) * static_cast<float>(lua_tonumber(state, 2));
-				return 1;
-			}
-			if (lua_isnumber(state, 1)) {
-				*PushVector3(state) = CheckVector3(state, 2) * static_cast<float>(lua_tonumber(state, 1));
-				return 1;
-			}
-			*PushVector3(state) = CheckVector3(state, 1) * CheckVector3(state, 2);
-			return 1;
-		}
-
-		int Vector3Unm(lua_State *state) {
-			*PushVector3(state) = -CheckVector3(state, 1);
-			return 1;
-		}
-
-		// **The vector has to be on the left, and that is not an oversight.**
-		// Luau calls `__div` whichever operand carried the metatable, so `2 / v`
-		// arrives here too - and Roblox's operator table has no `number /
-		// Vector3` row. Answering one would be inventing arithmetic rather than
-		// matching it, so `CheckVector3` refuses the first argument and names the
-		// type. `2 * v` is different: Roblox does define it, and `Vector3Mul`
-		// handles it.
-		int Vector3Div(lua_State *state) {
-			const Vector3 left = CheckVector3(state, 1);
-
-			if (lua_isnumber(state, 2)) {
-				*PushVector3(state) = left / static_cast<float>(lua_tonumber(state, 2));
-				return 1;
-			}
-
-			*PushVector3(state) = left / CheckVector3(state, 2);
-			return 1;
-		}
-
-		// `//`, which floors each quotient - the same thing Luau's `//` does to
-		// two numbers, applied per component.
+		// `v // w`, which floors each quotient. The VM floors `v // n` itself
+		// and hands a vector divisor here; the other operators on two vectors
+		// or a vector and a number never reach a metamethod.
 		int Vector3Idiv(lua_State *state) {
-			const Vector3 left = CheckVector3(state, 1);
-
-			if (lua_isnumber(state, 2)) {
-				*PushVector3(state) = (left / static_cast<float>(lua_tonumber(state, 2))).Floor();
-				return 1;
-			}
-
-			*PushVector3(state) = (left / CheckVector3(state, 2)).Floor();
+			PushVector3(state, (CheckVector3(state, 1) / CheckVector3(state, 2)).Floor());
 			return 1;
 		}
 
@@ -975,10 +909,6 @@ namespace engine::script {
 		// thousands of points was a C call per read.
 		template <class T, float T::*MEMBER> void DirectField(void *data, void *result) {
 			lua_userdatadirectfield_setnumber(result, static_cast<const T *>(data)->*MEMBER);
-		}
-
-		void Vector3DirectMagnitude(void *data, void *result) {
-			lua_userdatadirectfield_setnumber(result, static_cast<const Vector3 *>(data)->Magnitude());
 		}
 
 		void CFrameDirectX(void *data, void *result) {
@@ -1123,10 +1053,8 @@ namespace engine::script {
 		return lua_newuserdatataggedwithmetatable(state, bytes, tag);
 	}
 
-	core::Vector3 *PushVector3(lua_State *state) {
-		void *memory = NewTypedUserdata(state, sizeof(core::Vector3), TAG_VECTOR3, "Vector3");
-		auto *value = new (memory) core::Vector3();
-		return value;
+	void PushVector3(lua_State *state, const core::Vector3 &value) {
+		lua_pushvector(state, value.X, value.Y, value.Z);
 	}
 
 	core::Color3 *PushColor3(lua_State *state) {
@@ -1141,12 +1069,12 @@ namespace engine::script {
 		return value;
 	}
 
-	core::Vector3 &CheckVector3(lua_State *state, int index) {
-		void *value = lua_touserdatatagged(state, index, TAG_VECTOR3);
+	core::Vector3 CheckVector3(lua_State *state, int index) {
+		const float *value = lua_tovector(state, index);
 		if (value == nullptr) {
 			luaL_typeerrorL(state, index, "Vector3");
 		}
-		return *static_cast<core::Vector3 *>(value);
+		return core::Vector3{value[0], value[1], value[2]};
 	}
 
 	core::Color3 &CheckColor3(lua_State *state, int index) {
@@ -1333,7 +1261,7 @@ namespace engine::script {
 			lua_State *state, const char *global, const char *field, const core::Vector3 &value
 		) {
 			lua_getglobal(state, global);
-			*PushVector3(state) = value;
+			PushVector3(state, value);
 			lua_setfield(state, -2, field);
 			lua_pop(state, 1);
 		}
@@ -1381,12 +1309,12 @@ namespace engine::script {
 			Vector3Index,
 			Vector3ToString,
 			vectorConstructors,
-			Vector3Mul,
-			Vector3Equal,
-			Vector3Add,
-			Vector3Sub,
-			Vector3Unm,
-			Vector3Div,
+			nullptr,
+			nullptr,
+			nullptr,
+			nullptr,
+			nullptr,
+			nullptr,
 			Vector3Idiv
 		);
 		InstallValueType(state, "Color3", Color3Index, nullptr, colorConstructors, nullptr, Color3Equal);
@@ -1433,22 +1361,18 @@ namespace engine::script {
 
 		// Before any script loads: the VM numbers a chunk's names as it loads it.
 		lua_callbacks(state)->useratom = MethodAtom;
-		InstallDirectAccess(
-			state,
-			"Vector3",
-			TAG_VECTOR3,
-			Vector3Namecall,
-			DirectNamecall<Vector3Namecall>,
-			{
-				{"X", DirectField<Vector3, &Vector3::X>},
-				{"x", DirectField<Vector3, &Vector3::X>},
-				{"Y", DirectField<Vector3, &Vector3::Y>},
-				{"y", DirectField<Vector3, &Vector3::Y>},
-				{"Z", DirectField<Vector3, &Vector3::Z>},
-				{"z", DirectField<Vector3, &Vector3::Z>},
-				{"Magnitude", Vector3DirectMagnitude},
-			}
-		);
+		// **A `Vector3` is Luau's native vector**, so arithmetic, `==` and
+		// `X`, `Y`, `Z` (either case) run in the VM and a result costs no
+		// allocation. Every vector shares one metatable, set through a value:
+		// it carries `__type`, which is what `typeof` answers for a vector, and
+		// `__index` and `__namecall` for everything past the components.
+		luaL_getmetatable(state, "Vector3");
+		PushUnprofiledFunction(state, Vector3Namecall, "__namecall");
+		lua_setfield(state, -2, "__namecall");
+		lua_pushvector(state, 0.0f, 0.0f, 0.0f);
+		lua_insert(state, -2);
+		lua_setmetatable(state, -2);
+		lua_pop(state, 1);
 		InstallDirectAccess(
 			state,
 			"Color3",

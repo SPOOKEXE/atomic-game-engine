@@ -285,11 +285,6 @@ namespace engine::script {
 			return true;
 		}
 
-		if (lua_touserdatatagged(state, index, TAG_VECTOR3) != nullptr) {
-			out = ScriptValue{ValueTag::Vector3};
-			out.Vector = CheckVector3(state, index);
-			return true;
-		}
 		if (lua_touserdatatagged(state, index, TAG_COLOR3) != nullptr) {
 			out = ScriptValue{ValueTag::Color3};
 			out.Colour = CheckColor3(state, index);
@@ -381,7 +376,7 @@ namespace engine::script {
 			}
 			return;
 		case ValueTag::Vector3:
-			*PushVector3(state) = value.Vector;
+			PushVector3(state, value.Vector);
 			return;
 		case ValueTag::Color3:
 			*PushColor3(state) = value.Colour;

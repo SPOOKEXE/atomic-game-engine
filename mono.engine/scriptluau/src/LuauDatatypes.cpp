@@ -336,7 +336,7 @@ namespace engine::script {
 				return 1;
 			}
 			if (field == "Size") {
-				*PushVector3(state) = value.Size();
+				PushVector3(state, value.Size());
 				return 1;
 			}
 
@@ -762,7 +762,7 @@ namespace engine::script {
 
 		int RayPointAt(lua_State *state) {
 			const Ray &ray = Check<Ray, TAG_RAY>(state, 1, "Ray");
-			*PushVector3(state) = ray.PointAt(static_cast<float>(luaL_checknumber(state, 2)));
+			PushVector3(state, ray.PointAt(static_cast<float>(luaL_checknumber(state, 2))));
 			return 1;
 		}
 
@@ -771,11 +771,11 @@ namespace engine::script {
 			const std::string_view field = luaL_checkstring(state, 2);
 
 			if (field == "Origin") {
-				*PushVector3(state) = value.Origin;
+				PushVector3(state, value.Origin);
 				return 1;
 			}
 			if (field == "Direction") {
-				*PushVector3(state) = value.Direction;
+				PushVector3(state, value.Direction);
 				return 1;
 			}
 			if (field == "Unit") {
@@ -871,8 +871,7 @@ namespace engine::script {
 			const float angle = core::Random::Float(stream.Drawn++, stream.Seed) * TAU;
 			const float radius = std::sqrt(1.0f - z * z);
 
-			*Push<core::Vector3, TAG_VECTOR3>(state, "Vector3") =
-				core::Vector3{radius * std::cos(angle), radius * std::sin(angle), z};
+			PushVector3(state, core::Vector3{radius * std::cos(angle), radius * std::sin(angle), z});
 			return 1;
 		}
 

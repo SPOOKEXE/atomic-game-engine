@@ -794,16 +794,21 @@ namespace engine::script {
 	// take the metatable Luau keeps for the tag. Returns the value's storage.
 	void *NewTypedUserdata(lua_State *state, size_t bytes, int tag, const char *metatable);
 
+	// Pushes a `Vector3`: a native Luau vector, which costs no allocation and
+	// does its arithmetic in the VM. The vector metatable gives it `typeof`
+	// "Vector3", its methods and the members past `X`, `Y` and `Z`.
+	void PushVector3(lua_State *state, const core::Vector3 &value);
+
 	// Pushes a fresh value of each type and returns it for filling in. The
 	// instance binding uses these to hand a property's bytes back to a script.
-	core::Vector3 *PushVector3(lua_State *state);
 	core::Color3 *PushColor3(lua_State *state);
 	core::CFrame *PushCFrame(lua_State *state);
 
 	// Reads a value of each type, raising a Luau type error when the argument
-	// is something else. The tag is what makes this safe: `Vector3` and
-	// `Color3` are the same three floats, so a check on shape would pass.
-	core::Vector3 &CheckVector3(lua_State *state, int index);
+	// is something else. A `Vector3` is a native vector and is returned by
+	// value; the others are tagged userdata, since `Vector3` and `Color3` are
+	// the same three floats and a check on shape would pass.
+	core::Vector3 CheckVector3(lua_State *state, int index);
 
 	// The `RaycastParams` at a stack index. Raises for anything else.
 	RaycastParams &CheckRaycastParams(lua_State *state, int index);

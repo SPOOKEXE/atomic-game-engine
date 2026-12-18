@@ -445,7 +445,7 @@ TEST_CASE("the luau adapter records a completed native binding", "[scriptluau][p
 
 	engine::core::FrameGraph::BeginFrame();
 	REQUIRE(runtime->Run(
-		"local part = Instance.new('Part') part.Name = 'Profiled' local value = Vector3.new(1, 2, 3) "
+		"local part = Instance.new('Part') part.Name = 'Profiled' local value = Color3.new(1, 0, 0) "
 		"assert(RunService:IsServer())"
 	));
 	engine::core::FrameGraph::EndFrame();
@@ -830,6 +830,14 @@ fails(function() return v:Nope() end, "Vector3 has no member 'Nope'")
 fails(function() return v:Magnitude() end, 'attempt to call')
 fails(function() return v:Dot(5) end, "'Dot'")
 fails(function() return c:Dot(w) end, "Color3 has no member 'Dot'")
+-- A Vector3 is a native vector that still names itself Vector3.
+assert(typeof(v) == 'Vector3' and type(v) == 'vector')
+assert(tostring(Vector3.new(1, 2, 3)) == '1.000000, 2.000000, 3.000000', tostring(Vector3.new(1, 2, 3)))
+local keyed = {[Vector3.new(1, 2, 3)] = 'found'}
+assert(keyed[Vector3.new(1, 2, 3)] == 'found', 'a Vector3 key is found by value')
+assert(Vector3.new() == Vector3.zero and Vector3.new(4) == Vector3.new(4, 0, 0) and Vector3.new('1', 2) == Vector3.new(1, 2, 0))
+assert((v - w) * 2 / 2 == Vector3.new(2, 4, 12) and -w == Vector3.new(-1, 0, 0) and v // Vector3.new(2, 2, 5) == Vector3.new(1, 2, 2))
+fails(function() return v + 1 end, 'Vector3')
 workspace.Name = 'ok'
 )";
 	const struct {

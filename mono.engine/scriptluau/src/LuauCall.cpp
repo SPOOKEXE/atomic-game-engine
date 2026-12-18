@@ -108,7 +108,7 @@ namespace engine::script {
 				break;
 			}
 
-			if (lua_touserdatatagged(state, index, TAG_VECTOR3) != nullptr) {
+			if (lua_isvector(state, index)) {
 				value.Type = ecs::PropertyType::Vector3;
 				value.Vector3 = CheckVector3(state, index);
 			} else if (lua_touserdatatagged(state, index, TAG_COLOR3) != nullptr) {
@@ -179,7 +179,7 @@ namespace engine::script {
 				lua_pushlstring(state, value.String.data(), value.String.size());
 				return true;
 			case ecs::PropertyType::Vector3:
-				*PushVector3(state) = value.Vector3;
+				PushVector3(state, value.Vector3);
 				return true;
 			case ecs::PropertyType::Color3:
 				*PushColor3(state) = value.Color3;
@@ -962,7 +962,7 @@ namespace engine::script {
 			}
 
 			void ReturnVector3(const core::Vector3 &value) override {
-				*PushVector3(State) = value;
+				PushVector3(State, value);
 				Pushed++;
 			}
 
@@ -1173,9 +1173,9 @@ namespace engine::script {
 				lua_createtable(State, 0, 6);
 				PushInstanceValue(State, hit.Instance);
 				lua_setfield(State, -2, "Instance");
-				*PushVector3(State) = hit.Position;
+				PushVector3(State, hit.Position);
 				lua_setfield(State, -2, "Position");
-				*PushVector3(State) = hit.Normal;
+				PushVector3(State, hit.Normal);
 				lua_setfield(State, -2, "Normal");
 				lua_pushnumber(State, hit.Distance);
 				lua_setfield(State, -2, "Distance");

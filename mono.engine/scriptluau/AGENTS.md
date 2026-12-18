@@ -58,8 +58,15 @@ exactly what the metamethod would, and nothing in the build checks that.
 - **Atoms are method names only.** `MethodAtom` (the `useratom` callback set in
   `OpenValues`) numbers the value-type method tables, `NeutralInstanceMethods`
   and `EcsInstanceMethods`. Any other string gets -1 and keeps the plain path.
-- **A value type's number fields** (`Vector3.X`, `Color3.R`, `CFrame.X` and the
-  lower-case spellings, `Vector3.Magnitude`) are registered with
+- **A `Vector3` is Luau's native vector**, not a userdata. The VM does its
+  arithmetic, `==` and `X`/`Y`/`Z` in either case; the one vector metatable
+  (set in `OpenValues`) gives `typeof` "Vector3" and the other members. So
+  `type(v)` is "vector", a `Vector3` table key is compared by value, and
+  `number / Vector3` is answered per component. Read one with `CheckVector3`
+  or `lua_isvector`, never by userdata tag. Game chunks compile with
+  `Vector3.new` as the vector builtin (`ChunkOptions`).
+- **`Color3` and `CFrame` number fields** (`Color3.R`, `CFrame.X` and the
+  lower-case spellings) are registered with
   `lua_registeruserdatadirectfieldget` and are read before `__index`. A field
   added to an `__index` with the same name as one of these never runs.
 - **Value-type methods** go through `__namecall` by atom. Their metamethods

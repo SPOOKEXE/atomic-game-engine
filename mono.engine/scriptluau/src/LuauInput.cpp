@@ -108,11 +108,11 @@ namespace engine::script {
 				return 1;
 			}
 			if (field == "Position") {
-				*PushVector3(state) = report->Position;
+				PushVector3(state, report->Position);
 				return 1;
 			}
 			if (field == "Delta") {
-				*PushVector3(state) = report->Delta;
+				PushVector3(state, report->Delta);
 				return 1;
 			}
 

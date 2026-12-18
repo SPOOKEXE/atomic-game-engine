@@ -50,7 +50,7 @@ namespace engine::script {
 		}
 
 		void SetVector(lua_State *state, int table, const char *field, const core::Vector3 &value) {
-			*PushVector3(state) = value;
+			PushVector3(state, value);
 			lua_setfield(state, table, field);
 		}
 
@@ -168,7 +168,7 @@ namespace engine::script {
 				lua_createtable(state, 0, 3);
 				PushInstanceValue(state, hit.Entity);
 				lua_setfield(state, -2, "Instance");
-				*PushVector3(state) = hit.Normal;
+				PushVector3(state, hit.Normal);
 				lua_setfield(state, -2, "Normal");
 				lua_pushboolean(state, hit.Climbable);
 				lua_setfield(state, -2, "Climbable");
