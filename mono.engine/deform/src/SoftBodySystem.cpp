@@ -1,6 +1,7 @@
 // See `engine/deform/SoftBodySystem.hpp`.
 
 #include "BodySurface.hpp"
+#include "ClothHandoff.hpp"
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
 #include "LinkBatches.hpp"
@@ -530,11 +531,22 @@ namespace engine::deform {
 		// collider may move in a step and still be swept (Settings::SweepLimit).
 		constexpr float SWEEP_REACH = 20.0f;
 
+		// Whether a part at `c` is remembered by a body whose particles span
+		// `low` to `high`, with `r` its reach as a collider. A NaN is remembered.
+		bool Remembered(const Vector3 &c, float r, const Vector3 &low, const Vector3 &high) {
+			const float memory = r + SWEEP_REACH;
+			return !(
+				c.X + memory < low.X || c.X - memory > high.X || c.Y + memory < low.Y ||
+				c.Y - memory > high.Y || c.Z + memory < low.Z || c.Z - memory > high.Z
+			);
+		}
+
 		// The non-trigger parts near the body as colliders, each swept from
 		// where it was at the last step (`last`, updated here).
 		// The parts near the body, but `skip` (the part a body is the soft
 		// copy of); with `push`, a dynamic part's collider carries its mass so
-		// the body can push it back. `parts` gets each collider's part.
+		// the body can push it back. `parts` gets each collider's part, and
+		// `box` the span of the particles the parts were measured against.
 		std::vector<Collider> Colliders(
 			ecs::Store &store,
 			const ParticleSystem &system,
@@ -544,6 +556,7 @@ namespace engine::deform {
 			bool push,
 			float friction,
 			std::vector<ecs::Entity> &parts,
+			std::pair<Vector3, Vector3> &box,
 			float dt
 		) {
 			std::vector<Collider> out;
@@ -558,6 +571,7 @@ namespace engine::deform {
 				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
 				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
 			}
+			box = {low, high};
 			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
 				[&](ecs::Entity entity,
 					const scene::Transform &transform,
@@ -566,10 +580,7 @@ namespace engine::deform {
 					if (collider.Trigger || entity == skip) return;
 					const Vector3 &c = transform.Frame.Position;
 					const float r = Length(bounds.HalfExtent) + margin;
-					const float memory = r + SWEEP_REACH;
-					if (!(c.X + memory < low.X || c.X - memory > high.X || c.Y + memory < low.Y ||
-						  c.Y - memory > high.Y || c.Z + memory < low.Z || c.Z - memory > high.Z))
-						seen[entity.Id] = transform.Frame;
+					if (Remembered(c, r, low, high)) seen[entity.Id] = transform.Frame;
 					// Over the box of where it was and where it is.
 					const auto was = last.find(entity.Id);
 					Vector3 lo = c, hi = c;
@@ -978,6 +989,11 @@ namespace engine::deform {
 			std::vector<Collider> Colliders;
 			// The part behind each of `Colliders` that Colliders found.
 			std::vector<ecs::Entity> Parts;
+			// Whether parts were gathered, against which span of particles and
+			// with what margin, so a part moved after can be remembered again.
+			bool Gathered = false;
+			std::pair<Vector3, Vector3> Box;
+			float Margin = 0.0f;
 			std::vector<detail::TissueRegionInput> Regions;
 			// The surface of the Body it presses on, and the cloths under it
 			// there, each with its entity and thickness.
@@ -1255,6 +1271,107 @@ namespace engine::deform {
 			state.ParticleMass = row.Mass / float(std::max<size_t>(state.Source.size(), 1));
 		}
 
+		// Whether readying these bodies could read what the cloth step left to
+		// finish writes: a part it may push (moved, and given speed) within any
+		// body's reach of colliders, or one a body hangs from, presses on or
+		// takes a bone or deform collider from; or a drawn lattice or tracked
+		// point a deform collider rides. A body not yet stepped has no place to
+		// measure, so it counts as reached.
+		bool ClothMayReach(
+			ecs::Store &store, WorldState &world, std::span<const Job> jobs, const detail::ClothHandoff &cloth
+		) {
+			bool reads = false;
+			store.Query<const scene::DeformCollider>().Each([&](ecs::Entity e,
+																const scene::DeformCollider &) {
+				for (ecs::Entity up = store.ParentOf(e); !reads && up != ecs::NULL_ENTITY;
+					 up = store.ParentOf(up))
+					reads = store.Get<scene::ClothLattice>(up) != nullptr ||
+							store.Get<scene::TrackedVertex>(up) != nullptr ||
+							store.Get<scene::TrackedTriangle>(up) != nullptr ||
+							std::ranges::any_of(cloth.Pushed, [&](const detail::PushedSphere &part) {
+								return part.Part == up;
+							});
+			});
+			if (reads) return true;
+			if (cloth.Pushed.empty()) return false;
+			for (const Job &job : jobs) {
+				for (const scene::SoftTissueRegion &region : job.Regions)
+					if (region.Bone != ecs::NULL_ENTITY) return true;
+				for (const ecs::Entity named : {job.Row.Mesh, job.Contact})
+					if (named != ecs::NULL_ENTITY &&
+						(store.Get<scene::ClothLattice>(named) != nullptr ||
+						 std::ranges::any_of(cloth.Pushed, [&](const detail::PushedSphere &part) {
+							 return part.Part == named;
+						 })))
+						return true;
+				const auto found = world.Bodies.find(job.Body.Id);
+				if (found == world.Bodies.end() || found->second.System.Positions.empty()) return true;
+				// Where its particles are, and where a rebuild would put them.
+				Vector3 low = found->second.System.Positions[0], high = low;
+				auto take = [&](const Vector3 &p, float r) {
+					low =
+						Vector3(std::min(low.X, p.X - r), std::min(low.Y, p.Y - r), std::min(low.Z, p.Z - r));
+					high = Vector3(
+						std::max(high.X, p.X + r), std::max(high.Y, p.Y + r), std::max(high.Z, p.Z + r)
+					);
+				};
+				for (const Vector3 &p : found->second.System.Positions)
+					take(p, 0.0f);
+				const scene::Transform *mesh = store.Get<scene::Transform>(job.Row.Mesh);
+				const scene::Bounds *bounds = store.Get<scene::Bounds>(job.Row.Mesh);
+				if (mesh == nullptr || bounds == nullptr) return true;
+				take(mesh->Frame.Position, Length(bounds->HalfExtent));
+				// As far as `Colliders` gathers a part swept from where it was
+				// remembered, and a push may carry it. One remembered but not
+				// gathered is remembered again where the push left it
+				// (`Remember`).
+				const float margin = 1.0f + job.Row.Thickness + cloth.Shove;
+				for (const detail::PushedSphere &part : cloth.Pushed) {
+					const float r = part.Radius + margin;
+					const Vector3 &a = part.Position;
+					const auto last = found->second.LastFrames.find(part.Part.Id);
+					const Vector3 &b = last != found->second.LastFrames.end() ? last->second.Position : a;
+					// Written so that a NaN counts as near.
+					auto apart = [&](float low, float high, float from, float to) {
+						return std::max(from, to) + r < low || std::min(from, to) - r > high;
+					};
+					if (!(apart(low.X, high.X, a.X, b.X) || apart(low.Y, high.Y, a.Y, b.Y) ||
+						  apart(low.Z, high.Z, a.Z, b.Z)))
+						return true;
+				}
+			}
+			return false;
+		}
+
+		// Once the cloth has finished, a body readied before it remembers each
+		// part the cloth pushed as `Colliders` would have seen it there.
+		// Returns how many pushed parts it would have gathered, which
+		// `ClothMayReach` lets through only for a push beyond its reach.
+		size_t Remember(ecs::Store &store, BodyStep &step, std::span<const detail::PushedSphere> pushed) {
+			if (!step.Gathered) return 0;
+			std::map<uint64_t, CFrame> &last = step.State->LastFrames;
+			size_t late = 0;
+			for (const detail::PushedSphere &part : pushed) {
+				const scene::Transform *transform = store.Get<scene::Transform>(part.Part);
+				const scene::Collider *collider = store.Get<scene::Collider>(part.Part);
+				const scene::Bounds *bounds = store.Get<scene::Bounds>(part.Part);
+				if (transform == nullptr || collider == nullptr || bounds == nullptr || collider->Trigger ||
+					part.Part == step.Work->Row.Mesh)
+					continue;
+				const float r = Length(bounds->HalfExtent) + step.Margin;
+				const auto &[low, high] = step.Box;
+				const Vector3 &c = transform->Frame.Position;
+				if (Remembered(c, r, low, high))
+					last[part.Part.Id] = transform->Frame;
+				else
+					last.erase(part.Part.Id);
+				late +=
+					!(c.X + r < low.X || c.X - r > high.X || c.Y + r < low.Y || c.Y - r > high.Y ||
+					  c.Z + r < low.Z || c.Z - r > high.Z);
+			}
+			return late;
+		}
+
 		// Whether a body could read what another body's step writes besides
 		// the parts it pushes: two bodies on one Mesh, two whose Meshes show
 		// one EditableMesh that a body deforms in place, or a deform collider
@@ -1423,6 +1540,16 @@ namespace engine::deform {
 		});
 		world.Finished.clear();
 
+		// What the cloth step left is solved beside these bodies when nothing
+		// they read before it finishes could differ; else it is finished now,
+		// as it would have been before them.
+		std::optional<detail::ClothHandoff> cloth = detail::TakeCloth(store.Identity());
+		if (cloth && (jobs.empty() || ClothMayReach(store, world, jobs, *cloth))) {
+			detail::RunCloth(*cloth);
+			cloth.reset();
+		}
+		core::FrameGraph::Count("cloth beside soft bodies", core::ProfileCategory::Cloth, cloth ? 1.0 : 0.0);
+
 		// Every Body some cloth presses on, posed once for all of them; one no
 		// cloth names any more is forgotten.
 		{
@@ -1469,7 +1596,7 @@ namespace engine::deform {
 		pending.reserve(jobs.size());
 		size_t solved = 0, finished = 0;
 		auto flush = [&] {
-			if (solved < pending.size()) {
+			if (solved < pending.size() || cloth) {
 				ENGINE_PROFILE_CAT("soft body solve", core::ProfileCategory::Cloth);
 				std::vector<std::vector<size_t>> runs;
 				std::map<uint64_t, size_t> onBody;
@@ -1483,19 +1610,36 @@ namespace engine::deform {
 					else
 						runs[run->second].push_back(k);
 				}
+				// The cloth's groups first: one of them is often the longest.
+				const size_t groups = cloth ? cloth->Groups : 0;
 				parallel::Jobs::For(
-					runs.size(),
+					groups + runs.size(),
 					1,
 					[&](size_t begin, size_t end) {
-						for (size_t at = begin; at < end; ++at)
-							for (const size_t k : runs[at]) {
+						for (size_t at = begin; at < end; ++at) {
+							if (at < groups) {
+								cloth->Solve(at);
+								continue;
+							}
+							for (const size_t k : runs[at - groups]) {
 								FindUnder(world, pending[k]);
 								SolveBody(world, pending[k], dt);
 								PublishLayer(world, pending[k]);
 							}
+						}
 					},
 					2
 				);
+				if (cloth) {
+					cloth->Finish();
+					size_t late = 0;
+					for (BodyStep &step : pending)
+						late += Remember(store, step, cloth->Pushed);
+					core::FrameGraph::Count(
+						"cloth pushed into a soft body late", core::ProfileCategory::Cloth, double(late)
+					);
+					cloth.reset();
+				}
 			}
 			solved = pending.size();
 			if (finished == pending.size()) return;
@@ -1781,8 +1925,11 @@ namespace engine::deform {
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;
+			std::pair<Vector3, Vector3> colliderBox;
+			bool gathered = false;
 			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(body);
 			if (row.CollideWithParts) {
+				gathered = !system.Positions.empty();
 				colliders = Colliders(
 					store,
 					system,
@@ -1792,6 +1939,7 @@ namespace engine::deform {
 					job.PushParts,
 					row.Friction,
 					colliderParts,
+					colliderBox,
 					dt
 				);
 			}
@@ -1906,6 +2054,9 @@ namespace engine::deform {
 			step.Solve = settings;
 			step.Colliders = std::move(colliders);
 			step.Parts = std::move(colliderParts);
+			step.Gathered = gathered;
+			step.Box = colliderBox;
+			step.Margin = 1.0f + row.Thickness;
 			step.Regions = std::move(regionInputs);
 			step.Surface = bodySurface;
 			step.Limited = limited;
@@ -1918,6 +2069,7 @@ namespace engine::deform {
 			if (pushes || !together) flush();
 		}
 		flush();
+		if (cloth) detail::RunCloth(*cloth);
 		size_t particles = 0;
 		for (const auto &[id, state] : world.Bodies)
 			particles += state.System.Count();
@@ -1964,6 +2116,11 @@ namespace engine::deform {
 
 	void RegisterSoftBodySystem(ecs::Scheduler &scheduler, bool present) {
 		if (scheduler.HasSystem("deform.softbody", ecs::Phase::Simulation)) return;
+		// Registered straight after `deform.cloth`, which runs just before this
+		// in their wave: the cloth's last solve may then wait for this one and
+		// go beside it (`ClothHandoff.hpp`).
+		if (scheduler.HasSystem("deform.cloth", ecs::Phase::Simulation))
+			(void)scheduler.Replace("deform.cloth", 2, detail::ClothSystemBody(present, true));
 		(void)world::RegisterOriginShift("deform.softbody", ShiftSoftBodies);
 		// After physics and scripts have moved what soft bodies press against.
 		scheduler.Add(

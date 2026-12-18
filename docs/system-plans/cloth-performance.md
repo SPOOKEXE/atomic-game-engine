@@ -91,6 +91,7 @@ Same bits as solving one by one, at any number of workers, unless it says so.
 | Sheets of one group that nothing joins, with no shape near, on a worker each for a whole substep | `LinkOrder` | the Cloth tick 10.2 to 8.9 ms |
 | The VBD search tests boxes four at a time | `OffsetContact` | replay under VBD 0.81 |
 | A soft body's links in colours, not by corner (`ColourOrder`) | `SoftBodySystem` | the soft ball's step 3.54 to 2.73 ms, its links 1.67 to 0.82 |
+| The cloth step's last solve beside the soft bodies, while none may meet a part it pushes | `ClothHandoff`, `ClothMayReach` | server ClothBench: `deform.cloth` and `deform.softbody` 16.9 to 11.9 ms, `simulation` 20.1 to 15.2 (six pairs, same binary, load 29) |
 
 Results that differ from the one by one solver:
 
@@ -103,8 +104,9 @@ Results that differ from the one by one solver:
 - Self collision meets a pair in another order where two cells share a bucket.
   Over the captured sail pile 15,503 particles are met for 15,506, with the same
   stretch and depth.
-- A part that one cloth shoves more than 4 studs in a step toward another cloth
-  is met by that one a step late.
+- A part that one cloth shoves more than 4 studs in a step toward another cloth,
+  or toward a soft body solved beside it, is met by that one a step late. The
+  frame graph counts the soft body case as `cloth pushed into a soft body late`.
 - With `LayerCoupling` above 0, a lower layer is drawn after the layer over it
   has pushed it back.
 - A particle's drawn sphere keeps the normals it was first drawn with.
@@ -121,12 +123,15 @@ Results that differ from the one by one solver:
   not settled) though the run does 0.5% fewer instructions. The cover is links,
   self contact and its two shapes, each about a third; its particles are all
   touching the ball, so most of that is real contact.
-- The cloth and soft body systems run one after the other, each waiting on its
-  one long solve with most workers idle: 7.5 and 4.8 ms of a server tick. Their
-  solves side by side would save about the shorter, but the soft bodies would
-  then be readied before the cloth groups' pushed parts move, so it needs a
-  test like `MeetsPushed` across the two systems and one of the two systems
-  stepping the other.
+- `deform.cloth` leaves its last solve to `deform.softbody`, registered right
+  after it in every host, and the two solve side by side. The soft bodies are
+  then readied before the cloth's pushed parts move, so `ClothMayReach` lets it
+  happen only while no soft body could gather a pushed part (swept from where
+  it remembers it, plus 4 studs of shove), hang from, press on or take a bone
+  or deform collider from one. A body that only remembers a part has it
+  remembered again where the push left it. In ClothBench and Cloth that holds
+  every tick and every captured step is the same to the bit. The joint solve
+  now waits for the trampoline and the cover together.
 - Cloth waits for the sail pile, 3.8 ms: half of it self contact, and half six
   shapes against 2,376 particles.
 - A third of the ClothBench tick is the demo's own measuring in Luau.

@@ -1,5 +1,6 @@
 // See `engine/deform/ClothSystem.hpp`.
 
+#include "ClothHandoff.hpp"
 #include "DeformColliders.hpp"
 #include "DeviceGroup.hpp"
 #include "Inertia.hpp"
@@ -152,6 +153,7 @@ namespace engine::deform {
 
 		void ForgetClothWorld(uint64_t identity) {
 			scene::ForgetDeviceCloth(identity);
+			(void)detail::TakeCloth(identity);
 			std::lock_guard guard(WorldsLock());
 			Worlds().erase(identity);
 		}
@@ -1011,7 +1013,44 @@ namespace engine::deform {
 		}
 	}
 
-	size_t StepCloth(ecs::Store &store, float dt, bool present) {
+	namespace {
+		// What one cloth step carries to its end, which may come in the soft
+		// body step (`ClothHandoff.hpp`).
+		struct ClothRun {
+			std::vector<PendingStep> Pending;
+			std::vector<PushablePart> Pushed;
+			size_t Finished = 0;
+			std::map<uint64_t, scene::DeviceClothPart> DeviceParts;
+			size_t Sent = 0, Solvable = 0;
+		};
+
+		// The step's end: the device's groups handed on, and its counts.
+		void EndCloth(ecs::Store &store, WorldState &world, ClothRun &run) {
+			world.Solvable = run.Solvable;
+			scene::SetDeviceCloth(store, std::move(run.DeviceParts));
+			size_t particles = 0, links = 0;
+			for (const PendingStep &step : run.Pending) {
+				particles += step.State->System.Count();
+				links += step.State->System.Links.size();
+			}
+			core::FrameGraph::Count(
+				"cloth groups", core::ProfileCategory::Cloth, static_cast<double>(run.Pending.size())
+			);
+			core::FrameGraph::Count(
+				"cloth groups on device", core::ProfileCategory::Cloth, static_cast<double>(run.Sent)
+			);
+			core::FrameGraph::Count(
+				"cloth particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
+			);
+			core::FrameGraph::Count("cloth links", core::ProfileCategory::Cloth, static_cast<double>(links));
+		}
+	}
+
+	// `StepCloth`; with `leave`, its last solve may be left to the soft body
+	// step that follows (`ClothHandoff.hpp`).
+	static size_t StepClothRun(ecs::Store &store, float dt, bool present, bool leave) {
+		// A cloth step left last tick, with no soft body step to take it.
+		detail::FinishLeftCloth(store.Identity());
 		WorldState &world = *WorldOf(store, true);
 		std::vector<ecs::Entity> groups;
 		store.Query<const scene::ClothGroup>().Each([&](ecs::Entity e, const scene::ClothGroup &) {
@@ -1031,17 +1070,18 @@ namespace engine::deform {
 		// readied only once that one has finished (`MeetsPushed`).
 		const bool together = !FollowsDrawnCloth(store);
 		const bool offered = present && scene::TakeDeviceClothOffer(store);
-		std::map<uint64_t, scene::DeviceClothPart> deviceParts;
-		size_t sent = 0, solvable = 0;
+		const auto run = std::make_shared<ClothRun>();
+		std::vector<PendingStep> &pending = run->Pending;
+		std::vector<PushablePart> &pushed = run->Pushed;
+		size_t &finished = run->Finished;
+		std::map<uint64_t, scene::DeviceClothPart> &deviceParts = run->DeviceParts;
+		size_t &sent = run->Sent, &solvable = run->Solvable;
 		world.UsesDevice =
 			offered && world.Solvable >= (world.UsesDevice ? DEVICE_PARTICLES / 2 : DEVICE_PARTICLES);
 		for (scene::DeviceClothReturn &moved : scene::TakeDeviceClothReturns(store))
 			if (const auto found = world.Groups.find(moved.Group); found != world.Groups.end())
 				found->second.Device.Accept(found->second.System, std::move(moved));
-		std::vector<PendingStep> pending;
 		pending.reserve(groups.size());
-		std::vector<PushablePart> pushed;
-		size_t finished = 0;
 		auto flush = [&] {
 			pushed.clear();
 			const size_t first = finished;
@@ -1218,25 +1258,45 @@ namespace engine::deform {
 			step.Thickness = settingsRow.Thickness;
 			if (!together) flush();
 		}
-		flush();
-		world.Solvable = solvable;
-		scene::SetDeviceCloth(store, std::move(deviceParts));
-		size_t particles = 0, links = 0;
-		for (const PendingStep &step : pending) {
-			particles += step.State->System.Count();
-			links += step.State->System.Links.size();
+		const size_t stepped = pending.size() + sent;
+		if (leave && finished < pending.size()) {
+			// Solved beside the soft bodies, and finished before any of them.
+			detail::ClothHandoff handoff;
+			handoff.Groups = pending.size() - finished;
+			handoff.Solve = [run, first = finished, dt](size_t k) { Solve(run->Pending[first + k], dt); };
+			handoff.Finish = [run, store = &store, world = &world, present] {
+				ENGINE_PROFILE_CAT("cloth finish", core::ProfileCategory::Cloth);
+				std::vector<PendingStep> &steps = run->Pending;
+				for (; run->Finished < steps.size(); ++run->Finished)
+					Finish(
+						*store, steps[run->Finished], std::span(steps).subspan(run->Finished + 1), present
+					);
+				EndCloth(*store, *world, *run);
+			};
+			for (const PushablePart &part : pushed)
+				handoff.Pushed.push_back({part.Part, part.Position, part.Radius});
+			handoff.Shove = SHOVE_REACH;
+			detail::LeaveCloth(store.Identity(), std::move(handoff));
+			return stepped;
 		}
-		core::FrameGraph::Count(
-			"cloth groups", core::ProfileCategory::Cloth, static_cast<double>(pending.size())
-		);
-		core::FrameGraph::Count(
-			"cloth groups on device", core::ProfileCategory::Cloth, static_cast<double>(sent)
-		);
-		core::FrameGraph::Count(
-			"cloth particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
-		);
-		core::FrameGraph::Count("cloth links", core::ProfileCategory::Cloth, static_cast<double>(links));
-		return pending.size() + sent;
+		flush();
+		EndCloth(store, world, *run);
+		return stepped;
+	}
+
+	size_t StepCloth(ecs::Store &store, float dt, bool present) {
+		return StepClothRun(store, dt, present, false);
+	}
+
+	namespace detail {
+		ecs::Scheduler::System ClothSystemBody(bool present, bool leave) {
+			return [present,
+					leave,
+					lease = std::make_shared<detail::WorldLease>(&ForgetClothWorld)](ecs::Store &store) {
+				lease->Note(store.Identity());
+				(void)StepClothRun(store, store.Time().Delta, present, leave);
+			};
+		}
 	}
 
 	void RegisterClothSystem(ecs::Scheduler &scheduler, bool present) {
@@ -1247,10 +1307,7 @@ namespace engine::deform {
 		scheduler.Add(
 			"deform.cloth",
 			ecs::Phase::Simulation,
-			[present, lease = std::make_shared<detail::WorldLease>(&ForgetClothWorld)](ecs::Store &store) {
-				lease->Note(store.Identity());
-				(void)StepCloth(store, store.Time().Delta, present);
-			},
+			detail::ClothSystemBody(present, false),
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
 		scheduler.SetCategory("deform.cloth", core::ProfileCategory::Cloth);

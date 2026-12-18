@@ -4,6 +4,7 @@
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
 #include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -16,6 +17,7 @@
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/DeviceCloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
@@ -878,6 +880,89 @@ TEST_CASE("sheets that push bricks of their own come out together as each does a
 		CHECK(together[i] == alone);
 		// The sheet holds its brick up.
 		CHECK(alone.back().Y > 2.0f);
+	}
+}
+
+TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one after the other", "[deform]") {
+	// A sheet holding a brick it pushes, and soft balls at `places` along x,
+	// stepped by the scheduler or, with `direct`, by hand after it. The cloth's
+	// last solve then runs beside the balls only while none can meet the brick.
+	auto run = [](const std::vector<float> &places, bool direct) {
+		ecs::Store store{"beside"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		scene::RegisterSceneClasses();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		if (!direct) {
+			deform::RegisterClothSystem(scheduler, false);
+			deform::RegisterSoftBodySystem(scheduler, false);
+		}
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		store.GetMutable<scene::ClothGroup>(group)->PushParts = true;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = 10;
+		lattice->Width = lattice->Height = 4;
+		lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		for (const scene::ClothEdge edge : {scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheet);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+		const core::Vector3 size(0.6f, 0.4f, 0.5f);
+		const core::CFrame placed(core::Vector3(0.2f, 5.6f, 0));
+		const bool anchored = false;
+		REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
+		REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &placed, sizeof(placed)));
+		REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
+		std::vector<ecs::Entity> balls;
+		for (const float x : places) {
+			const ecs::Entity part = store.CreateInstance(scene::PartClass());
+			REQUIRE(store.SetParent(part, scene::WorkspaceOf(store)));
+			store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(core::Vector3(x, 5, 0));
+			store.GetMutable<scene::Bounds>(part)->HalfExtent = core::Vector3(1, 1, 1);
+			store.GetMutable<scene::Collider>(part)->Trigger = true;
+			const ecs::Entity ball = store.CreateInstance(scene::MeshSoftBodyClass());
+			REQUIRE(store.SetParent(ball, part));
+			store.GetMutable<scene::MeshSoftBody>(ball)->Gravity = core::Vector3(0, -20, 0);
+			balls.push_back(ball);
+		}
+		for (int tick = 0; tick < 60; ++tick) {
+			scheduler.Tick(store, 1.0f / 60.0f);
+			if (direct) {
+				(void)deform::StepCloth(store, 1.0f / 60.0f, false);
+				(void)deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+			}
+		}
+		std::vector<core::Vector3> end;
+		const auto particles = deform::ParticlesOf(store, sheet);
+		REQUIRE(particles);
+		end.assign(particles->Positions.begin(), particles->Positions.end());
+		end.push_back(store.Get<scene::Transform>(brick)->Frame.Position);
+		for (const ecs::Entity ball : balls) {
+			const auto vertices = deform::DeformedVertices(store, ball);
+			REQUIRE(vertices);
+			end.insert(end.end(), vertices->begin(), vertices->end());
+		}
+		return end;
+	};
+	// Balls that remember the brick but cannot reach it, one far off, and
+	// one within reach, which has the cloth finished first.
+	for (const std::vector<float> &places :
+		 {std::vector<float>{9.0f, 60.0f}, std::vector<float>{3.0f, 9.0f}}) {
+		INFO(places.front());
+		const auto systems = run(places, false);
+		const auto direct = run(places, true);
+		CHECK(systems == direct);
+		// The sheet holds its brick up.
+		CHECK(systems[100].Y > 2.0f);
 	}
 }
 

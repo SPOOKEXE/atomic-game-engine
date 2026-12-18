@@ -30,7 +30,9 @@ from the same inputs.
   each have a test that holds them to it.
 - Two cloths solved side by side that may touch the same part or Body. Groups
   wait by `MeetsPushed` in `ClothSystem.cpp`, and cloths on one Body are a chain
-  in `SoftBodySystem.cpp`.
+  in `SoftBodySystem.cpp`. The cloth step's last solve runs beside the soft
+  bodies (`ClothHandoff.hpp`) only while `ClothMayReach` finds no soft body that
+  may meet or read a part it pushes.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old
