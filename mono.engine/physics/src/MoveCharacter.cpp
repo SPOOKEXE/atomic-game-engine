@@ -56,6 +56,11 @@ namespace engine::physics {
 		constexpr float EDGE_PROBE_HEIGHT = 0.05f;
 		constexpr float EDGE_PROBE_INSET = 0.03f;
 
+		// A contact normal whose Y reaches this is upright, and `StoodOn` has
+		// no better face to find. Within 1e-6 is a tilt of 0.08 degrees, far
+		// inside any walkable slope.
+		constexpr float UPRIGHT_NORMAL_Y = 1.0f - 1e-6f;
+
 		// How far from `GROUND_CONTACT_OFFSET` a resting capsule may sit before
 		// the snap moves it, in metres.
 		constexpr float SETTLE_TOLERANCE = 1e-4f;
@@ -199,6 +204,10 @@ namespace engine::physics {
 			// contact's own normal when there is no edge to look past.
 			Vector3 StoodOn(const Vector3 &position, const Vector3 &normal) const {
 				if (!(normal.Y > 0.0f)) return normal;
+				// A contact within rounding of upright is already the most upright
+				// face there is, so the probe's two convex queries are skipped.
+				// Every step of a crowd walking on flat ground lands here.
+				if (normal.Y >= UPRIGHT_NORMAL_Y) return normal;
 				const Vector3 base =
 					position - Vector3{0.0f, Shape.HalfSegment, 0.0f} - normal * Shape.Radius;
 				const Vector3 inward = Horizontal(normal) * -EDGE_PROBE_INSET;
