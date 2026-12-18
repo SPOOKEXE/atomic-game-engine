@@ -1163,8 +1163,9 @@ TEST_CASE("sheets that push bricks of their own come out together as each does a
 TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one after the other", "[deform]") {
 	// A sheet holding a brick it pushes, and soft balls at `places` along x,
 	// stepped by the scheduler or, with `direct`, by hand after it. The cloth's
-	// last solve then runs beside the balls only while none can meet the brick.
-	auto run = [](const std::vector<float> &places, bool direct) {
+	// last solve then runs beside the balls only while none can meet the brick,
+	// and with `present` the balls are drawn beside it too.
+	auto run = [](const std::vector<float> &places, bool direct, bool present) {
 		ecs::Store store{"beside"};
 		ecs::Scheduler scheduler;
 		scene::EnsureClassTree();
@@ -1172,8 +1173,8 @@ TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one afte
 		physics::PreparePhysicsWorld(store);
 		physics::RegisterPhysicsSystems(scheduler);
 		if (!direct) {
-			deform::RegisterClothSystem(scheduler, false);
-			deform::RegisterSoftBodySystem(scheduler, false);
+			deform::RegisterClothSystem(scheduler, present);
+			deform::RegisterSoftBodySystem(scheduler, present);
 		}
 		scene::PrepareGravity(store);
 		scene::RegisterGravitySystem(scheduler);
@@ -1214,8 +1215,8 @@ TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one afte
 		for (int tick = 0; tick < 60; ++tick) {
 			scheduler.Tick(store, 1.0f / 60.0f);
 			if (direct) {
-				(void)deform::StepCloth(store, 1.0f / 60.0f, false);
-				(void)deform::StepSoftBodies(store, 1.0f / 60.0f, false);
+				(void)deform::StepCloth(store, 1.0f / 60.0f, present);
+				(void)deform::StepSoftBodies(store, 1.0f / 60.0f, present);
 			}
 		}
 		std::vector<core::Vector3> end;
@@ -1227,6 +1228,15 @@ TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one afte
 			const auto vertices = deform::DeformedVertices(store, ball);
 			REQUIRE(vertices);
 			end.insert(end.end(), vertices->begin(), vertices->end());
+			// What it drew: its mesh and the box round it.
+			if (!present) continue;
+			const auto *mesh = store.Get<scene::EditableMesh>(ball);
+			REQUIRE(mesh != nullptr);
+			REQUIRE(!mesh->Positions.empty());
+			end.insert(end.end(), mesh->Positions.begin(), mesh->Positions.end());
+			end.insert(end.end(), mesh->Normals.begin(), mesh->Normals.end());
+			end.push_back(store.Get<scene::Transform>(ball)->Frame.Position);
+			end.push_back(store.Get<scene::Bounds>(ball)->HalfExtent);
 		}
 		return end;
 	};
@@ -1234,12 +1244,14 @@ TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one afte
 	// one within reach, which has the cloth finished first.
 	for (const std::vector<float> &places :
 		 {std::vector<float>{9.0f, 60.0f}, std::vector<float>{3.0f, 9.0f}}) {
-		INFO(places.front());
-		const auto systems = run(places, false);
-		const auto direct = run(places, true);
-		CHECK(systems == direct);
-		// The sheet holds its brick up.
-		CHECK(systems[100].Y > 2.0f);
+		for (const bool present : {false, true}) {
+			INFO(places.front() << (present ? " drawn" : ""));
+			const auto systems = run(places, false, present);
+			const auto direct = run(places, true, present);
+			CHECK(systems == direct);
+			// The sheet holds its brick up.
+			CHECK(systems[100].Y > 2.0f);
+		}
 	}
 }
 

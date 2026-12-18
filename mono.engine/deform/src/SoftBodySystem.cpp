@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -1025,8 +1026,7 @@ namespace engine::deform {
 			size_t Torn = 0;
 		};
 
-		// Gives a solved body's push back to the parts it met, and lets go of
-		// torn edges.
+		// Gives a solved body's push back to the parts it met.
 		void GiveBack(ecs::Store &store, BodyStep &step) {
 			BodyState &state = *step.State;
 			ParticleSystem &system = state.System;
@@ -1050,6 +1050,14 @@ namespace engine::deform {
 				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
 					last->second.Position = last->second.Position + system.ColliderShoves[c];
 			}
+		}
+
+		// What a solved body does to itself after its solve: a lattice shapes
+		// its motion, and a torn edge's ends are let go. Touches nothing but the
+		// body, so it runs on the worker that solved it.
+		void Settle(BodyStep &step) {
+			BodyState &state = *step.State;
+			ParticleSystem &system = state.System;
 			if (state.Tissue)
 				detail::ShapeTissueMotion(system, *state.Tissue, step.Regions, step.Work->Support);
 			if (step.Torn > 0) {
@@ -1574,9 +1582,10 @@ namespace engine::deform {
 		}
 		core::FrameGraph::Count("cloth beside soft bodies", core::ProfileCategory::Cloth, cloth ? 1.0 : 0.0);
 
-		// Every Body some cloth presses on, posed once for all of them; one no
-		// cloth names any more is forgotten.
-		{
+		// Every Body some cloth presses on, posed once for all of them, and
+		// what a body that is gone or a copied look needs, before any is readied.
+		auto prepare = [&] {
+			// One no cloth names any more is forgotten.
 			std::map<uint64_t, std::pair<ecs::Entity, int32_t>> named;
 			for (const Job &job : jobs)
 				if (job.Contact != ecs::NULL_ENTITY && store.Alive(job.Contact) && job.Row.Enabled)
@@ -1589,27 +1598,28 @@ namespace engine::deform {
 				ENGINE_PROFILE_CAT("cloth body surface", core::ProfileCategory::Cloth);
 				if (!surface.Update(store, named_.first)) world.Surfaces.erase(id);
 			}
-		}
-		std::vector<ecs::Entity> bodies;
-		for (const Job &job : jobs)
-			bodies.push_back(job.Body);
+			std::vector<ecs::Entity> bodies;
+			for (const Job &job : jobs)
+				bodies.push_back(job.Body);
 
-		// A body that is gone gives its Mesh back to the viewer.
-		for (auto it = world.Bodies.begin(); it != world.Bodies.end();) {
-			const bool alive =
-				std::any_of(bodies.begin(), bodies.end(), [&](ecs::Entity b) { return b.Id == it->first; });
-			if (!alive && (present || it->second.Drawn) && store.Alive(it->second.Mesh)) {
-				(void)scene::SetLocalTransparency(store, it->second.Mesh, 0.0f);
-				Restore(store, it->second);
+			// A body that is gone gives its Mesh back to the viewer.
+			for (auto it = world.Bodies.begin(); it != world.Bodies.end();) {
+				const bool alive = std::any_of(bodies.begin(), bodies.end(), [&](ecs::Entity b) {
+					return b.Id == it->first;
+				});
+				if (!alive && (present || it->second.Drawn) && store.Alive(it->second.Mesh)) {
+					(void)scene::SetLocalTransparency(store, it->second.Mesh, 0.0f);
+					Restore(store, it->second);
+				}
+				it = alive ? std::next(it) : world.Bodies.erase(it);
 			}
-			it = alive ? std::next(it) : world.Bodies.erase(it);
-		}
 
-		// The look a body copies has to hold its Material's maps, which a row
-		// that just arrived or was just pointed at one does not yet.
-		const bool copiesLook =
-			std::ranges::any_of(jobs, [](const Job &job) { return job.Look != ecs::NULL_ENTITY; });
-		if (present && copiesLook) (void)scene::SyncMaterials(store);
+			// The look a body copies has to hold its Material's maps, which a row
+			// that just arrived or was just pointed at one does not yet.
+			const bool copiesLook =
+				std::ranges::any_of(jobs, [](const Job &job) { return job.Look != ecs::NULL_ENTITY; });
+			if (present && copiesLook) (void)scene::SyncMaterials(store);
+		};
 
 		// Bodies are readied in turn and solved side by side, then finished in
 		// turn. A body that can push parts is finished before the next is
@@ -1619,53 +1629,32 @@ namespace engine::deform {
 		std::vector<BodyStep> pending;
 		pending.reserve(jobs.size());
 		size_t solved = 0, finished = 0;
-		auto flush = [&] {
-			if (solved < pending.size() || cloth) {
-				ENGINE_PROFILE_CAT("soft body solve", core::ProfileCategory::Cloth);
-				std::vector<std::vector<size_t>> runs;
-				std::map<uint64_t, size_t> onBody;
-				for (size_t k = solved; k < pending.size(); ++k) {
-					const ecs::Entity contact = pending[k].Work->Contact;
-					const auto [run, added] = contact != ecs::NULL_ENTITY
-												  ? onBody.try_emplace(contact.Id, runs.size())
-												  : std::pair(onBody.end(), true);
-					if (added)
-						runs.push_back({k});
-					else
-						runs[run->second].push_back(k);
-				}
-				// The cloth's groups first: one of them is often the longest.
-				const size_t groups = cloth ? cloth->Groups : 0;
-				parallel::Jobs::For(
-					groups + runs.size(),
-					1,
-					[&](size_t begin, size_t end) {
-						for (size_t at = begin; at < end; ++at) {
-							if (at < groups) {
-								cloth->Solve(at);
-								continue;
-							}
-							for (const size_t k : runs[at - groups]) {
-								FindUnder(world, pending[k]);
-								SolveBody(world, pending[k], dt);
-								PublishLayer(world, pending[k]);
-							}
-						}
-					},
-					2
-				);
-				if (cloth) {
-					cloth->Finish();
-					size_t late = 0;
-					for (BodyStep &step : pending)
-						late += Remember(store, step, cloth->Pushed);
-					core::FrameGraph::Count(
-						"cloth pushed into a soft body late", core::ProfileCategory::Cloth, double(late)
-					);
-					cloth.reset();
-				}
+		// The bodies readied since the last solve, in chains by the Body they
+		// press on.
+		auto chains = [&] {
+			std::vector<std::vector<size_t>> runs;
+			std::map<uint64_t, size_t> onBody;
+			for (size_t k = solved; k < pending.size(); ++k) {
+				const ecs::Entity contact = pending[k].Work->Contact;
+				const auto [run, added] = contact != ecs::NULL_ENTITY
+											  ? onBody.try_emplace(contact.Id, runs.size())
+											  : std::pair(onBody.end(), true);
+				if (added)
+					runs.push_back({k});
+				else
+					runs[run->second].push_back(k);
 			}
-			solved = pending.size();
+			return runs;
+		};
+		auto solveRun = [&](const std::vector<size_t> &run) {
+			for (const size_t k : run) {
+				FindUnder(world, pending[k]);
+				SolveBody(world, pending[k], dt);
+				PublishLayer(world, pending[k]);
+				Settle(pending[k]);
+			}
+		};
+		auto finish = [&] {
 			if (finished == pending.size()) return;
 			ENGINE_PROFILE_CAT("soft body finish", core::ProfileCategory::Cloth);
 			for (; finished < pending.size(); ++finished) {
@@ -1673,8 +1662,25 @@ namespace engine::deform {
 				if (present) Draw(store, pending[finished]);
 			}
 		};
+		auto flush = [&] {
+			if (solved < pending.size()) {
+				ENGINE_PROFILE_CAT("soft body solve", core::ProfileCategory::Cloth);
+				const std::vector<std::vector<size_t>> runs = chains();
+				parallel::Jobs::For(
+					runs.size(),
+					1,
+					[&](size_t begin, size_t end) {
+						for (size_t at = begin; at < end; ++at)
+							solveRun(runs[at]);
+					},
+					2
+				);
+				solved = pending.size();
+			}
+			finish();
+		};
 		size_t stepped = 0;
-		for (const Job &job : jobs) {
+		auto ready = [&](const Job &job) -> bool {
 			const ecs::Entity body = job.Body;
 			const scene::SoftBody &row = job.Row;
 			BodyState &state = world.Bodies[body.Id];
@@ -1698,13 +1704,13 @@ namespace engine::deform {
 				if (state.Captured.Local.empty() || state.Mesh != row.Mesh ||
 					!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) {
 					if (state.Written) Restore(store, state);
-					if (!scene::CaptureRestPose(store, row.Mesh, state.Captured)) continue;
-					if (!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) continue;
+					if (!scene::CaptureRestPose(store, row.Mesh, state.Captured)) return false;
+					if (!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) return false;
 				}
 			} else {
 				state.Captured = scene::RestPose{};
 				state.Linear.clear();
-				if (!scene::PoseMesh(store, row.Mesh, rest)) continue;
+				if (!scene::PoseMesh(store, row.Mesh, rest)) return false;
 			}
 
 			const size_t count = rest.size();
@@ -1775,7 +1781,7 @@ namespace engine::deform {
 				}
 
 			if (signature != state.Signature || state.System.Positions.empty()) {
-				if (!scene::TopologyOf(store, row.Mesh, state.Topology)) continue;
+				if (!scene::TopologyOf(store, row.Mesh, state.Topology)) return false;
 				SplitTopology(state.Topology, job.Resolution, state.Split);
 				ExtendRest(rest, state.Split);
 				state.Rest = rest;
@@ -1882,7 +1888,7 @@ namespace engine::deform {
 				// A split copy's added vertices, posed as the middles of their ends.
 				ExtendRest(rest, state.Split);
 			}
-			if (!row.Enabled) continue;
+			if (!row.Enabled) return false;
 
 			// Pull each particle toward where the Mesh puts it now, from where
 			// the Mesh put it last step.
@@ -2090,10 +2096,66 @@ namespace engine::deform {
 				step.PlaceNormals = std::move(placeNormals);
 			}
 			++stepped;
-			if (pushes || !together) flush();
+			return pushes || !together;
+		};
+		size_t next = 0;
+		if (cloth) {
+			// Readied while the cloth's groups solve, which read nothing of the
+			// store and none of these bodies, so every answer is as it was.
+			// Item 0 readies the bodies up to the first that must be finished
+			// before the next is readied; the chains wait for it. Jobs::For runs
+			// its first range on the calling thread (or all of it there, in
+			// order), so the store is written where it always was. Nothing here
+			// waits for another item to be taken: under a busy pool the caller
+			// is one of few threads solving.
+			ENGINE_PROFILE_CAT("soft body solve", core::ProfileCategory::Cloth);
+			const size_t groups = cloth->Groups;
+			std::vector<std::vector<size_t>> runs;
+			std::atomic<bool> readied = false;
+			parallel::Jobs::For(
+				1 + groups + jobs.size(),
+				1,
+				[&](size_t begin, size_t end) {
+					for (size_t at = begin; at < end; ++at) {
+						if (at > groups) {
+							readied.wait(false, std::memory_order_acquire);
+							if (at - 1 - groups < runs.size()) solveRun(runs[at - 1 - groups]);
+						} else if (at > 0) {
+							cloth->Solve(at - 1);
+						} else {
+							// Lets the chains go even if readying throws.
+							struct Release {
+								std::atomic<bool> &Flag;
+								~Release() {
+									Flag.store(true, std::memory_order_release);
+									Flag.notify_all();
+								}
+							} release{readied};
+							prepare();
+							while (next < jobs.size())
+								if (ready(jobs[next++])) break;
+							runs = chains();
+						}
+					}
+				},
+				2
+			);
+			solved = pending.size();
+			cloth->Finish();
+			size_t late = 0;
+			for (BodyStep &step : pending)
+				late += Remember(store, step, cloth->Pushed);
+			core::FrameGraph::Count(
+				"cloth pushed into a soft body late", core::ProfileCategory::Cloth, double(late)
+			);
+			cloth.reset();
+			finish();
+		} else {
+			prepare();
 		}
+		while (next < jobs.size())
+			if (ready(jobs[next++])) flush();
 		flush();
-		if (cloth) detail::RunCloth(*cloth);
 		size_t particles = 0;
 		for (const auto &[id, state] : world.Bodies)
 			particles += state.System.Count();

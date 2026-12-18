@@ -1,7 +1,8 @@
 #pragma once
 
 // A cloth step's last solve, left to the soft body step that runs straight
-// after it, so the two solve side by side instead of one after the other.
+// after it, so the two solve side by side instead of one after the other, and
+// the soft bodies are readied while the cloth solves.
 //
 //     // deform.cloth, once its groups are readied:
 //     LeaveCloth(store.Identity(), {groups, solve, finish, pushed});
