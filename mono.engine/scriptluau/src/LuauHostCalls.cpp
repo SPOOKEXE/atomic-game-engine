@@ -321,7 +321,7 @@ namespace engine::script {
 		int AnswerHostCall(
 			lua_State *state, LuauContext &context, const char *name, std::vector<HostValue> &arguments
 		) {
-			if (!ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
+			if (context.ReadOnlyDepth > 0 && !ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
 			HostValue result;
 			std::string failure;
 

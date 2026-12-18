@@ -1262,7 +1262,9 @@ namespace engine::script {
 		int NeutralLuauMethod(lua_State *state) {
 			const int row = static_cast<int>(lua_tointeger(state, lua_upvalueindex(3)));
 			const char *name = NeutralInstanceMethods()[static_cast<size_t>(row)].Name;
-			if (!ReadOnlyMethodName(name)) RequireWorldWritable(state, name);
+			// The name test only matters inside a read-only pass, so it waits for one.
+			if (ContextOf(state).ReadOnlyDepth > 0 && !ReadOnlyMethodName(name))
+				RequireWorldWritable(state, name);
 
 			LuauCall call(state);
 			NeutralInstanceMethods()[static_cast<size_t>(row)].Function(call);
@@ -1291,7 +1293,8 @@ namespace engine::script {
 			const auto *row =
 				static_cast<const ServiceMethod *>(lua_tolightuserdata(state, lua_upvalueindex(3)));
 
-			if (!row->ReadsOnly && !ReadOnlyMethodName(row->Name)) RequireWorldWritable(state, row->Name);
+			if (ContextOf(state).ReadOnlyDepth > 0 && !row->ReadsOnly && !ReadOnlyMethodName(row->Name))
+				RequireWorldWritable(state, row->Name);
 
 			LuauCall call(state, LuauCall::OnService{});
 			row->Function(call);
