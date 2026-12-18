@@ -848,6 +848,133 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	CHECK(torn < 200);
 }
 
+namespace {
+	// What a ball thrown into ClothBench's net did over 2 seconds.
+	struct NetCatch {
+		// The furthest any pinned particle was from where its post holds it.
+		float AnchorError = 0.0f;
+		// The ball centre's furthest z past the net's plane (z = 0).
+		float Depth = 0.0f;
+		// The fastest the ball came back out (+z), in studs a second.
+		float Rebound = 0.0f;
+	};
+
+	// ClothBench's net station (`ClothBench.luau`, the Net group) with its
+	// centre at the origin: 8 by 6 studs of 32 by 24 particles, held by its
+	// left and right edges on two posts and its top on a bar, over a floor at
+	// the posts' feet, pushing the parts it meets. A free ball of 1.6 studs is
+	// thrown at it along -z from 1.6 studs in front of its middle at `speed`,
+	// and the world is stepped with physics and cloth for 2 seconds.
+	NetCatch ThrowIntoNet(float speed) {
+		ecs::Store store{"catch"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+			REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
+		};
+		auto block = [&](const core::Vector3 &at, const core::Vector3 &size, bool collide) {
+			const ecs::Entity part = store.CreateInstance(scene::PartClass());
+			REQUIRE(store.SetParent(part, scene::WorkspaceOf(store)));
+			write(part, "Size", size);
+			write(part, "CFrame", core::CFrame(at));
+			write(part, "Anchored", true);
+			write(part, "CanCollide", collide);
+			return part;
+		};
+		block({0, -4.5f, 0}, {40, 1, 40}, true);
+		const ecs::Entity left = block({-4.25f, -0.25f, 0}, {0.5f, 7.5f, 0.5f}, true);
+		const ecs::Entity right = block({4.25f, -0.25f, 0}, {0.5f, 7.5f, 0.5f}, true);
+		const ecs::Entity bar = block({0, 3.25f, 0}, {9, 0.3f, 0.3f}, false);
+
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->PushParts = true;
+		settings->Substeps = 12;
+		settings->Iterations = 4;
+		settings->Thickness = 0.05f;
+		const ecs::Entity net = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(net, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(net);
+		lattice->Columns = 32;
+		lattice->Rows = 24;
+		lattice->Width = 8;
+		lattice->Height = 6;
+		lattice->Elasticity = 0.15f;
+		lattice->Rigidity = 0.02f;
+		for (const auto &[edge, holder] :
+			 {std::pair(scene::ClothEdge::Left, left),
+			  std::pair(scene::ClothEdge::Right, right),
+			  std::pair(scene::ClothEdge::Top, bar)}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, net);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+			store.GetMutable<scene::ClothAnchor>(anchor)->Target = holder;
+		}
+		// Where the posts and bar hold each edge particle: where it was built.
+		std::vector<std::pair<size_t, core::Vector3>> held;
+		for (int r = 0; r < 24; ++r)
+			for (int c = 0; c < 32; ++c)
+				if (c == 0 || c == 31 || r == 23)
+					held.emplace_back(
+						size_t(r * 32 + c),
+						core::Vector3((float(c) - 15.5f) * 8.0f / 31.0f, (float(r) - 11.5f) * 6.0f / 23.0f, 0)
+					);
+
+		NetCatch result;
+		auto tick = [&] {
+			scheduler.Tick(store, 1.0f / 60.0f);
+			const auto particles = deform::ParticlesOf(store, net);
+			REQUIRE(particles);
+			for (const auto &[index, target] : held)
+				result.AnchorError = std::max(
+					result.AnchorError, std::sqrt((particles->Positions[index] - target).MagnitudeSquared())
+				);
+		};
+		// The net hangs still first, as it does in the bench before a shot.
+		for (int k = 0; k < 30; ++k)
+			tick();
+		const ecs::Entity ball = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(ball, scene::WorkspaceOf(store)));
+		write(ball, "Shape", core::Name("Ball"));
+		write(ball, "Size", core::Vector3(1.6f, 1.6f, 1.6f));
+		write(ball, "CFrame", core::CFrame(core::Vector3(0, 0, 1.6f)));
+		write(ball, "Anchored", false);
+		REQUIRE(physics::SetLinearVelocity(store, ball, core::Vector3(0, 0, -speed)));
+		for (int k = 0; k < 120; ++k) {
+			tick();
+			result.Depth = std::max(result.Depth, -store.Get<scene::Transform>(ball)->Frame.Position.Z);
+			result.Rebound = std::max(result.Rebound, physics::LinearVelocity(store, ball).Z);
+		}
+		return result;
+	}
+}
+
+// Expected to fail until the coupling hands the ball impulses at the velocity
+// level (cloth-remake S2): measured at 15 studs/s the ball comes back at 3.5
+// (24%), at 40 at 5.3 (13%), and no lattice setting brings 15 under 15%.
+TEST_CASE("ball thrown into an anchored net is caught", "[deform][!mayfail]") {
+	// The posts hold the edges, the middle takes the ball's speed, and the
+	// ball comes back out slowly if at all.
+	const float speed = GENERATE(15.0f, 40.0f);
+	INFO("at " << speed);
+	const NetCatch caught = ThrowIntoNet(speed);
+	INFO(
+		"anchor error " << caught.AnchorError << ", depth " << caught.Depth << ", rebound " << caught.Rebound
+	);
+	CHECK(caught.AnchorError < 0.001f);
+	// Past the net's plane, the ball centre goes no further than 2.5 studs:
+	// caught, not through.
+	CHECK(caught.Depth <= 2.5f);
+	CHECK(caught.Rebound <= 0.15f * speed);
+}
+
 TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and still", "[deform]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
