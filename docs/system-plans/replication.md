@@ -292,6 +292,35 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
     interleaved pairs): 4.8 and 5.2 ms to 3.4 and 3.4 ms. The bench runs one
     worker and shows no change. Parity: the bench's bytes, deferred rows and
     poses a tick are identical, `just determinism` passes. Kept.
+15. **Drawn rows suppressed by their deform class.** Profile: ClothBench Play
+    with the server panel open (release, headless), play links 12.1 to 12.7 ms,
+    `Authority::PublishMany` 7.5 to 8.0 ms, `Authority::Streaming` 5.6 to
+    6.0 ms: the presenting authority's cloth `EditableMesh`, `Transform` and
+    `Bounds` crossed as oversize overlays, 627 KB a tick. A real server draws
+    none of them. Candidate: a component may name several suppressing tags;
+    `EditableMesh` and `Bounds` are suppressed on the six deform classes,
+    `Transform` on those and `CharacterLimb`. `SuppressorCheck` caches the
+    answer per table. Measured with `just studio-cloth-play-bench` (three
+    interleaved runs): 627,280 to 4,847 bytes a tick, play links 11.9 to 12.4
+    ms to 0.53 to 0.57 ms. Seven tags against one on the replication stress
+    bench: identical bytes, `GatherRows` 0.70 to 0.71 ms against 0.64 to 0.67
+    ms. Parity: `[studio][playlink]` compares the client's positions bit for
+    bit with a non-presenting server's. Kept (`10c5141fe`).
+16. **In-place mesh keyed by its last edit.** Profile: after 15, ClothBench
+    still sent 4 chunks a tick, the skirt's in-place `EditableMesh` (18.5 KB),
+    and the client recaptured the skirt's rest shape from the server's picture
+    (mean 0.014, max 0.049 local units from a non-presenting run). Candidate:
+    a presenting soft body records the revision its picture wrote and the key
+    the mesh held before; `EditableMeshContentKey` returns that key while the
+    revision is unchanged, so the drawn picture signs as unchanged. Measured:
+    4,847 to 1,337 bytes a tick, equal to the non-presenting server's 1,337,
+    play links 0.37 to 0.41 ms. Release Studio, server panel open, three
+    interleaved pairs: ClothBench frame 33.4 to 34.5 ms to 19.6 to 21.1 ms,
+    play links 12.1 to 12.7 ms to 0.62 to 0.66 ms, client world 6.0 to 6.1 ms
+    to 5.9 to 6.0 ms; Cloth frame 3.1 to 3.6 ms to 1.6 to 1.8 ms, play links
+    0.87 to 1.04 ms to 0.14 to 0.17 ms. Limit: an author's partial edit made
+    while the server presents crosses with the server's picture under it, as
+    before. Kept (`4f06f7685`).
 
 ## Open
 
@@ -309,11 +338,6 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
   `scene.Transform` runs matched against the signed changed list, serially) and
   `Authority::DetectRows` 4 to 5 ms (100,000 rows merged and offered a tick
   when the budget carries about 10,000).
-- ClothBench Play: the cloth meshes still cross as oversize overlays when the
-  authority draws them (`Authority::Streaming` and `replica.snapshot`, 6 to
-  8 ms each). The record above says cloth is never sent; the studio now
-  withholds the authority's drawing while no panel shows it
-  (`f51d742db`), which leaves this cost only while a server view is open.
 
 ## Rules
 
