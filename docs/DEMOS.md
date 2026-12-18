@@ -30,7 +30,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
 | `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
 | `BlackHoleSimulator` | A gravitational lens and its light emission as two separate instances. |
-| `Cloth`, `ClothBench` | Cloth lattices, strands and garments; one station per cloth behaviour. |
+| `Cloth`, `ClothBench` | Cloth lattices, strands and garments; one station per cloth behaviour, each printing `PASS` or `FAIL` for the promise it checks (the `[slow]` case `ClothBench stations pass` fails on any `FAIL`). V steps the ClothBench client through its stations' views. |
 | `SoftBodies`, `SkinBench`, `RainYard` | Soft bodies and spring bones; skin deformation; water on surfaces. |
 | `WormholeLab`, `WormholeDoors`, `WormholeBalls`, `WormholeBreath`, `WormholeFlythrough`, `WormholeLight` | Wormholes in one world: the lens, flat doorways, physics through every mouth shape, a throat that changes size, a long throat, light through a doorway. |
 | `WormholeHub`, `WormholeWorlds`, `WormholeLightWorlds`, `CrossWorldSeam`, `ImmersivePortals` | Wormholes between worlds, on one client or on several servers. |

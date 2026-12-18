@@ -3,8 +3,10 @@
 // cloth; SoftBodies.luau's creature lab dents, jiggles, tears and spins its
 // soft bodies, swings and skins its spring chains, reaches with its IK arm,
 // tracks its torus and plays its skeletal clip. Each scene is stepped by the
-// deform runtime (and the bone controllers) as the client would.
+// deform runtime (and the bone controllers) as the client would. ClothBench
+// judges its own stations and is run as a server runs it, physics and all.
 
+#include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
@@ -12,6 +14,9 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/Clock.hpp>
+#include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
@@ -20,14 +25,21 @@
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -391,4 +403,132 @@ TEST_CASE("the creature lab's swing rigs share one procedural clip", "[examples]
 		CHECK(clip.Buffer == clipBuffer);
 		CHECK_FALSE(clip.Asset.IsValid());
 	});
+}
+
+namespace {
+	// Collects what scripts print while attached, which the Luau runtime logs
+	// at Info in the `scriptluau` category as `[scriptluau] [script] <text>`.
+	struct ScriptPrints {
+		std::mutex Lock;
+		std::vector<std::string> Lines;
+		spdlog::sink_ptr Sink;
+		core::LogLevel Was = core::Log::LevelOf("scriptluau");
+
+		ScriptPrints() {
+			core::Log::SetLevel("scriptluau", core::LogLevel::Info);
+			Sink = std::make_shared<spdlog::sinks::callback_sink_mt>(
+				[this](const spdlog::details::log_msg &entry) {
+					const std::string_view text(entry.payload.data(), entry.payload.size());
+					constexpr std::string_view PREFIX = "[script] ";
+					const size_t at = text.find(PREFIX);
+					if (at == std::string_view::npos) return;
+					const std::lock_guard guard(Lock);
+					Lines.emplace_back(text.substr(at + PREFIX.size()));
+				}
+			);
+			core::Log::Logger().sinks().push_back(Sink);
+		}
+
+		~ScriptPrints() {
+			std::erase(core::Log::Logger().sinks(), Sink);
+			core::Log::SetLevel("scriptluau", Was);
+		}
+	};
+
+	// Three pool workers for the length of a case, as a client has, unless a
+	// pool is already running.
+	struct ScopedJobs {
+		bool Started = parallel::Jobs::WorkerCount() == 0;
+		ScopedJobs() {
+			if (Started) parallel::Jobs::Start(3);
+		}
+		~ScopedJobs() {
+			if (Started) parallel::Jobs::Stop();
+		}
+	};
+
+	// The names in "<prefix>a, b, c".
+	std::vector<std::string> Listed(std::string_view line, std::string_view prefix) {
+		std::vector<std::string> names;
+		line.remove_prefix(prefix.size());
+		while (!line.empty()) {
+			const size_t comma = line.find(", ");
+			names.emplace_back(line.substr(0, comma));
+			line.remove_prefix(comma == std::string_view::npos ? line.size() : comma + 2);
+		}
+		return names;
+	}
+}
+
+TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
+	// Each station prints `PASS <station>: <numbers>` or `FAIL ...` for the
+	// promise it checks, and the script names its stations as it loads. Run
+	// with physics and gravity at the client's 60 ticks a second, the rate
+	// the deform cases its thresholds come from were measured at, and cloth
+	// not presented, so nothing is on a device. It stops once every station
+	// has given a verdict (11.5 seconds in, about 4 minutes on `dev` with
+	// three workers; a full 30 costs 10) and must by 30: none may fail, and
+	// each must pass.
+	const StagedAssets assets;
+	const ScopedJobs jobs;
+	ScriptPrints printed;
+	ecs::Store store("clothbench.demo");
+	ecs::Scheduler systems;
+	// The world has physics before the script runs, which sets the cups'
+	// speeds as it builds them.
+	physics::PreparePhysicsWorld(store);
+	physics::SetPhysicsTickRate(store, 60.0);
+	scene::PrepareGravity(store);
+	std::shared_ptr<script::Runtime> runtime;
+	std::string error;
+	const bool loaded =
+		examples::LoadScene(store, systems, examples::ExamplePath("ClothBench.luau"), error, &runtime);
+	INFO(error);
+	REQUIRE(loaded);
+	REQUIRE(runtime != nullptr);
+	physics::RegisterPhysicsSystems(systems);
+	scene::RegisterGravitySystem(systems);
+	deform::RegisterClothSystem(systems, false);
+	deform::RegisterSoftBodySystem(systems, false);
+	deform::RegisterStrandSystem(systems, false);
+
+	constexpr std::string_view STATIONS = "ClothBench stations: ";
+	std::vector<std::string> stations;
+	std::map<std::string, int> passes, fails;
+	std::vector<std::string> failed;
+	size_t read = 0;
+	// Reads the lines printed since the last call; true once every station
+	// has given a verdict.
+	auto heard = [&] {
+		const std::lock_guard guard(printed.Lock);
+		for (; read < printed.Lines.size(); ++read) {
+			const std::string &line = printed.Lines[read];
+			if (line.starts_with(STATIONS)) stations = Listed(line, STATIONS);
+			const bool pass = line.starts_with("PASS "), fail = line.starts_with("FAIL ");
+			const size_t colon = line.find(':');
+			if (!(pass || fail) || colon == std::string::npos) continue;
+			++(pass ? passes : fails)[line.substr(5, colon - 5)];
+			if (fail) failed.push_back(line);
+		}
+		return !stations.empty() && std::ranges::all_of(stations, [&](const std::string &station) {
+			return passes.contains(station) || fails.contains(station);
+		});
+	};
+	int tick = 0;
+	for (; tick < 30 * 60 && !heard(); ++tick) {
+		systems.Tick(store, 1.0f / 60.0f);
+		store.FlushSignals();
+		INFO("tick " << tick << ": " << runtime->LastError());
+		REQUIRE(runtime->LastError().empty());
+	}
+	UNSCOPED_INFO("stopped at " << tick / 60.0f << " seconds");
+	for (const std::string &line : failed)
+		FAIL_CHECK(line);
+	// The catch net, tear wall, shared ball and flag field, and the fifteen
+	// stations it kept.
+	CHECK(stations.size() >= 19);
+	for (const std::string &station : stations) {
+		INFO(station << " printed no PASS");
+		CHECK(passes[station] > 0);
+	}
 }
