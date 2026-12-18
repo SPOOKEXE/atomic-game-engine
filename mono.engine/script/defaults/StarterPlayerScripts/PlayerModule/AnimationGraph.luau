@@ -222,10 +222,8 @@ type Compiled = {
 	ValuesY: { number },
 	Magnitudes: { number },
 	Angles: { number },
-		-- A BlendSpace2D's point pairs per point (see `bandPairs`), and its
-	-- per-point weights for the sample being evaluated, reused across calls.
+	-- A BlendSpace2D's point pairs per point (see `bandPairs`).
 	Pairs: { { BandPair } },
-	Shares: { number },
 	Cases: { any },
 	Fallback: Compiled?,
 	Duration: number,
@@ -236,6 +234,8 @@ type Compiled = {
 	States: { [string]: Compiled },
 	StateBindings: { [string]: { number } },
 	Transitions: { Transition },
+	-- Per state, the transitions that can leave it, in declared order.
+	Leaving: { [string]: { Transition } },
 	Weight: number,
 	WeightParameter: string?,
 	Slot: string?,
@@ -248,6 +248,16 @@ export type Plan = {
 	Slots: { [string]: LayerDefinition },
 	-- Binding indices per sync group, ascending.
 	Groups: { [string]: { number } },
+}
+
+-- One BlendSpace2D's last sample in one runtime and the point weights it
+-- gave: a character walking steadily samples the same point every tick, and
+-- the weights are a pure function of it.
+type BlendMemo = {
+	X: number,
+	Y: number,
+	Total: number,
+	Shares: { number },
 }
 
 type MachineState = {
@@ -289,6 +299,8 @@ export type Runtime = {
 	Current: { [string]: Action },
 	Markers: { MarkerHandler },
 	Calls: number,
+	-- Per BlendSpace2D node, the last sample and the weights it gave.
+	Blends: { [Compiled]: BlendMemo },
 }
 
 -- Constructors. Each returns a plain node table; graphs are data.
@@ -376,7 +388,6 @@ local function blank(kind: string): Compiled
 		Magnitudes = {},
 		Angles = {},
 		Pairs = {},
-		Shares = {},
 		Cases = {},
 		Fallback = nil,
 		Duration = 0,
@@ -387,6 +398,7 @@ local function blank(kind: string): Compiled
 		States = {},
 		StateBindings = {},
 		Transitions = {},
+		Leaving = {},
 		Weight = 1,
 		WeightParameter = nil,
 		Slot = nil,
@@ -570,6 +582,16 @@ function compileNode(node: Node, context: Context): Compiled
 			assert(machine.States[transition.To] ~= nil, `AnimationGraph: transition to unknown state '{transition.To}'`)
 			table.insert(out.Transitions, transition)
 		end
+		for _, name in names do
+			local leaving = {}
+			for _, transition in out.Transitions do
+				if (transition.From == "*" or transition.From == name) and transition.To ~= name then
+					table.insert(leaving, transition)
+				end
+			end
+			out.Leaving[name] = leaving
+			table.freeze(leaving)
+		end
 	elseif kind == "Layer" then
 		local layer = node.Layer :: LayerDefinition
 		local outer = context.Layer
@@ -667,6 +689,7 @@ function AnimationGraph.New(plan: Plan, animator: Instance): Runtime
 		Current = {},
 		Markers = {},
 		Calls = 0,
+		Blends = {},
 	}
 	for index, binding in plan.Bindings do
 		local track = (animator:LoadAnimation(binding.Animation) :: any) :: AnimationTrack
@@ -716,9 +739,12 @@ local function holds(condition: Condition, parameters: Parameters, elapsed: numb
 	if condition.Test ~= nil and not condition.Test(parameters, elapsed) then
 		return false
 	end
-	for _, more in condition.And or {} do
-		if not holds(more, parameters, elapsed) then
-			return false
+	local all = condition.And
+	if all ~= nil then
+		for _, more in all do
+			if not holds(more, parameters, elapsed) then
+				return false
+			end
 		end
 	end
 	return true
@@ -732,16 +758,15 @@ local function stepMachine(node: Compiled, state: MachineState, parameters: Para
 	if state.Locked > 0 then
 		return nil
 	end
-	for _, transition in node.Transitions do
-		if (transition.From == "*" or transition.From == state.Current) and transition.To ~= state.Current then
-			if holds(transition.When, parameters, state.Elapsed) then
-				state.Current = transition.To
-				state.Elapsed = 0
-				if transition.Interruptible == false then
-					state.Locked = transition.Duration or 0
-				end
-				return transition
+	local elapsed = state.Elapsed
+	for _, transition in node.Leaving[state.Current] do
+		if holds(transition.When, parameters, elapsed) then
+			state.Current = transition.To
+			state.Elapsed = 0
+			if transition.Interruptible == false then
+				state.Locked = transition.Duration or 0
 			end
+			return transition
 		end
 	end
 	return nil
@@ -769,8 +794,12 @@ local function bandWeight(node: Compiled, index: number, magnitude: number, angl
 			end
 		end
 		weight = math.min(weight, 1 - (radialIP * pair.RadialIJ + angleIP * angleIJ) / pair.LengthSquared)
+		-- The weight only falls from here, and below zero it counts as zero.
+		if weight <= 0 then
+			return 0
+		end
 	end
-	return math.max(weight, 0)
+	return weight
 end
 
 local evaluate: (Runtime, Compiled, number, number, Parameters, number) -> ()
@@ -824,14 +853,23 @@ function evaluate(runtime: Runtime, node: Compiled, weight: number, fade: number
 			fallBack(runtime, node, weight, fade, parameters, deltaTime)
 			return
 		end
-		local magnitude = math.sqrt(x * x + y * y)
-		local angle = math.atan2(y, x)
-		local shares = node.Shares
-		local total = 0
-		for index = 1, #node.Children do
-			local share = bandWeight(node, index, magnitude, angle)
-			shares[index] = share
-			total += share
+		local memo = runtime.Blends[node]
+		if memo == nil then
+			memo = { X = 0, Y = 0, Total = -1, Shares = {} }
+			runtime.Blends[node] = memo
+		end
+		local shares = memo.Shares
+		local total = memo.Total
+		if total < 0 or memo.X ~= x or memo.Y ~= y then
+			local magnitude = math.sqrt(x * x + y * y)
+			local angle = math.atan2(y, x)
+			total = 0
+			for index = 1, #node.Children do
+				local share = bandWeight(node, index, magnitude, angle)
+				shares[index] = share
+				total += share
+			end
+			memo.X, memo.Y, memo.Total = x, y, total
 		end
 		if total <= 0 then
 			fallBack(runtime, node, weight, fade, parameters, deltaTime)
@@ -890,34 +928,36 @@ end
 
 -- Sends the evaluated weights and speeds to the tracks that changed.
 local function apply(runtime: Runtime)
+	local desired, appliedWeights, appliedSpeeds = runtime.Desired, runtime.Applied, runtime.AppliedSpeed
+	local fades, speeds = runtime.Fades, runtime.Speeds
 	for index, track in runtime.Tracks do
-		local target = math.clamp(runtime.Desired[index], 0, 1)
+		local target = math.clamp(desired[index], 0, 1)
 		if target < WEIGHT_EPSILON then
 			target = 0
 		end
-		local applied = runtime.Applied[index]
-		local fade = runtime.Fades[index]
-		local speed = runtime.Speeds[index]
+		local applied = appliedWeights[index]
 		if target == 0 then
 			if applied > 0 then
-				track:Stop(fade)
-				runtime.Applied[index] = 0
+				track:Stop(fades[index])
+				appliedWeights[index] = 0
 				runtime.Calls += 1
 			end
 		elseif applied == 0 then
-			track:Play(fade, target, speed)
-			runtime.Applied[index] = target
-			runtime.AppliedSpeed[index] = speed
+			local speed = speeds[index]
+			track:Play(fades[index], target, speed)
+			appliedWeights[index] = target
+			appliedSpeeds[index] = speed
 			runtime.Calls += 1
 		else
 			if math.abs(target - applied) > WEIGHT_EPSILON then
-				track:AdjustWeight(target, fade)
-				runtime.Applied[index] = target
+				track:AdjustWeight(target, fades[index])
+				appliedWeights[index] = target
 				runtime.Calls += 1
 			end
-			if math.abs(speed - runtime.AppliedSpeed[index]) > SPEED_EPSILON then
+			local speed = speeds[index]
+			if math.abs(speed - appliedSpeeds[index]) > SPEED_EPSILON then
 				track:AdjustSpeed(speed)
-				runtime.AppliedSpeed[index] = speed
+				appliedSpeeds[index] = speed
 				runtime.Calls += 1
 			end
 		end
@@ -929,9 +969,10 @@ end
 -- did not change.
 function AnimationGraph.Update(runtime: Runtime, parameters: Parameters, deltaTime: number): number
 	local before = runtime.Calls
+	local desired, fades = runtime.Desired, runtime.Fades
 	for index in runtime.Tracks do
-		runtime.Desired[index] = 0
-		runtime.Fades[index] = BLEND_FADE
+		desired[index] = 0
+		fades[index] = BLEND_FADE
 	end
 	evaluate(runtime, runtime.Plan.Root, 1, BLEND_FADE, parameters, deltaTime)
 	apply(runtime)

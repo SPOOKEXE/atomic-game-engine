@@ -214,6 +214,22 @@ assert(not pcall(G.Compile, G.BlendSpace2D('X', 'Z', {
 	{ X = 1, Y = 1, Node = G.Clip('Walk') }, { X = 1, Y = 1, Node = G.Clip('Run') },
 }), clips), 'two points in one place do not compile')
 
+-- A runtime keeps its last sample's weights; a second on the same plan keeps
+-- its own, so interleaved characters never read each other's.
+local other = G.New(plan, animator)
+local function otherWeights(x, z)
+	G.Update(other, { X = x, Z = z, Speed = math.sqrt(x * x + z * z) }, 1 / 60)
+	return G.Describe(other).Weights
+end
+for _ = 1, 3 do
+	w = weights(0, 10)
+	assert(near(w.Walk, 0.5) and near(w.Run, 0.5), 'a repeated sample gives the same weights')
+	local o = otherWeights(6, 0)
+	assert(near(o.StrafeRight, 1) and o.Walk == 0, 'the other runtime keeps its own sample')
+end
+w = weights(0, 14)
+assert(near(w.Run, 1) and w.Walk == 0, 'a changed sample is weighed again')
+
 local one = G.New(G.Compile(G.BlendSpace1D('Speed', {
 	{ Value = 0, Node = G.Clip('Walk') }, { Value = 8, Node = G.Clip('Run') },
 }, { Fallback = G.Empty() }), clips), animator)
