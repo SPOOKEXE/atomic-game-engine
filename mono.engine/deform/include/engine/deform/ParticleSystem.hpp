@@ -253,6 +253,20 @@ namespace engine::deform {
 		SolverKind Solver = SolverKind::XPBD;
 	};
 
+	// The most substeps an authored row may ask for each 1/60 s.
+	inline constexpr int MAX_SUBSTEPS_PER_SIXTIETH = 64;
+	// The longest step whose substeps are counted in full: a second. A longer
+	// one is junk, and takes a second's worth.
+	inline constexpr int MAX_SIXTIETHS_PER_STEP = 60;
+
+	// The substeps a step of `dt` seconds takes when a row asks for
+	// `perSixtieth` each 1/60 s: as many as keep every substep within
+	// 1/(60 x perSixtieth) s, and never fewer than `perSixtieth`, so a 30 tick
+	// server steps cloth, soft bodies and strands as finely as a 60 tick one.
+	// Exactly `perSixtieth` at 1/60 s and twice it at 1/30; a zero, negative or
+	// not finite `dt` takes one sixtieth's.
+	int SubstepsForStep(int perSixtieth, float dt);
+
 	// The particles and constraints of one cloth group or soft body, and the solver step.
 	class ParticleSystem {
 	  public:

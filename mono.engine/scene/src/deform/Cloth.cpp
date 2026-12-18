@@ -166,7 +166,7 @@ namespace engine::scene {
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
 			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in metres."},
 			{"Friction", "Friction against what the cloth touches, 0 to 1."},
-			{"Substeps", "Simulation steps per frame."},
+			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
 			{"Iterations", "Constraint solver passes per substep."},
 			{"Enabled", "Whether the lattices under this group are simulated."},
 			{"SelfCollision", "Keep the cloth from passing through itself."},

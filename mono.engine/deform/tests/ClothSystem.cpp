@@ -605,8 +605,9 @@ TEST_CASE("CollideParticles off lets a sheet through a ball and on pushes it bac
 }
 
 namespace {
-	// A table, a cloth on it under four cups, its right edge held by a handle:
-	// cloth and physics stepped together by the scheduler, as a game runs them.
+	// ClothBench's tablecloth: a table, a cloth on it hanging a stud past its
+	// edge under four cups, its right edge held by a handle: cloth and physics
+	// stepped together by the scheduler, as a game runs them.
 	struct Tablecloth {
 		ecs::Store Store{"tablecloth"};
 		ecs::Scheduler Scheduler;
@@ -641,14 +642,15 @@ namespace {
 		// With `faces`, as ClothBench sets it: the group meets parts with its
 		// faces and links too, and the cups are upright cylinders (round to the
 		// cloth), met on a face between particles rather than on particles.
-		Tablecloth(scene::ClothSolver solver, bool faces) {
+		Tablecloth(scene::ClothSolver solver, bool faces, int ticksPerSecond)
+			: TicksPerSecond(ticksPerSecond) {
 			scene::EnsureClassTree();
 			physics::PreparePhysicsWorld(Store);
 			physics::RegisterPhysicsSystems(Scheduler);
 			deform::RegisterClothSystem(Scheduler, false);
 			scene::PrepareGravity(Store);
 			scene::RegisterGravitySystem(Scheduler);
-			Top = Part(core::Vector3(-1, 2, 0), core::Vector3(10, 4, 5), true, 0.25f);
+			Top = Part(core::Vector3(-2, 2, 0), core::Vector3(8, 4, 5), true, 0.25f);
 			Group = Store.CreateInstance(scene::ClothGroupClass());
 			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
 			auto *group = Store.GetMutable<scene::ClothGroup>(Group);
@@ -675,11 +677,11 @@ namespace {
 			edge->Target = Puller;
 			edge->Edge = scene::ClothEdge::Right;
 			for (size_t k = 0; k < Cups.size(); ++k) {
-				Cups[k] = Part(PLACES[k], core::Vector3(0.8f, 0.8f, 0.8f), false, 1.0f);
+				Cups[k] = Part(PLACES[k], core::Vector3(1.0f, 0.8f, 0.8f), false, 1.0f);
 				if (faces) Write(Cups[k], "Shape", core::Name("Cylinder"));
-				// Set down 4.6 up over its place, standing.
-				const core::CFrame at(PLACES[k] + core::Vector3(0, 4.6f, 0));
-				Write(Cups[k], "CFrame", faces ? at * core::CFrame::Angles(0, 0, 1.5707963f) : at);
+				// A stud tall, set down 4.65 up over its place, standing.
+				const core::CFrame at(PLACES[k] + core::Vector3(0, 4.65f, 0));
+				Write(Cups[k], "CFrame", at * core::CFrame::Angles(0, 0, 1.5707963f));
 			}
 		}
 
@@ -690,10 +692,10 @@ namespace {
 			if (!Store.SetProperty(Puller, core::Name("CFrame"), &at, sizeof(at))) Wild++;
 		}
 		void Run(float seconds, float from, float to) {
-			const int ticks = int(seconds * 60.0f + 0.5f);
+			const int ticks = int(seconds * float(TicksPerSecond) + 0.5f);
 			for (int i = 0; i < ticks; ++i) {
 				PullTo(from + (to - from) * float(i + 1) / float(ticks));
-				Scheduler.Tick(Store, 1.0f / 60.0f);
+				Scheduler.Tick(Store, 1.0f / float(TicksPerSecond));
 				if (!Sane()) Wild++;
 			}
 		}
@@ -707,8 +709,22 @@ namespace {
 		void Pull() {
 			Run(1.0f, START, START);
 			Rested = Placed();
+			const std::span<const core::Vector3> rest = deform::ParticlesOf(Store, Cloth)->Positions;
+			const std::vector<core::Vector3> laid(rest.begin(), rest.end());
 			Run(4.0f, START, 0);
 			Ridden = Placed();
+			// How far each cup ran ahead of or behind the cloth under it: the
+			// particle nearest it now, against where that particle lay at rest.
+			const std::span<const core::Vector3> pulled = deform::ParticlesOf(Store, Cloth)->Positions;
+			for (size_t k = 0; k < Cups.size(); ++k) {
+				size_t nearest = 0;
+				float best = std::numeric_limits<float>::max();
+				for (size_t i = 0; i < pulled.size(); ++i) {
+					const float x = pulled[i].X - Ridden[k].X, z = pulled[i].Z - Ridden[k].Z;
+					if (x * x + z * z < best) best = x * x + z * z, nearest = i;
+				}
+				Slip[k] = std::abs((Ridden[k].X - Rested[k].X) - (pulled[nearest].X - laid[nearest].X));
+			}
 			// Stood still a moment, so what moves next is the yank's.
 			Run(0.25f, 0, 0);
 			Stood = Placed();
@@ -717,7 +733,11 @@ namespace {
 			Run(1.0f, 9, 9);
 			Yanked = Placed();
 		}
+		// The server's tick rate. Substeps count per 1/60 s, so a 30 tick
+		// server steps the cloth as finely as a 60 tick one.
+		int TicksPerSecond = 60;
 		std::array<core::Vector3, 4> Rested, Ridden, Stood, Yanked;
+		std::array<float, 4> Slip{};
 		// Ticks that ended with something thrown.
 		int Wild = 0;
 		// Nothing thrown: every cup slow and above the floor, the cloth whole.
@@ -744,12 +764,16 @@ TEST_CASE(
 	struct Table {
 		scene::ClothSolver Solver;
 		bool Edge;
+		int TicksPerSecond;
 		std::unique_ptr<Tablecloth> World;
 	};
 	std::vector<Table> tables;
-	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
-		for (const bool edge : {false, true})
-			tables.push_back({solver, edge, std::make_unique<Tablecloth>(solver, edge)});
+	for (const int ticksPerSecond : {60, 30})
+		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+			for (const bool edge : {false, true})
+				tables.push_back(
+					{solver, edge, ticksPerSecond, std::make_unique<Tablecloth>(solver, edge, ticksPerSecond)}
+				);
 	{
 		std::vector<std::jthread> threads;
 		for (const Table &table : tables)
@@ -761,20 +785,27 @@ TEST_CASE(
 	for (const Table &table : tables) {
 		Tablecloth &world = *table.World;
 		world.Store.BindToCallingThread();
-		INFO((table.Solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << (table.Edge ? " edge" : " point"));
+		INFO(
+			(table.Solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
+			<< (table.Edge ? " edge" : " point") << " at " << table.TicksPerSecond << " ticks a second"
+		);
 		CHECK(world.Wild == 0);
 		for (size_t k = 0; k < 4; ++k) {
 			INFO("cup " << k);
 			// Resting on the cloth, which rests on the table: the cloth's
 			// thickness twice over the table top (4) and the cup's half, less a
 			// tick's fall.
-			CHECK(world.Rested[k].Y > 4.47f);
-			CHECK(world.Rested[k].Y < 4.55f);
+			CHECK(world.Rested[k].Y > 4.57f);
+			CHECK(world.Rested[k].Y < 4.65f);
 			// A slow pull of 2 studs: the grippy cups ride the cloth along and
-			// stay on it, never ahead of it.
+			// stay on it, never ahead of it, and slip on the cloth under them
+			// by under 0.1 under XPBD (0.051 measured; 0.86 at 30 ticks when
+			// a tick took the substeps of a 60 tick one) and 0.35 under VBD,
+			// whose contacts give (0.32).
 			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X > 1.5f);
 			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X < 2.2f);
-			CHECK(world.Ridden[k].Y > 4.47f);
+			CHECK(world.Slip[k] < (table.Solver == scene::ClothSolver::VBD ? 0.35f : 0.1f));
+			CHECK(world.Ridden[k].Y > 4.57f);
 			CHECK(std::abs(world.Yanked[k].X - world.Stood[k].X) < 1.5f);
 			CHECK(world.Yanked[k].Y > 4.3f);
 		}

@@ -1374,7 +1374,7 @@ namespace engine::deform {
 			settings.Damping = settingsRow.Damping;
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;
-			settings.Substeps = std::max<int>(1, settingsRow.Substeps);
+			settings.Substeps = SubstepsForStep(settingsRow.Substeps, dt);
 			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
 			settings.SelfCollision = settingsRow.SelfCollision;
 			settings.Solver = detail::SolverOf(settingsRow.Solver);

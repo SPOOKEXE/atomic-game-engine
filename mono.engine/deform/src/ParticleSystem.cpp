@@ -274,6 +274,15 @@ namespace engine::deform {
 		normal = frame.VectorToWorldSpace(normal);
 	}
 
+	int SubstepsForStep(int perSixtieth, float dt) {
+		const int each = std::clamp(perSixtieth, 1, MAX_SUBSTEPS_PER_SIXTIETH);
+		if (!(dt > 0.0f) || !std::isfinite(dt)) return each;
+		const float sixtieths = std::min(dt * 60.0f, float(MAX_SIXTIETHS_PER_STEP));
+		// Less a hundredth of a substep, so a tick of 1/60 s rounded to a float
+		// (1.0000001 sixtieths) is not given one more.
+		return std::max(each, int(std::ceil(float(each) * sixtieths - 0.01f)));
+	}
+
 	size_t ParticleSystem::Step(
 		float dt,
 		const Settings &settings,
@@ -282,7 +291,8 @@ namespace engine::deform {
 		const PlaneSource &planes
 	) {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
-		const int substeps = std::clamp(settings.Substeps, 1, 64);
+		const int substeps =
+			std::clamp(settings.Substeps, 1, MAX_SUBSTEPS_PER_SIXTIETH * MAX_SIXTIETHS_PER_STEP);
 		const float h = dt / float(substeps);
 		std::optional<PhaseTimer> readying(std::in_place, Profile, StepPhase::Predict);
 

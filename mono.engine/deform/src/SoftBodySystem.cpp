@@ -1930,7 +1930,7 @@ namespace engine::deform {
 			settings.SelfCollision = job.SelfCollision;
 			settings.EdgeCollision = job.EdgeCollision;
 			settings.Solver = job.Solver;
-			settings.Substeps = std::clamp(row.Substeps, 1, 64);
+			settings.Substeps = SubstepsForStep(row.Substeps, dt);
 			settings.Iterations = std::clamp(row.Iterations, 1, 64);
 			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;

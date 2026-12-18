@@ -34,7 +34,7 @@
 namespace engine::deform {
 
 	namespace {
-		// 480 substeps a second at a 60 Hz tick: a thread's segments are short.
+		// Each 1/60 s, 480 substeps a second: a thread's segments are short.
 		constexpr int STRAND_SUBSTEPS = 8;
 		constexpr int STRAND_ITERATIONS = 2;
 		// How far past its rest length a segment is left after each substep.
@@ -472,7 +472,7 @@ namespace engine::deform {
 			settings.Wind = row.Wind;
 			settings.WindDrag = row.WindDrag;
 			settings.Damping = row.Damping;
-			settings.Substeps = STRAND_SUBSTEPS;
+			settings.Substeps = SubstepsForStep(STRAND_SUBSTEPS, dt);
 			settings.Iterations = STRAND_ITERATIONS;
 			settings.Friction = STRAND_FRICTION;
 			settings.EdgeCollision = true;

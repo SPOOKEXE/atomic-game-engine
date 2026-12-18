@@ -174,8 +174,10 @@ namespace engine::deform::detail {
 		step->Seconds = seconds;
 		// The CPU's passes over its links, each a substep of its own: the same
 		// work, and links solved by colour stretch about half as far with it.
-		step->Substeps =
-			uint32_t(std::clamp(settings.Substeps, 1, 64) * std::clamp(settings.Iterations, 1, 64));
+		step->Substeps = uint32_t(
+			std::clamp(settings.Substeps, 1, MAX_SUBSTEPS_PER_SIXTIETH * MAX_SIXTIETHS_PER_STEP) *
+			std::clamp(settings.Iterations, 1, 64)
+		);
 		step->Gravity = settings.Gravity;
 		step->Wind = settings.Wind;
 		step->WindDrag = settings.WindDrag;

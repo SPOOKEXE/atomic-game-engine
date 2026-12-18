@@ -52,6 +52,29 @@ namespace {
 	}
 }
 
+TEST_CASE("substeps count each 1/60 s, so every tick rate steps alike", "[deform]") {
+	// A 60 tick server's step, as a float, takes exactly what the row asks.
+	for (int each = 1; each <= MAX_SUBSTEPS_PER_SIXTIETH; ++each)
+		CHECK(SubstepsForStep(each, 1.0f / 60.0f) == each);
+	CHECK(SubstepsForStep(10, 1.0f / 30.0f) == 20);
+	CHECK(SubstepsForStep(4, 1.0f / 20.0f) == 12);
+	// Not a whole number of sixtieths: no substep longer than 1/240 s.
+	CHECK(SubstepsForStep(4, 1.0f / 50.0f) == 5);
+	CHECK(SubstepsForStep(4, 1.0f / 45.0f) == 6);
+	// Shorter steps keep what the row asks.
+	CHECK(SubstepsForStep(4, 1.0f / 120.0f) == 4);
+	// Junk: rows outside 1 to 64, and steps that are not a length of time.
+	CHECK(SubstepsForStep(0, 1.0f / 60.0f) == 1);
+	CHECK(SubstepsForStep(-3, 1.0f / 30.0f) == 2);
+	CHECK(SubstepsForStep(500, 1.0f / 60.0f) == MAX_SUBSTEPS_PER_SIXTIETH);
+	CHECK(SubstepsForStep(4, 0.0f) == 4);
+	CHECK(SubstepsForStep(4, -1.0f) == 4);
+	CHECK(SubstepsForStep(4, std::nanf("")) == 4);
+	CHECK(SubstepsForStep(4, INFINITY) == 4);
+	// A step past a second takes a second's worth.
+	CHECK(SubstepsForStep(4, 30.0f) == 4 * MAX_SIXTIETHS_PER_STEP);
+}
+
 TEST_CASE("a rigid chain swings down and keeps its length", "[deform]") {
 	ParticleSystem chain = Chain(6);
 	Settings settings;

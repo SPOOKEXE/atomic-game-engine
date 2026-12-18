@@ -2021,9 +2021,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 	for k, hand in wringHands do
 		hand.CFrame = WringHand(if k == 1 then -1 else 1, stationElapsed)
 	end
-	-- Every other frame, so a crossing still shows as a change of side.
+	-- Every 1/30 s whatever the tick rate, so a crossing still shows as a
+	-- change of side but a particle that went round the other towel's edge
+	-- is not read as one: every other tick of a 30 tick server counted 2
+	-- such where every tick counted none.
 	wringFrame += 1
-	if wringFrame % 2 == 0 then
+	if wringFrame % math.max(1, math.round(1 / (30 * dt))) == 0 then
 		local a, b = towels[1]:GetParticles(), towels[2]:GetParticles()
 		if #a == WRING_COLUMNS * WRING_ROWS and #b == #a then
 			local now = {}

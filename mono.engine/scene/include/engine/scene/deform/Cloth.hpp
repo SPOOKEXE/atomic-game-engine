@@ -115,6 +115,7 @@ namespace engine::scene {
 		// Distance kept from parts and, with SelfCollision, from itself.
 		float Thickness = 0.05f;
 		float Friction = 0.3f;
+		// Substeps each 1/60 s, 1 to 64: a 30 Hz tick takes twice as many.
 		int32_t Substeps = 4;
 		int32_t Iterations = 2;
 		bool Enabled = true;
