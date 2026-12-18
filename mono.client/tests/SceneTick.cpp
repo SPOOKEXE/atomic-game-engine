@@ -64,6 +64,7 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/Universe.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1094,6 +1095,33 @@ TEST_CASE("the hallway camera and NPC cross doorways in a standalone client", "[
 	}
 	CHECK(returning);
 	CHECK(CrossesDoorway(session, root, 0, 30.0f, 360));
+}
+
+TEST_CASE(
+	"the placeholder camera over a town wider than the rebase distance moves the origin once",
+	"[demo][streaming]"
+) {
+	// The placeholder orbit sits past StreamedTown's rebase distance. Written
+	// at fixed local coordinates it dragged the origin a step out every tick
+	// and shifted the whole world each time; kept at one place in the world it
+	// moves the origin to itself once and then rests.
+	Session session("StreamedTown.luau");
+	const engine::ecs::Entity camera = session.World.Resource<ActiveCamera>()->Entity;
+	REQUIRE(camera != engine::ecs::NULL_ENTITY);
+
+	session.Tick(4);
+	const uint32_t settled = engine::world::WorldOriginOf(session.World).Shifts;
+	CHECK(settled <= 1);
+	const engine::world::WorldPoint before =
+		engine::world::WorldPointOf(session.World, session.World.Get<Transform>(camera)->Frame.Position);
+
+	session.Tick(30);
+	CHECK(engine::world::WorldOriginOf(session.World).Shifts == settled);
+	const engine::world::WorldPoint after =
+		engine::world::WorldPointOf(session.World, session.World.Get<Transform>(camera)->Frame.Position);
+	CHECK(after.X == Approx(before.X).margin(0.01));
+	CHECK(after.Y == Approx(before.Y).margin(0.01));
+	CHECK(after.Z == Approx(before.Z).margin(0.01));
 }
 
 namespace {

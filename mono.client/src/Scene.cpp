@@ -73,6 +73,7 @@
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
 #include <engine/world/Postbox.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <client/Replicated.hpp>
@@ -195,7 +196,14 @@ namespace client {
 				std::sin(angle) * distance,
 			};
 
-			store.Set(entity, Transform{CFrame::LookAt(eye, Vector3::Zero)});
+			// The orbit is around the world's zero, not the origin's: a camera
+			// written at fixed local coordinates past the rebase distance drags
+			// the origin a step further out every tick, and every tick shifts
+			// the whole world after it.
+			const engine::world::WorldOrigin origin = engine::world::WorldOriginOf(store);
+			const Vector3 localEye = engine::world::LocalPositionOf(origin, {eye.X, eye.Y, eye.Z});
+			const Vector3 localCentre = engine::world::LocalPositionOf(origin, {});
+			store.Set(entity, Transform{CFrame::LookAt(localEye, localCentre)});
 
 			if (engine::scene::Camera *lens = store.GetMutable<engine::scene::Camera>(entity)) {
 				// The far plane follows the orbit rather than being a constant,
