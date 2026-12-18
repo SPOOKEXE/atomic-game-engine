@@ -115,6 +115,41 @@ namespace engine::replication {
 		}
 
 		constexpr size_t LARGEST_CHUNK = net::Packet::MAXIMUM_MESSAGE_BYTES - MESSAGE_OVERHEAD;
+
+		// Whether entities carry any of one slot's suppressing tags. See
+		// `SuppressWhenTagged`.
+		//
+		// **Decided once per table, not per tag per row.** `scene.Transform` has
+		// seven tags and StressPhysics offers it 100,000 rows a tick; rows come
+		// table by table, so the last table's answer is nearly always the one
+		// asked for, and a row costs the one lookup a single tag cost before:
+		// in the 20,000-mover link bench `Authority::GatherRows` took 0.64 to
+		// 0.67 ms with seven tags against 0.70 to 0.71 with only the limb tag.
+		class SuppressorCheck {
+		  public:
+			SuppressorCheck(const ecs::Store &store, std::span<const ecs::ComponentId> tags)
+				: Store_(store), Tags_(tags) {}
+
+			bool operator()(ecs::Entity entity) {
+				if (Tags_.empty()) return false;
+				if (Tags_.size() == 1) return Store_.HasComponent(entity, Tags_.front());
+				const std::span<const ecs::ComponentId> carried = Store_.ComponentsOf(entity);
+				if (Primed_ && carried.data() == Table_) return Carries_;
+				Primed_ = true;
+				Table_ = carried.data();
+				Carries_ = std::ranges::any_of(Tags_, [&carried](ecs::ComponentId tag) {
+					return std::binary_search(carried.begin(), carried.end(), tag);
+				});
+				return Carries_;
+			}
+
+		  private:
+			const ecs::Store &Store_;
+			std::span<const ecs::ComponentId> Tags_;
+			const ecs::ComponentId *Table_ = nullptr;
+			bool Primed_ = false;
+			bool Carries_ = false;
+		};
 	}
 
 	namespace {
@@ -389,7 +424,12 @@ namespace engine::replication {
 			return;
 		}
 
-		Suppressors[static_cast<size_t>(std::distance(Components.begin(), at))] = tag;
+		std::vector<core::Name> &tags =
+			Suppressors[static_cast<size_t>(std::distance(Components.begin(), at))];
+		if (!tag.IsValid())
+			tags.clear();
+		else if (std::ranges::find(tags, tag) == tags.end())
+			tags.push_back(tag);
 	}
 
 	bool Authority::Replicated(core::Name component) const {
@@ -744,10 +784,12 @@ namespace engine::replication {
 			// skips a component this process has not registered - and using its
 			// indices for anything slot-shaped is how the wrong component gets
 			// filtered. See `SuppressWhenTagged`.
-			ResolvedSuppressors.assign(Components.size(), ecs::ComponentId{});
+			ResolvedSuppressors.resize(Components.size());
 			for (size_t slot = 0; slot < Suppressors.size(); slot++) {
-				if (Suppressors[slot].IsValid()) {
-					ResolvedSuppressors[slot] = ecs::Components::Find(Suppressors[slot]);
+				ResolvedSuppressors[slot].clear();
+				for (const core::Name tag : Suppressors[slot]) {
+					const ecs::ComponentId id = ecs::Components::Find(tag);
+					if (id.IsValid()) ResolvedSuppressors[slot].push_back(id);
 				}
 			}
 		}
@@ -1078,8 +1120,10 @@ namespace engine::replication {
 			crossing.Codes.clear();
 			if (!crossing.Sendable || crossing.Resource) continue;
 
-			const ecs::ComponentId suppressor =
-				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
+			const std::span<const ecs::ComponentId> suppressors =
+				slot < ResolvedSuppressors.size()
+					? std::span<const ecs::ComponentId>(ResolvedSuppressors[slot])
+					: std::span<const ecs::ComponentId>();
 			const bool poses = crossing.Pose && Detection[slot] == ChangeDetection::Observed;
 
 			// Another authority over this store has already encoded the same rows.
@@ -1089,10 +1133,12 @@ namespace engine::replication {
 				if (source == this) continue;
 				for (size_t other = 0; other < source->Crossings.size() && !copied; ++other) {
 					const Crossing &candidate = source->Crossings[other];
-					const ecs::ComponentId theirs = other < source->ResolvedSuppressors.size()
-														? source->ResolvedSuppressors[other]
-														: ecs::ComponentId{};
-					if (!candidate.Pose || candidate.Id != crossing.Id || theirs != suppressor ||
+					const std::span<const ecs::ComponentId> theirs =
+						other < source->ResolvedSuppressors.size()
+							? std::span<const ecs::ComponentId>(source->ResolvedSuppressors[other])
+							: std::span<const ecs::ComponentId>();
+					if (!candidate.Pose || candidate.Id != crossing.Id ||
+						!std::ranges::equal(theirs, suppressors) ||
 						candidate.CodesIdentity != store.Identity() ||
 						candidate.CodesVersion != crossing.ObservedVersion)
 						continue;
@@ -1103,9 +1149,10 @@ namespace engine::replication {
 			}
 
 			if (!copied) {
+				SuppressorCheck suppressed(store, suppressors);
 				const auto add = [&](ecs::Entity entity, const void *value) {
 					if (value == nullptr) return;
-					if (suppressor.IsValid() && store.HasComponent(entity, suppressor)) return;
+					if (suppressed(entity)) return;
 					crossing.Rows.push_back({entity.Id, static_cast<const std::byte *>(value)});
 				};
 				if (Detection[slot] == ChangeDetection::Signature) {
@@ -1771,8 +1818,12 @@ namespace engine::replication {
 		const auto retainSlot = [&](size_t slot) {
 			const Crossing &crossing = Crossings[slot];
 			if (!crossing.Sendable) return;
-			const ecs::ComponentId suppressor =
-				slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
+			SuppressorCheck suppressed(
+				store,
+				slot < ResolvedSuppressors.size()
+					? std::span<const ecs::ComponentId>(ResolvedSuppressors[slot])
+					: std::span<const ecs::ComponentId>()
+			);
 			OutstandingSet &unconfirmed = client.Unconfirmed[slot];
 			const auto owe = [tick](Outstanding &pending, bool removed) {
 				// An acknowledgement for the superseded value cannot cover this change.
@@ -1785,7 +1836,7 @@ namespace engine::replication {
 			if (resource && crossing.ResourceChanged) owe(unconfirmed[0], true);
 			for (const uint64_t removed : crossing.Removed) {
 				if (!client.Known.contains(removed)) continue;
-				if (suppressor.IsValid() && store.HasComponent(ecs::Entity{removed}, suppressor)) continue;
+				if (suppressed(ecs::Entity{removed})) continue;
 				owe(unconfirmed[removed], true);
 			}
 
@@ -2374,11 +2425,9 @@ namespace engine::replication {
 		// day somebody forgot. Membership is on the wire, so the cheap answer
 		// is simply not to name the entity.
 		const auto derives = [this, &store](ecs::Entity entity) {
-			for (const ecs::ComponentId tag : ResolvedSuppressors) {
-				if (tag.IsValid() && store.HasComponent(entity, tag)) {
-					return true;
-				}
-			}
+			for (const std::vector<ecs::ComponentId> &tags : ResolvedSuppressors)
+				for (const ecs::ComponentId tag : tags)
+					if (store.HasComponent(entity, tag)) return true;
 			return false;
 		};
 
@@ -2874,11 +2923,12 @@ namespace engine::replication {
 				// The tag that takes this component's rows off the wire per
 				// entity, or invalid when this slot has none. The survey has
 				// already left such rows out of `Rows`. See `SuppressWhenTagged`.
-				const ecs::ComponentId suppressor =
-					slot < ResolvedSuppressors.size() ? ResolvedSuppressors[slot] : ecs::ComponentId{};
-				const auto derivedThere = [&](const ecs::Entity entity) {
-					return suppressor.IsValid() && store.HasComponent(entity, suppressor);
-				};
+				SuppressorCheck derivedThere(
+					store,
+					slot < ResolvedSuppressors.size()
+						? std::span<const ecs::ComponentId>(ResolvedSuppressors[slot])
+						: std::span<const ecs::ComponentId>()
+				);
 
 				if (!crossing.Removed.empty()) {
 					lane.Joining.clear();

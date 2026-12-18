@@ -3627,6 +3627,14 @@ studio-replication-stress-bench samples="3" build_preset="bench":
     cmake --build --preset {{build_preset}} --target bench_studio
     ./.cache/build/{{build_preset}}/bench/bench_studio --suite studio.bench.replicationstress --samples {{samples}}
 
+# ClothBench through a Studio Play link, with the authority drawing its cloth and without.
+[group('bench-network')]
+[doc("Measure what a presenting Play authority's cloth costs the Studio link against a real server's.")]
+studio-cloth-play-bench samples="3" build_preset="bench":
+    cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_studio
+    ./.cache/build/{{build_preset}}/bench/bench_studio --suite studio.bench.clothplay --samples {{samples}}
+
 # Interface benchmarks.
 
 # Headless ImGui layout and geometry hashing; this does not open a GPU device.

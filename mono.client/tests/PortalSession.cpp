@@ -115,10 +115,8 @@ static void RunPortalSuccessor(int outcome) {
 			listener->Authority().Replicate(
 				core::Name(component.Name), component.Detection, component.Resource
 			);
-			if (!component.Suppressor.empty())
-				listener->Authority().SuppressWhenTagged(
-					core::Name(component.Name), core::Name(component.Suppressor)
-				);
+			for (const std::string_view tag : component.Suppressors)
+				listener->Authority().SuppressWhenTagged(core::Name(component.Name), core::Name(tag));
 		}
 	};
 	configure(&from);

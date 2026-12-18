@@ -132,8 +132,8 @@ namespace {
 			);
 			for (const auto &component : engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
-				if (!component.Suppressor.empty())
-					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
+				for (const std::string_view tag : component.Suppressors)
+					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(tag));
 			}
 			REQUIRE(client::BuildReplicatedWorld(Replica, ReplicaSystems, {}) != nullptr);
 			if (simulates) {
@@ -437,8 +437,8 @@ namespace {
 			);
 			for (const auto &component : engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
-				if (!component.Suppressor.empty())
-					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
+				for (const std::string_view tag : component.Suppressors)
+					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(tag));
 			}
 			REQUIRE(client::BuildReplicatedWorld(Replica, ReplicaSystems, {}) != nullptr);
 			Replica.SetAdoptOnly(true);

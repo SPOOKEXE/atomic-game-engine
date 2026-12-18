@@ -94,7 +94,7 @@ namespace engine::replication {
 		// Whether this slot is a world-scoped resource rather than entity rows.
 		bool Resource = false;
 
-		// The component whose presence on an entity takes *this* component's
+		// The components whose presence on an entity takes *this* component's
 		// deltas off the wire for that entity, or empty for none.
 		//
 		// **Here rather than at each host, because there are two hosts.**
@@ -103,15 +103,17 @@ namespace engine::replication {
 		// difference between playing in the editor and playing for real - which
 		// is the hardest kind of bug to see, because both look correct alone.
 		//
-		// Empty for every row but two, and the second one is not about
-		// bandwidth. `gui.Label` is suppressed by `gui.Entry` because a
-		// `TextBox` is a box somebody types into: `gui::Type` writes the text in
-		// the replica, so the two ends are *meant* to disagree and an authority
-		// going on offering its own copy would wipe a half-typed word. See
-		// `Authority::SuppressWhenTagged`.
+		// Empty for every row but four. `gui.Label` is suppressed by
+		// `gui.Entry`, and that one is not about bandwidth: a `TextBox` is a
+		// box somebody types into, `gui::Type` writes the text in the replica,
+		// so the two ends are *meant* to disagree and an authority going on
+		// offering its own copy would wipe a half-typed word. `scene.Transform`,
+		// `scene.Bounds` and `scene.EditableMesh` are suppressed on a cloth,
+		// strand or soft body, whose drawing each presenting machine makes from
+		// its own simulation. See `Authority::SuppressWhenTagged`.
 		//
 		// @since v0.15
-		std::string_view Suppressor;
+		std::span<const std::string_view> Suppressors;
 	};
 
 	// Whether a component is deliberately kept off the wire.

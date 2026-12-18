@@ -14,6 +14,7 @@
 #include "PlayedInput.hpp"
 
 #include <engine/core/Paths.hpp>
+#include <engine/deform/ClothSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -48,6 +49,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
+#include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -77,6 +79,7 @@
 #include <array>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
+#include <cmath>
 #include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -3637,4 +3640,108 @@ TEST_CASE(
 		first.Stop(fixture.Worlds);
 		second.Stop(fixture.Worlds);
 	}
+}
+
+TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[studio][playlink]") {
+	// **The default Play layout shows the server, so its world presents.** Its
+	// cloth then writes a mesh, a transform and a box every tick for its own
+	// panel, and the client steps and draws its own cloth. Against the same
+	// scene served by an authority that draws nothing, as a real server, the
+	// link must carry the same bytes every tick, and what the client needs (a
+	// part the cloth hangs from, an authored colour and setting) must still
+	// cross.
+	struct Run {
+		std::vector<size_t> Bytes;
+		size_t Chunks = 0;
+		Vector3 ClientPole;
+		engine::core::Color3 ClientColour;
+		Vector3 ClientWind;
+		bool ServerDrew = false;
+		bool ClientDrew = false;
+		bool ClientDrawsItsOwn = false;
+	};
+	const auto run = [](bool present) {
+		Run out;
+		Fixture fixture;
+		engine::scene::RegisterSceneClasses();
+		Entity pole, group, lattice;
+		fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
+			engine::deform::RegisterClothSystem(systems, present);
+			pole = store.CreateInstance(engine::scene::PartClass());
+			store.GetMutable<Transform>(pole)->Frame = CFrame(Vector3(0, 11, 0));
+			group = store.CreateInstance(engine::scene::ClothGroupClass());
+			store.GetMutable<engine::scene::ClothGroup>(group)->CollideWithParts = false;
+			lattice = store.CreateInstance(engine::scene::ClothLatticeClass());
+			REQUIRE(store.SetParent(lattice, group));
+			auto *row = store.GetMutable<engine::scene::ClothLattice>(lattice);
+			// 24 by 24 doubled is 1,152 vertices: a mesh no delta message holds.
+			row->Columns = row->Rows = 24;
+			row->Width = row->Height = 4;
+			row->Origin = CFrame(Vector3(0, 10, 0));
+			const Entity anchor = store.CreateInstance(engine::scene::ClothAnchorClass());
+			REQUIRE(store.SetParent(anchor, lattice));
+			store.GetMutable<engine::scene::ClothAnchor>(anchor)->Target = pole;
+		});
+		PlayLink link;
+		std::string error;
+		REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+		const auto chunk = static_cast<size_t>(engine::replication::MessageKind::SnapshotChunk);
+		for (int frame = 0; frame < 90; ++frame) {
+			// The pole swings the cloth, and halfway an author recolours it and
+			// sets a wind: authoritative state the client needs.
+			fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
+				store.GetMutable<Transform>(pole)->Frame =
+					CFrame(Vector3(std::sin(static_cast<float>(frame) * 0.1f), 11, 0));
+				if (frame == 45) {
+					store.GetMutable<Visual>(lattice)->Tint = engine::core::Color3(1, 0, 0);
+					store.GetMutable<engine::scene::ClothGroup>(group)->Wind = Vector3(5, 0, 0);
+				}
+			});
+			fixture.Step(link);
+			out.Bytes.push_back(link.Report().Bytes);
+			out.Chunks += link.Report().Downstream.Messages[chunk];
+		}
+		fixture.Worlds.Enter(fixture.Authority, [&](const Store &store) {
+			out.ServerDrew = !store.Get<engine::scene::EditableMesh>(lattice)->Positions.empty();
+		});
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
+			out.ClientPole = store.Get<Transform>(pole)->Frame.Position;
+			out.ClientColour = store.Get<Visual>(lattice)->Tint;
+			out.ClientWind = store.Get<engine::scene::ClothGroup>(group)->Wind;
+			const auto &drawn = store.Get<engine::scene::EditableMesh>(lattice)->Positions;
+			out.ClientDrew = !drawn.empty();
+			// The mesh holds the client's own particles, front sheet first.
+			const auto particles = engine::deform::ParticlesOf(store, lattice);
+			out.ClientDrawsItsOwn =
+				particles && drawn.size() == particles->Positions.size() * 2 &&
+				std::equal(particles->Positions.begin(), particles->Positions.end(), drawn.begin());
+		});
+		link.Stop(fixture.Worlds);
+		return out;
+	};
+	const Run shown = run(true);
+	const Run server = run(false);
+
+	CHECK(shown.ServerDrew);
+	CHECK_FALSE(server.ServerDrew);
+	CHECK(shown.ClientDrew);
+	CHECK(shown.ClientDrawsItsOwn);
+	// No mesh crosses as an overlay; only the join does, as for a real server.
+	CHECK(shown.Chunks == server.Chunks);
+	// Every tick weighs what a real server's does, but two. The first draw
+	// names the drawn mesh in the lattice's `Visual`, and the recolour sends
+	// that `Visual` with the name in it: the name the client's own draw
+	// writes, so the client holds the same row either way.
+	REQUIRE(shown.Bytes.size() == server.Bytes.size());
+	for (size_t frame = 2; frame < shown.Bytes.size(); ++frame) {
+		INFO("frame " << frame);
+		if (frame == 45)
+			CHECK(shown.Bytes[frame] - server.Bytes[frame] < 64);
+		else
+			CHECK(shown.Bytes[frame] == server.Bytes[frame]);
+	}
+	CHECK(shown.ClientPole.X == server.ClientPole.X);
+	CHECK(shown.ClientPole.X != 0.0f);
+	CHECK(shown.ClientColour == engine::core::Color3(1, 0, 0));
+	CHECK(shown.ClientWind == Vector3(5, 0, 0));
 }

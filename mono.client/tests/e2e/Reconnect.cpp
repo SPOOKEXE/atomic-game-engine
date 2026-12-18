@@ -95,10 +95,8 @@ namespace {
 				Listener->Authority().Replicate(
 					core::Name(component.Name), component.Detection, component.Resource
 				);
-				if (!component.Suppressor.empty())
-					Listener->Authority().SuppressWhenTagged(
-						core::Name(component.Name), core::Name(component.Suppressor)
-					);
+				for (const std::string_view tag : component.Suppressors)
+					Listener->Authority().SuppressWhenTagged(core::Name(component.Name), core::Name(tag));
 			}
 			Listener->OnUserMessage([this](replication::ClientId client, std::span<const std::byte> bytes) {
 				game::PortalSessionMessage admission;

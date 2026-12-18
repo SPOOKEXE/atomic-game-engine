@@ -216,9 +216,8 @@ namespace studio {
 			// After `Replicate`, which is what declares the slot this names. The
 			// editor applies the same filter as a real server, or playing in the
 			// editor and playing for real would send different rows.
-			if (!component.Suppressor.empty()) {
-				Server.SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
-			}
+			for (const std::string_view tag : component.Suppressors)
+				Server.SuppressWhenTagged(Name(component.Name), Name(tag));
 		}
 
 		// Cameras made by a server viewport belong to that viewport alone. The

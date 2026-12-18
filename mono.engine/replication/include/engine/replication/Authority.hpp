@@ -300,9 +300,13 @@ namespace engine::replication {
 		// is never audited, and it moves every tick, so the audit would have
 		// passed over it anyway.
 		//
+		// **Each call adds a tag, and any one of them suppresses the row.** A
+		// `scene.Transform` is derived on the far side for a character limb and
+		// for each of the deform drawables, and those are different tags.
+		//
 		// @param component The replicated component whose rows to filter.
-		// @param tag       The component whose presence suppresses them. An
-		//                  invalid name clears the filter.
+		// @param tag       A component whose presence suppresses them. An
+		//                  invalid name clears every tag of the component.
 		// @since v0.15
 		void SuppressWhenTagged(core::Name component, core::Name tag);
 
@@ -2020,20 +2024,21 @@ namespace engine::replication {
 		uint64_t ObservedSchemaRevision = 0;
 		uint64_t SchemaRevision = 1;
 
-		// Per slot, the tag whose presence suppresses that component's deltas for
-		// one entity, or an invalid name for none. See `SuppressWhenTagged`.
+		// Per slot, the tags whose presence suppresses that component's deltas
+		// for one entity, empty for none. See `SuppressWhenTagged`.
 		//
 		// Parallel to `Components` for the same reason `Detection` is: these are
 		// three facts about one slot, and a map keyed by name would be a second
 		// place the slot list could be wrong.
-		std::vector<core::Name> Suppressors;
+		std::vector<std::vector<core::Name>> Suppressors;
 
-		// The same list resolved to ids, refilled by `Survey` beside `Resolved`.
+		// The same lists resolved to ids, refilled by `Survey` beside `Resolved`.
+		// A tag no component is registered under is left out.
 		//
 		// Held rather than looked up in the delta loop because that loop runs per
 		// component per client per tick, and `Components::Find` is a hash of a
 		// string each time.
-		std::vector<ecs::ComponentId> ResolvedSuppressors;
+		std::vector<std::vector<ecs::ComponentId>> ResolvedSuppressors;
 
 		// Retain allocation capacity only. Every publication rebuilds all survey values.
 		WorldSurvey BearingScratch;

@@ -72,6 +72,12 @@ world decided it (layout results, keyboard focus, cameras).
   component, so a replica must register the module: one unknown component in a snapshot fails the join.
 - `gui.Label` on an entity with `gui.Entry` is left out of the delta and the audit, because a `TextBox` holds what a
   person is typing. The cost: a script's later write to `TextBox.Text` does not reach a joined client.
+- `scene.Transform`, `scene.Bounds` and `scene.EditableMesh` on a `ClothLattice`, `ClothStrand`, `SoftBody`,
+  `MeshSoftBody`, `MeshCloth` or `SoftTissue` are left out of the delta and the audit. Only a presenting deform system
+  writes them, and every client draws its own. A server never presents, but Studio's Play server does while a panel
+  shows it, and its meshes crossed as overlays every tick. A suppressed row still crosses once when its entity appears.
+- `SuppressWhenTagged` adds a tag per call and any one suppresses the row. Seven tags on `scene.Transform` cost no more
+  than one: the check is made once per table (`SuppressorCheck`).
 - Attributes cross per instance as changes against the revision that client holds, never as the whole table per tick.
 
 ## Deltas and acknowledgement

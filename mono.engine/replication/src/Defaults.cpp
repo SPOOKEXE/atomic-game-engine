@@ -28,6 +28,27 @@ namespace engine::replication {
 		// it up, sends the definition by name, and the join snapshot carries it
 		// so a sealed client can register it mid-session.
 		constexpr std::string_view SHARED_PREFIXES[] = {"scene.", "gui."};
+
+		// The tags that take a row's deltas off the wire, by component. See
+		// `ReplicatedComponent::Suppressors` and `DefaultReplicatedComponents`.
+		constexpr std::string_view DEFORM_DRAWABLES[] = {
+			"scene.ClothLattice",
+			"scene.ClothStrand",
+			"scene.SoftBody",
+			"scene.MeshSoftBody",
+			"scene.MeshCloth",
+			"scene.SoftTissue",
+		};
+		constexpr std::string_view DERIVED_POSES[] = {
+			"scene.CharacterLimb",
+			"scene.ClothLattice",
+			"scene.ClothStrand",
+			"scene.SoftBody",
+			"scene.MeshSoftBody",
+			"scene.MeshCloth",
+			"scene.SoftTissue",
+		};
+		constexpr std::string_view TYPED_LABELS[] = {"gui.Entry"};
 		// Copied authority weather records are named individually. Derived caches
 		// and listener receipt state remain private even though they share a module.
 		constexpr std::string_view WEATHER_COMPONENTS[] = {
@@ -671,16 +692,31 @@ namespace engine::replication {
 				// half of the trade and it is the same one Roblox makes from the
 				// other side, where the server's write lands on top of whatever
 				// somebody had typed.
-				const std::string_view suppressor = name == "scene.Transform" ? "scene.CharacterLimb"
-													: name == "gui.Label"	  ? "gui.Entry"
-																			  : std::string_view();
+				//
+				// **A cloth, strand or soft body is the third, and all three of
+				// its rows there are drawing.** Its `Transform`, `Bounds` and
+				// `EditableMesh` are written only by its deform system, and only
+				// on a machine that presents: a server never writes them, and a
+				// client writes its own over whatever arrived before it draws. A
+				// Studio Play server that a panel shows presents too, and sent
+				// each mesh as an oversized overlay every tick: ClothBench's link
+				// carried 620 KB a tick that its client wrote over. The class's
+				// own component is the tag, as `CharacterLimb` is for a limb. An
+				// `EditableMesh` a soft body deforms in place is not one of these:
+				// it is the author's mesh, and an edit of it must still cross.
+				const std::span<const std::string_view> suppressors =
+					name == "scene.Transform" ? std::span<const std::string_view>(DERIVED_POSES)
+					: name == "scene.Bounds" || name == "scene.EditableMesh"
+						? std::span<const std::string_view>(DEFORM_DRAWABLES)
+					: name == "gui.Label" ? std::span<const std::string_view>(TYPED_LABELS)
+										  : std::span<const std::string_view>();
 
 				found.push_back(
 					ReplicatedComponent{
 						name,
 						observed ? ChangeDetection::Observed : ChangeDetection::Signature,
 						resource,
-						suppressor,
+						suppressors,
 					}
 				);
 			}

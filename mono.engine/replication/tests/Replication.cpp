@@ -857,6 +857,47 @@ TEST_CASE("a tagged entity stops paying for a row the receiver derives", "[repli
 	CHECK(pair.Client.Get<Spot>(limb)->X == 2.0f);
 }
 
+TEST_CASE("any of a component's tags stops its deltas, observed or signed", "[replication]") {
+	// `scene.Transform` is derived on the far side for a limb and for each
+	// deform drawable, which are different tags. `Marked` and `Tag` stand in
+	// for two of them; the untagged row is the control.
+	const auto detection = GENERATE(ChangeDetection::Observed, ChangeDetection::Signature);
+	Pair pair;
+	pair.Authority_.Replicate(Name("replication_test.Spot"), detection);
+	pair.Authority_.Replicate(Name("replication_test.Marked"));
+	pair.Authority_.Replicate(Name("replication_test.Tag"));
+	pair.Authority_.SuppressWhenTagged(Name("replication_test.Spot"), Name("replication_test.Marked"));
+	pair.Authority_.SuppressWhenTagged(Name("replication_test.Spot"), Name("replication_test.Tag"));
+
+	const Entity plain = pair.Server.Create();
+	pair.Server.Set(plain, Spot{1, 0});
+	const Entity limb = pair.Server.Create();
+	pair.Server.Set(limb, Spot{2, 0});
+	pair.Server.Set(limb, Marked{1});
+	const Entity drawn = pair.Server.Create();
+	pair.Server.Set(drawn, Spot{3, 0});
+	pair.Server.Set(drawn, Tag{});
+	REQUIRE(pair.Join());
+
+	pair.Server.GetMutable<Spot>(plain)->X = 11;
+	pair.Server.GetMutable<Spot>(limb)->X = 22;
+	pair.Server.GetMutable<Spot>(drawn)->X = 33;
+	for (int beat = 0; beat < 4; beat++)
+		pair.Tick();
+	CHECK(pair.Client.Get<Spot>(plain)->X == 11);
+	CHECK(pair.Client.Get<Spot>(limb)->X == 2);
+	CHECK(pair.Client.Get<Spot>(drawn)->X == 3);
+
+	// An invalid name clears every tag, and the rows cross again.
+	pair.Authority_.SuppressWhenTagged(Name("replication_test.Spot"), Name());
+	pair.Server.GetMutable<Spot>(limb)->X = 23;
+	pair.Server.GetMutable<Spot>(drawn)->X = 34;
+	for (int beat = 0; beat < 4; beat++)
+		pair.Tick();
+	CHECK(pair.Client.Get<Spot>(limb)->X == 23);
+	CHECK(pair.Client.Get<Spot>(drawn)->X == 34);
+}
+
 TEST_CASE("an entity with no replicated component is not in the snapshot", "[replication]") {
 	// **A row with nothing in it still says how many entities the world holds.**
 	// Interest filters entities and `Replicate` filters components, and the

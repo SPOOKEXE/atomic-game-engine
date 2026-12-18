@@ -149,9 +149,8 @@ namespace {
 			for (const engine::replication::ReplicatedComponent &component :
 				 engine::replication::DefaultReplicatedComponents()) {
 				Server->Authority().Replicate(Name(component.Name), component.Detection, component.Resource);
-				if (!component.Suppressor.empty()) {
-					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(component.Suppressor));
-				}
+				for (const std::string_view tag : component.Suppressors)
+					Server->Authority().SuppressWhenTagged(Name(component.Name), Name(tag));
 			}
 
 			ReplicaScripts = client::BuildReplicatedWorld(Replica, ReplicaSystems, {});
@@ -514,8 +513,9 @@ TEST_CASE(
 	// the only class carrying a `gui.Entry`, so it is the tag that says "the two
 	// ends are meant to disagree about this row" - and an entity carrying it is
 	// out of the audit entirely, which is the other half of the same answer.
-	CHECK(Row("gui.Label")->Suppressor == "gui.Entry");
-	CHECK(Row("gui.Element")->Suppressor.empty());
+	REQUIRE(Row("gui.Label")->Suppressors.size() == 1);
+	CHECK(Row("gui.Label")->Suppressors.front() == "gui.Entry");
+	CHECK(Row("gui.Element")->Suppressors.empty());
 }
 
 TEST_CASE("a LocalScript authored on the authority runs on the client", "[client][replication][scripting]") {

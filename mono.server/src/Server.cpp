@@ -2066,11 +2066,10 @@ namespace server {
 			);
 
 			// After `Replicate`, which is what declares the slot this names.
-			if (!component.Suppressor.empty()) {
+			for (const std::string_view tag : component.Suppressors)
 				Replication->Authority().SuppressWhenTagged(
-					engine::core::Name(component.Name), engine::core::Name(component.Suppressor)
+					engine::core::Name(component.Name), engine::core::Name(tag)
 				);
-			}
 		}
 
 		// **The priority score, and it is the first thing ever to fill this
