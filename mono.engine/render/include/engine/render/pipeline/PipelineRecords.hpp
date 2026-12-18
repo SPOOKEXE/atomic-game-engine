@@ -129,6 +129,9 @@ namespace engine::render {
 		WormholeCubeTexels,
 		WormholeFarFaces,
 		WormholeTableUploadBytes,
+		// Marched mouths whose half-resolution exits were kept from an earlier
+		// frame instead of marched again.
+		WormholeExitsKept,
 
 		// On `Weather` records.
 		WeatherResidencyCacheHits,
@@ -253,7 +256,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 130;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 131;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
 
 	// The `core::Metrics` name a counter reports under.

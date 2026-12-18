@@ -35,6 +35,7 @@ namespace engine::render {
 			{RenderBoundary::Wormholes, "render.wormhole.cube_texels"},
 			{RenderBoundary::Wormholes, "render.wormhole.far_faces"},
 			{RenderBoundary::Wormholes, "render.wormhole.table_upload_bytes"},
+			{RenderBoundary::Wormholes, "render.wormhole.exits_kept"},
 			{RenderBoundary::Weather, "render.weather.residency_cache_hits"},
 			{RenderBoundary::Weather, "render.weather.refused_view_demands"},
 			{RenderBoundary::Weather, "render.weather.refused_refinements"},

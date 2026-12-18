@@ -22,6 +22,7 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/View.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/portal/PortalImageDemand.hpp>
 #include <engine/render/portal/PortalImageRuntime.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
@@ -1187,6 +1188,95 @@ namespace {
 		CHECK(greenRow < blueRow);
 	}
 
+	// A marched mouth's half-resolution exits are geometry alone, so a still
+	// camera on a still mouth keeps last frame's instead of marching again,
+	// whatever else moves, and the kept exits are the ones a march writes.
+	// Read through the exit output, which reports each pixel's exit.
+	void KeptExits(WormholeDevice &device) {
+		INFO("a still camera on a still mouth keeps its exits");
+		test_support::WormholeExitOutput.Arm();
+		struct Reset {
+			~Reset() {
+				test_support::WormholeExitOutput.Disarm();
+			}
+		} reset;
+		Renderer &renderer = device.Fixture.Render;
+		const ShapeCase &shapeCase = CASES[1];
+		REQUIRE(shapeCase.Shape == scene::WormholeShape::Disc);
+		const core::Vector3 mouthB{200.0f, 0.0f, 0.0f};
+		// A card beyond mouth B, moved between frames: its cube changes, the
+		// exits do not.
+		scene::DrawInstance card;
+		card.Source = 70;
+		card.Mesh = device.Card;
+		card.Frame = core::CFrame(
+			mouthB + core::Vector3{0.0f, 0.0f, 12.0f},
+			glm::angleAxis(std::numbers::pi_v<float>, glm::vec3(0, 1, 0))
+		);
+		card.HalfExtent = {4.0f, 4.0f, 0.01f};
+		card.Tint = {0.05f, 1.0f, 0.05f};
+		card.CastShadow = false;
+		SceneTarget target{EXTENT, EXTENT};
+		View view;
+		view.World = 4480;
+		view.WorldName = core::Name("wormhole.gpu.kept-exits.world");
+		view.Pipeline = device.Pipeline;
+		view.Target = &target;
+		view.Camera.FieldOfViewRadians = 1.0f;
+		view.Camera.NearPlane = 0.05f;
+		view.Camera.FarPlane = 400.0f;
+		view.Instances = std::span(&card, 1);
+		view.OverrideLighting = true;
+		scene::WormholeState pair;
+		pair.FrameB = core::CFrame{mouthB};
+		pair.EntityA = 1;
+		pair.EntityB = 2;
+		pair.Shape = shapeCase.Shape;
+		pair.Size = shapeCase.Size;
+		pair.Depth = shapeCase.Depth;
+		pair.Squash = shapeCase.Squash;
+		pair.Softness = shapeCase.Softness;
+		view.Lighting.Wormholes[0] = pair;
+		view.Lighting.WormholeCount = 1;
+
+		const core::CFrame still = core::CFrame::LookAt({0.3f, 0.2f, -4.0f}, {0.0f, 0.0f, 0.0f});
+		const core::CFrame moved = core::CFrame::LookAt({0.35f, 0.2f, -4.0f}, {0.0f, 0.0f, 0.0f});
+		RenderCounterReader work(renderer);
+		OverlayImage overlay;
+		// One frame from `camera`: how many mouths kept their exits, and the
+		// exit image.
+		const auto frame = [&](const core::CFrame &camera) {
+			view.CameraFrame = camera;
+			work.Reset();
+			(void)renderer.Render(std::span(&view, 1), overlay, nullptr, false);
+			const uint64_t kept = work[RenderCounter::WormholeExitsKept];
+			return std::pair{kept, CaptureHalf(renderer, OUTPUT, EXTENT, EXTENT)};
+		};
+		const auto [firstKept, marched] = frame(still);
+		CHECK(firstKept == 0);
+		const size_t lensed = size_t(std::count_if(marched.begin(), marched.end(), [](const glm::vec4 &exit) {
+			return exit.x > -8.0f;
+		}));
+		REQUIRE(lensed > EXTENT * EXTENT / 20);
+
+		card.Frame.Position = card.Frame.Position + core::Vector3{1.5f, 0.5f, 0.0f};
+		const auto [stillKept, kept] = frame(still);
+		CHECK(stillKept == 1);
+		CHECK(std::memcmp(kept.data(), marched.data(), kept.size() * sizeof(glm::vec4)) == 0);
+
+		const auto [movedKept, elsewhere] = frame(moved);
+		CHECK(movedKept == 0);
+		CHECK(std::memcmp(elsewhere.data(), marched.data(), elsewhere.size() * sizeof(glm::vec4)) != 0);
+		const auto [backKept, back] = frame(still);
+		CHECK(backKept == 0);
+		CHECK(std::memcmp(back.data(), marched.data(), back.size() * sizeof(glm::vec4)) == 0);
+
+		pair.FrameA = core::CFrame{core::Vector3{0.0f, 0.02f, 0.0f}};
+		view.Lighting.Wormholes[0] = pair;
+		CHECK(frame(still).first == 0);
+		std::cout << "wormhole kept exits: lensed=" << lensed << '\n';
+	}
+
 	// A nearer mouth's ambient light leaves a farther mouth's lens alone and adds to its light.
 	void OverlappingMouths(WormholeDevice &device) {
 		INFO("a nearer mouth's ambient light leaves a farther mouth's lens alone");
@@ -2342,4 +2432,9 @@ TEST_CASE("a doorway shows the far side where an unbroken room has it", "[render
 	BodyInFarMouth(device);
 	PartHalfwayThrough(device);
 	GlassBesideFarMouth(device);
+}
+
+TEST_CASE("a still camera on a still marched mouth keeps its exits", "[render][gpu][wormhole][.]") {
+	WormholeDevice device;
+	KeptExits(device);
 }

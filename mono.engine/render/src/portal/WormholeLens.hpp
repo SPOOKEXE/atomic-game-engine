@@ -187,7 +187,8 @@ namespace engine::render {
 		// x eye l, y eye rho, z eye along, w 1 when the eye is inside the flat radius.
 		glm::vec4 EyeLens{0.0f};
 		// x length samples, y angle samples; z 1 when sampler 4 holds the
-		// half-resolution exits instead of the table.
+		// half-resolution exits instead of the table, whose first texel is
+		// then texel xy of the image's half-resolution grid.
 		glm::vec4 Table{0.0f};
 		// Mode 3: the eye's surface point in the pair's library coordinates.
 		glm::vec4 EyeState{0.0f};

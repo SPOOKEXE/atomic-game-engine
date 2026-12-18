@@ -314,6 +314,29 @@ its own light shader, and skipping pixels a nearer mouth's lens covers.
 Steps per pixel count each 2x2 block's half-resolution ray once, plus every
 pixel that marched its own ray.
 
+Kept exits (2026-12-18). The half-resolution exits read only the pass
+uniforms (camera, mouth, shape), plus the scene depth where a sphere mouth
+drawn later covers the lens. Each marched mouth now has its own exit texture
+per viewport, sized to the texels its lens covers. A frame whose exit pass
+would get the same uniforms over the same texels, with no cover, keeps the
+last exits. It does not march them again or break the output pass around
+them (`render.wormhole.exits_kept`). Release build, 1280x720, RTX 4090, demo
+camera scripts, 5 s each, one binary with keeping switched off and on in turn:
+
+| Demo | `wormholes` GPU ms, marched again | kept |
+|---|---|---|
+| WormholeBalls (four marched mouths, inset view) | 1.67 | 0.26 |
+| WormholeHub (three box mouths) | 0.93 | 0.17 |
+
+More is saved than the exit pass costs alone (0.68 ms in WormholeBalls,
+from extra pass marks), because each re-marched mouth also closed and
+reopened the output pass, and the full-resolution draw waited on it. A moving
+camera or mouth marches each frame as before (WormholeFlythrough, about
+1.0 ms). Captures (`capture-wormholes.sh`) are bit-identical with keeping on
+and off. `render` test "a still camera on a still marched mouth keeps its
+exits" checks that the kept exits match freshly marched ones, and that a
+camera or mouth move marches again.
+
 ## Demos
 
 Each demo is a Luau scene with a client camera script, and doubles as a capture

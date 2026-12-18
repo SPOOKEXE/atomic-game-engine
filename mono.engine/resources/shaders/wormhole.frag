@@ -303,6 +303,12 @@ bool DecodeTexel(vec4 encoded, out float side, out vec3 direction, out bool scat
 	return true;
 }
 
+// The half-resolution exit grid over the whole image. The exit texture holds
+// only the part of it a mouth's lens covers, starting at texel Table.xy.
+vec2 ExitGridSize() {
+	return floor((round(1.0 / pass.Texel.xy) + 1.0) * 0.5);
+}
+
 // How the full-resolution draw takes a pixel from the four half-resolution
 // exits around it.
 const int EXITS_MARCH = 0;
@@ -320,14 +326,15 @@ float exitWeights[4];
 int ReadExits(out MarchResult result, out bool diverged) {
 	diverged = false;
 	bool split = false;
-	vec2 size = vec2(textureSize(lensTable, 0));
+	vec2 size = ExitGridSize();
+	ivec2 origin = ivec2(pass.Table.xy);
 	vec2 at = inUv * size - 0.5;
 	ivec2 base = ivec2(floor(at));
 	vec2 f = at - vec2(base);
 	ivec2 last = ivec2(size) - 1;
 	bool scattered = false;
 	for (int corner = 0; corner < 4; ++corner) {
-		ivec2 texel = clamp(base + ivec2(corner & 1, corner >> 1), ivec2(0), last);
+		ivec2 texel = clamp(base + ivec2(corner & 1, corner >> 1), ivec2(0), last) - origin;
 		bool cornerScattered;
 		MarchResult exit;
 		if (!DecodeTexel(texelFetch(lensTable, texel, 0), exit.Side, exit.Direction, cornerScattered)) {
@@ -659,7 +666,7 @@ void main() {
 		// counted once per 2x2 block.
 		float steps = float(result.Steps);
 		if (pass.Table.z > 0.5 && ((int(gl_FragCoord.x) | int(gl_FragCoord.y)) & 1) == 0) {
-			vec2 centre = (floor(gl_FragCoord.xy * 0.5) + 0.5) / vec2(textureSize(lensTable, 0));
+			vec2 centre = (floor(gl_FragCoord.xy * 0.5) + 0.5) / ExitGridSize();
 			vec3 texelEye;
 			vec3 texelRay;
 			if (RayAt(centre, texelEye, texelRay)) {
