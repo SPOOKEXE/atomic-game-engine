@@ -790,6 +790,22 @@ namespace engine::script {
 			return binding->Function(state);
 		}
 
+		if (frameGraph && !binding->Pending) {
+			binding->Pending = true;
+			context.PendingBindings.push_back(binding);
+		}
+
+		// The frame graph alone times every call up to `FULLY_TIMED` in a flush
+		// and one in `SAMPLE_EVERY` after that, and the flush scales the timed
+		// sum by the calls. Two counter reads cost a fifth of an instance
+		// binding's time, and one called five thousand times a frame was
+		// timed five thousand times to give one number.
+		constexpr uint32_t FULLY_TIMED = 32;
+		constexpr uint32_t SAMPLE_EVERY = 16;
+		const uint32_t call = frameGraph ? binding->PendingCalls++ : 0;
+		if (!sourceProfile && call >= FULLY_TIMED && call % SAMPLE_EVERY != 0)
+			return binding->Function(state);
+
 		// The source profiler wants each call in nanoseconds, so it pays for
 		// the clock; the frame graph alone sums ticks and converts at the flush.
 		const uint64_t started = sourceProfile ? core::Clock::Nanoseconds() : BindingTicks();
@@ -797,10 +813,7 @@ namespace engine::script {
 		const uint64_t elapsed = (sourceProfile ? core::Clock::Nanoseconds() : BindingTicks()) - started;
 		if (frameGraph) {
 			(sourceProfile ? binding->PendingNanoseconds : binding->PendingTicks) += elapsed;
-			if (!binding->Pending) {
-				binding->Pending = true;
-				context.PendingBindings.push_back(binding);
-			}
+			binding->TimedCalls++;
 		}
 		if (sourceProfile) {
 			context.Profiler->RecordBinding(state, binding->Name, elapsed, lua_status(state) == LUA_YIELD);
@@ -821,14 +834,24 @@ namespace engine::script {
 
 	void FlushBindingRecords(LuauContext &context) {
 		for (LuauContext::Binding *binding : context.PendingBindings) {
-			const uint64_t nanoseconds =
+			const uint64_t timed =
 				binding->PendingNanoseconds + BindingTicksToNanoseconds(binding->PendingTicks);
+			// A call that raised was counted and never timed.
+			const uint64_t nanoseconds =
+				binding->TimedCalls == 0 ? 0
+				: binding->TimedCalls >= binding->PendingCalls
+					? timed
+					: static_cast<uint64_t>(
+						  static_cast<double>(timed) * binding->PendingCalls / binding->TimedCalls
+					  );
 			const float milliseconds = static_cast<float>(nanoseconds) / 1'000'000.0f;
 			core::FrameGraph::RecordNamed(
 				"luau binding", binding->Name, core::ProfileCategory::Script, milliseconds
 			);
 			binding->PendingNanoseconds = 0;
 			binding->PendingTicks = 0;
+			binding->PendingCalls = 0;
+			binding->TimedCalls = 0;
 			binding->Pending = false;
 		}
 		context.PendingBindings.clear();

@@ -464,6 +464,33 @@ TEST_CASE("the luau adapter records a completed native binding", "[scriptluau][p
 	CHECK(foundSharedSurface);
 }
 
+// Past its first calls in a frame a binding is timed on a sample, and the
+// span still carries a time for all of them.
+TEST_CASE("a binding called thousands of times a frame records one timed span", "[scriptluau][profile]") {
+	RegisterClasses();
+	Store store("scriptluau_profile_sampled");
+	const auto runtime = MakeLuauRuntime(store);
+	engine::core::FrameGraph::SetEnabled(true);
+	engine::core::FrameGraph::BeginFrame();
+	const bool ran = runtime->Run(
+		"local part = Instance.new('Part') part:SetAttribute('A', 1) "
+		"for _ = 1, 5000 do assert(part:GetAttribute('A') == 1) end"
+	);
+	engine::core::FrameGraph::EndFrame();
+	int spans = 0;
+	float milliseconds = 0.0f;
+	for (const engine::core::FrameSpan &span : engine::core::FrameGraph::Spans()) {
+		if (span.Name != "binding.luau.GetAttribute") continue;
+		spans++;
+		milliseconds += span.Milliseconds;
+	}
+	engine::core::FrameGraph::SetEnabled(false);
+	INFO(runtime->LastError());
+	REQUIRE(ran);
+	CHECK(spans == 1);
+	CHECK(milliseconds > 0.0f);
+}
+
 TEST_CASE("the luau adapter records source profile samples and yields", "[scriptluau][profile]") {
 	RegisterClasses();
 	Store store("scriptluau_source_profile_test");

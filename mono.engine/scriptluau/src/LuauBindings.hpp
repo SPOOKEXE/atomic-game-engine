@@ -100,6 +100,10 @@ namespace engine::script {
 			// `PendingBindings`.
 			uint64_t PendingNanoseconds = 0;
 			uint64_t PendingTicks = 0;
+			// Calls since the last flush, and how many of them the frame graph
+			// timed: past the first few it times a sample and scales the sum.
+			uint32_t PendingCalls = 0;
+			uint32_t TimedCalls = 0;
 			bool Pending = false;
 		};
 

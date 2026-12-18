@@ -5,6 +5,7 @@
 // which is the cost a game pays. Setup is deliberately outside the script loop
 // only where the loop would otherwise measure world construction instead.
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Registration.hpp>
@@ -245,6 +246,32 @@ BENCH("C++ to Luau · 10000 attribute reads and writes", 20) {
 				: 0
 		);
 	}
+}
+
+// The same calls while the frame graph records, which is what a profiled
+// demo run pays for each binding call on top of the call itself.
+BENCH("C++ to Luau · 10000 attribute reads and writes, frame graph recording", 20) {
+	Prepare();
+	engine::core::FrameGraph::SetEnabled(true);
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.attributes.profiled");
+		engine::core::FrameGraph::BeginFrame();
+		Consume(
+			Run(store, R"(
+			local part = Instance.new('Part')
+			part:SetAttribute('Phase', 0)
+			for _ = 1, 10000 do
+				part:SetAttribute('Phase', (part:GetAttribute('Phase') :: number) + 1)
+				if part.Transparency ~= 0 then part.Transparency = 0 end
+			end
+			assert(part:GetAttribute('Phase') == 10000)
+		)")
+				? 1
+				: 0
+		);
+		engine::core::FrameGraph::EndFrame();
+	}
+	engine::core::FrameGraph::SetEnabled(false);
 }
 
 BENCH("C++ to Luau · 10000 math.streams.axpy calls over 4 values", 20) {
