@@ -774,6 +774,9 @@ namespace engine::imagegraph {
 	// Resolves defaults and named overrides to a validated snapshot with no bindings.
 	// Invalid names, duplicate overrides, incompatible types or values preserve out.
 	bool ResolveInputs(const Document &, std::span<const InputOverride>, Document &out, Diagnostic &);
+	// Also gives the plan Compile would make of out, which ResolveInputs has already built.
+	bool
+	ResolveInputs(const Document &, std::span<const InputOverride>, Document &out, Plan &plan, Diagnostic &);
 	// Property uses the same stable control keys as project JSON, including path/filter.
 	// Returns the InputValue variant index, or -1 for a property this node does not expose.
 	int PropertyType(const Operation &, std::string_view property) noexcept;

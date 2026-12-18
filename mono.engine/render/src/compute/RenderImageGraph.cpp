@@ -731,8 +731,7 @@ namespace engine::render {
 		try {
 			ImageGraphGpuDocument candidate;
 			candidate.Owner = owner;
-			if (!imagegraph::ResolveInputs(document, {}, candidate.Document, diagnostic) ||
-				!imagegraph::Compile(candidate.Document, candidate.Plan, diagnostic))
+			if (!imagegraph::ResolveInputs(document, {}, candidate.Document, candidate.Plan, diagnostic))
 				return false;
 			if (sources.size() > imagegraph::Limits::MaximumNodes)
 				return Refuse(diagnostic, {}, "too many resident sources");
