@@ -694,37 +694,6 @@ namespace engine::physics {
 				gone(state.Records[cursor++]);
 		}
 
-		// Adds the part sleepers whose awake neighbour now moves faster than
-		// `WAKE_SPEED`, and forgets the watches of sleepers that woke. The two may
-		// rest a speculative gap apart, which the broad phase does not pair a
-		// moving body with a still one across, so no manifold would say so.
-		void WatchedDisturbed(
-			const PhysicsWorld &world,
-			RigidSolverState &state,
-			std::span<const SolverBody> bodies,
-			std::vector<ecs::Entity> &disturbed
-		) {
-			std::erase_if(state.PartWatches, [&](const PartWatch &watch) {
-				if (!world.Sleeping(watch.Sleeper)) return true;
-				const auto found = std::lower_bound(
-					bodies.begin(),
-					bodies.end(),
-					watch.Neighbour,
-					[](const SolverBody &body, ecs::Entity owner) { return body.Owner.Id < owner.Id; }
-				);
-				if (found == bodies.end() || found->Owner != watch.Neighbour || found->Asleep) return false;
-				const size_t index = static_cast<size_t>(found - bodies.begin());
-				// As in `TouchSpeed`, a body at rest comes in with one step of
-				// gravity, which `Held` takes off.
-				const float linear =
-					std::min(found->LinearVelocity.Magnitude(), state.Held[index].Magnitude());
-				if (linear <= WAKE_SPEED && found->AngularVelocity.Magnitude() <= SLEEP_ANGULAR_SPEED)
-					return false;
-				disturbed.push_back(watch.Sleeper);
-				return true;
-			});
-		}
-
 		// Builds the blocks of every active joint, in joint order.
 		void PrepareJoints(RigidSolverState &state, std::span<const SolverBody> bodies, float delta) {
 			const std::vector<ActiveJoint> &joints = state.Joints;
@@ -916,7 +885,6 @@ namespace engine::physics {
 			FindDisturbed(
 				*world, state, bodies, PipelineInternals::ManifoldBodies(*world), manifolds, disturbed
 			);
-			if (state.SleepInMovingIslands) WatchedDisturbed(*world, state, bodies, disturbed);
 			if (!disturbed.empty()) {
 				const std::vector<ecs::Entity> waking = disturbed;
 				WakeIslands(store, scope, waking);
@@ -1321,8 +1289,8 @@ namespace engine::physics {
 			std::vector<RestingBody> &resting = PipelineInternals::Resting(*world);
 			std::vector<RestingBody> &restingNext = PipelineInternals::RestingNext(*world);
 
-			// An island sleeps whole unless `SleepInMovingIslands`: a body at rest
-			// beside a moving one would only be woken by it on the next step.
+			// An island sleeps whole: a body at rest beside a moving one would only
+			// be woken by it on the next step.
 			const auto settled = [&](const SolverBody &body) {
 				const uint32_t slot = state.Order.Slot[static_cast<size_t>(&body - bodies.data())];
 				// A body being eased out of an overlap has no speed to show for it,
@@ -1370,11 +1338,6 @@ namespace engine::physics {
 			);
 
 			SettleIslands(*world, state, state.IslandRest, state.Sleeping, delta, state.IslandGroup);
-			if (state.SleepInMovingIslands)
-				SettlePartsOfIslands(
-					*world, state, state.BodyRest, state.IslandRest, state.Sleeping, delta, state.PartSet
-				);
-			const bool parts = state.SleepInMovingIslands;
 
 			// Each run of bodies, and the rows of the old list from its first body to
 			// the next run's, makes its piece of the new list. What it says to the
@@ -1440,8 +1403,6 @@ namespace engine::physics {
 					entry.RestingSeconds = state.BodyRest[index];
 					const uint32_t island = state.Order.Island[index];
 					entry.Island = island == BlockOrder::NONE ? 0 : state.IslandGroup[island];
-					if (parts && entry.Island == 0 && island != BlockOrder::NONE)
-						entry.Island = state.PartSet[index];
 					entry.Asleep = island == BlockOrder::NONE ? entry.RestingSeconds >= SLEEP_SETTLE_SECONDS
 															  : entry.Island != 0;
 					const uint32_t slot = state.Order.Slot[index];
@@ -1497,10 +1458,4 @@ namespace engine::physics {
 			PipelineInternals::Counters(*world).SleepingIslands = state.Sleep.Live;
 		}
 	}
-
-	void SetSleepInMovingIslands(ecs::Store &store, bool on) {
-		if (PhysicsWorld *world = PreparedWorldMutable(store))
-			PipelineInternals::Solver(*world).SleepInMovingIslands = on;
-	}
-
 }

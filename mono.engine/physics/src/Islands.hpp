@@ -149,28 +149,6 @@ namespace engine::physics {
 	// @param rest    Seconds each island has been at rest.
 	// @param sleeping The set each body was already asleep in, or zero.
 	// @param groups  Filled with each island's set, or zero.
-	// With `RigidSolverState::SleepInMovingIslands`, gives a set to each part of
-	// a moving island whose bodies have all rested `SLEEP_SETTLE_SECONDS` and
-	// touch no body still moving, joined through contacts between two of them,
-	// and keeps the part's contacts with each other and with what cannot move.
-	// A rested body touching a mover stays awake between the two, listed in
-	// `RigidSolverState::PartWatches`, and wakes the part once it moves faster
-	// than `WAKE_SPEED`.
-	//
-	// @param rest    Seconds each body has rested.
-	// @param islands Seconds each island has been at rest.
-	// @param sleeping The set each body was already asleep in, or zero.
-	// @param groups  Filled with each body's set, or zero.
-	void SettlePartsOfIslands(
-		PhysicsWorld &world,
-		RigidSolverState &state,
-		std::span<const float> rest,
-		std::span<const float> islands,
-		std::span<const uint32_t> sleeping,
-		float delta,
-		std::vector<uint32_t> &groups
-	);
-
 	void SettleIslands(
 		PhysicsWorld &world,
 		RigidSolverState &state,

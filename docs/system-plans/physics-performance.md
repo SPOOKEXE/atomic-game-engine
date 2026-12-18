@@ -85,9 +85,10 @@ run.
   trades the quiet machine's best case for the loaded one's, so no count was
   fixed. Reverted.
 
-### Sleep inside a moving island (switch, off)
+### Sleep inside a moving island (built, measured, removed)
 
-`SetSleepInMovingIslands` (`Solver.hpp`), off by default. On, a body that has
+A switch, `SetSleepInMovingIslands`, was built and measured in commit
+`1c9dcf412` and then removed, because it lost on every measure below. On, a body that has
 rested `SLEEP_SETTLE_SECONDS` sleeps while others of its island move, joined in
 one set with the still bodies it touches. A rested body touching a mover stays
 awake as the part's edge (without that rule each part was woken the step after
@@ -113,8 +114,10 @@ The descent gains what the sleepers no longer cost, and the parts lying down
 and being woken again cost more on the owner thread than that. Quality, rigid
 quality bench: xyz, stacks, mass ratio and the joint rows unchanged; impact
 penetration maximum 5.6 to 10.3 mm and one sleeper left more than 1 cm in
-another body (none off). Off, every hash and rigid-quality number is as
-before. Not turned on.
+another body (none off). Removed. Kept lesson for any later attempt: a part
+asleep beside an awake body needs its own wake watch, because the broad phase
+does not pair a moving body with a still one across a speculative gap; without
+it a shoved plank left a sleeping column floating.
 
 ### What is left
 

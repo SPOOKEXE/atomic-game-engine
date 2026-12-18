@@ -37,12 +37,6 @@ namespace engine::physics {
 		return root == ecs::NULL_ENTITY ? part : root;
 	}
 
-	// A body asleep in part of a moving island, and an awake body beside it.
-	struct PartWatch {
-		ecs::Entity Sleeper;
-		ecs::Entity Neighbour;
-	};
-
 	struct RigidSolverState {
 		RigidBlocks Blocks;
 		BlockOrder Order;
@@ -136,19 +130,6 @@ namespace engine::physics {
 		std::vector<uint32_t> IslandGroup;
 		//@}
 
-		// Whether a still part of a moving island may sleep
-		// (`SetSleepInMovingIslands`), per body the set it lay down in that way
-		// or zero, and the scratch that finds the parts.
-		//@{
-		bool SleepInMovingIslands = false;
-		std::vector<uint32_t> PartSet;
-		std::vector<uint32_t> PartGroup;
-		std::vector<uint32_t> PartRoot;
-		std::vector<uint8_t> PartEdge;
-		// Each part sleeper beside an awake body, which wakes it by moving.
-		std::vector<PartWatch> PartWatches;
-		//@}
-
 		// Where each manifold's entries begin in the next impulse cache.
 		std::vector<uint32_t> ImpulseStart;
 
@@ -236,11 +217,6 @@ namespace engine::physics {
 			visit(state.BodyRest);
 			visit(state.IslandRest);
 			visit(state.IslandGroup);
-			visit(state.PartSet);
-			visit(state.PartGroup);
-			visit(state.PartEdge);
-			visit(state.PartRoot);
-			visit(state.PartWatches);
 			visit(state.ImpulseStart);
 		}
 	};

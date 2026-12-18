@@ -1,9 +1,6 @@
 // The `StressPhysics` demo's tray and 100,000 blocks, one moment at a time, or
 // with `MONO_STRESS_REPLAY_SCENE=cube` the `Cube` demo's pit and 10,000 blocks.
 //
-// `MONO_STRESS_REPLAY_PARTIAL_SLEEP=1` lets still parts of a moving island sleep
-// (`physics::SetSleepInMovingIslands`).
-//
 // The first run plays the scene and writes the bodies going into each moment to
 // a file. A later run, of this build or another, starts from that file, so two
 // builds time the same ticks and their hashes say whether they answer alike. The
@@ -22,7 +19,6 @@
 #include <engine/parallel/Occupancy.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
-#include <engine/physics/Solver.hpp>
 #include <engine/physics/WorkBudget.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -150,9 +146,6 @@ namespace stress_replay_bench {
 		Store &store = *scene.World;
 		physics::PreparePhysicsWorld(store);
 		physics::RegisterPhysicsSystems(*scene.Systems);
-		// Still parts of a moving heap may sleep. Play the scene again into its
-		// own directory with this set: a moment saved without it holds no rest.
-		if (Option("MONO_STRESS_REPLAY_PARTIAL_SLEEP", 0) != 0) physics::SetSleepInMovingIslands(store, true);
 		store.SetResource(engine::scene::Gravity{});
 		// Millions of work units a tick, to see the scene with nothing parked.
 		if (const size_t millions = Option("MONO_STRESS_REPLAY_WORK", 0); millions != 0) {

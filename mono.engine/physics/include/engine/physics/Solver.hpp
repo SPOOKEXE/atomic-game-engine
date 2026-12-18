@@ -217,18 +217,6 @@ namespace engine::physics {
 	// @tick
 	void Solve(ecs::Store &store);
 
-	// Whether bodies that have rested `SLEEP_SETTLE_SECONDS` may sleep while
-	// other bodies of their island still move. Off, the default, an island
-	// sleeps whole. On, each still part of a moving island that touches no
-	// moving body sleeps as one set; the still bodies between it and the movers
-	// stay awake, and wake it once they move faster than `WAKE_SPEED`. A slower
-	// one meets it as a floor. Changes behaviour, so replays differ. Workspace's
-	// world only. Does nothing to a world with no physics prepared.
-	//
-	// @param store The world.
-	// @param on    Whether still parts of moving islands sleep.
-	void SetSleepInMovingIslands(ecs::Store &store, bool on);
-
 	// Writes the solved velocities back and emits the contact events.
 	//
 	// `Phase::PostSimulation`, last. Three jobs, all of them writes the earlier
