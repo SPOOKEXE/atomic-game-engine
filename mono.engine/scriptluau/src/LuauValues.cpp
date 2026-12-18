@@ -3,6 +3,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -834,10 +835,12 @@ namespace engine::script {
 		// `__index` found the method in a registry table and handed back a
 		// closure the VM then called. The VM numbers a string with an atom the
 		// runtime chooses, and calls a tag's `__namecall` handler with it
-		// directly, so a method is one array read. Only method names get an
-		// atom (see `MethodAtom`); every other string keeps the plain path.
+		// directly, so a method is one array read. Only method and property
+		// names get an atom (see `MethodAtom`); every other string keeps the
+		// plain path.
 
-		// Every method name, numbered, and each value type's function per number.
+		// Every method and property name, numbered, and each value type's
+		// function per number.
 		struct MethodAtomTable {
 			std::unordered_map<std::string_view, int16_t> Atoms;
 			std::vector<std::string_view> Names;
@@ -867,6 +870,17 @@ namespace engine::script {
 					number(method.Name);
 				for (const EcsInstanceMethodDescriptor &method : EcsInstanceMethods())
 					number(method.Name);
+				// The classes registered by the first chunk load. A class added
+				// later keeps the full lookup for a name only it declares.
+				// `Spelling` is interned text that lives as long as the process.
+				for (uint32_t index = 0; index < ecs::Classes::Count(); index++) {
+					for (const ecs::PropertyDescriptor &property :
+						 ecs::Classes::Describe(ecs::ClassId(index)).Properties) {
+						if (!property.Scriptable) continue;
+						if (made.Names.size() >= INT16_MAX) break;
+						number(property.Spelling);
+					}
+				}
 				return made;
 			}();
 			return table;

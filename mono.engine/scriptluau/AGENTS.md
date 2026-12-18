@@ -55,9 +55,11 @@ reads. A second name there needs its own argument.
 The VM reaches some members without calling a metamethod. Each must answer
 exactly what the metamethod would, and nothing in the build checks that.
 
-- **Atoms are method names only.** `MethodAtom` (the `useratom` callback set in
-  `OpenValues`) numbers the value-type method tables, `NeutralInstanceMethods`
-  and `EcsInstanceMethods`. Any other string gets -1 and keeps the plain path.
+- **Atoms are method and property names only.** `MethodAtom` (the `useratom`
+  callback set in `OpenValues`) numbers the value-type method tables,
+  `NeutralInstanceMethods`, `EcsInstanceMethods` and the scriptable properties
+  of every class registered when it first runs. Any other string gets -1 and
+  keeps the plain path.
 - **A `Vector3` is Luau's native vector**, not a userdata. The VM does its
   arithmetic, `==` and `X`/`Y`/`Z` in either case; the one vector metatable
   (set in `OpenValues`) gives `typeof` "Vector3" and the other members. So
@@ -71,10 +73,15 @@ exactly what the metamethod would, and nothing in the build checks that.
   added to an `__index` with the same name as one of these never runs.
 - **Value-type methods** go through `__namecall` by atom. Their metamethods
   are pushed with `PushUnprofiledFunction`, so they have no binding span.
-- **Instance methods** are routed in `InstanceIndex` by atom and class
-  (`PushRoutedMethod`). A new branch above the method table in `InstanceIndex`
-  (a signal, a property kind, a name with its own meaning) must also be refused
-  in `MethodWins`, or a method of the same name answers instead of it.
+- **Instance members** are routed by atom and class (`RouteOf`): a method from
+  the shared table, or a property. `__index`, `__newindex` and `__namecall`
+  are also the VM's direct entries for the `Instance` tag. A new branch above
+  the property or method lookup in `InstanceIndex` or `InstanceNewIndex` (a
+  signal, a name with its own meaning) must also be claimed in `NameIsSpecial`,
+  or the route answers instead of it.
+- **`__namecall` hands its frame to the method** (`ContinueAsCFunction`), so a
+  method may still yield and keeps its own binding span. A name with no C
+  function behind it is called from inside `__namecall` and cannot yield.
 
 ## Tests
 

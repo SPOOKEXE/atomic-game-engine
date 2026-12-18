@@ -883,8 +883,24 @@ assert(part:FindFirstChild('GetAttribute') == shadow)
 assert(game:GetService('Workspace') == workspace and workspace:FindFirstChild(part.Name) == part)
 local ok = pcall(function() return part:Name() end)
 assert(not ok)
+local missing, why = pcall(function() return part:NoSuchMethod() end)
+assert(not missing and string.find(why, 'NoSuchMethod', 1, true))
+local function nameOf(x) return x.Name end
+assert(nameOf({ Name = 'table' }) == 'table' and nameOf(part) == 'Part' and nameOf({ Name = 'again' }) == 'again')
+for index = 1, 50 do
+	part.Transparency = index / 100
+	assert(math.abs(part.Transparency - index / 100) < 1e-6)
+	part.Name = 'Part' .. index
+end
+assert(part.Name == 'Part50' and part:FindFirstChild('GetAttribute') == shadow)
+local readOnly, refused = pcall(function() part.ClassName = 'Folder' end)
+assert(not readOnly and string.find(refused, 'read-only', 1, true))
+local wrong, rejected = pcall(function() part.Transparency = 'clear' end)
+assert(not wrong and string.find(rejected, 'number expected', 1, true))
+assert(typeof(part.Changed) == 'RBXScriptSignal')
 part:Destroy()
 assert(part.Parent == nil)
+part.Transparency = 1
 workspace.Name = 'ok'
 )");
 	INFO(runtime->LastError());

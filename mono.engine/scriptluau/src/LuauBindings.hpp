@@ -277,13 +277,18 @@ namespace engine::script {
 		int InstanceMethodsRef = LUA_NOREF;
 
 		// Instance methods by `MethodAtom`: a registry ref to each closure in
-		// that table, filled as first asked for. And per class, by atom,
-		// whether the method is what `__index` answers, so a method call skips
-		// the signal and property lookups that come before it. Cleared when
-		// `ecs::Classes::Revision` moves.
+		// that table, filled as first asked for. And per class, by atom, what
+		// `__index` and `__newindex` answer when it is a method or a property,
+		// so they skip the signal and name lookups that come before it.
+		// Cleared when `ecs::Classes::Revision` moves.
+		struct InstanceRoute {
+			const ecs::PropertyDescriptor *Property = nullptr;
+			int Method = -1;
+			uint8_t Kind = 0;
+		};
 		std::vector<int> InstanceMethodRefs;
-		std::vector<std::vector<uint8_t>> InstanceMethodRoutes;
-		uint64_t InstanceMethodRoutesRevision = 0;
+		std::vector<std::vector<InstanceRoute>> InstanceRoutes;
+		uint64_t InstanceRoutesRevision = 0;
 
 		// Modules part way through evaluating, innermost last.
 		//
@@ -778,8 +783,9 @@ namespace engine::script {
 	void OpenDatatypes(lua_State *state);
 
 	// The runtime's `useratom` callback. A method name of a value type, of
-	// `NeutralInstanceMethods` or of `EcsInstanceMethods` gets a number shared
-	// by every VM; any other string gets -1. The VM hands the number to a
+	// `NeutralInstanceMethods` or of `EcsInstanceMethods`, or a scriptable
+	// property's name, gets a number shared by every VM; any other string gets
+	// -1. The VM hands the number to a
 	// method call, so a handler indexes an array instead of hashing a name.
 	int16_t MethodAtom(lua_State *state, const char *text, size_t length);
 
@@ -788,6 +794,11 @@ namespace engine::script {
 
 	// How many names have an atom: every atom is below this.
 	size_t MethodAtomCount();
+
+	// Runs the C function on top of the stack in place of the running one:
+	// it takes over this call's frame, arguments and results, so it may yield
+	// as if the script had called it. Pops it, and returns what it returns.
+	int ContinueAsCFunction(lua_State *state);
 
 	// Pushes a tagged userdata carrying the metatable registered as
 	// `metatable`. The registry is searched by name once per VM; later pushes

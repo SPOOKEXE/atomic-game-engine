@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <lgc.h>
 #include <lstate.h>
 #include <lualib.h>
 #include <new>
@@ -330,6 +331,16 @@ namespace engine::script {
 	// Here rather than beside the role table because it reads the frames
 	// directly. `lua_getinfo(..., "s")` formats a short source name for every
 	// frame it describes, and every instance member access asks for the role.
+	int ContinueAsCFunction(lua_State *state) {
+		const TValue *top = state->top - 1;
+		LUAU_ASSERT(ttisfunction(top) && clvalue(top)->isC);
+		// The frame's function slot is what the call's results replace and
+		// what a yield resumes through, so it has to be the function that runs.
+		setobj2s(state, state->ci->func, top);
+		state->top--;
+		return clvalue(state->ci->func)->c.f(state);
+	}
+
 	HostRole ExecutionRole(lua_State *state) {
 		LuauContext &context = ContextOf(state);
 		for (const CallInfo *frame = state->ci; frame > state->base_ci; frame--) {

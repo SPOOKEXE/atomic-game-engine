@@ -278,31 +278,32 @@ namespace engine::script {
 			);
 		}
 
-		// --- methods by atom ------------------------------------------------
+		// --- members by atom ------------------------------------------------
 		//
 		// `part:GetAttribute(name)` asks `__index` for `GetAttribute`, which
 		// tried every signal name, the class's properties and the other-class
 		// methods before it reached the method table, and hashed the name again
-		// to look it up there. What wins depends only on the name and the
-		// class, so the answer is kept per class and atom.
+		// to look it up there. `part.Transparency` took the same signal tests
+		// and a hash before it found the property. What wins depends only on
+		// the name and the class, so the answer is kept per class and atom.
 
 		constexpr uint8_t ROUTE_UNKNOWN = 0;
 		constexpr uint8_t ROUTE_METHOD = 1;
-		constexpr uint8_t ROUTE_INDEX = 2;
+		constexpr uint8_t ROUTE_PROPERTY = 2;
+		constexpr uint8_t ROUTE_INDEX = 3;
 		constexpr int METHOD_REF_UNKNOWN = -2;
 
-		// Whether `InstanceIndex` answers `name` on `instance` from the shared
-		// method table: no branch above that table claims it. Every signal
-		// name is refused outright, whatever the class, since some of them
-		// depend on a component rather than the class.
-		bool MethodWins(const Store &store, Entity instance, std::string_view name) {
-			if (name == "Changed" || name == "Event" || name == "OnServerEvent" || name == "OnClientEvent")
-				return false;
-			if (name.starts_with("On") && name.ends_with("Invoke")) return false;
-			if (VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() || FindSignal(name))
-				return false;
-			if (ScriptableProperty(store, instance, name) != nullptr) return false;
-			return !IsOtherClassMethod(store, instance, name);
+		// Whether a branch that comes before the property and method lookups
+		// in `InstanceIndex` or `InstanceNewIndex` may claim `name`. Every
+		// signal name counts whatever the class, since some of them depend on
+		// a component rather than the class.
+		bool NameIsSpecial(std::string_view name) {
+			if (name == "Changed" || name == "Event" || name == "OnServerEvent" || name == "OnClientEvent" ||
+				name == "CurrentCamera" || name == "Source")
+				return true;
+			if (name.starts_with("On") && name.ends_with("Invoke")) return true;
+			return VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() ||
+				   FindSignal(name);
 		}
 
 		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
@@ -319,46 +320,169 @@ namespace engine::script {
 			return ref;
 		}
 
-		// Pushes the method `atom` names when `InstanceIndex` would answer it
-		// from the method table. False leaves the stack alone, for the full
-		// lookup. A destroyed or classless instance always takes the full one.
-		bool PushRoutedMethod(lua_State *state, const Store &store, Entity held, int atom) {
-			if (held == DATA_MODEL || !store.Alive(held)) return false;
-			const ecs::ClassId id = store.ClassOf(held);
-			if (!id.IsValid()) return false;
+		// What a live, classed `instance` answers for `atom`: the shared
+		// method, a scriptable property, or neither, which takes the full
+		// lookup. The property is the one `ScriptableProperty` finds.
+		const LuauContext::InstanceRoute &
+		RouteOf(lua_State *state, const Store &store, Entity instance, int atom) {
+			static constexpr LuauContext::InstanceRoute FULL{nullptr, LUA_NOREF, ROUTE_INDEX};
+			const ecs::ClassId id = store.ClassOf(instance);
+			if (!id.IsValid()) return FULL;
 			LuauContext &context = ContextOf(state);
 			if (const uint64_t revision = ecs::Classes::Revision();
-				context.InstanceMethodRoutesRevision != revision) {
-				context.InstanceMethodRoutes.clear();
-				context.InstanceMethodRoutesRevision = revision;
+				context.InstanceRoutesRevision != revision) {
+				context.InstanceRoutes.clear();
+				context.InstanceRoutesRevision = revision;
 			}
-			std::vector<std::vector<uint8_t>> &routes = context.InstanceMethodRoutes;
+			std::vector<std::vector<LuauContext::InstanceRoute>> &routes = context.InstanceRoutes;
 			if (routes.size() <= id.Index) routes.resize(static_cast<size_t>(id.Index) + 1);
-			std::vector<uint8_t> &row = routes[id.Index];
-			if (row.size() <= static_cast<size_t>(atom)) row.resize(MethodAtomCount(), ROUTE_UNKNOWN);
-			uint8_t &route = row[static_cast<size_t>(atom)];
-			if (route == ROUTE_UNKNOWN) {
-				const bool method = MethodWins(store, held, MethodAtomName(atom)) &&
-									MethodRef(state, context, atom) != LUA_NOREF;
-				route = method ? ROUTE_METHOD : ROUTE_INDEX;
-				if (!method) return false;
-			} else if (route != ROUTE_METHOD) {
-				return false;
+			std::vector<LuauContext::InstanceRoute> &row = routes[id.Index];
+			if (row.size() <= static_cast<size_t>(atom)) row.resize(MethodAtomCount());
+			LuauContext::InstanceRoute &route = row[static_cast<size_t>(atom)];
+			if (route.Kind != ROUTE_UNKNOWN) return route;
+			route.Kind = ROUTE_INDEX;
+			const std::string_view name = MethodAtomName(atom);
+			if (NameIsSpecial(name)) return route;
+			if (const PropertyDescriptor *property = ScriptableProperty(store, instance, name)) {
+				route.Property = property;
+				route.Kind = ROUTE_PROPERTY;
+			} else if (!IsOtherClassMethod(store, instance, name)) {
+				route.Method = MethodRef(state, context, atom);
+				if (route.Method != LUA_NOREF) route.Kind = ROUTE_METHOD;
 			}
-			lua_getref(state, context.InstanceMethodRefs[static_cast<size_t>(atom)]);
-			return true;
+			return route;
+		}
+
+		// The route for the key at index two on a held instance, or null when
+		// the key has no atom or the instance takes the full lookup: the game,
+		// a destroyed instance or a classless one.
+		const LuauContext::InstanceRoute *KeyRoute(lua_State *state, const Store &store, Entity held) {
+			int atom = -1;
+			if (lua_tostringatom(state, 2, &atom) == nullptr || atom < 0) return nullptr;
+			if (held == DATA_MODEL || !store.Alive(held)) return nullptr;
+			const LuauContext::InstanceRoute &route = RouteOf(state, store, held, atom);
+			return route.Kind == ROUTE_INDEX ? nullptr : &route;
+		}
+
+		// Pushes a property's value, which `InstanceIndex` has found.
+		int PushInstanceProperty(
+			lua_State *state,
+			const Store &store,
+			Entity instance,
+			const PropertyDescriptor &property,
+			bool clientExecution,
+			const char *field
+		) {
+			RequirePropertyAccess(state, property);
+
+			// **The one type that cannot ride the shared byte buffer**, and
+			// it is worth saying why rather than leaving it to look like an
+			// inconsistency. Every other property is trivially copyable, so
+			// a `descriptor.Get` into raw bytes is a copy into storage that
+			// needed no construction. A `PropertyType::String` value owns an
+			// allocation and its getter *assigns* - assigning into
+			// uninitialised bytes is undefined behaviour, not a fast path.
+			//
+			// So this one gets a real object to be assigned into. The cost
+			// is one `std::string` on the stack, on the path that already
+			// scanned a class's property list.
+			if (property.Type == PropertyType::String) {
+				std::string text;
+				if (!ReadInstanceProperty(store, instance, property, &text, sizeof(text), clientExecution)) {
+					luaL_errorL(state, "could not read '%s'", field);
+				}
+				lua_pushlstring(state, text.data(), text.size());
+				return 1;
+			}
+
+			// Sized from the descriptor rather than from a guess, so this
+			// cannot be the place a size mismatch is introduced.
+			// **Through the descriptor this function already found**, not
+			// through its name. The by-name overload would call
+			// `Classes::Describe` and scan the class's property list a
+			// second time, for a descriptor that is in scope - which is
+			// half the class-table traffic of a scripted frame.
+			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
+			if (property.Size > sizeof(bytes) ||
+				!ReadInstanceProperty(store, instance, property, bytes, property.Size, clientExecution)) {
+				luaL_errorL(state, "could not read '%s'", field);
+			}
+
+			if (!PushPropertyValue(state, property.Type, property.EnumName, bytes)) {
+				luaL_errorL(state, "'%s' has no script representation", field);
+			}
+			return 1;
+		}
+
+		// Writes the value at index three to a property `InstanceNewIndex`
+		// has found on a live instance.
+		void WriteInstancePropertyFrom(
+			lua_State *state,
+			Store &store,
+			Entity instance,
+			const PropertyDescriptor &property,
+			bool clientExecution,
+			const char *field
+		) {
+			if (!property.Writable) {
+				luaL_errorL(state, "'%s' is read-only", field);
+			}
+			RequirePropertyAccess(state, property);
+
+			// The write half of the same exception - see the getter above.
+			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
+			// zero in a string a script built survives instead of truncating the
+			// value at it.
+			if (property.Type == PropertyType::String) {
+				(void)ReplaceTraceback(state, 3);
+				size_t length = 0;
+				const char *text = luaL_checklstring(state, 3, &length);
+				const std::string value(text, length);
+
+				if (!WriteInstanceProperty(
+						store, instance, property, &value, sizeof(value), clientExecution
+					)) {
+					luaL_errorL(state, "could not write '%s'", field);
+				}
+				return;
+			}
+
+			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
+			if (property.Size > sizeof(bytes) ||
+				!ReadPropertyValue(state, 3, property.Type, property.EnumName, bytes)) {
+				luaL_errorL(state, "'%s' cannot take that value", field);
+			}
+
+			// A refusal is an error rather than a silent no-op. A replica
+			// rejecting the write is the case that matters: a script author
+			// cannot tell "rejected" from "applied and then overwritten by the
+			// next delta" without being told.
+			if (!WriteInstanceProperty(store, instance, property, bytes, property.Size, clientExecution)) {
+				if (store.AdoptOnly()) {
+					luaL_errorL(
+						state,
+						"'%s' cannot be set here: this world is a replica, and the authority owns it. "
+						"Test RunService:IsServer() first",
+						field
+					);
+				}
+				luaL_errorL(state, "could not set '%s'", field);
+			}
 		}
 
 		int InstanceIndex(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
 			const Entity held = CheckInstance(state, 1);
-			int atom = -1;
-			if (lua_tostringatom(state, 2, &atom) != nullptr && atom >= 0 &&
-				PushRoutedMethod(state, store, held, atom))
+			const LuauContext::InstanceRoute *route = KeyRoute(state, store, held);
+			if (route != nullptr && route->Kind == ROUTE_METHOD) {
+				lua_getref(state, route->Method);
 				return 1;
+			}
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
 			const char *field = luaL_checkstring(state, 2);
+			if (route != nullptr && InstanceForScriptRead(store, held, clientExecution) == held)
+				return PushInstanceProperty(state, store, held, *route->Property, clientExecution, field);
 			const std::string_view name(field);
 
 			// **A destroyed instance has a nil parent for good**, which is how a
@@ -419,52 +543,8 @@ namespace engine::script {
 				return 1;
 			}
 
-			const PropertyDescriptor *property = ScriptableProperty(store, instance, field);
-			if (property != nullptr) {
-				RequirePropertyAccess(state, *property);
-
-				// **The one type that cannot ride the shared byte buffer**, and
-				// it is worth saying why rather than leaving it to look like an
-				// inconsistency. Every other property is trivially copyable, so
-				// a `descriptor.Get` into raw bytes is a copy into storage that
-				// needed no construction. A `PropertyType::String` value owns an
-				// allocation and its getter *assigns* - assigning into
-				// uninitialised bytes is undefined behaviour, not a fast path.
-				//
-				// So this one gets a real object to be assigned into. The cost
-				// is one `std::string` on the stack, on the path that already
-				// scanned a class's property list.
-				if (property->Type == PropertyType::String) {
-					std::string text;
-					if (!ReadInstanceProperty(
-							store, instance, *property, &text, sizeof(text), clientExecution
-						)) {
-						luaL_errorL(state, "could not read '%s'", field);
-					}
-					lua_pushlstring(state, text.data(), text.size());
-					return 1;
-				}
-
-				// Sized from the descriptor rather than from a guess, so this
-				// cannot be the place a size mismatch is introduced.
-				// **Through the descriptor this function already found**, not
-				// through its name. The by-name overload would call
-				// `Classes::Describe` and scan the class's property list a
-				// second time, for a descriptor that is in scope - which is
-				// half the class-table traffic of a scripted frame.
-				alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
-				if (property->Size > sizeof(bytes) ||
-					!ReadInstanceProperty(
-						store, instance, *property, bytes, property->Size, clientExecution
-					)) {
-					luaL_errorL(state, "could not read '%s'", field);
-				}
-
-				if (!PushPropertyValue(state, property->Type, property->EnumName, bytes)) {
-					luaL_errorL(state, "'%s' has no script representation", field);
-				}
-				return 1;
-			}
+			if (const PropertyDescriptor *property = ScriptableProperty(store, instance, field))
+				return PushInstanceProperty(state, store, instance, *property, clientExecution, field);
 
 			// A method next. One that belongs to another class gives way to a
 			// host member of this one, such as `Plugin:Activate`.
@@ -545,9 +625,14 @@ namespace engine::script {
 			RequireWorldWritable(state, "property assignment");
 			Store &store = InstanceStoreOf(state);
 			const Entity instance = CheckInstance(state, 1);
+			const LuauContext::InstanceRoute *route = KeyRoute(state, store, instance);
 			const char *field = luaL_checkstring(state, 2);
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
+			if (route != nullptr && route->Kind == ROUTE_PROPERTY) {
+				WriteInstancePropertyFrom(state, store, instance, *route->Property, clientExecution, field);
+				return 0;
+			}
 			if (instance == DATA_MODEL) luaL_errorL(state, "game's '%s' cannot be assigned", field);
 
 			// The other half of the Workspace's own members. Before the property
@@ -589,51 +674,48 @@ namespace engine::script {
 			if (property == nullptr) {
 				luaL_errorL(state, "'%s' is not a valid member of this instance", field);
 			}
-			if (!property->Writable) {
-				luaL_errorL(state, "'%s' is read-only", field);
-			}
-			RequirePropertyAccess(state, *property);
-
-			// The write half of the same exception - see the getter above.
-			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
-			// zero in a string a script built survives instead of truncating the
-			// value at it.
-			if (property->Type == PropertyType::String) {
-				(void)ReplaceTraceback(state, 3);
-				size_t length = 0;
-				const char *text = luaL_checklstring(state, 3, &length);
-				const std::string value(text, length);
-
-				if (!WriteInstanceProperty(
-						store, instance, *property, &value, sizeof(value), clientExecution
-					)) {
-					luaL_errorL(state, "could not write '%s'", field);
-				}
-				return 0;
-			}
-
-			alignas(16) unsigned char bytes[WIDEST_PROPERTY] = {};
-			if (property->Size > sizeof(bytes) ||
-				!ReadPropertyValue(state, 3, property->Type, property->EnumName, bytes)) {
-				luaL_errorL(state, "'%s' cannot take that value", field);
-			}
-
-			// A refusal is an error rather than a silent no-op. A replica
-			// rejecting the write is the case that matters: a script author
-			// cannot tell "rejected" from "applied and then overwritten by the
-			// next delta" without being told.
-			if (!WriteInstanceProperty(store, instance, *property, bytes, property->Size, clientExecution)) {
-				if (store.AdoptOnly()) {
-					luaL_errorL(
-						state,
-						"'%s' cannot be set here: this world is a replica, and the authority owns it. "
-						"Test RunService:IsServer() first",
-						field
-					);
-				}
-				luaL_errorL(state, "could not set '%s'", field);
-			}
+			WriteInstancePropertyFrom(state, store, instance, *property, clientExecution, field);
 			return 0;
+		}
+
+		// `part:Method(...)`. A method the route knows takes this call's frame
+		// with no `__index` call before it; any other name is looked up as
+		// `__index` would and called, which is what the VM did before the
+		// metatable had a `__namecall`.
+		int InstanceNamecall(lua_State *state) {
+			int atom = -1;
+			const char *name = lua_namecallatom(state, &atom);
+			if (name == nullptr) luaL_errorL(state, "a method call needs a name");
+			const Store &store = *ContextOf(state).World;
+			const Entity held = CheckInstance(state, 1);
+			if (atom >= 0 && held != DATA_MODEL && store.Alive(held)) {
+				if (const LuauContext::InstanceRoute &route = RouteOf(state, store, held, atom);
+					route.Kind == ROUTE_METHOD) {
+					lua_getref(state, route.Method);
+					return ContinueAsCFunction(state);
+				}
+			}
+			lua_getfield(state, 1, name);
+			if (lua_iscfunction(state, -1)) return ContinueAsCFunction(state);
+			// A script function, such as a host's, or a callable value: called
+			// from here, so it cannot yield.
+			const int count = lua_gettop(state) - 1;
+			lua_insert(state, 1);
+			lua_call(state, count, LUA_MULTRET);
+			return lua_gettop(state);
+		}
+
+		// The VM's entries for an instance field or method whose name has an
+		// atom: the same handlers, reached without the generic metatable walk.
+		// The frame's function is the profiled `__index` or `__newindex`.
+		void InstanceDirectIndex(lua_State *state, void *, int, uint16_t *, int) {
+			(void)InvokeProfiledBinding(state);
+		}
+		void InstanceDirectNewIndex(lua_State *state, void *, int, uint16_t *, int) {
+			(void)InvokeProfiledBinding(state);
+		}
+		int InstanceDirectNamecall(lua_State *state, void *, int, uint16_t *, int) {
+			return InstanceNamecall(state);
 		}
 
 		int InstanceToString(lua_State *state) {
@@ -996,6 +1078,10 @@ namespace engine::script {
 		lua_pushcfunction(state, InstanceEqual, "__eq");
 		lua_setfield(state, -2, "__eq");
 
+		// Unprofiled: the method it hands the frame to keeps its own span.
+		lua_pushcclosurek(state, InstanceNamecall, "__namecall", 0, nullptr);
+		lua_setfield(state, -2, "__namecall");
+
 		// Hidden, for the reason the value types hide theirs: a metatable a
 		// script can reach is one it can rewrite, and then every instance in
 		// the world changes behaviour underneath everything holding one.
@@ -1006,7 +1092,17 @@ namespace engine::script {
 		lua_pushstring(state, "Instance");
 		lua_setfield(state, -2, "__type");
 
+		lua_getuserdatametatable(state, TAG_INSTANCE);
+		const bool tagged = lua_istable(state, -1);
 		lua_pop(state, 1);
+		if (tagged) {
+			lua_pop(state, 1);
+		} else {
+			lua_setuserdatametatable(state, TAG_INSTANCE);
+		}
+		lua_registeruserdatadirectaccess(
+			state, TAG_INSTANCE, InstanceDirectIndex, InstanceDirectNewIndex, InstanceDirectNamecall
+		);
 
 		lua_newtable(state);
 		lua_pushlightuserdata(state, &context);
