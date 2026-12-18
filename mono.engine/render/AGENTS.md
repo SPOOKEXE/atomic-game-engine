@@ -41,6 +41,11 @@ The renderer runs a world's compiled pipeline document through
 - A value has one owner, picked by who may write it. `ViewInput` is the caller's.
   `PreparedView` is written by `ViewPreparation` only and is const to every node.
   What a node writes goes in `RecordingState`. Name the value through its owner.
+- An installed graph never changes. What a frame asks of it (a resource's role,
+  writer scope or allocation name) is read from the tables `BuildRoles` and
+  `IndexResources` fill at install, never from a walk over its nodes or
+  resources per lookup. `engine.render.bench.view-floor` counts what one empty
+  view costs the owner thread.
 - `InstalledPipeline::Formats` is the only answer to what an image is stored in.
   Never name a format for an image a node writes. `TargetPipelines` builds the
   variant for the resolved formats.
