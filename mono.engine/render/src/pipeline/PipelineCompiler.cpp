@@ -826,7 +826,71 @@ namespace engine::render {
 			.NodeLookup = std::move(nodeLookup),
 			.PlanDiagnostics = {},
 		};
+		IndexResources(*result.Package);
 		return result;
+	}
+
+	graph::NodeScope WriterScope(const graph::RenderGraph &graph, graph::ResourceId resource) {
+		graph::NodeScope found = graph::NodeScope::Frame;
+		for (uint32_t value = 1; value <= graph.Count(); value++) {
+			const graph::Node *node = graph.Find(graph::NodeId{value});
+			if (node == nullptr ||
+				std::find(node->Writes.begin(), node->Writes.end(), resource) == node->Writes.end()) {
+				continue;
+			}
+			if (node->Scope == graph::NodeScope::View) {
+				return graph::NodeScope::View;
+			}
+			if (node->Scope == graph::NodeScope::World) {
+				found = graph::NodeScope::World;
+			}
+		}
+		return found;
+	}
+
+	core::Name AllocationName(
+		const graph::RenderGraph &graph, const graph::ResourceAliasPlan &aliases, core::Name resource
+	) {
+		for (uint32_t value = 1; value <= graph.ResourceCount(); value++) {
+			const graph::ResourceId id{value};
+			const graph::ResourceDesc *desc = graph.FindResourceDesc(id);
+			if (desc == nullptr || desc->Name != resource) {
+				continue;
+			}
+			const graph::ResourceDesc *physical = graph.FindResourceDesc(aliases.AllocationOf(id));
+			return physical != nullptr ? physical->Name : resource;
+		}
+		return resource;
+	}
+
+	void IndexResources(InstalledPipeline &pipeline) {
+		const uint32_t count = pipeline.Graph.ResourceCount();
+		pipeline.ResourceScopes.assign(count, graph::NodeScope::Frame);
+		pipeline.TargetNamesByName.clear();
+		for (uint32_t value = 1; value <= count; value++) {
+			const graph::ResourceId id{value};
+			pipeline.ResourceScopes[value - 1] = WriterScope(pipeline.Graph, id);
+			const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(id);
+			if (desc == nullptr) continue;
+			pipeline.TargetNamesByName.emplace_back(
+				desc->Name.Id(), AllocationName(pipeline.Graph, pipeline.Aliases, desc->Name)
+			);
+		}
+		// Stable, so a repeated name keeps its first resource's answer, which is
+		// the one `AllocationName` gives.
+		std::stable_sort(
+			pipeline.TargetNamesByName.begin(),
+			pipeline.TargetNamesByName.end(),
+			[](const auto &left, const auto &right) { return left.first < right.first; }
+		);
+		pipeline.TargetNamesByName.erase(
+			std::unique(
+				pipeline.TargetNamesByName.begin(),
+				pipeline.TargetNamesByName.end(),
+				[](const auto &left, const auto &right) { return left.first == right.first; }
+			),
+			pipeline.TargetNamesByName.end()
+		);
 	}
 
 }

@@ -658,21 +658,9 @@ namespace engine::render {
 
 	graph::NodeScope
 	Renderer::Impl::ResourceScope(const InstalledPipeline &pipeline, graph::ResourceId resource) const {
-		graph::NodeScope found = graph::NodeScope::Frame;
-		for (uint32_t value = 1; value <= pipeline.Graph.Count(); value++) {
-			const graph::Node *node = pipeline.Graph.Find(graph::NodeId{value});
-			if (node == nullptr ||
-				std::find(node->Writes.begin(), node->Writes.end(), resource) == node->Writes.end()) {
-				continue;
-			}
-			if (node->Scope == graph::NodeScope::View) {
-				return graph::NodeScope::View;
-			}
-			if (node->Scope == graph::NodeScope::World) {
-				found = graph::NodeScope::World;
-			}
-		}
-		return found;
+		if (resource.IsValid() && resource.Value <= pipeline.ResourceScopes.size())
+			return pipeline.ResourceScopes[resource.Value - 1];
+		return WriterScope(pipeline.Graph, resource);
 	}
 
 	Renderer::Impl::NamedTexture Renderer::Impl::FindGraphTarget(
@@ -837,17 +825,16 @@ namespace engine::render {
 	}
 
 	core::Name Renderer::Impl::GraphTargetName(const InstalledPipeline &pipeline, core::Name resource) const {
-		for (uint32_t value = 1; value <= pipeline.Graph.ResourceCount(); value++) {
-			const graph::ResourceId id{value};
-			const graph::ResourceDesc *desc = pipeline.Graph.FindResourceDesc(id);
-			if (desc == nullptr || desc->Name != resource) {
-				continue;
-			}
-			const graph::ResourceId allocation = pipeline.Aliases.AllocationOf(id);
-			const graph::ResourceDesc *physical = pipeline.Graph.FindResourceDesc(allocation);
-			return physical != nullptr ? physical->Name : resource;
-		}
-		return resource;
+		if (pipeline.TargetNamesByName.empty())
+			return AllocationName(pipeline.Graph, pipeline.Aliases, resource);
+		const auto found = std::lower_bound(
+			pipeline.TargetNamesByName.begin(),
+			pipeline.TargetNamesByName.end(),
+			resource.Id(),
+			[](const auto &entry, uint32_t id) { return entry.first < id; }
+		);
+		return found != pipeline.TargetNamesByName.end() && found->first == resource.Id() ? found->second
+																						  : resource;
 	}
 
 	bool Renderer::Impl::RetainFrameTargetExtent(

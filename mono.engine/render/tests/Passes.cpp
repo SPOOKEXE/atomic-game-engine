@@ -924,6 +924,45 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 	}
 }
 
+TEST_CASE("an installed pipeline's resource tables answer what a walk of its graph does", "[render][graph]") {
+	using namespace engine::graph;
+	const engine::render::PipelineCompilation compilation =
+		engine::render::CompilePipeline(Name("Engine Default"), DefaultGraph(), nullptr, {});
+	REQUIRE(compilation);
+	const engine::render::InstalledPipeline &package = *compilation.Package;
+	REQUIRE(package.ResourceScopes.size() == package.Graph.ResourceCount());
+	size_t viewScoped = 0;
+	size_t renamed = 0;
+	for (uint32_t value = 1; value <= package.Graph.ResourceCount(); ++value) {
+		const ResourceId id{value};
+		const ResourceDesc *desc = package.Graph.FindResourceDesc(id);
+		REQUIRE(desc != nullptr);
+		const NodeScope scope = engine::render::WriterScope(package.Graph, id);
+		CHECK(package.ResourceScopes[value - 1] == scope);
+		viewScoped += scope == NodeScope::View ? 1 : 0;
+		const Name target = engine::render::AllocationName(package.Graph, package.Aliases, desc->Name);
+		const auto found = std::find_if(
+			package.TargetNamesByName.begin(), package.TargetNamesByName.end(), [&](const auto &entry) {
+				return entry.first == desc->Name.Id();
+			}
+		);
+		REQUIRE(found != package.TargetNamesByName.end());
+		CHECK(found->second == target);
+		renamed += target != desc->Name ? 1 : 0;
+	}
+	// Both branches of each answer are exercised by the default graph.
+	CHECK(viewScoped > 0);
+	CHECK(viewScoped < package.Graph.ResourceCount());
+	CHECK(renamed > 0);
+	CHECK(
+		std::is_sorted(
+			package.TargetNamesByName.begin(),
+			package.TargetNamesByName.end(),
+			[](const auto &left, const auto &right) { return left.first < right.first; }
+		)
+	);
+}
+
 TEST_CASE("render graph snapshots require an exact installed name", "[render][graph][diagnostic]") {
 	Renderer renderer;
 	CHECK_FALSE(renderer.DescribePipeline(Name("not-installed"), 640, 480));

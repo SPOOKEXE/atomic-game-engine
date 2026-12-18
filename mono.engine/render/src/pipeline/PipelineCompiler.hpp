@@ -20,6 +20,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -76,7 +77,26 @@ namespace engine::render {
 		ViewImageFormats Formats;
 		detail::EnabledNodeIndex NodeLookup;
 		mutable FramePlanDiagnosticCache PlanDiagnostics;
+		// What every texture a node resolves asks each frame, worked out once by
+		// `IndexResources`: each answer was a walk over every node or every
+		// resource. By resource index, the scope of the nodes that write it.
+		std::vector<graph::NodeScope> ResourceScopes;
+		// By resource name id, ascending: the name its allocation is kept under.
+		std::vector<std::pair<uint32_t, core::Name>> TargetNamesByName;
 	};
+
+	// The widest scope of any node that writes `resource`: `View` over `World`
+	// over `Frame`.
+	graph::NodeScope WriterScope(const graph::RenderGraph &graph, graph::ResourceId resource);
+
+	// The name the allocation of the first resource called `resource` is kept
+	// under, or `resource` itself when no resource has that name.
+	core::Name AllocationName(
+		const graph::RenderGraph &graph, const graph::ResourceAliasPlan &aliases, core::Name resource
+	);
+
+	// Fills the per-resource tables of `pipeline` from its graph and aliases.
+	void IndexResources(InstalledPipeline &pipeline);
 
 	// The output port a node's write goes to, by the name it states or else by
 	// position. Null when the kind declares none there.
