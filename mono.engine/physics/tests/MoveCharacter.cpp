@@ -22,6 +22,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cstring>
+#include <tuple>
 
 TEST_SUITE_ID("engine.physics.movecharacter")
 TEST_TIER("fast")
@@ -364,4 +365,41 @@ TEST_CASE("the same move twice gives the same bytes", "[physics][characters]") {
 	CHECK(std::memcmp(&a.Velocity, &b.Velocity, sizeof(Vector3)) == 0);
 	CHECK(a.GroundEntity == b.GroundEntity);
 	CHECK(a.HitCount == b.HitCount);
+}
+
+// A floor whose top looks exactly up is measured in closed form, and one
+// tilted by a hair is searched with GJK. Both must land, walk, step and rest
+// the same, or the shortcut has changed what a character does on a floor.
+TEST_CASE("a level floor answers the same as one searched by GJK", "[physics][characters]") {
+	const auto course = [](const CFrame &turn) {
+		World world;
+		const Entity floor =
+			world.Box(Vector3{200.0f, 2.0f, 200.0f}, CFrame(Vector3{0.0f, -1.0f, 0.0f}) * turn);
+		world.Box(Vector3{20.0f, 1.0f, 20.0f}, Vector3{14.0f, 0.5f, 0.0f});
+		world.Index();
+		// Dropped from a metre up, then a walk onto a step and off its far side.
+		CFrame frame = World::Standing(Vector3{0.0f, 1.0f, 0.0f});
+		const CharacterMoveResult landed = Walk(world, frame, Vector3{}, 40);
+		const float landedFeet = FeetOf(frame);
+		const CharacterMoveResult walked = Walk(world, frame, Vector3{8.0f, 0.0f, 0.0f}, 240);
+		return std::tuple{landed, landedFeet, walked, frame, floor};
+	};
+	const auto [levelLanded, levelFeet, levelWalked, levelFrame, levelFloor] = course(CFrame());
+	const auto [tiltLanded, tiltFeet, tiltWalked, tiltFrame, tiltFloor] =
+		course(CFrame::FromAxisAngle(Vector3{1.0f, 0.0f, 0.0f}, 1e-5f));
+
+	CHECK(levelLanded.Grounded);
+	CHECK(tiltLanded.Grounded);
+	CHECK(levelLanded.GroundEntity == levelFloor);
+	CHECK(levelLanded.GroundNormal.Y == 1.0f);
+	CHECK(tiltLanded.GroundNormal.Y == Approx(1.0f));
+	CHECK(levelFeet == Approx(0.0f).margin(0.01f));
+	CHECK(levelFeet == Approx(tiltFeet).margin(1e-3f));
+
+	// Walked off the step's far side and landed on the floor again.
+	CHECK(levelWalked.Grounded);
+	CHECK(tiltWalked.Grounded);
+	CHECK(levelWalked.GroundEntity == levelFloor);
+	CHECK(levelFrame.Position.X > 25.0f);
+	CHECK((levelFrame.Position - tiltFrame.Position).Magnitude() < 0.01f);
 }

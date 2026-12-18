@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace engine::physics {
 
@@ -112,6 +113,30 @@ namespace engine::physics {
 			return Vector3{value.X, 0.0f, value.Z};
 		}
 
+		// How high `point` is over the top face of `solid`, when `solid` is a
+		// box with a face looking exactly up and `point` is straight over that
+		// face's inside. Nothing otherwise.
+		//
+		// Every move of a character on a floor box asks this: the ground sweep
+		// and its normal. Here it is a subtraction; through GJK it was three
+		// distance searches against the box, most of a walking crowd's step.
+		std::optional<float> HeightOverTop(const ShapeInstance &solid, const Vector3 &point) {
+			if (solid.Shape != scene::ShapeKind::Box) return std::nullopt;
+			const float half[3] = {solid.Extent.X, solid.Extent.Y, solid.Extent.Z};
+			size_t up = 3;
+			for (size_t axis = 0; axis < 3; ++axis) {
+				const Vector3 &direction = solid.Axis[axis];
+				if (direction.X == 0.0f && direction.Z == 0.0f && std::abs(direction.Y) == 1.0f) up = axis;
+			}
+			if (up == 3) return std::nullopt;
+			const Vector3 local = point - solid.Frame.Position;
+			for (size_t axis = 0; axis < 3; ++axis) {
+				if (axis == up) continue;
+				if (!(std::abs(local.Dot(solid.Axis[axis])) < half[axis])) return std::nullopt;
+			}
+			return local.Y - half[up];
+		}
+
 		class Mover {
 		  public:
 			Mover(const Gathered &world, const Capsule &capsule) : World(world), Shape(capsule) {}
@@ -153,15 +178,23 @@ namespace engine::physics {
 				for (size_t index = 0; index < World.Count; ++index) {
 					if (!envelope.Overlaps(World.Bounds[index])) continue;
 					const SolidShape &solid = World.Shapes[index];
-					ConvexSweep hit = SweepConvex(moving, motion, solid.Shape);
-					if (!hit.Hit) continue;
-					// A sweep stops a hair short of the surface, where its closest
-					// points are too near to give a direction; the normal is
-					// measured again from where the capsule stopped. A mesh
-					// triangle's own plane is already right.
-					Vector3 normal = hit.Normal;
-					if (solid.Shape.Shape != scene::ShapeKind::Mesh)
-						normal = Outward(position + motion * hit.Fraction, solid.Shape, normal);
+					ConvexSweep hit;
+					Vector3 normal;
+					if (!DropOntoTop(moving, motion, solid.Shape, hit)) {
+						hit = SweepConvex(moving, motion, solid.Shape);
+						if (!hit.Hit) continue;
+						// A sweep stops a hair short of the surface, where its
+						// closest points are too near to give a direction; the
+						// normal is measured again from where the capsule stopped.
+						// A mesh triangle's own plane is already right.
+						normal = hit.Normal;
+						if (solid.Shape.Shape != scene::ShapeKind::Mesh)
+							normal = Outward(position + motion * hit.Fraction, solid.Shape, normal);
+					} else if (!hit.Hit) {
+						continue;
+					} else {
+						normal = Vector3{0.0f, 1.0f, 0.0f};
+					}
 					// A surface met at the start that the motion runs along or away
 					// from does not block it: a capsule resting on a floor walks.
 					if (hit.Fraction * length <= GROUND_CONTACT_OFFSET &&
@@ -174,6 +207,43 @@ namespace engine::physics {
 					answer = SweepHit{true, distance, normal, solid.Owner, index};
 				}
 				return answer;
+			}
+
+			// The sweep of the sphere `moving` straight down onto the top of the
+			// box `solid`, answered as conservative advancement answers it
+			// against a plane: a touch within `SWEEP_SKIN` at once, otherwise at
+			// the gap. Its normal is the face's, which `Outward` would measure,
+			// so `hit.Normal` is left unset.
+			//
+			// @return `false` when this is not that case (another shape, a
+			// motion with any sideways part, a base not over the face's inside
+			// or already in it); `SweepConvex` answers then.
+			bool DropOntoTop(
+				const ShapeInstance &moving,
+				const Vector3 &motion,
+				const ShapeInstance &solid,
+				ConvexSweep &hit
+			) const {
+				if (moving.Shape != scene::ShapeKind::Sphere || motion.X != 0.0f || motion.Z != 0.0f ||
+					!(motion.Y < 0.0f))
+					return false;
+				// The sphere's centre is the core segment's foot, which `Outward`
+				// measures from: still a radius over the face where the sweep
+				// stops, so its answer is the face's.
+				const std::optional<float> over = HeightOverTop(solid, moving.Frame.Position);
+				if (!over || !(*over >= moving.Extent.X) || !(moving.Extent.X - CORE_RADIUS > MOVE_EPSILON))
+					return false;
+				const float gap = *over - moving.Extent.X;
+				const float length = -motion.Y;
+				hit = ConvexSweep{};
+				if (gap <= SWEEP_SKIN) {
+					hit.Hit = true;
+					hit.Fraction = 0.0f;
+				} else if (gap <= length) {
+					hit.Hit = true;
+					hit.Fraction = gap / length;
+				}
+				return true;
 			}
 
 			// Which way `shape` pushes a capsule at `position` that touches it.
