@@ -825,6 +825,8 @@ namespace engine::render {
 			.Formats = {},
 			.NodeLookup = std::move(nodeLookup),
 			.PlanDiagnostics = {},
+			.ResourceScopes = {},
+			.TargetNamesByName = {},
 		};
 		IndexResources(*result.Package);
 		return result;
