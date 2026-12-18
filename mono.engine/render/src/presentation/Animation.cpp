@@ -69,18 +69,74 @@ namespace engine::render {
 			return nullptr;
 		}
 
-		// Whether `subject` or an ancestor is a roster member, has a player as
-		// its network owner, or is a `player` (`scene::PlayerOwning`), in one
-		// walk up: every character animator asks this every frame.
+		// Whether `walk` is a roster member, has a player as its network owner,
+		// or is a `player` (`scene::PlayerOwning`).
+		bool OwnsAsPlayer(const ecs::Store &store, ecs::Entity walk, ecs::ClassId player) {
+			const auto *owner = store.Get<scene::NetworkOwner>(walk);
+			return store.Has<scene::RosterMember>(walk) ||
+				   (owner != nullptr && owner->Player != ecs::NULL_ENTITY) ||
+				   (player.IsValid() && store.IsA(walk, player));
+		}
+
+		// Whether `subject` or an ancestor `OwnsAsPlayer`, in one walk up:
+		// every character animator asks this every frame.
 		bool PlayerOwned(const ecs::Store &store, ecs::Entity subject, ecs::ClassId player) {
 			for (ecs::Entity walk = subject; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
-				const auto *owner = store.Get<scene::NetworkOwner>(walk);
-				if (store.Has<scene::RosterMember>(walk) ||
-					(owner != nullptr && owner->Player != ecs::NULL_ENTITY) ||
-					(player.IsValid() && store.IsA(walk, player)))
-					return true;
+				if (OwnsAsPlayer(store, walk, player)) return true;
 			}
 			return false;
+		}
+
+		// `PlayerOwned` of `animator`, `rig` or `owner` (null for none). An
+		// animator inside its character, the usual case, reaches the rig's and
+		// the owner's whole chains on its own walk, so either is walked again
+		// only when it sits off that walk.
+		bool PlayerOwnedAny(
+			const ecs::Store &store,
+			ecs::Entity animator,
+			ecs::Entity rig,
+			ecs::Entity owner,
+			ecs::ClassId player
+		) {
+			bool passedRig = false;
+			bool passedOwner = owner == ecs::NULL_ENTITY;
+			for (ecs::Entity walk = animator; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
+				if (OwnsAsPlayer(store, walk, player)) return true;
+				passedRig = passedRig || walk == rig;
+				passedOwner = passedOwner || walk == owner;
+			}
+			return (!passedRig && PlayerOwned(store, rig, player)) ||
+				   (!passedOwner && PlayerOwned(store, owner, player));
+		}
+
+		// The tracks under `animator` and the bones under `rig`, walked again
+		// only when the store's layout or parent column moved. Null when the
+		// parent column has escaped and a kept answer cannot be trusted.
+		const AnimationCatalogue::AnimatorMembers *
+		MembersOf(ecs::Store &store, AnimationCatalogue &catalogue, ecs::Entity animator, ecs::Entity rig) {
+			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			if (store.ComponentMutationEscaped(parents)) return nullptr;
+			const uint64_t layout = store.LayoutRevision();
+			const uint64_t parentVersion = store.ComponentMutationVersion(parents);
+			if (catalogue.MembersStore != store.Identity() || catalogue.MembersLayout != layout ||
+				catalogue.MembersParents != parentVersion) {
+				catalogue.Members.clear();
+				catalogue.MembersStore = store.Identity();
+				catalogue.MembersLayout = layout;
+				catalogue.MembersParents = parentVersion;
+			}
+			AnimationCatalogue::AnimatorMembers &members = catalogue.Members[animator];
+			if (members.Rig == rig && rig != ecs::NULL_ENTITY) return &members;
+			members.Rig = rig;
+			members.Tracks.clear();
+			members.Bones.clear();
+			store.EachDescendant(animator, [&](ecs::Entity entity) {
+				if (store.Has<scene::AnimationTrack>(entity)) members.Tracks.push_back(entity);
+			});
+			store.EachDescendant(rig, [&](ecs::Entity entity) {
+				if (store.Has<scene::Bone>(entity)) members.Bones.push_back(entity);
+			});
+			return &members;
 		}
 
 		struct Layer {
@@ -338,8 +394,7 @@ namespace engine::render {
 				} else {
 					cadenceState = &found->second;
 					uint32_t critical = 0;
-					if (PlayerOwned(store, rig, player) || PlayerOwned(store, animator, player) ||
-						(policy->Owner != ecs::NULL_ENTITY && PlayerOwned(store, policy->Owner, player)))
+					if (PlayerOwnedAny(store, animator, rig, policy->Owner, player))
 						critical |= static_cast<uint32_t>(scene::UpdateCriticality::PlayerOwned);
 					if (!driver.EvaluationThrottled || driver.RootMotion)
 						critical |= static_cast<uint32_t>(scene::UpdateCriticality::Required);
@@ -369,7 +424,10 @@ namespace engine::render {
 			localClips.clear();
 			bool missingClip = false;
 			bool previewed = false;
-			store.EachDescendant(animator, [&](ecs::Entity entity) {
+			if (!store.HasResource<AnimationCatalogue>()) store.SetResource(AnimationCatalogue{});
+			const AnimationCatalogue::AnimatorMembers *members =
+				MembersOf(store, *store.ResourceMutable<AnimationCatalogue>(), animator, rig);
+			const auto eachTrack = [&](ecs::Entity entity) {
 				const scene::AnimationTrack *track = store.Get<scene::AnimationTrack>(entity);
 				if (track != nullptr && preview != nullptr) {
 					const auto found = preview->Tracks.find(entity);
@@ -397,7 +455,13 @@ namespace engine::render {
 				} else {
 					missingClip = true;
 				}
-			});
+			};
+			if (members != nullptr) {
+				for (const ecs::Entity entity : members->Tracks)
+					eachTrack(entity);
+			} else {
+				store.EachDescendant(animator, eachTrack);
+			}
 			// A predicting client's own tracks stand in for the authority's
 			// tracks of the same clips, which arrive a round trip late.
 			if (!localClips.empty()) {
@@ -415,7 +479,7 @@ namespace engine::render {
 			sampled += tracks.size();
 			const float rootMotion =
 				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
-			store.EachDescendant(rig, [&](ecs::Entity entity) {
+			const auto eachBone = [&](ecs::Entity entity) {
 				const scene::Bone *bone = store.Get<scene::Bone>(entity);
 				if (bone == nullptr || bone->Joint >= skeleton->JointCount) {
 					return;
@@ -442,7 +506,13 @@ namespace engine::render {
 					store.GetMutable<scene::Bone>(entity)->Transform = pose;
 					written++;
 				}
-			});
+			};
+			if (members != nullptr) {
+				for (const ecs::Entity entity : members->Bones)
+					eachBone(entity);
+			} else {
+				store.EachDescendant(rig, eachBone);
+			}
 			evaluated++;
 			// A pose short of a clip is not a finished update.
 			if (cadenceState != nullptr && admission.Due && !missingClip) {
