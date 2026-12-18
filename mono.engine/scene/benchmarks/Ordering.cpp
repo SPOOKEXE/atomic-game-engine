@@ -250,6 +250,17 @@ BENCH_PER_ITEM("GroupByLook · 50k instances, four looks in turn", 50'000) {
 	Consume(engine::scene::GroupByLook(instances, order, storage));
 }
 
+// The StressPhysics shape: every row one look, so nothing is grouped.
+BENCH_PER_ITEM("GroupByLook · 100k instances, one look", 100'000) {
+	static const std::vector<DrawInstance> instances = SceneOf(100'000, 0, 0);
+	static engine::scene::LookGrouping storage;
+	std::vector<uint32_t> &order = Order();
+	order.resize(instances.size());
+	for (uint32_t index = 0; index < order.size(); index++)
+		order[index] = index;
+	Consume(engine::scene::GroupByLook(instances, order, storage));
+}
+
 BENCH_PER_ITEM("PartitionCasters · 10k opaque instances", 10'000) {
 	const std::vector<DrawInstance> &instances = SceneOf(10'000, 0, 0);
 	std::vector<uint32_t> &order = Order();

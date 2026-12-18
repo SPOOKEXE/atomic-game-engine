@@ -288,6 +288,22 @@ TEST_CASE("GroupByLook gathers each look and keeps its own order", "[scene][draw
 		instances[index].SpecularFactor = static_cast<float>(index);
 	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
 	CHECK(order == grouped);
+
+	// Shader values are part of a look only while the mask names them.
+	std::vector<uint32_t> identity(COUNT);
+	for (uint32_t index = 0; index < COUNT; index++) {
+		instances[index] = DrawInstance{};
+		instances[index].MaterialParameters[3] = static_cast<float>(index % 2);
+		identity[index] = index;
+	}
+	order = identity;
+	CHECK_FALSE(engine::scene::GroupByLook(instances, order, storage));
+	CHECK(order == identity);
+	for (DrawInstance &instance : instances)
+		instance.MaterialParameterMask = 1u << 3;
+	REQUIRE(engine::scene::GroupByLook(instances, order, storage));
+	for (uint32_t at = 0; at < COUNT; at++)
+		REQUIRE(order[at] == (at % (COUNT / 2)) * 2 + at / (COUNT / 2));
 }
 
 // The arithmetic the shadow pass performs, exercised through the function the

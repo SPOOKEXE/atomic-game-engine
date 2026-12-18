@@ -537,6 +537,37 @@ namespace engine::scene {
 			}
 			return look;
 		}
+
+		// Whether two rows feed `LookOf` the same fields, compared bit for bit.
+		// No hash chain, so a scene of one or two looks learns it has nothing to
+		// group without paying `LookOf` for every row.
+		bool SameLook(const DrawInstance &left, const DrawInstance &right) {
+			const auto name = [](core::Name a, core::Name b) { return a.Id() == b.Id(); };
+			const auto bits = [](float a, float b) { return BitsOf(a) == BitsOf(b); };
+			if (!name(left.Mesh, right.Mesh) || !name(left.Texture, right.Texture) ||
+				!name(left.NormalMap, right.NormalMap) || !name(left.RoughnessMap, right.RoughnessMap) ||
+				!name(left.OcclusionMap, right.OcclusionMap) || !name(left.HeightMap, right.HeightMap) ||
+				!name(left.MetalnessMap, right.MetalnessMap) || !name(left.EmissiveMap, right.EmissiveMap) ||
+				!name(left.PackedPbrMap, right.PackedPbrMap) ||
+				left.RoughnessChannel != right.RoughnessChannel ||
+				left.OcclusionChannel != right.OcclusionChannel ||
+				left.HeightChannel != right.HeightChannel ||
+				left.MetalnessChannel != right.MetalnessChannel ||
+				!bits(left.SpecularFactor, right.SpecularFactor) ||
+				!bits(left.TransmissionFactor, right.TransmissionFactor) ||
+				!bits(left.IndexOfRefraction, right.IndexOfRefraction) ||
+				!bits(left.Thickness, right.Thickness) ||
+				!name(left.MaterialTexture0, right.MaterialTexture0) ||
+				!name(left.MaterialTexture1, right.MaterialTexture1) || !name(left.Shader, right.Shader) ||
+				!name(left.SourceWorld, right.SourceWorld) ||
+				left.MaterialParameterMask != right.MaterialParameterMask || left.Alpha != right.Alpha ||
+				left.Resample != right.Resample || left.LodStrategyMode != right.LodStrategyMode)
+				return false;
+			if (left.MaterialParameterMask == 0) return true;
+			for (size_t value = 0; value < std::size(left.MaterialParameters); value++)
+				if (!bits(left.MaterialParameters[value], right.MaterialParameters[value])) return false;
+			return true;
+		}
 	}
 
 	void OrderByLabel(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
@@ -556,20 +587,48 @@ namespace engine::scene {
 		constexpr size_t GRAIN = 2048;
 		if (order.size() < MINIMUM_RUNS) return false;
 
-		storage.Looks.resize(order.size());
+		// Each entry first asks whether it continues the previous entry's look,
+		// marked in `Groups` before that holds group numbers. Only an entry that
+		// starts a run is hashed, and only once there are runs enough to group.
+		const auto rowAt = [&](size_t at) -> const DrawInstance * {
+			return order[at] < instances.size() ? &instances[order[at]] : nullptr;
+		};
+		storage.Groups.resize(order.size());
 		parallel::Jobs::For(
 			order.size(),
 			GRAIN,
 			[&](size_t begin, size_t end) {
-				for (size_t at = begin; at < end; at++)
-					storage.Looks[at] = order[at] < instances.size() ? LookOf(instances[order[at]]) : 0;
+				for (size_t at = begin; at < end; at++) {
+					const DrawInstance *row = rowAt(at);
+					const DrawInstance *previous = at > 0 ? rowAt(at - 1) : nullptr;
+					const bool same =
+						at > 0 &&
+						(row == nullptr || previous == nullptr ? row == previous : SameLook(*row, *previous));
+					storage.Groups[at] = same ? 1u : 0u;
+				}
 			},
 			2
 		);
 		size_t runs = 1;
 		for (size_t at = 1; at < order.size(); at++)
-			runs += storage.Looks[at] != storage.Looks[at - 1] ? 1 : 0;
+			runs += storage.Groups[at] == 0 ? 1 : 0;
 		if (runs < MINIMUM_RUNS) return false;
+
+		storage.Looks.resize(order.size());
+		parallel::Jobs::For(
+			order.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t at = begin; at < end; at++) {
+					if (storage.Groups[at] != 0) continue;
+					const DrawInstance *row = rowAt(at);
+					storage.Looks[at] = row != nullptr ? LookOf(*row) : 0;
+				}
+			},
+			2
+		);
+		for (size_t at = 1; at < order.size(); at++)
+			if (storage.Groups[at] != 0) storage.Looks[at] = storage.Looks[at - 1];
 
 		// Number the looks as they first appear, stopping once there are too many
 		// for grouping to halve the draws.
