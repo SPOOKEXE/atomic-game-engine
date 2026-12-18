@@ -262,6 +262,37 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
     holds anything, and walk only then. Measured, alternating runs: 0.38 to
     0.56 ms p50. Parity: the same rank for the same tree. Kept.
 
+12. **Content revision as the signature.** Profile: ClothBench in Studio Play
+    (release, headless), `Authority::Resign::gather` 6.7 ms a tick, all of it
+    `scene.EditableMesh` (shown by the new `Authority::Resign::encode` row per
+    component). The cloth meshes change every tick, so the revision cache never
+    hit and every mesh was encoded whole to be hashed. Hypothesis: a type's
+    `ContentRevision` moves whenever its bytes would, so comparing revisions
+    finds the same changed rows. Candidate: the revision is the stored hash and
+    no row is encoded to sign it; a new store reports every row once. Measured:
+    6.7 ms to 0.1 ms. Parity: a row whose revision moved with identical bytes is
+    now sent once more; `SetEditableVertexStream` bumps no revision for an
+    identical write. All replication, client and studio tests pass. Kept.
+13. **Replica creates a structure message's entities in one adoption.**
+    Profile: churn bench, `replica.structure` 7.4 ms, nearly all in
+    `Store::CreateAt`: a reused index inside the issued range rebuilt the
+    directory's free list over every index ever issued (about 24,000), once per
+    creation. Candidate: `Store::CreateAt(span)` retires live older generations,
+    then adopts the batch with one rebuild; `SparseSet::AdoptAll` takes leading
+    births on the one-slot path. Measured: 7.4 ms to 0.3 ms, `play links.deliver`
+    14.7 ms to 3.9 to 5.6 ms. Parity: bytes, deferred rows and both pose counts a
+    tick are identical; `engine.ecs.replication` compares batch and one-at-a-time
+    directories, including what each hands out next. A fast path for a single
+    reused index (erase it from a sorted free list) was tried first and did not
+    fire: each destroy pushes its index out of order. Refused.
+14. **Pose codes encoded on the workers.** Profile: StressPhysics Play (100,000
+    moving bodies), `Authority::GatherRows` 4.8 to 5.2 ms, of which about 24 ns
+    a row is `EncodePose`. Candidate: `Jobs::For` in 4,096-row ranges; each row
+    writes only its own code. Measured (release, headless, machine loaded, two
+    interleaved pairs): 4.8 and 5.2 ms to 3.4 and 3.4 ms. The bench runs one
+    worker and shows no change. Parity: the bench's bytes, deferred rows and
+    poses a tick are identical, `just determinism` passes. Kept.
+
 ## Open
 
 - Refinement's p95 in `StressScripts` is the server's occlusion raycasts,
@@ -271,7 +302,18 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
   `StressChurn` pillars keep `physics.index-static` at about 2.3 ms.
 - All-moving scenes pay `physics.patch-static`, the per-row record rewrite.
 - `replica.record-tick` walks every live transform each received tick (see
-  experiment 4).
+  experiment 4). In StressPhysics Play it is 5.8 ms: about 3 ms of
+  `SnapshotBuffer::Record` (an `unordered_map` lookup and a separate ring per
+  entity, 100,000 times) and 2.8 ms of `physics.index-dynamic`.
+- StressPhysics Play: `Authority::GatherChanged` 3.5 ms (the escaped
+  `scene.Transform` runs matched against the signed changed list, serially) and
+  `Authority::DetectRows` 4 to 5 ms (100,000 rows merged and offered a tick
+  when the budget carries about 10,000).
+- ClothBench Play: the cloth meshes still cross as oversize overlays when the
+  authority draws them (`Authority::Streaming` and `replica.snapshot`, 6 to
+  8 ms each). The record above says cloth is never sent; the studio now
+  withholds the authority's drawing while no panel shows it
+  (`f51d742db`), which leaves this cost only while a server view is open.
 
 ## Rules
 
