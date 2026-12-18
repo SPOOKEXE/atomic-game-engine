@@ -20,7 +20,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <random>
+#include <span>
 #include <vector>
 
 TEST_SUITE_ID("engine.deform.particles")
@@ -988,6 +990,42 @@ TEST_CASE("links solved four at a time answer as one after another, to the bit",
 			  pull = std::max(0.0f, before + RELAX * (length - link.Rest));
 			  return (before - pull) / (length * w);
 		  }));
+}
+
+TEST_CASE("links of a mesh in colours are every link once, a short chain deep", "[deform]") {
+	// A strip of triangles, its edges in corner order as a body builds them:
+	// each link then shares a particle with the one before it.
+	constexpr uint32_t COLUMNS = 200;
+	std::vector<std::pair<uint32_t, uint32_t>> edges;
+	for (uint32_t c = 0; c + 1 < COLUMNS; ++c) {
+		const uint32_t a = c, b = c + 1, d = COLUMNS + c, e = COLUMNS + c + 1;
+		edges.insert(edges.end(), {{a, b}, {a, d}, {b, d}, {d, e}, {b, e}, {a, e}});
+	}
+	std::sort(edges.begin(), edges.end());
+	edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+	std::vector<Link> links;
+	for (const auto &[a, b] : edges)
+		links.push_back({a, b, 1.0f, 0.0f, LinkKind::Stretch});
+	// How many links each must wait for, one after another.
+	auto depth = [&](std::span<const uint32_t> order) {
+		std::vector<uint32_t> at(2 * COLUMNS, 0);
+		uint32_t deepest = 0;
+		for (const uint32_t l : order) {
+			const uint32_t d = std::max(at[links[l].A], at[links[l].B]) + 1;
+			at[links[l].A] = at[links[l].B] = d;
+			deepest = std::max(deepest, d);
+		}
+		return deepest;
+	};
+	std::vector<uint32_t> given(links.size());
+	std::iota(given.begin(), given.end(), 0u);
+	const std::vector<uint32_t> order = detail::ColourOrder(links, 2 * COLUMNS);
+	std::vector<uint32_t> sorted = order;
+	std::sort(sorted.begin(), sorted.end());
+	CHECK(sorted == given);
+	CHECK(depth(given) > COLUMNS);
+	// No particle has more than six links here.
+	CHECK(depth(order) <= 11);
 }
 
 TEST_CASE("sheets nothing joins are solved at the same time as each would be alone, to the bit", "[deform]") {

@@ -5,6 +5,7 @@
 #include "Four.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <numeric>
 #include <type_traits>
@@ -72,6 +73,30 @@ namespace engine::deform::detail {
 	void FromPlaces(const std::vector<Place4> &places, std::span<Vector3> positions) {
 		for (size_t i = 0; i < positions.size(); ++i)
 			positions[i] = Vector3(places[i].V[0], places[i].V[1], places[i].V[2]);
+	}
+
+	std::vector<uint32_t> ColourOrder(std::span<const Link> links, size_t particles) {
+		// The colours each particle's links hold so far, a bit each. A link
+		// that finds all 64 taken goes after every colour.
+		constexpr uint32_t COLOURS = 64;
+		std::vector<uint64_t> taken(particles, 0);
+		std::vector<uint32_t> colour(links.size()), count(COLOURS + 1, 0);
+		for (size_t l = 0; l < links.size(); ++l) {
+			const Link &link = links[l];
+			const bool inside = link.A < particles && link.B < particles;
+			const uint64_t free = inside ? ~(taken[link.A] | taken[link.B]) : 0;
+			colour[l] = free == 0 ? COLOURS : uint32_t(std::countr_zero(free));
+			if (colour[l] < COLOURS) {
+				taken[link.A] |= uint64_t(1) << colour[l];
+				taken[link.B] |= uint64_t(1) << colour[l];
+			}
+			++count[colour[l]];
+		}
+		std::exclusive_scan(count.begin(), count.end(), count.begin(), 0u);
+		std::vector<uint32_t> order(links.size());
+		for (uint32_t l = 0; l < uint32_t(links.size()); ++l)
+			order[count[colour[l]]++] = l;
+		return order;
 	}
 
 	void LinkBatches::Follow(std::span<const Link> links, bool stretchOnly) {

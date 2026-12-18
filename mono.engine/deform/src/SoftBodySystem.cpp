@@ -3,6 +3,7 @@
 #include "BodySurface.hpp"
 #include "DeformColliders.hpp"
 #include "Inertia.hpp"
+#include "LinkBatches.hpp"
 #include "OriginShift.hpp"
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
@@ -445,6 +446,24 @@ namespace engine::deform {
 						LinkKind::Bend
 					);
 				}
+			}
+			// A body's links go in colours rather than by corner, so a pass is
+			// not one long chain (see `ColourOrder`): the ball in ClothBench
+			// pulls them in half the time, as stretched as before. Cloth keeps
+			// the corner order, whose pass carries a pin's hold down a hanging
+			// sheet: in colours the skirt there ends a quarter more stretched.
+			if (!state.Cloth) {
+				const std::vector<uint32_t> order = detail::ColourOrder(system.Links, system.Count());
+				std::vector<uint32_t> placeOf(order.size());
+				std::vector<Link> coloured;
+				coloured.reserve(order.size());
+				for (uint32_t at = 0; at < uint32_t(order.size()); ++at) {
+					placeOf[order[at]] = at;
+					coloured.push_back(system.Links[order[at]]);
+				}
+				system.Links = std::move(coloured);
+				for (auto &[pair, link] : edgeLinks)
+					link = placeOf[link];
 			}
 			for (size_t t = 0; t + 2 < indices.size(); t += 3) {
 				const uint32_t c[3] = {

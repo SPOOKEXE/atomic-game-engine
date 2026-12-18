@@ -112,6 +112,15 @@ namespace engine::deform::detail {
 		std::vector<uint32_t> ShareStart;
 	};
 
+	// An order for links built from a mesh. Built by corner, nearly every link
+	// shares a particle with the one before it, so a pass over them waits on
+	// each in turn and fills a batch with fewer than three. Here each link goes
+	// in the first colour that no earlier link sharing one of its particles
+	// holds, colours one after another and each in the given order, so the
+	// links of a colour go four at a time. Returns, for each place in the new
+	// order, the link that goes there.
+	std::vector<uint32_t> ColourOrder(std::span<const Link> links, size_t particles);
+
 	// A particle system's links, tethers and limited links in batches, and
 	// which of the first two this substep solves so.
 	struct LinkOrder {
