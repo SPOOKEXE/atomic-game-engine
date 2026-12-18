@@ -1,4 +1,5 @@
 #include <engine/core/FrameGraph.hpp>
+#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/scene/Components.hpp>
@@ -68,14 +69,18 @@ namespace engine::render {
 			return nullptr;
 		}
 
-		bool PlayerOwned(const ecs::Store &store, ecs::Entity subject) {
+		// Whether `subject` or an ancestor is a roster member, has a player as
+		// its network owner, or is a `player` (`scene::PlayerOwning`), in one
+		// walk up: every character animator asks this every frame.
+		bool PlayerOwned(const ecs::Store &store, ecs::Entity subject, ecs::ClassId player) {
 			for (ecs::Entity walk = subject; walk != ecs::NULL_ENTITY; walk = store.ParentOf(walk)) {
 				const auto *owner = store.Get<scene::NetworkOwner>(walk);
 				if (store.Has<scene::RosterMember>(walk) ||
-					(owner != nullptr && owner->Player != ecs::NULL_ENTITY))
+					(owner != nullptr && owner->Player != ecs::NULL_ENTITY) ||
+					(player.IsValid() && store.IsA(walk, player)))
 					return true;
 			}
-			return scene::PlayerOwning(store, subject) != ecs::NULL_ENTITY;
+			return false;
 		}
 
 		struct Layer {
@@ -294,6 +299,8 @@ namespace engine::render {
 		if (store.Resource<scene::ScriptedPoses>() == nullptr) store.SetResource(scene::ScriptedPoses{});
 		auto *scripted = store.ResourceMutable<scene::ScriptedPoses>();
 		std::erase_if(scripted->Bones, [&](const auto &entry) { return !store.Alive(entry.first); });
+		static const core::Name PLAYER("Player");
+		const ecs::ClassId player = ecs::Classes::Find(PLAYER);
 		// Each animator replaces the contents, but can reuse the previous capacity.
 		std::vector<PlayingTrack> tracks;
 		// Clips this client's own tracks hold under the animator being posed.
@@ -331,8 +338,8 @@ namespace engine::render {
 				} else {
 					cadenceState = &found->second;
 					uint32_t critical = 0;
-					if (PlayerOwned(store, rig) || PlayerOwned(store, animator) ||
-						(policy->Owner != ecs::NULL_ENTITY && PlayerOwned(store, policy->Owner)))
+					if (PlayerOwned(store, rig, player) || PlayerOwned(store, animator, player) ||
+						(policy->Owner != ecs::NULL_ENTITY && PlayerOwned(store, policy->Owner, player)))
 						critical |= static_cast<uint32_t>(scene::UpdateCriticality::PlayerOwned);
 					if (!driver.EvaluationThrottled || driver.RootMotion)
 						critical |= static_cast<uint32_t>(scene::UpdateCriticality::Required);
