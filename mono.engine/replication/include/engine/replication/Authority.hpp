@@ -1489,6 +1489,7 @@ namespace engine::replication {
 
 			// Entity, last hash - ascending by entity id, because `SignSlot`
 			// compares it against sorted `Hashed` before swapping the two buffers.
+			// For a type with a `ContentRevision` the hash is that revision.
 			//
 			// **A sorted vector rather than a hash map, as of v0.18.** A tick with
 			// twenty thousand signed entities did twenty thousand
@@ -1529,18 +1530,6 @@ namespace engine::replication {
 			// every tick, should not allocate every tick.
 			// After signing it holds the preceding hashes for optional row tracing.
 			std::vector<std::pair<uint64_t, uint64_t>> Hashed;
-
-			// Entity, content revision and hash from the last signing, ascending
-			// by entity, for a non-trivial type whose descriptor has a
-			// `ContentRevision`. A row whose revision repeats keeps its hash and
-			// is not encoded again. Cleared with the store identity.
-			struct RevisedHash {
-				uint64_t Entity = 0;
-				uint64_t Revision = 0;
-				uint64_t Hash = 0;
-			};
-			std::vector<RevisedHash> Revised;
-			std::vector<RevisedHash> RevisedNext;
 
 			// What this slot cost, so the panel keeps its row per component.
 			//

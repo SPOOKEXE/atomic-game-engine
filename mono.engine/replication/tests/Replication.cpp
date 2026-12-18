@@ -3068,7 +3068,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"a content revision skips encoding unchanged rows and still sends edits",
+	"a content revision signs rows without encoding them and still sends edits",
 	"[replication][observed][same-tick]"
 ) {
 	Pair pair;
@@ -3082,7 +3082,9 @@ TEST_CASE(
 		retained->Bytes = value;
 		retained->Revision++;
 		pair.Authority_.Publish(pair.Server, pair.Now);
-		CHECK(pair.Authority_.Stats().SignedBytes > 0);
+		// The moved revision alone says the row changed; it is encoded only
+		// to be sent.
+		CHECK(pair.Authority_.Stats().SignedBytes == 0);
 		REQUIRE_FALSE(pair.Authority_.Outgoing(pair.Handle).empty());
 		for (const auto &bytes : pair.Authority_.Outgoing(pair.Handle))
 			REQUIRE(pair.Replica_.Receive(pair.Client, bytes) == ApplyStatus::Ok);

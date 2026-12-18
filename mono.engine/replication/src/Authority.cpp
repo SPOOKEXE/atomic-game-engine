@@ -1304,15 +1304,19 @@ namespace engine::replication {
 			if (!descriptor.Trivial) {
 				// Codecs may depend on the owning thread. Only trivial source bytes
 				// are handed to the signing workers.
+				const auto began = std::chrono::steady_clock::now();
 				signature.Hashed.clear();
 				core::ByteWriter encoded;
-				// A type that names its content revision is encoded only for
-				// rows whose revision moved. A streamed world holds hundreds of
-				// whole meshes, and encoding each one every tick to learn that it
-				// had not changed was most of a Planet tick.
+				// A type that names its content revision is signed by that
+				// revision and never encoded here: the key moves whenever the
+				// encoded bytes would, so comparing keys finds the same changed
+				// rows as comparing hashes of the bytes. Encoding whole meshes
+				// every tick to hash them was most of a Planet tick, and in
+				// ClothBench Play 6.6 ms a tick for cloth that moves every tick.
+				// Keys from another store mean nothing here, so a new store
+				// reports every row once.
 				const auto revisionOf = descriptor.ContentRevision;
-				if (revisionOf != nullptr && revisionStore != store.Identity()) signature.Revised.clear();
-				signature.RevisedNext.clear();
+				if (revisionOf != nullptr && revisionStore != store.Identity()) signature.Hashes.clear();
 				for (const ColumnRun &run : signature.Runs) {
 					for (size_t row = 0; row < run.Rows; ++row) {
 						// A predicted row is never sent, so it is not encoded either.
@@ -1320,27 +1324,7 @@ namespace engine::replication {
 						const void *value = run.Values + row * signature.Stride;
 						const uint64_t entity = run.Entities[row].Id;
 						if (revisionOf != nullptr) {
-							const uint64_t revision = revisionOf(value);
-							const auto known = std::lower_bound(
-								signature.Revised.begin(),
-								signature.Revised.end(),
-								entity,
-								[](const Signature::RevisedHash &held, uint64_t id) {
-									return held.Entity < id;
-								}
-							);
-							if (known != signature.Revised.end() && known->Entity == entity &&
-								known->Revision == revision) {
-								signature.Hashed.emplace_back(entity, known->Hash);
-								signature.RevisedNext.push_back(*known);
-								continue;
-							}
-							encoded.Clear();
-							WriteValue(encoded, descriptor, value);
-							Stats_.SignedBytes += encoded.Bytes().size();
-							const uint64_t hash = HashBytes(encoded.Bytes().data(), encoded.Bytes().size());
-							signature.Hashed.emplace_back(entity, hash);
-							signature.RevisedNext.push_back({entity, revision, hash});
+							signature.Hashed.emplace_back(entity, revisionOf(value));
 							continue;
 						}
 						encoded.Clear();
@@ -1351,18 +1335,19 @@ namespace engine::replication {
 						);
 					}
 				}
-				if (revisionOf != nullptr) {
-					std::sort(
-						signature.RevisedNext.begin(),
-						signature.RevisedNext.end(),
-						[](const Signature::RevisedHash &left, const Signature::RevisedHash &right) {
-							return left.Entity < right.Entity;
-						}
-					);
-					signature.Revised.swap(signature.RevisedNext);
-				}
 				std::sort(signature.Hashed.begin(), signature.Hashed.end());
 				CompareSignature(signature);
+				// Named by component, as the workers' slots are, so the graph
+				// says which escaped type `Resign::gather` spent its time on.
+				core::FrameGraph::ReportNamed(
+					"Authority::Resign::encode",
+					Components[slot].Text(),
+					core::ProfileCategory::Network,
+					static_cast<float>(
+						std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began)
+							.count()
+					)
+				);
 			} else
 				ResignWork.push_back(slot);
 		}
