@@ -911,26 +911,33 @@ namespace engine::render {
 			}
 		}
 		// Each mouth's doorway bodies and the blended rows beside it, left out
-		// of its cube and drawn through its partner instead.
+		// of its cube and drawn through its partner instead. Marked on first
+		// use: only a cube captured this frame and a drawn mouth's partner
+		// read them, and marking walks every row.
 		static thread_local std::array<std::array<std::vector<uint8_t>, 2>, MAX_LIVE_WORMHOLE_PAIRS> doorway;
 		std::array<std::array<bool, 2>, MAX_LIVE_WORMHOLE_PAIRS> hasDoorway{};
+		std::array<std::array<bool, 2>, MAX_LIVE_WORMHOLE_PAIRS> doorwayMarked{};
 		const DoorwaySlots doorwaySlots{
 			Prepared.SceneReflected, uint32_t(Prepared.SceneOpaque), Prepared.SceneTransparent
 		};
-		for (size_t index = 0; index < live; ++index)
-			for (size_t mouth = 0; mouth < 2; ++mouth) {
-				doorway[index][mouth].assign(Prepared.SceneOpaque + Prepared.SceneTransparent, 0);
-				hasDoorway[index][mouth] =
-					pairs[plans[index].Pair].RemoteSide == scene::WORMHOLE_LOCAL_PAIR &&
-					MarkDoorwayBodies(
-						State->SceneInstances,
-						State->SceneOrder,
-						doorwaySlots,
-						pairs[plans[index].Pair],
-						mouth,
-						doorway[index][mouth]
-					) != 0;
-			}
+		// Whether mouth `mouth` of live pair `index` has doorway rows, marked
+		// in `doorway[index][mouth]`.
+		const auto doorwayRowsOf = [&](size_t index, size_t mouth) {
+			if (doorwayMarked[index][mouth]) return hasDoorway[index][mouth];
+			ENGINE_PROFILE_CAT("wormhole.doorway-bodies", core::ProfileCategory::Portals);
+			doorwayMarked[index][mouth] = true;
+			doorway[index][mouth].assign(Prepared.SceneOpaque + Prepared.SceneTransparent, 0);
+			hasDoorway[index][mouth] = pairs[plans[index].Pair].RemoteSide == scene::WORMHOLE_LOCAL_PAIR &&
+									   MarkDoorwayBodies(
+										   State->SceneInstances,
+										   State->SceneOrder,
+										   doorwaySlots,
+										   pairs[plans[index].Pair],
+										   mouth,
+										   doorway[index][mouth]
+									   ) != 0;
+			return hasDoorway[index][mouth];
+		};
 		static thread_local std::vector<uint8_t> cubeFree;
 		static thread_local std::vector<CaptureBlendSlot> blendOrder;
 		// Draws the rows left in `blendOrder`, in that order.
@@ -1051,10 +1058,11 @@ namespace engine::render {
 				const bool moved = std::memcmp(&cube->Frame, &mouthFrame, sizeof(core::CFrame)) != 0;
 				const bool due = (frame + index) % plan.RefreshInterval == 0;
 				if (cube->Captured && !moved && !due) continue;
+				ENGINE_PROFILE_CAT("wormhole.cube", core::ProfileCategory::Portals);
 				cube->Frame = mouthFrame;
 				// Riders and this mouth's doorway rows are left out.
 				cubeFree = riderFree;
-				const bool doorwayRows = index < live && hasDoorway[index][mouth];
+				const bool doorwayRows = index < live && doorwayRowsOf(index, mouth);
 				if (doorwayRows) {
 					if (cubeFree.empty()) cubeFree.assign(Prepared.SceneReflected, 1);
 					for (size_t slot = 0; slot < cubeFree.size(); ++slot)
@@ -1139,6 +1147,7 @@ namespace engine::render {
 		std::array<MouthLight, MAX_LIVE_WORMHOLE_PAIRS * 2> lights{};
 		size_t lightCount = 0;
 		if (State->WormholeAmbientPipeline) {
+			ENGINE_PROFILE_CAT("wormhole.cube-light", core::ProfileCategory::Portals);
 			for (size_t index = 0; index < planned; ++index) {
 				const scene::WormholeState &pair = pairs[plans[index].Pair];
 				const wormhole::WormholeShape shape = LibraryShape(pair);
@@ -1196,7 +1205,8 @@ namespace engine::render {
 			const MouthDraw &draw = draws[index];
 			const size_t planIndex = size_t(draw.Plan - plans.data());
 			const size_t partner = 1 - draw.Mouth;
-			if (flat[planIndex] || !hasDoorway[planIndex][partner]) continue;
+			if (flat[planIndex] || !doorwayRowsOf(planIndex, partner)) continue;
+			ENGINE_PROFILE_CAT("wormhole.body-layer", core::ProfileCategory::Portals);
 			WormholeLayer &layer = resources.Bodies[index];
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
 			const scene::WormholeState &pair = pairs[draw.Plan->Pair];
@@ -1286,12 +1296,14 @@ namespace engine::render {
 		// plane, far blended rows first, lit by the mouths. Then, over it, the
 		// limbs of a character on its way out that are still behind the plane.
 		const auto drawFarWorld = [&](size_t planIndex, size_t mouth, const DoorwayView &view) {
+			ENGINE_PROFILE_CAT("wormhole.far-world", core::ProfileCategory::Portals);
 			WormholeLayer &layer = resources.FarWorld;
 			if (!EnsureLayer(resources, layer, output.Width, output.Height, State->DepthFormat)) return false;
 			static thread_local std::vector<uint8_t> trailing;
+			const bool partnerRows = doorwayRowsOf(planIndex, 1 - mouth);
 			trailing = doorway[planIndex][1 - mouth];
 			const bool trails =
-				hasDoorway[planIndex][1 - mouth] &&
+				partnerRows &&
 				KeepTrailingLimbs(State->SceneInstances, State->SceneOrder, view.Plane, trailing) != 0;
 
 			graph::Frustum frustum = graph::Frustum::FromViewProjection(view.Opening);
@@ -1376,6 +1388,7 @@ namespace engine::render {
 		};
 
 		EnterNamedPass(context.Name);
+		ENGINE_PROFILE_CAT("wormhole.lens", core::ProfileCategory::Portals);
 		SDL_GPUColorTargetInfo colour{};
 		colour.texture = output.Texture;
 		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
