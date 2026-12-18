@@ -820,6 +820,13 @@ namespace engine::render {
 				Queues.UnbindView(Command);
 			}
 		} releaseViewBinding{State->GpuQueues, &recording.Live.Command};
+		// The scene rows may borrow this view's input, which ends with the call.
+		struct ReleaseSceneRows {
+			std::span<const scene::DrawInstance> &Rows;
+			~ReleaseSceneRows() {
+				Rows = {};
+			}
+		} releaseSceneRows{State->SceneInstances};
 
 		if (ViewPreparation(recording, view->Prepared).Begin() != ViewStart::Recording) {
 			return result;

@@ -2504,6 +2504,14 @@ instance-packing-bench samples="5" build_preset="bench":
     cmake --build --preset {{build_preset}} --target bench_render
     ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.instances --samples {{samples}}
 
+# Owner-thread scene preparation spans for 100,000 and 10,000 rows that all move.
+[group('bench-render')]
+[doc("Measure ViewPreparation spans for 100,000 moving rows in one small headless view.")]
+scene-preparation-bench samples="1" build_preset="bench":
+    cmake --preset {{build_preset}} > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_render
+    ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.scene-preparation --samples {{samples}} --warmup-samples 0
+
 # CPU capture planning for 320 visible mirrors with one terminal bounce.
 [group('bench-render')]
 [doc("Measure CPU planning for 320 visible mirror roots with one bounce and retained buffers.")]

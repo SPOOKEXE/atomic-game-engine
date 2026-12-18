@@ -1676,7 +1676,13 @@ namespace engine::render {
 		// pass and the surface pass draw, because neither is the eye's: a caster
 		// off screen still shadows, and a mirror shows what is behind the
 		// viewer.
-		std::vector<scene::DrawInstance> SceneInstances;
+		//
+		// Borrows the view's rows during synchronous Begin/Finish, as
+		// `VisibleInstances` does. `SceneInstanceRows` holds a copy only when a
+		// row must change first (a skin range past the palette, or a throat
+		// rider moved to its apparent place): at 100,000 rows the copy cost 3 ms.
+		std::span<const scene::DrawInstance> SceneInstances;
+		std::vector<scene::DrawInstance> SceneInstanceRows;
 		std::vector<core::CFrame> SceneJointFrames;
 
 		// The instances whose geometry has arrived, which is what every pass

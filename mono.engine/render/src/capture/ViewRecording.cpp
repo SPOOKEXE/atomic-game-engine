@@ -46,15 +46,19 @@ namespace engine::render {
 			});
 		}
 
-		// Drops each skin range `available` joint frames cannot hold, and says
-		// whether any row draws authored LOD or a skin.
-		uint8_t ValidateSceneRows(std::span<scene::DrawInstance> rows, size_t available) {
+		// Set beside the `PreparedView::SCENE_ROWS_*` flags when a row names a skin
+		// range past the palette, or an empty range that still has a start, so
+		// the rows must be copied and cleared before anything reads them.
+		constexpr uint8_t SCENE_ROWS_NEED_CLEARING = 0x80;
+
+		// Says whether any row draws authored LOD or a skin, and whether a skin
+		// range `available` joint frames cannot hold must be cleared.
+		uint8_t InspectSceneRows(std::span<const scene::DrawInstance> rows, size_t available) {
 			uint8_t flags = 0;
-			for (scene::DrawInstance &instance : rows) {
+			for (const scene::DrawInstance &instance : rows) {
 				const uint64_t end = static_cast<uint64_t>(instance.SkinFirst) + instance.SkinCount;
 				if (instance.SkinCount == 0 || end > available) {
-					instance.SkinFirst = 0;
-					instance.SkinCount = 0;
+					if (instance.SkinFirst != 0 || instance.SkinCount != 0) flags |= SCENE_ROWS_NEED_CLEARING;
 				} else {
 					flags |= PreparedView::SCENE_ROWS_SKINNED;
 				}
@@ -62,6 +66,17 @@ namespace engine::render {
 					flags |= PreparedView::SCENE_ROWS_AUTHORED_LOD;
 			}
 			return flags;
+		}
+
+		// Clears each skin range `available` joint frames cannot hold.
+		void ClearSceneRows(std::span<scene::DrawInstance> rows, size_t available) {
+			for (scene::DrawInstance &instance : rows) {
+				const uint64_t end = static_cast<uint64_t>(instance.SkinFirst) + instance.SkinCount;
+				if (instance.SkinCount == 0 || end > available) {
+					instance.SkinFirst = 0;
+					instance.SkinCount = 0;
+				}
+			}
 		}
 
 		// Whether a row belongs to the body the eye sits in, which its own view
@@ -1045,17 +1060,18 @@ namespace engine::render {
 		// pass is the only consumer that needs an order at all - a depth-only
 		// pass does not care.
 		{
-			// One pass copies this world's rows, drops a skin range its palette
-			// cannot hold, and notes whether any row draws authored LOD or a
-			// skin, so packing can skip those walks for a scene with neither.
-			// Split across the pool: at 100,000 rows the serial copy and check
-			// cost 3 to 4 ms of memory traffic.
-			ENGINE_PROFILE_CAT("copy scene instances", core::ProfileCategory::Render);
+			// One read-only pass notes whether any row draws authored LOD or a
+			// skin, so packing can skip those walks for a scene with neither, and
+			// whether a row must change first. The scene then borrows the view's
+			// rows; only a change copies them. Split across the pool: at 100,000
+			// rows the serial copy and check cost 3 to 4 ms of memory traffic.
+			ENGINE_PROFILE_CAT("inspect scene instances", core::ProfileCategory::Render);
 			constexpr size_t COPY_GRAIN = 4096;
 			constexpr size_t COPY_PARALLEL_MINIMUM = 16'384;
-			const size_t rows = Prepared.Instances.size();
+			const std::span<const scene::DrawInstance> source = Prepared.Instances;
+			const size_t rows = source.size();
 			const size_t ranges = (rows + COPY_GRAIN - 1) / COPY_GRAIN;
-			State->SceneInstances.resize(rows);
+			const size_t serial = rows < COPY_PARALLEL_MINIMUM ? std::numeric_limits<size_t>::max() : 2;
 			State->SceneRangeFlags.assign(ranges, 0);
 			const size_t joints = Input.JointFrames.size();
 			parallel::Jobs::For(
@@ -1064,32 +1080,56 @@ namespace engine::render {
 				[&](size_t firstRange, size_t endRange) {
 					for (size_t range = firstRange; range < endRange; range++) {
 						const size_t begin = range * COPY_GRAIN;
-						const size_t end = std::min(rows, begin + COPY_GRAIN);
-						std::copy(
-							Prepared.Instances.begin() + static_cast<ptrdiff_t>(begin),
-							Prepared.Instances.begin() + static_cast<ptrdiff_t>(end),
-							State->SceneInstances.begin() + static_cast<ptrdiff_t>(begin)
-						);
-						State->SceneRangeFlags[range] = ValidateSceneRows(
-							std::span(State->SceneInstances).subspan(begin, end - begin), joints
+						State->SceneRangeFlags[range] = InspectSceneRows(
+							source.subspan(begin, std::min(rows, begin + COPY_GRAIN) - begin), joints
 						);
 					}
 				},
-				rows < COPY_PARALLEL_MINIMUM ? std::numeric_limits<size_t>::max() : 2
+				serial
 			);
-			Prepared.SceneRowFlags = 0;
-			for (const uint8_t flags : State->SceneRangeFlags) {
-				Prepared.SceneRowFlags |= flags;
+			uint8_t flags = 0;
+			for (const uint8_t range : State->SceneRangeFlags) {
+				flags |= range;
 			}
+			Prepared.SceneRowFlags = flags & ~SCENE_ROWS_NEED_CLEARING;
 			State->SceneJointFrames.assign(Input.JointFrames.begin(), Input.JointFrames.end());
-			// Throat riders are drawn once, at their apparent place in the lens.
-			State->WormholeRiderSphereCount = PlaceWormholeRiders(
-				State->SceneInstances,
-				std::span(State->Wormholes).first(std::min(State->WormholeCount, State->Wormholes.size())),
-				std::span(State->WormholeRiders)
-					.first(std::min(State->WormholeRiderCount, State->WormholeRiders.size())),
-				State->WormholeRiderSpheres
-			);
+			const auto riders = std::span(State->WormholeRiders)
+									.first(std::min(State->WormholeRiderCount, State->WormholeRiders.size()));
+			State->SceneInstances = source;
+			State->WormholeRiderSphereCount = 0;
+			if ((flags & SCENE_ROWS_NEED_CLEARING) != 0 || !riders.empty()) {
+				ENGINE_PROFILE_CAT("copy scene instances", core::ProfileCategory::Render);
+				State->SceneInstanceRows.resize(rows);
+				parallel::Jobs::For(
+					ranges,
+					1,
+					[&](size_t firstRange, size_t endRange) {
+						for (size_t range = firstRange; range < endRange; range++) {
+							const size_t begin = range * COPY_GRAIN;
+							const size_t end = std::min(rows, begin + COPY_GRAIN);
+							std::copy(
+								source.begin() + static_cast<ptrdiff_t>(begin),
+								source.begin() + static_cast<ptrdiff_t>(end),
+								State->SceneInstanceRows.begin() + static_cast<ptrdiff_t>(begin)
+							);
+							if ((State->SceneRangeFlags[range] & SCENE_ROWS_NEED_CLEARING) != 0)
+								ClearSceneRows(
+									std::span(State->SceneInstanceRows).subspan(begin, end - begin), joints
+								);
+						}
+					},
+					serial
+				);
+				// Throat riders are drawn once, at their apparent place in the lens.
+				State->WormholeRiderSphereCount = PlaceWormholeRiders(
+					State->SceneInstanceRows,
+					std::span(State->Wormholes)
+						.first(std::min(State->WormholeCount, State->Wormholes.size())),
+					riders,
+					State->WormholeRiderSpheres
+				);
+				State->SceneInstances = State->SceneInstanceRows;
+			}
 		}
 
 		// **Every range the three scene passes submit, from one call.** The
