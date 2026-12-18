@@ -1688,15 +1688,20 @@ local function StretchyStation(): (number) -> ()
 end
 local StepStretchy = StretchyStation()
 
-local function Measure(now: number)
+local function Measure(now: number, dt: number)
 	-- Trampoline: bricks under the sheet (below the sheet particle nearest
 	-- them across), how far it sags, its largest stretch. ROADMAP's promise
 	-- for this sheet (and the deform case `bricks fired at a trampoline from
 	-- all sides never pass through it`): no brick through, stretch under 5%.
+	-- The heartbeat runs after physics has moved each brick this tick and
+	-- before cloth has met it, so a brick is judged where it was as the last
+	-- tick ended, its position less its speed for a tick, against the sheet
+	-- as that tick left it. Read as it stands, a brick at 36 studs a second
+	-- that the sheet then throws back reads 1.07 under it at 30 ticks.
 	local sheet = trampoline:GetParticles()
 	local below, where = 0, ""
 	for _, brick in bricks do
-		local p = brick.Position
+		local p = brick.Position - brick:GetLinearVelocity() * dt
 		local q = p - TRAMPOLINE
 		if math.abs(q.X) < TRAMPOLINE_SIZE / 2 and math.abs(q.Z) < TRAMPOLINE_SIZE / 2 then
 			local nearest, height = math.huge, math.huge
@@ -1865,7 +1870,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 	if elapsed - measured > 2 then
 		measured = elapsed
-		Measure(elapsed)
+		Measure(elapsed, dt)
 	end
 
 	if elapsed - dropped > 8 then

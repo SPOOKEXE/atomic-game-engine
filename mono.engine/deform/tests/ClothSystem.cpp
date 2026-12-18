@@ -1325,9 +1325,14 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 	// small bricks from above and around at 10 to 120 studs a second, aimed
 	// across the middle 6 studs. Every brick over the sheet stays above it
 	// (as the bench counts, 0.3 below the sheet particle nearest across), no
-	// link draws out, and a heap set down at the end comes to rest on it.
+	// link draws out, and a heap set down at the end comes to rest on it. At
+	// 60 ticks a second, and at a server's 30, where a brick falls twice as
+	// far into the sheet in a tick and the bench once read Brick28 1.07 under
+	// it before cloth had met it that tick.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	const int hz = GENERATE(60, 30);
+	const float dt = 1.0f / float(hz);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << hz << " ticks a second");
 	ecs::Store store{"trampoline"};
 	ecs::Scheduler scheduler;
 	scene::EnsureClassTree();
@@ -1398,25 +1403,26 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 		place(from, d * (speed / std::sqrt(d.MagnitudeSquared())));
 	};
 	// Left to itself the sheet hangs at its stretch limit, still.
-	for (int tick = 0; tick < 60 * 5; ++tick)
-		scheduler.Tick(store, 1.0f / 60.0f);
+	for (int tick = 0; tick < hz * 5; ++tick)
+		scheduler.Tick(store, dt);
 	const std::span<const core::Vector3> before = deform::ParticlesOf(store, sheet)->Positions;
 	const std::vector<core::Vector3> hung(before.begin(), before.end());
-	scheduler.Tick(store, 1.0f / 60.0f);
+	scheduler.Tick(store, dt);
 	const std::span<const core::Vector3> after = deform::ParticlesOf(store, sheet)->Positions;
 	float stirring = 0.0f;
 	for (size_t i = 0; i < hung.size(); ++i)
-		stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * 60.0f);
+		stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * float(hz));
 	CHECK(stirring < 0.05f);
 
-	constexpr int FIRING = 60 * 8, SETTLING = 60 * 5, HEAP = 12;
+	const int FIRING = hz * 8, SETTLING = hz * 5, HEAP = 12;
 	// The fastest any part of the heap went in the last second.
 	float restless = 0.0f;
 	int through = 0;
 	float worst = 0.0f;
 	const float rest = 10.0f / 29.0f;
 	for (int tick = 0; tick < FIRING + SETTLING; ++tick) {
-		if (tick < FIRING && tick % 15 == 0) fire(made + 1);
+		// A brick every quarter second, as the bench's heartbeat fires them.
+		if (tick < FIRING && float(tick) / float(hz) >= float(made) * 0.25f) fire(made + 1);
 		if (tick == FIRING)
 			for (int k = 0; k < HEAP; ++k)
 				place(
@@ -1425,7 +1431,7 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 					),
 					core::Vector3()
 				);
-		scheduler.Tick(store, 1.0f / 60.0f);
+		scheduler.Tick(store, dt);
 		const auto particles = deform::ParticlesOf(store, sheet);
 		if (!particles) continue;
 		const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
@@ -1456,7 +1462,7 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 				worst = std::max(worst, length(size_t(r * 30 + c), size_t(r * 30 + c + 1)) / rest - 1.0f);
 				worst = std::max(worst, length(size_t(c * 30 + r), size_t((c + 1) * 30 + r)) / rest - 1.0f);
 			}
-		if (tick < FIRING + SETTLING - 60) continue;
+		if (tick < FIRING + SETTLING - hz) continue;
 		for (const Brick &brick : bricks)
 			if (brick.Number > made - HEAP)
 				restless = std::max(
