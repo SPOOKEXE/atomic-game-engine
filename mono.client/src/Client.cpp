@@ -3589,6 +3589,15 @@ namespace client {
 				return;
 			}
 			FrameTimingFile << "frame,interval_ms,cpu_ms,gpu_ms\n";
+			// The device time of each pass, beside the totals, so a run with no
+			// panel open can still say which pass the GPU spent its frame on.
+			std::filesystem::path passes = Settings.FrameTimings;
+			passes += ".passes.csv";
+			FramePassTimingFile.open(passes, std::ios::trunc);
+			if (FramePassTimingFile)
+				FramePassTimingFile << "frame,pass,gpu_ms\n";
+			else
+				ENGINE_ERROR("could not write pass timings to {}", passes.string());
 		}
 		const auto now = engine::render::PresentationSchedule::Clock::now();
 		FrameTimingFile << FramesDrawn << ',';
@@ -3597,8 +3606,13 @@ namespace client {
 		if (!FramePassTimes) FramePassTimes.emplace(Renderer);
 		if (FramePassTimes->Update()) {
 			double milliseconds = 0.0;
-			for (const auto &[pass, time] : FramePassTimes->Gpu())
+			for (const auto &[pass, time] : FramePassTimes->Gpu()) {
 				milliseconds += time;
+				// Pass names, not ids: the file outlives the process.
+				if (FramePassTimingFile)
+					FramePassTimingFile << FramesDrawn << ',' << engine::core::Name::FromId(pass).Text()
+										<< ',' << time << '\n';
+			}
 			FrameTimingFile << milliseconds;
 		}
 		FrameTimingFile << '\n';

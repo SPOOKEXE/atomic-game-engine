@@ -238,7 +238,10 @@ int main(int argc, char **argv) {
 		"capture-alpha", "PHASE", "Fix interpolation to [0, 1) for --capture-sequence comparisons"
 	);
 	arguments.Value(
-		"frame-timings", "PATH", "Write one CSV row per drawn frame: interval, CPU step and resolved GPU ms"
+		"frame-timings",
+		"PATH",
+		"Write one CSV row per drawn frame: interval, CPU step and resolved GPU ms; PATH.passes.csv gets GPU "
+		"ms per pass"
 	);
 
 	const auto parsed = arguments.Parse(argc, argv);

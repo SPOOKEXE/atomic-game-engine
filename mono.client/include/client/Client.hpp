@@ -947,6 +947,8 @@ namespace client {
 
 		// Settings.FrameTimings output and the state its rows are measured from.
 		std::ofstream FrameTimingFile;
+		// `<FrameTimings>.passes.csv`: one row per pass of each timed frame.
+		std::ofstream FramePassTimingFile;
 		std::optional<engine::render::PresentationSchedule::TimePoint> LastTimedFrame;
 		// Holds the device time of each pass while Settings.FrameTimings is set.
 		std::optional<engine::render::RenderPassTimes> FramePassTimes;
