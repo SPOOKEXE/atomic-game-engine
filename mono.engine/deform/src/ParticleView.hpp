@@ -32,8 +32,11 @@ namespace engine::deform::detail {
 		Touching,
 	};
 
-	// Adds a small sphere of `radius` at each position to `geometry`, white,
-	// red or yellow by `looks`.
+	// Adds two small spheres of `radius` at each position to `geometry`: one
+	// white or red, one yellow, and the one `looks` does not show shrunk to a
+	// point at the centre, where it covers nothing. So a particle that starts
+	// or stops touching moves vertices instead of recolouring them, which
+	// would make the renderer build the whole mesh again.
 	void AppendParticleSpheres(
 		scene::EditableMeshGeometry &geometry,
 		std::span<const Vector3> positions,
@@ -42,7 +45,7 @@ namespace engine::deform::detail {
 	);
 
 	// Moves a mesh drawn earlier as `sheet` with the spheres of as many
-	// `centres` after it, and recolours those whose look changed: the same
+	// `centres` after it, and recolours those pinned or let go: the same
 	// triangles, so nothing is built or compared again. False, with nothing
 	// done, for a mesh of another size.
 	bool MoveParticleSpheres(

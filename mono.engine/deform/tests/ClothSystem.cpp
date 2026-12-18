@@ -144,6 +144,43 @@ TEST_CASE("a lattice drawn with its particles moves them as a mesh made afresh w
 	CHECK(moved.Colours[36 * 2 + pinned * 12] != core::Color3(1, 1, 1));
 }
 
+TEST_CASE(
+	"a drawn particle that starts touching moves to its yellow sphere and keeps its colours", "[deform]"
+) {
+	Scene world;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->CollideWithParts = true;
+	world.Store.GetMutable<scene::ClothGroup>(world.Group)->ShowParticles = true;
+	world.Store.GetMutable<scene::ClothAnchor>(world.Anchor)->Enabled = false;
+	// Laid flat just over a slab, so it lands on it within a few steps.
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->Origin =
+		core::CFrame(core::Vector3(0, 8.8f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+	const ecs::Entity slab = world.Store.CreateInstance(scene::PartClass());
+	world.Store.GetMutable<scene::Transform>(slab)->Frame = core::CFrame(core::Vector3(0, 8, 0));
+	world.Store.GetMutable<scene::Bounds>(slab)->HalfExtent = core::Vector3(3, 0.5f, 3);
+	world.Store.GetMutable<scene::Collider>(slab)->Extent = core::Vector3(3, 0.5f, 3);
+	world.Run(1, true);
+	const scene::EditableMesh first = *world.Store.Get<scene::EditableMesh>(world.Lattice);
+	world.Run(30, true);
+	const scene::EditableMesh *mesh = world.Store.Get<scene::EditableMesh>(world.Lattice);
+	CHECK(mesh->Colours == first.Colours);
+	CHECK(mesh->Indices == first.Indices);
+	const auto particles = deform::ParticlesOf(world.Store, world.Lattice);
+	REQUIRE(particles);
+	size_t touching = 0;
+	for (size_t p = 0; p < 36; ++p) {
+		const size_t at = 36 * 2 + p * 12;
+		const core::Vector3 &centre = particles->Positions[p];
+		// One sphere is drawn round the particle and the other is a point there.
+		const bool yellow = mesh->Positions[at] == centre;
+		touching += yellow;
+		for (size_t corner = 0; corner < 6; ++corner)
+			CHECK(mesh->Positions[at + (yellow ? 0 : 6) + corner] == centre);
+		CHECK(mesh->Colours[at + 6] == first.Colours[36 * 2 + 6]);
+		CHECK(mesh->Colours[at + 6] != mesh->Colours[at]);
+	}
+	CHECK(touching > 0);
+}
+
 TEST_CASE("changing an authored row rebuilds the lattice", "[deform]") {
 	Scene world;
 	world.Run(1, false);

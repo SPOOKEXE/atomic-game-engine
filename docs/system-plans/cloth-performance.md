@@ -92,6 +92,7 @@ Same bits as solving one by one, at any number of workers, unless it says so.
 | The VBD search tests boxes four at a time | `OffsetContact` | replay under VBD 0.81 |
 | A soft body's links in colours, not by corner (`ColourOrder`) | `SoftBodySystem` | the soft ball's step 3.54 to 2.73 ms, its links 1.67 to 0.82 |
 | The cloth step's last solve beside the soft bodies, while none may meet a part it pushes | `ClothHandoff`, `ClothMayReach` | server ClothBench: `deform.cloth` and `deform.softbody` 16.9 to 11.9 ms, `simulation` 20.1 to 15.2 (six pairs, same binary, load 29) |
+| A drawn particle is two octahedra, the one its look does not show shrunk to a point, so touching or not moves vertices instead of recolouring them, which made the renderer build the whole mesh again | `ParticleView` | client ClothBench capped at 60 fps, four pairs, ranges: `mesh-residency` 0.58 to 0.97 ms became 0.44 to 0.45, `cloth finish` 0.71 to 1.05 became 0.59 to 0.63, CPU per drawn frame 5.0 to 10.6 became 3.2 to 3.4 |
 
 Results that differ from the one by one solver:
 
@@ -110,6 +111,8 @@ Results that differ from the one by one solver:
 - With `LayerCoupling` above 0, a lower layer is drawn after the layer over it
   has pushed it back.
 - A particle's drawn sphere keeps the normals it was first drawn with.
+- A drawn particle is an octahedron, not an icosahedron: twelve corners a
+  particle for its two looks, as many as one icosahedron had.
 
 ## What limits it now
 
@@ -152,6 +155,7 @@ Results that differ from the one by one solver:
 | Batches reordered by how many batches each must follow | Same bits and no faster: a mesh's corner order is a chain, and the trampoline's batches were already in order of depth |
 | A body's volumes read and written as 16 byte places | Same bits and no faster: every tetrahedron waits on the one before through the centre, about 100 cycles each, store forwarding or not |
 | Stretch limit batches passed over while none of their particles moved | 61% of the trampoline's batches pull on every pass and 86% of the idle ones have a moved neighbour, so it would save little |
+| Two icosahedra a drawn particle for its two looks | Twice the corners to send each step: in four client pairs `mesh-residency` went from 1.0 to 1.7 ms to 1.5 to 2.8 and `cloth finish` from 1.1 to 1.5 ms to 1.5 to 2.6. A recolour costs more than a move, but a move of twice the corners costs more again |
 
 ## Tools
 
