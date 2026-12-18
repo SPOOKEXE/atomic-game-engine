@@ -347,7 +347,11 @@ namespace engine::render {
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
 			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 3);
-		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 4, 1);
+		// Depth and the local shadow atlas; the cloud nodes are the storage buffer.
+		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 4, 1);
+		// The half-size media image, the lit image and depth.
+		SDL_GPUShader *volumeCompositeFragment =
+			LoadShader("volume-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *bloomFragment = LoadShader("bloom.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		SDL_GPUShader *depthOfFieldFragment = LoadShader("dof.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
 		SDL_GPUShader *godRaysFragment = LoadShader("god-rays.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1);
@@ -380,8 +384,8 @@ namespace engine::render {
 			!shadowFragment || !overlayVertex || !imageFragment || !overlayFragment || !gbufferFragment ||
 			!depthPeelFragment || !depthLinearFragment || !cameraMotionFragment || !ssaoFragment ||
 			!ssaoUpsampleFragment || !packChannelsFragment || !deferredLightingFragment || !skyFragment ||
-			!volumeFragment || !bloomFragment || !depthOfFieldFragment || !godRaysFragment ||
-			!tonemapFragment) {
+			!volumeFragment || !volumeCompositeFragment || !bloomFragment || !depthOfFieldFragment ||
+			!godRaysFragment || !tonemapFragment) {
 			return false;
 		}
 
@@ -635,6 +639,9 @@ namespace engine::render {
 				);
 			VolumePipeline =
 				fullscreen("VolumePipeline", volumeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+			VolumeCompositePipeline = fullscreen(
+				"VolumeCompositePipeline", volumeCompositeFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			);
 			BloomPipeline =
 				fullscreen("BloomPipeline", bloomFragment, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
 			DepthOfFieldPipeline = fullscreen(
@@ -680,8 +687,9 @@ namespace engine::render {
 			if (DepthLinearPipeline == nullptr || DepthValidityPipeline == nullptr ||
 				CameraMotionPipeline == nullptr || SsaoPipeline == nullptr ||
 				SsaoUpsamplePipeline == nullptr || DeferredLightingPipeline == nullptr ||
-				SkyPipeline == nullptr || VolumePipeline == nullptr || BloomPipeline == nullptr ||
-				DepthOfFieldPipeline == nullptr || GodRaysPipeline == nullptr || TonemapPipeline == nullptr) {
+				SkyPipeline == nullptr || VolumePipeline == nullptr || VolumeCompositePipeline == nullptr ||
+				BloomPipeline == nullptr || DepthOfFieldPipeline == nullptr || GodRaysPipeline == nullptr ||
+				TonemapPipeline == nullptr) {
 				ENGINE_ERROR("default PBR fullscreen pipeline: {}", SDL_GetError());
 			}
 		}
@@ -1283,6 +1291,7 @@ namespace engine::render {
 		releaseShader(skyFragment);
 		releaseShader(weatherFallbackFragment);
 		releaseShader(volumeFragment);
+		releaseShader(volumeCompositeFragment);
 		releaseShader(bloomFragment);
 		releaseShader(depthOfFieldFragment);
 		releaseShader(godRaysFragment);
@@ -1347,12 +1356,13 @@ namespace engine::render {
 			DeferredPipelineReady(PackedMeshShadowPipeline) &&
 			(!hdrSupported || (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr)) &&
 			ShadowPipeline != nullptr && ImagePipeline != nullptr && OverlayPipeline != nullptr &&
-			(!pbrSupported || (GBufferPipeline != nullptr && GBufferTransparentPipeline != nullptr &&
-							   DepthPeelPipeline != nullptr && DepthLinearPipeline != nullptr &&
-							   DepthValidityPipeline != nullptr && CameraMotionPipeline != nullptr &&
-							   SsaoPipeline != nullptr && SsaoUpsamplePipeline != nullptr &&
-							   DeferredLightingPipeline != nullptr && SkyPipeline != nullptr &&
-							   VolumePipeline != nullptr && TonemapPipeline != nullptr)) &&
+			(!pbrSupported ||
+			 (GBufferPipeline != nullptr && GBufferTransparentPipeline != nullptr &&
+			  DepthPeelPipeline != nullptr && DepthLinearPipeline != nullptr &&
+			  DepthValidityPipeline != nullptr && CameraMotionPipeline != nullptr &&
+			  SsaoPipeline != nullptr && SsaoUpsamplePipeline != nullptr &&
+			  DeferredLightingPipeline != nullptr && SkyPipeline != nullptr && VolumePipeline != nullptr &&
+			  VolumeCompositePipeline != nullptr && TonemapPipeline != nullptr)) &&
 			(!Caps.HasCompute || Lod.Select != nullptr);
 		if (ready && Compilation) Compilation->Complete();
 		return ready;

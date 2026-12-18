@@ -754,7 +754,10 @@ namespace engine::render {
 		TargetPipeline DeferredLightingPipeline;
 		TargetPipeline SkyPipeline;
 		TargetPipeline WeatherFallbackPipeline;
+		// volume.frag into the half-size RGBA16F media image, and
+		// volume-composite.frag laying it over the lit image.
 		TargetPipeline VolumePipeline;
+		TargetPipeline VolumeCompositePipeline;
 		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
 		// mouth. Built with the PBR fullscreen set.
 		TargetPipeline WormholePipeline;
@@ -955,6 +958,8 @@ namespace engine::render {
 			SDL_GPUTexture *RefractionGuardDepth = nullptr;
 			uint32_t RefractionGuardWidth = 0;
 			uint32_t RefractionGuardHeight = 0;
+			// Fog's half-size media image, made on the first frame fog draws.
+			NamedTexture FogMedium;
 			PbrDimensions Dimensions;
 
 			// Every image a graph resource may name, and the half-size occlusion.
@@ -1039,6 +1044,7 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
+		bool EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height);
 		// An image in the window's format for an interface hook that draws in no
 		// other, made when a graph first asks for another. One serves every view.
 		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);

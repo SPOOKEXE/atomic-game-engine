@@ -1,19 +1,23 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Fog volumes and clouds over the lit image: ambient, sun and every local
+// Fog volumes and clouds along each view ray: ambient, sun and every local
 // light, with shadow-casting lights tested against the frame's shadow atlas.
+//
+// Marched at half resolution: each texel stands for the full-size pixel at
+// twice its coordinates and stores what the media add and let through.
+// `volume-composite.frag` widens that over the lit image. The march is the
+// whole cost of fog, and the media change slowly across the screen.
 
 #include "volume.glsl"
 
 void main() {
-	vec4 base = texture(litImage, inUv);
-	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) {
-		outColour = base;
-		return;
-	}
+	outMedium = vec4(0.0, 0.0, 0.0, 1.0);
+	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) return;
 
-	vec3 surface = WorldAt(inUv, texture(depthImage, inUv * pass.Target.zw).r);
+	ivec2 pixel = ivec2(gl_FragCoord.xy) * 2;
+	vec2 uv = (vec2(pixel) + 0.5) / pass.Target.xy;
+	vec3 surface = WorldAt(uv, texelFetch(depthImage, pixel, 0).r);
 	vec3 ray = normalize(surface - pass.Eye.xyz);
 	float maximum = length(surface - pass.Eye.xyz);
 	// All active media share one march. Compositing each volume independently
@@ -37,10 +41,7 @@ void main() {
 		last = max(last, cloudExit);
 		steps = max(steps, 64u);
 	}
-	if (!(last > first)) {
-		outColour = base;
-		return;
-	}
+	if (!(last > first)) return;
 
 	float delta = (last - first) / float(steps);
 	float transmittance = 1.0;
@@ -52,6 +53,7 @@ void main() {
 	// step inside a medium and held between. Each sample loops every light.
 	vec3 heldLocal = vec3(0.0);
 	bool held = false;
+	uint lights = MarchedLights(ray, first, last);
 	for (uint stepIndex = 0u; stepIndex < 64u; stepIndex++) {
 		if (stepIndex >= steps) break;
 		float distanceAlongRay = first + (float(stepIndex) + 0.5) * delta;
@@ -72,7 +74,7 @@ void main() {
 			float light = hasDirectLight ? LightTransmittance(volume, volumeIndex, point) : 1.0;
 			extinction += volume.ExtinctionNoise.x * density;
 			if (refresh && !localSampled && density > 0.0) {
-				local = LocalInScatter(point);
+				local = LocalInScatter(point, lights);
 				localSampled = true;
 				heldLocal = local;
 				held = true;
@@ -82,7 +84,7 @@ void main() {
 		float cloudDensity = CloudDensityAt(point);
 		extinction += cloudDensity * 0.012;
 		if (refresh && cloudDensity > 0.0 && !localSampled) {
-			local = LocalInScatter(point);
+			local = LocalInScatter(point, lights);
 			localSampled = true;
 			heldLocal = local;
 			held = true;
@@ -91,5 +93,5 @@ void main() {
 		scattering += transmittance * source * delta;
 		transmittance *= exp(-extinction * delta);
 	}
-	outColour = vec4(base.rgb * transmittance + scattering, base.a);
+	outMedium = vec4(scattering, transmittance);
 }

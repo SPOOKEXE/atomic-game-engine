@@ -487,7 +487,8 @@ namespace engine::render {
 			  slot.PassScratch[0],
 			  slot.PassScratch[1],
 			  slot.RefractionGuard,
-			  slot.RefractionGuardDepth})
+			  slot.RefractionGuardDepth,
+			  slot.FogMedium.Texture})
 			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
 		for (auto &[name, image] : slot.PassImages)
 			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
@@ -528,6 +529,26 @@ namespace engine::render {
 		}
 		slot.RefractionGuardWidth = width;
 		slot.RefractionGuardHeight = height;
+		return true;
+	}
+
+	bool Renderer::Impl::EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height) {
+		if (slot.FogMedium.IsValid() && slot.FogMedium.Width == width && slot.FogMedium.Height == height)
+			return true;
+		if (slot.FogMedium.Texture != nullptr) gpu::ReleaseTexture(Device, slot.FogMedium.Texture);
+		slot.FogMedium = {};
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
+		if (texture == nullptr) return false;
+		slot.FogMedium = {texture, width, height, info.format};
 		return true;
 	}
 
