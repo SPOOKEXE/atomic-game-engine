@@ -18,6 +18,74 @@ Release preset, 24-thread machine, other builds running at the same time
   seconds. Headless Studio also ticks its small demo worlds (MeshGrid, Rings,
   Hallway) and the client replica.
 
+## Fourth round: why `Cube` costs what it does
+
+The demo sweep (release, 1280x720, 8 s) gave `Cube.luau` 9.8 ms of
+`physics.contacts` and 4.2 ms of `physics.simulation` a frame for 10,000 blocks,
+against 12.1 and 10.7 for the 100,000 of StressPhysics. The ratio is real work,
+not a scaling fault: the cube's heap never goes to sleep, and the work budget
+parks most of StressPhysics, so the cube solves every block every tick.
+
+Measured with `just physics-stress-replay "" 3 0 0 <dir> cube`, bench preset,
+23 workers, load 10 to 20. Milliseconds per 30 Hz tick, p50 of 8 to 12 replayed
+ticks.
+
+| moment | tick | contacts | solve | descent | continuous | bodies in one island |
+|---|---|---|---|---|---|---|
+| `cube-landing`, tick 60 | 13.9 | 7.9 | 4.9 | 2.7 | 5.1 | 807 |
+| `cube-heap`, tick 240 (8 s in) | 27 to 30 | 18.7 | 12.4 | 9.4 | 9.1 to 10.6 | 9,975 |
+| `cube-late`, tick 450 | 20.3 | 14.1 | 8.9 | 6.8 | 5.1 | 9,997 |
+
+- **The heap is one island that never sleeps.** An island sleeps whole, after
+  every body in it is under 0.05 m/s and 0.15 rad/s for half a second. Played on
+  to tick 1800 (60 s), no more than 10 of the 10,000 slept after tick 220, and
+  the fastest block was down to 0.055 m/s at tick 1680 without the heap
+  sleeping. In the
+  settled heap 3 to 30 blocks a tick are over the speeds, among them upright
+  columns on the floor sliding 5 to 8 cm/s under the load. So 18,000 to 21,000
+  manifolds and about 49,000 rows are solved every tick for as long as the demo
+  runs. The server run of the demo agrees: at tick 300 one island of 9,982,
+  nothing asleep, 96 ms of solver worker time a tick.
+- **Where a heap tick goes** (user cycles, `perf record -e cycles:u`, `cube-heap`):
+  the descent's `Accumulate` 12.5%, `Respond` 10.5%, `SolveBody` 6.5%,
+  `UpdateContact` 4.2%; grid queries `OverlapBox` 14.4%, `ShapeCast` 7.4% and
+  `TraversalBudget::Consume` 2.2%. The grid is queried three times a body a
+  step: the broad phase, the continuous gather, and the continuous islands walk.
+- **The continuous events run on one thread.** With every block moving a little,
+  the continuous islands join the whole heap, so `physics.continuous.events`
+  (3.4 ms at `cube-heap`) is one task on the calling thread while the workers
+  wait.
+
+### Tried and refused this round
+
+- **Friction warm start kept in world space.** `ContactTangentBasis` changes its
+  seed axis where a normal crosses 0.577 on X or Y, so a cached friction impulse
+  can come back along other directions. Stored as a world vector and projected on
+  the new basis, the heap settled no differently over 900 ticks (0 to 5 asleep
+  either way, the fastest block within the spread of one run). Reverted.
+- **`TraversalBudget::Consume` taken inline in the grid walks.** Same hash,
+  instructions -2.8% (6 of 6 pairs) but cycles -0.1% (3 of 6): the walk waits on
+  memory, not on the call. Not kept.
+- **A box walk reading a proxy's first cell from its bounds** instead of
+  `HashGrid::Ranges`, to save a cache miss. Cycles +7.4%, instructions +15% (6 of
+  6): duplicate entries now load the proxy and floor three coordinates. Reverted.
+- **Skipping the continuous gather or islands walk for slow bodies.** Exact only
+  if every pair that could pass the reach test is still examined and the budget is
+  charged as before. The lower moving body reports a pair from its own cast, and
+  the casts are not symmetric, so a fast body cannot report for a slow one
+  without a second test, and the charges feed the work budget, which decides what
+  is parked. Not built.
+
+### What would change `Cube`
+
+Making a settled heap sleep is the only change worth more than a few percent, and
+it changes behaviour, so it was not made here. The candidates: let a body that has
+rested half a second sleep inside an island whose other bodies still move, waking
+through `SleepGroups::Disturb` as now; or find why loaded columns on the floor keep
+sliding at 5 to 8 cm/s (the pile's own pressure against friction, or the solver
+not converging over 15 iterations on a heap 15 blocks deep). Either needs
+`just physics-rigid-quality` and `tests/SolverQuality.cpp` to stay green.
+
 ## Third round
 
 Five release server runs each side, 400 ticks, ticks 0 to 19 dropped, the CPU
