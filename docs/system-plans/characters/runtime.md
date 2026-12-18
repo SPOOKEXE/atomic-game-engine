@@ -579,6 +579,50 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
 
   The whole tick includes physics, `Animate` and the track clock; it does not
   include presentation sampling or skinning, which only a drawing host runs.
+
+  Remeasured 2026-12-18 on `release-tests` with the machine shared (paired
+  `scripts/ab-bench.py` runs for each change), the same bench before and after
+  four changes:
+
+  | Tiers | Whole tick | `character.step` | `character.animate` |
+  |---|---|---|---|
+  | off, before | 14.0 ms | 7.3 ms | not measured |
+  | off, after | 4.9 to 5.3 ms | 1.7 to 1.8 ms | 1.8 to 2.0 ms |
+  | on, before | 6.9 to 7.1 ms | 3.2 ms | not measured |
+  | on, after | 2.7 to 3.0 ms | 0.8 ms | 0.7 to 0.9 ms |
+
+  Kept:
+  - `MoveCharacter` skips the ledge-edge probe when the contact normal is
+    within 1e-6 of upright: every ground contact of a crowd on flat ground.
+    Step 32 % lower.
+  - A base-sphere sweep straight down onto a box whose face looks exactly up,
+    with the base over the face's inside, is answered in closed form, and so
+    is its normal. Through GJK it was three distance searches against a
+    200 m floor box per move. Step another 50 % lower. A floor tilted by a
+    hair still goes through GJK, and a test checks the two agree.
+  - `AnimationGraph`: each runtime keeps its last 2D blend sample and the
+    weights it gave, a point's band weight stops at zero, and each state's
+    leaving transitions are listed at compile time. `character.animate` 22 %
+    lower here, where every walker turns every tick; more in the demo, where
+    steering changes a sixth of the crowd per tick.
+  - `render::EvaluateAnimations` asks player ownership in one ancestor walk:
+    `evaluate-animations` 56 to 59 down to 48 to 51 ms a second in
+    `CrowdStress`, three interleaved runs of each binary.
+
+  Refused: a separating-plane test before the level travel sweep and the
+  depenetration search, which measured 0.5 % fewer instructions, because the
+  move's envelope already skips those shapes.
+
+  In `CrowdStress` (release, headless, 1280x720, 120 fps cap) the demo went
+  from 71 to the 120 fps cap with other agents' work in the same run; per
+  second of wall time, `input` (the phase holding `character.step` and
+  `character.animate`) went from 269 to about 110 ms, `character.step` from
+  154 to about 47 ms, and `ctx:Move` from 101 to about 17 ms. Left:
+  `character.pose` (about 60 ms a second, every rendered frame: each limb
+  multiplies its whole bone chain, which the other limbs of its character
+  share), `evaluate-animations` (about 50 ms, every rendered frame: two
+  descendant walks per animator) and the `Animate` Luau itself (about 45 ms),
+  which compiles at level 1.
 - **Joint chains.** Long joint and weld chains against the 4,096 joint cap
   (`JointChainStress.luau`, `just joint-chain-stress`). The cap degrades, not
   faults: each scheduled tick physics counts `JointInstance`, `WeldConstraint`
