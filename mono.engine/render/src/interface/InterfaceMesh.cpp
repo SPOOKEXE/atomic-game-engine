@@ -59,6 +59,13 @@ namespace engine::render {
 				   left.Max.Y == right.Max.Y;
 		}
 
+		void SetClip(InterfaceVertex &vertex, const Rect &clip) {
+			vertex.ClipMinX = clip.Min.X;
+			vertex.ClipMinY = clip.Min.Y;
+			vertex.ClipMaxX = clip.Max.X;
+			vertex.ClipMaxY = clip.Max.Y;
+		}
+
 		bool SameMasks(const InterfaceBatch &left, const InterfaceBatch &right) {
 			if (left.MaskCount != right.MaskCount) return false;
 			for (size_t index = 0; index < left.MaskCount; index++) {
@@ -361,6 +368,7 @@ namespace engine::render {
 		made.B = static_cast<uint8_t>((shaded >> 16) & 0xFFu);
 		made.A = static_cast<uint8_t>((shaded >> 24) & 0xFFu);
 		made.Inside = vertex.Inside;
+		SetClip(made, VertexClip);
 		VertexData.push_back(made);
 	}
 
@@ -419,6 +427,7 @@ namespace engine::render {
 			made.G = static_cast<uint8_t>((colour >> 8) & 0xFFu);
 			made.B = static_cast<uint8_t>((colour >> 16) & 0xFFu);
 			made.A = static_cast<uint8_t>((colour >> 24) & 0xFFu);
+			SetClip(made, VertexClip);
 			VertexData.push_back(made);
 		};
 
@@ -523,10 +532,17 @@ namespace engine::render {
 		std::array<ActiveMask, MAXIMUM_INTERFACE_MASKS> activeMasks{};
 		size_t activeMaskCount = 0;
 		size_t operation = 0;
+		// Whether a group opens or closes before the current command. A group is
+		// drawn as its own range, so no batch may run across its edge.
+		bool groupEdge = false;
 		const auto applyOperations = [&](size_t command) {
+			groupEdge = false;
 			while (operation < list.Operations.size() && list.Operations[operation].Command == command) {
 				const gui::DrawOperation &entry = list.Operations[operation++];
-				if (entry.Kind == gui::DrawOperationKind::BeginMask) {
+				if (entry.Kind == gui::DrawOperationKind::BeginGroup ||
+					entry.Kind == gui::DrawOperationKind::EndGroup) {
+					groupEdge = true;
+				} else if (entry.Kind == gui::DrawOperationKind::BeginMask) {
 					if (activeMaskCount < MAXIMUM_INTERFACE_MASKS) {
 						activeMasks[activeMaskCount++] = {
 							entry.Source, entry.Collector, {entry.Bounds, entry.CornerRadius}
@@ -559,9 +575,17 @@ namespace engine::render {
 					continue;
 				maskState.Masks[maskState.MaskCount++] = mask.Value;
 			}
+			VertexClip = command.Clip;
+			// The engine's shader clips per vertex, so only an authored one, which
+			// reads the batch's clip, splits on it.
+			const auto clipSplits = [&](const InterfaceBatch &batch) {
+				return (batch.Shader.IsValid() || command.Shader.IsValid()) &&
+					   !SameClip(batch.Clip, command.Clip);
+			};
 			const auto beginBatch = [&](uint16_t shapedPage) {
 				const bool fresh =
-					BatchData.empty() || !SameClip(BatchData.back().Clip, command.Clip) ||
+					BatchData.empty() || clipSplits(BatchData.back()) ||
+					(groupEdge && BatchData.back().FirstCommand != commandIndex) ||
 					(rangeFirst != noRange && BatchData.back().FirstCommand != rangeFirst) ||
 					BatchData.back().Image != image || BatchData.back().Collector != command.Collector ||
 					BatchData.back().Viewport != (viewport ? command.Source : ecs::NULL_ENTITY) ||
@@ -570,6 +594,13 @@ namespace engine::render {
 					BatchData.back().ShapedPage != shapedPage || !SameMasks(BatchData.back(), maskState);
 
 				if (!fresh) {
+					InterfaceBatch &joined = BatchData.back();
+					joined.Clip = Rect{
+						{std::min(joined.Clip.Min.X, command.Clip.Min.X),
+						 std::min(joined.Clip.Min.Y, command.Clip.Min.Y)},
+						{std::max(joined.Clip.Max.X, command.Clip.Max.X),
+						 std::max(joined.Clip.Max.Y, command.Clip.Max.Y)},
+					};
 					return;
 				}
 				if (!BatchData.empty()) {

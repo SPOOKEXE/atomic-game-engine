@@ -208,24 +208,48 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"batches split on clip, image, shader, collector and mask, and merge otherwise", "[render][interfacemesh]"
+	"batches split on image, shader, collector, mask and group, and on clip only for an authored shader",
+	"[render][interfacemesh]"
 ) {
 	GlyphAtlas atlas;
 	InterfaceMesh mesh;
 
 	{
-		// A clip is pipeline state, so a different clip ends the run; matching runs merge.
+		// Each vertex carries its command's clip, so differently clipped commands share one
+		// draw whose clip is their union.
 		engine::gui::DrawList list;
 		list.Commands.push_back(Rectangle(0.0f, 0.0f, 10.0f, 10.0f));
 		list.Commands.push_back(Rectangle(20.0f, 0.0f, 10.0f, 10.0f));
 		auto clipped = Rectangle(40.0f, 0.0f, 10.0f, 10.0f);
-		clipped.Clip = Rect{Vector2{0.0f, 0.0f}, Vector2{100.0f, 100.0f}};
+		clipped.Clip = Rect{Vector2{30.0f, -5.0f}, Vector2{900.0f, 100.0f}};
 		list.Commands.push_back(clipped);
 		list.Commands.push_back(Rectangle(60.0f, 0.0f, 10.0f, 10.0f));
+		mesh.Build(list, atlas);
+		REQUIRE(mesh.Batches().size() == 1);
+		CHECK(mesh.Batches()[0].IndexCount == 24);
+		CHECK(mesh.Batches()[0].Clip.Min.X == Approx(0.0f));
+		CHECK(mesh.Batches()[0].Clip.Min.Y == Approx(-5.0f));
+		CHECK(mesh.Batches()[0].Clip.Max.X == Approx(900.0f));
+		CHECK(mesh.Batches()[0].Clip.Max.Y == Approx(600.0f));
+		REQUIRE(mesh.Vertices().size() == 16);
+		CHECK(mesh.Vertices()[0].ClipMaxX == Approx(800.0f));
+		CHECK(mesh.Vertices()[8].ClipMinX == Approx(30.0f));
+		CHECK(mesh.Vertices()[11].ClipMaxY == Approx(100.0f));
+		CHECK(mesh.Vertices()[12].ClipMinY == Approx(0.0f));
+	}
+	{
+		// An authored shader reads only the batch's clip, so its runs still split on it.
+		engine::gui::DrawList list;
+		auto toon = Rectangle(0.0f, 0.0f, 10.0f, 10.0f);
+		toon.Shader = engine::core::Name("toon");
+		auto other = toon;
+		other.Clip = Rect{Vector2{0.0f, 0.0f}, Vector2{100.0f, 100.0f}};
+		list.Commands = {toon, toon, other, toon};
 		mesh.Build(list, atlas);
 		REQUIRE(mesh.Batches().size() == 3);
 		CHECK(mesh.Batches()[0].IndexCount == 12);
 		CHECK(mesh.Batches()[1].IndexCount == 6);
+		CHECK(mesh.Batches()[1].Clip.Max.X == Approx(100.0f));
 		CHECK(mesh.Batches()[2].IndexCount == 6);
 
 		// The ranges tile the index buffer exactly, which the submission loop depends on.
@@ -235,6 +259,26 @@ TEST_CASE(
 			expected += batch.IndexCount;
 		}
 		CHECK(expected == mesh.Indices().size());
+	}
+	{
+		// A group is drawn as its own range, so a batch ends where one opens and closes.
+		engine::gui::DrawList list;
+		list.Commands = {
+			Rectangle(0.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(20.0f, 0.0f, 10.0f, 10.0f),
+			Rectangle(40.0f, 0.0f, 10.0f, 10.0f),
+		};
+		engine::gui::DrawOperation open;
+		open.Kind = engine::gui::DrawOperationKind::BeginGroup;
+		open.Command = 1;
+		engine::gui::DrawOperation close;
+		close.Kind = engine::gui::DrawOperationKind::EndGroup;
+		close.Command = 2;
+		list.Operations = {open, close};
+		mesh.Build(list, atlas);
+		REQUIRE(mesh.Batches().size() == 3);
+		CHECK(mesh.Batches()[1].FirstCommand == 1);
+		CHECK(mesh.Batches()[2].FirstCommand == 2);
 	}
 	{
 		// An image starts its own batch carrying its content name; the caller resolves it. A

@@ -75,14 +75,26 @@ namespace engine::render {
 		// spans, so an edge fades over one device pixel at any density or
 		// distance. The default is well inside.
 		float Inside = 1.0f;
+
+		// The command's clip in canvas pixels, which `interface.frag` tests per
+		// fragment. Carried per vertex so engine-shaded commands with different
+		// clips share one draw; the default clips nothing.
+		//@{
+		float ClipMinX = -UNCLIPPED;
+		float ClipMinY = -UNCLIPPED;
+		float ClipMaxX = UNCLIPPED;
+		float ClipMaxY = UNCLIPPED;
+		//@}
+
+		static constexpr float UNCLIPPED = 1.0e30f;
 	};
 
-	// A run of indices sharing one texture and one scissor.
+	// A run of indices sharing one texture, shader and mask state.
 	//
-	// **Split by scissor as well as by texture**, because a clip is a pipeline
-	// state rather than a vertex attribute: two elements clipped differently
-	// cannot be one draw however alike their pixels are. That is the whole
-	// reason this type exists instead of one index buffer.
+	// **Not split by clip for the engine's own shader**, because each vertex
+	// carries its command's clip and `interface.frag` tests it. A node canvas
+	// whose elements each clip to themselves was a draw per element. An authored
+	// shader reads only the batch's clip, so its runs still split on clip.
 	//
 	// @since v0.8
 	// A batch's clip rectangle, in the target attachment's device pixels.
@@ -165,7 +177,9 @@ namespace engine::render {
 		size_t FirstCommand = 0;
 		//@}
 
-		// The scissor, in canvas pixels.
+		// The clip in canvas pixels: the command's own for an authored shader,
+		// and the union of its commands' clips otherwise. The scissor is drawn
+		// from it, so it is only an early-out for the per-vertex test.
 		core::Rect Clip;
 
 		// Which content name to sample, or an invalid name for the atlas.
@@ -346,6 +360,9 @@ namespace engine::render {
 
 		// The ramp for the command being built, or null.
 		const gui::DrawGradient *Ramp = nullptr;
+
+		// The clip of the command being built, written into each of its vertices.
+		core::Rect VertexClip;
 
 		// The colour a point takes, with the active ramp applied.
 		//

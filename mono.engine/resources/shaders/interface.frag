@@ -15,6 +15,9 @@ layout(location = 2) in vec2 inCanvasPosition;
 // How far inside a softened edge this is, in canvas pixels. Constant where a shape
 // has no softened edge, which divides to full coverage.
 layout(location = 3) in float inInside;
+// The command's own clip. The batch's clip below is the union of its commands'
+// for the engine's shader, so both are tested.
+layout(location = 4) flat in vec4 inClip;
 
 layout(location = 0) out vec4 outColour;
 
@@ -57,7 +60,9 @@ void main() {
 	// Taken before any discard, where the neighbouring fragments still run.
 	const float canvasPerFragment = length(vec2(dFdx(inInside), dFdy(inInside)));
 	if (inCanvasPosition.x < batch.Clip.x || inCanvasPosition.y < batch.Clip.y ||
-		inCanvasPosition.x > batch.Clip.z || inCanvasPosition.y > batch.Clip.w) {
+		inCanvasPosition.x > batch.Clip.z || inCanvasPosition.y > batch.Clip.w ||
+		inCanvasPosition.x < inClip.x || inCanvasPosition.y < inClip.y || inCanvasPosition.x > inClip.z ||
+		inCanvasPosition.y > inClip.w) {
 		discard;
 	}
 	for (int index = 0; index < int(batch.MaskCount.x); index++) {

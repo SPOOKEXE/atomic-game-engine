@@ -13,13 +13,11 @@
 // rebuilt on every one of them. A millisecond in this file is a third of a
 // 300 Hz frame budget spent turning rectangles into rectangles.
 //
-// **The batch rows are the ones that would surprise somebody.** A batch is a
-// range between scissor changes, so a list whose elements each clip to
-// themselves produces one batch per element and a list that shares a clip
-// produces one batch for all of them. Same triangles either way. The pair of
-// rows prices the difference, and it is the difference between an interface
-// that submits one draw and one that submits a thousand - which is a device
-// cost this file cannot see and a CPU cost it can.
+// **The batch rows price per-vertex clips.** Each vertex carries its command's
+// clip, so a list whose elements each clip to themselves is one batch, as a
+// list sharing a clip is. Before that it was one batch per element: the
+// NodeGraph demo submitted 3324 interface draws a frame and now submits 1991,
+// the rest split by texture and rounded masks.
 //
 // **Text is measured separately because it is not a quad.** A glyph is a lookup,
 // an advance and a quad, per character, and a run has to be measured before it
@@ -388,9 +386,8 @@ BENCH("GlyphAtlas::Measure · 100k short strings", 100'000) {
 
 // --- what a scissor costs -----------------------------------------------------
 //
-// Same triangles, same commands, different clip rectangles. The only difference
-// between these two rows is whether consecutive commands share a scissor, and
-// the result is one batch or a thousand.
+// Same triangles, same commands, different clip rectangles. Both rows build one
+// batch; the second writes a different clip into each command's vertices.
 
 BENCH("InterfaceMesh::Build · 1000 rectangles under one scissor", 1) {
 	Consume(Build(Listing("one-clip", ELEMENTS, [](DrawCommand &, size_t) {})));
@@ -399,16 +396,9 @@ BENCH("InterfaceMesh::Build · 1000 rectangles under one scissor", 1) {
 BENCH("InterfaceMesh::Build · 1000 rectangles each clipped to itself", 1) {
 	// **What a deeply nested interface produces without meaning to.** A `Clip`
 	// is already the intersection of every clipping ancestor, so an element
-	// inside a scrolling list inside a panel gets a rectangle of its own - and a
-	// batch of its own with it. The device cost of a thousand draws is not
-	// visible from here; the CPU cost of a thousand batch records is, and this
-	// row is it.
-	//
-	// **As measured it is free** - the two rows are inside each other's noise -
-	// so the thousand-batch interface costs nothing extra to *build*. Whatever
-	// it costs is entirely on the device, and a CPU profile would show nothing
-	// at all. That is worth knowing before somebody spends a week merging
-	// scissor rectangles on the strength of a flame graph.
+	// inside a scrolling list inside a panel gets a rectangle of its own. It no
+	// longer gets a batch of its own: the build cost was always noise, and the
+	// recording and device cost of a draw per element is what the merge removed.
 	Consume(Build(Listing("own-clip", ELEMENTS, [](DrawCommand &command, size_t index) {
 		const Rect slot = SlotOf(index);
 		command.Clip = slot;

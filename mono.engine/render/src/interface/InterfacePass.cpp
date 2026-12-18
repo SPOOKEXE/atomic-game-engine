@@ -191,7 +191,7 @@ namespace engine::render {
 		buffer.pitch = sizeof(InterfaceVertex);
 		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-		SDL_GPUVertexAttribute attributes[4]{};
+		SDL_GPUVertexAttribute attributes[5]{};
 		attributes[0].location = 0;
 		attributes[0].buffer_slot = 0;
 		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
@@ -214,6 +214,10 @@ namespace engine::render {
 		attributes[3].buffer_slot = 0;
 		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
 		attributes[3].offset = offsetof(InterfaceVertex, Inside);
+		attributes[4].location = 4;
+		attributes[4].buffer_slot = 0;
+		attributes[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+		attributes[4].offset = offsetof(InterfaceVertex, ClipMinX);
 
 		SDL_GPUColorTargetDescription target{};
 		target.format = static_cast<SDL_GPUTextureFormat>(swapchainFormat);
@@ -239,7 +243,7 @@ namespace engine::render {
 		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		info.vertex_input_state.num_vertex_buffers = 1;
 		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 4;
+		info.vertex_input_state.num_vertex_attributes = 5;
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
 
@@ -259,7 +263,7 @@ namespace engine::render {
 		spatialInfo.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		spatialInfo.vertex_input_state.num_vertex_buffers = 1;
 		spatialInfo.vertex_input_state.vertex_attributes = attributes;
-		spatialInfo.vertex_input_state.num_vertex_attributes = 4;
+		spatialInfo.vertex_input_state.num_vertex_attributes = 5;
 		spatialInfo.target_info.color_target_descriptions = &target;
 		spatialInfo.target_info.num_color_targets = 1;
 		spatialInfo.target_info.has_depth_stencil_target = true;
@@ -597,7 +601,7 @@ namespace engine::render {
 		buffer.pitch = sizeof(InterfaceVertex);
 		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-		SDL_GPUVertexAttribute attributes[4]{};
+		SDL_GPUVertexAttribute attributes[5]{};
 		attributes[0].location = 0;
 		attributes[0].buffer_slot = 0;
 		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
@@ -614,6 +618,10 @@ namespace engine::render {
 		attributes[3].buffer_slot = 0;
 		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
 		attributes[3].offset = offsetof(InterfaceVertex, Inside);
+		attributes[4].location = 4;
+		attributes[4].buffer_slot = 0;
+		attributes[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+		attributes[4].offset = offsetof(InterfaceVertex, ClipMinX);
 
 		SDL_GPUColorTargetDescription target{};
 		target.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
@@ -632,7 +640,7 @@ namespace engine::render {
 		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
 		info.vertex_input_state.num_vertex_buffers = 1;
 		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 4;
+		info.vertex_input_state.num_vertex_attributes = 5;
 		info.target_info.color_target_descriptions = &target;
 		info.target_info.num_color_targets = 1;
 		info.target_info.has_depth_stencil_target = false;
