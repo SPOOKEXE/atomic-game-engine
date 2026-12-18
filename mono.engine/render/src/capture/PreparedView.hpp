@@ -26,8 +26,31 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 
 namespace engine::render {
+	// Room for `N` entries that are written before they are read, up to a count
+	// kept beside it. Left unconstructed: a `PreparedView` is made for every view
+	// of every frame, and constructing 2,048 accepted views, each with an
+	// identity matrix, cost every view about 25,000 instructions a frame
+	// (`engine.render.bench.view-floor`).
+	template <class T, size_t N> struct UnconstructedTable {
+		static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>);
+
+		UnconstructedTable() {}
+
+		T &operator[](size_t index) {
+			return Items[index];
+		}
+		const T &operator[](size_t index) const {
+			return Items[index];
+		}
+
+		union {
+			T Items[N];
+		};
+	};
+
 	// A surface camera this frame accepted, with what it resolved to.
 	struct AcceptedView {
 		size_t Index = 0;
@@ -125,7 +148,8 @@ namespace engine::render {
 		// `Impl::SurfaceBanks`.
 		Impl::SurfaceBank *Bank = nullptr;
 
-		AcceptedView Accepted[scene::MAX_SURFACES];
+		// Entries below `AcceptedCount` only.
+		UnconstructedTable<AcceptedView, scene::MAX_SURFACES> Accepted;
 		size_t AcceptedCount = 0;
 		// Which surface indices a camera claimed, whether or not it was accepted.
 		bool Claimed[scene::MAX_SURFACES] = {};
