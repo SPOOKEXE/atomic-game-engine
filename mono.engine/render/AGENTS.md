@@ -162,6 +162,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   acquired, used and submitted on one thread. They never prepare, cycle or publish
   shared resources. The owner joins them before composition, and a serial path
   stays available.
+- `SceneInstances` and `VisibleInstances` borrow the view's rows and are valid
+  only inside `RenderView`. A plan that outlives it copies what it needs. To change
+  a scene row, copy into `SceneInstanceRows` as `OrderWorldRows` does, never
+  write through the borrowed rows.
 
 ## Presentation cache
 
