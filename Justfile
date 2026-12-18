@@ -2981,17 +2981,19 @@ million-parts-bench samples="1":
 #   just physics-stress-replay                          # every moment
 #   just physics-stress-replay churn 10                 # one moment, ten times
 #   just physics-stress-replay "" 5 100                 # 100 million work units a tick
+#   just physics-stress-replay "" 5 0 0 .cache/stress-moments cube   # the Cube demo
 #
-# Ticks of the `StressPhysics` demo's landing and slide, from states kept in
-# `directory`, with a hash of the answer. The first run plays the scene to write
-# them and prints how it is doing; delete them to start from another build's
-# scene. Equal hashes before and after a change mean the same physics to the bit.
+# Ticks of the `StressPhysics` demo's landing and slide, or with `scene=cube` the
+# `Cube` demo's landing and heap, from states kept in `directory`, with a hash of
+# the answer. The first run plays the scene to write them and prints how it is
+# doing; delete them to start from another build's scene. Equal hashes before and
+# after a change mean the same physics to the bit.
 [group('bench-physics')]
-[doc("Replay moments of the StressPhysics demo, with spans, worker occupancy and a hash.")]
-physics-stress-replay only="" repeats="5" work="0" workers="0" directory=".cache/stress-moments":
+[doc("Replay moments of the StressPhysics or Cube demo, with spans, worker occupancy and a hash.")]
+physics-stress-replay only="" repeats="5" work="0" workers="0" directory=".cache/stress-moments" scene="":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_physics
-    MONO_STRESS_REPLAY="{{directory}}" MONO_STRESS_REPLAY_ONLY="{{only}}" MONO_STRESS_REPLAY_REPEATS={{repeats}} MONO_STRESS_REPLAY_WORK={{work}} MONO_STRESS_REPLAY_WORKERS={{workers}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.stress-replay --samples 1 --warmup-samples 0
+    MONO_STRESS_REPLAY_SCENE="{{scene}}" MONO_STRESS_REPLAY="{{directory}}" MONO_STRESS_REPLAY_ONLY="{{only}}" MONO_STRESS_REPLAY_REPEATS={{repeats}} MONO_STRESS_REPLAY_WORK={{work}} MONO_STRESS_REPLAY_WORKERS={{workers}} ./.cache/build/bench/bench/bench_physics --suite engine.physics.bench.stress-replay --samples 1 --warmup-samples 0
 
 # Compare candidate counts and stage costs for the deterministic 4,000-body pile.
 [group('bench-physics')]

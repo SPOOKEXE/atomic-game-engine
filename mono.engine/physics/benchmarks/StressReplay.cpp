@@ -1,4 +1,5 @@
-// The `StressPhysics` demo's tray and 100,000 blocks, one moment at a time.
+// The `StressPhysics` demo's tray and 100,000 blocks, one moment at a time, or
+// with `MONO_STRESS_REPLAY_SCENE=cube` the `Cube` demo's pit and 10,000 blocks.
 //
 // The first run plays the scene and writes the bodies going into each moment to
 // a file. A later run, of this build or another, starts from that file, so two
@@ -64,6 +65,13 @@ namespace stress_replay_bench {
 	constexpr float SETTLE_SECONDS = 8.0f;
 	constexpr float TICK_SECONDS = 1.0f / 30.0f;
 
+	// `Cube.luau`'s own figures: a lattice dropped into a pit that does not move.
+	constexpr size_t CUBE_BODIES = 10'000;
+	constexpr size_t CUBE_EDGE = 22;
+	constexpr float CUBE_SPAN = static_cast<float>(CUBE_EDGE - 1) * SPACING;
+	constexpr float CUBE_PIT = CUBE_SPAN + 2.0f;
+	constexpr float CUBE_DROP = 6.0f;
+
 	struct Moment {
 		const char *Name;
 		uint32_t Tick;
@@ -71,6 +79,18 @@ namespace stress_replay_bench {
 	// Most of the lattice still in the air, the worst of the landing, and the
 	// pile sliding for good.
 	constexpr std::array<Moment, 3> MOMENTS{{{"falling", 40}, {"landing", 110}, {"churn", 380}}};
+	// The cube landing, the heap at the demo's eighth second, and the heap later.
+	constexpr std::array<Moment, 3> CUBE_MOMENTS{
+		{{"cube-landing", 60}, {"cube-heap", 240}, {"cube-late", 450}}
+	};
+
+	bool CubeScene() {
+		const char *scene = std::getenv("MONO_STRESS_REPLAY_SCENE");
+		return scene != nullptr && std::string_view(scene) == "cube";
+	}
+	size_t BodyCount() {
+		return CubeScene() ? CUBE_BODIES : BODIES;
+	}
 
 	// Ticks between health lines while the scene is played through.
 	constexpr uint32_t HEALTH_TICKS = 20;
@@ -131,7 +151,7 @@ namespace stress_replay_bench {
 		if (const size_t millions = Option("MONO_STRESS_REPLAY_WORK", 0); millions != 0) {
 			physics::PhysicsWorkLimits limits;
 			limits.WorkPerTick = millions * 1'000'000;
-			limits.MovingBodies = BODIES;
+			limits.MovingBodies = BodyCount();
 			physics::SetPhysicsWorkLimits(store, limits);
 		}
 		engine::scene::RegisterGravitySystem(*scene.Systems);
@@ -140,20 +160,25 @@ namespace stress_replay_bench {
 			scene.Places.push_back(CFrame{at});
 			scene.Tray.push_back(AddPart(store, scene.Places.back(), size));
 		};
-		piece({TRAY, 2.0f, TRAY}, {0.0f, -0.99f, 0.0f});
-		const float across = TRAY + 4.0f, out = (TRAY + 2.0f) * 0.5f;
-		piece({2.0f, 30.0f, across}, {out, 15.0f, 0.0f});
-		piece({2.0f, 30.0f, across}, {-out, 15.0f, 0.0f});
-		piece({across, 30.0f, 2.0f}, {0.0f, 15.0f, out});
-		piece({across, 30.0f, 2.0f}, {0.0f, 15.0f, -out});
+		const bool cube = CubeScene();
+		// The cube's walls are 40 high and 2 thick, the tray's 30 and 2.
+		const float tray = cube ? CUBE_PIT : TRAY, high = cube ? 40.0f : 30.0f;
+		piece({tray, 2.0f, tray}, {0.0f, -0.99f, 0.0f});
+		const float across = tray + 4.0f, out = (tray + 2.0f) * 0.5f;
+		piece({2.0f, high, across}, {out, high * 0.5f, 0.0f});
+		piece({2.0f, high, across}, {-out, high * 0.5f, 0.0f});
+		piece({across, high, 2.0f}, {0.0f, high * 0.5f, out});
+		piece({across, high, 2.0f}, {0.0f, high * 0.5f, -out});
 
-		scene.Bodies.reserve(BODIES);
-		for (size_t index = 0; index < BODIES; index++) {
-			const size_t x = index % EDGE, z = index / EDGE % EDGE, y = index / (EDGE * EDGE);
+		const size_t count = BodyCount(), edge = cube ? CUBE_EDGE : EDGE;
+		const float span = cube ? CUBE_SPAN : SPAN, lift = cube ? CUBE_DROP + 0.5f : 8.5f;
+		scene.Bodies.reserve(count);
+		for (size_t index = 0; index < count; index++) {
+			const size_t x = index % edge, z = index / edge % edge, y = index / (edge * edge);
 			const Vector3 at{
-				static_cast<float>(x) * SPACING - SPAN * 0.5f,
-				static_cast<float>(y) * SPACING + 8.5f,
-				static_cast<float>(z) * SPACING - SPAN * 0.5f,
+				static_cast<float>(x) * SPACING - span * 0.5f,
+				static_cast<float>(y) * SPACING + lift,
+				static_cast<float>(z) * SPACING - span * 0.5f,
 			};
 			const Entity body = AddPart(store, CFrame{at}, {1.0f, 1.0f, 1.0f});
 			store.Set(body, engine::scene::Motion{});
@@ -169,8 +194,11 @@ namespace stress_replay_bench {
 		const float lean = TILT * std::min(elapsed / SETTLE_SECONDS, 1.0f);
 		const CFrame tray =
 			CFrame::Angles(std::sin(elapsed * RATE) * lean, 0.0f, std::cos(elapsed * RATE * 0.7f) * lean);
-		for (size_t at = 0; at < scene.Tray.size(); at++)
-			scene.World->Set(scene.Tray[at], engine::scene::Transform{tray * scene.Places[at]});
+		// The cube's pit stands still, and a pose written every tick would edit
+		// the static set every tick.
+		if (!CubeScene())
+			for (size_t at = 0; at < scene.Tray.size(); at++)
+				scene.World->Set(scene.Tray[at], engine::scene::Transform{tray * scene.Places[at]});
 		scene.Systems->Tick(*scene.World, TICK_SECONDS);
 		// As a host does once it has sent the tick.
 		scene.World->ClearChanges();
@@ -459,11 +487,12 @@ BENCH("StressPhysics moments replayed (MONO_STRESS_REPLAY=directory)", 1) {
 	};
 
 	std::filesystem::create_directories(directory);
-	if (std::any_of(MOMENTS.begin(), MOMENTS.end(), [&](const Moment &moment) {
+	const std::array<Moment, 3> &moments = CubeScene() ? CUBE_MOMENTS : MOMENTS;
+	if (std::any_of(moments.begin(), moments.end(), [&](const Moment &moment) {
 			return !std::filesystem::exists(path(moment));
 		})) {
 		Scene scene = Build();
-		for (const Moment &moment : MOMENTS) {
+		for (const Moment &moment : moments) {
 			while (scene.Tick < moment.Tick) {
 				const auto started = std::chrono::steady_clock::now();
 				Step(scene);
@@ -475,7 +504,7 @@ BENCH("StressPhysics moments replayed (MONO_STRESS_REPLAY=directory)", 1) {
 		}
 	}
 	FrameGraph::SetEnabled(true);
-	for (const Moment &moment : MOMENTS)
+	for (const Moment &moment : moments)
 		if (only == nullptr || *only == 0 || std::string_view(only) == moment.Name)
 			Replay(moment, path(moment));
 	FrameGraph::SetEnabled(false);
