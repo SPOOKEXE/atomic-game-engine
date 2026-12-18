@@ -90,8 +90,15 @@ Same bits as solving one by one, at any number of workers, unless it says so.
 | `ShowParticles` sheets and bodies move their drawn vertices | `ParticleView` | client: finishing cloth 4.7 to 1.2 ms |
 | Sheets of one group that nothing joins, with no shape near, on a worker each for a whole substep | `LinkOrder` | the Cloth tick 10.2 to 8.9 ms |
 | The VBD search tests boxes four at a time | `OffsetContact` | replay under VBD 0.81 |
+| A soft body's links in colours, not by corner (`ColourOrder`) | `SoftBodySystem` | the soft ball's step 3.54 to 2.73 ms, its links 1.67 to 0.82 |
 
 Results that differ from the one by one solver:
+
+- A MeshSoftBody, or a SoftTissue on no lattice, pulls its links in colours.
+  Built by corner, the sphere's 34,560 links were a chain 8,383 deep that filled
+  a batch with fewer than three. It is a different order of the same links, so
+  the ball's bits change; on the same captured steps its mean stretch error goes
+  from 0.440% to 0.426% and its largest stretch from 9.76% to 9.95%.
 
 - Self collision meets a pair in another order where two cells share a bucket.
   Over the captured sail pile 15,503 particles are met for 15,506, with the same
@@ -107,8 +114,19 @@ Results that differ from the one by one solver:
 - ClothBench's cloth waits for the trampoline: 7 ms in one line, 12 substeps
   against 35 shapes. Of that 28% is the stretch limit (65 passes a substep) and
   45% faces and links against bricks. No two of its passes may overlap.
-- ClothBench's soft bodies wait for the soft ball and the cover worn on it, 3.5
-  and 2.7 ms one after the other, since the cover reads the ball.
+- ClothBench's soft bodies wait for the cover worn on the soft ball, which is
+  solved beside the ball, not after it. On a server the two took 4.4 to 4.8
+  and 3.8 to 5.3 ms. With the ball's links in colours the ball is the shorter,
+  so the tick's `soft body solve` is as it was (4.78 and 4.93 ms, five pairs,
+  not settled) though the run does 0.5% fewer instructions. The cover is links,
+  self contact and its two shapes, each about a third; its particles are all
+  touching the ball, so most of that is real contact.
+- The cloth and soft body systems run one after the other, each waiting on its
+  one long solve with most workers idle: 7.5 and 4.8 ms of a server tick. Their
+  solves side by side would save about the shorter, but the soft bodies would
+  then be readied before the cloth groups' pushed parts move, so it needs a
+  test like `MeetsPushed` across the two systems and one of the two systems
+  stepping the other.
 - Cloth waits for the sail pile, 3.8 ms: half of it self contact, and half six
   shapes against 2,376 particles.
 - A third of the ClothBench tick is the demo's own measuring in Luau.
@@ -125,6 +143,10 @@ Results that differ from the one by one solver:
 | Wider rules for what the device solves | Every ClothBench group draws particles, is read by the script, or uses edge contact, self collision or pushed parts. In Cloth, what is left once self collision and tearing are in is under 1.5 ms of CPU a tick, spread over workers |
 | Colours of 256 particles a range in VBD | 29.5 and 31.2 ms for 29.7 and 30.5 |
 | Leaving out of the VBD search what was built beside a particle before finding its nearest point | No change: what remains is pairs that are near |
+| MeshCloth links in colours too | On the same captured steps the skirt's mean stretch error goes from 1.69% to 2.13% and its largest from 20% to 34%, and the drapes' mean error 1 to 5% higher: a pass in corner order carries a pin's hold down a hanging sheet. Starting the colours from the pins, ring by ring, was worse still (skirt 43%, cover 86%). The cover alone got better (3.63% to 3.54%) |
+| Batches reordered by how many batches each must follow | Same bits and no faster: a mesh's corner order is a chain, and the trampoline's batches were already in order of depth |
+| A body's volumes read and written as 16 byte places | Same bits and no faster: every tetrahedron waits on the one before through the centre, about 100 cycles each, store forwarding or not |
+| Stretch limit batches passed over while none of their particles moved | 61% of the trampoline's batches pull on every pass and 86% of the idle ones have a moved neighbour, so it would save little |
 
 ## Tools
 
