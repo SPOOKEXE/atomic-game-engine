@@ -335,7 +335,7 @@ namespace engine::render {
 		view.ContentOwner = binding.ContentOwner;
 		view.ForeignContentOwners = binding.ForeignContentOwners;
 		view.Pipeline = binding.Pipeline;
-		view.Instances = frame.Instances;
+		view.Instances = frame.Rows.data() != nullptr ? frame.Rows : std::span(frame.Instances);
 		view.InstanceRevision = frame.InstanceRevision;
 		view.ObjectLabels = frame.ObjectLabels;
 		view.SemanticLabels = frame.SemanticLabels;
@@ -388,8 +388,7 @@ namespace engine::render {
 		return true;
 	}
 
-	uint64_t
-	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows) {
+	uint64_t ApplyMeshDeformers(std::span<scene::DrawInstance> instances, const scene::MeshDeformRows &rows) {
 		uint64_t revision = 1;
 		if (rows.Rows.empty()) return revision;
 		for (scene::DrawInstance &instance : instances) {
@@ -435,9 +434,53 @@ namespace engine::render {
 				std::memcpy(out + begin, source.data() + begin, (end - begin) * sizeof(scene::DrawInstance));
 			});
 		}
+
+		// Rows copied per batch when a sink's rows are stamped, small enough
+		// that a batch is still in cache when it is stamped.
+		constexpr size_t STAMP_BATCH = 64;
+
+		// Copies a draw list into a sink's rows, stamping each as
+		// `client::Compositor::Publish` does: a row naming no world takes
+		// `world`, and a skin range past `joints` is dropped.
+		void StampDrawRows(
+			std::span<const scene::DrawInstance> source,
+			std::span<scene::DrawInstance> rows,
+			core::Name world,
+			size_t joints
+		) {
+			parallel::Jobs::For(source.size(), DRAW_ROW_COPY_GRAIN, [&](size_t begin, size_t end) {
+				for (size_t first = begin; first < end; first += STAMP_BATCH) {
+					const size_t count = std::min(STAMP_BATCH, end - first);
+					std::memcpy(
+						rows.data() + first, source.data() + first, count * sizeof(scene::DrawInstance)
+					);
+					for (size_t at = first; at < first + count; at++) {
+						scene::DrawInstance &row = rows[at];
+						if (!row.SourceWorld.IsValid()) row.SourceWorld = world;
+						if (row.SkinCount != 0 &&
+							static_cast<uint64_t>(row.SkinFirst) + row.SkinCount > joints) {
+							row.SkinFirst = 0;
+							row.SkinCount = 0;
+						}
+					}
+				}
+			});
+		}
 	}
 
+	// Both `CollectWorldView`s; `sink` may be null.
+	static void Collect(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink *sink);
+
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame) {
+		Collect(store, owner, frame, nullptr);
+	}
+
+	void
+	CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink &sink) {
+		Collect(store, owner, frame, &sink);
+	}
+
+	static void Collect(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink *sink) {
 		ENGINE_PROFILE_CAT("world view collect", core::ProfileCategory::Render);
 		const ecs::WorldTime time = store.Time();
 		// A collected packet can be rebound for another camera while its source
@@ -519,8 +562,23 @@ namespace engine::render {
 		frame.InstanceRevision = 0;
 		const auto *draw = store.Resource<DrawList>();
 		if (draw == nullptr) frame.Instances.clear();
+		frame.Rows = frame.Instances;
 		if (draw != nullptr) {
-			CopyDrawRows(draw->Instances, frame.Instances);
+			// A sink takes the rows in the one copy they need. The packet keeps
+			// its own copy only without one, or when the sink has no room.
+			const std::span<scene::DrawInstance> sunk =
+				sink != nullptr && sink->Open && sink->SourceWorld == owner
+					? sink->Open(draw->Instances.size(), draw->JointFrames.size())
+					: std::span<scene::DrawInstance>{};
+			if (!sunk.empty() && sunk.size() == draw->Instances.size()) {
+				StampDrawRows(draw->Instances, sunk, sink->SourceWorld, draw->JointFrames.size());
+				// Emptied but not freed: a later collect without room refills it.
+				frame.Instances.clear();
+				frame.Rows = sunk;
+			} else {
+				CopyDrawRows(draw->Instances, frame.Instances);
+				frame.Rows = frame.Instances;
+			}
 			frame.InstanceRevision = draw->RowsRevision;
 			frame.ObjectLabels = draw->ObjectLabels;
 			frame.SemanticLabels = draw->SemanticLabels;
@@ -531,9 +589,9 @@ namespace engine::render {
 			frame.Joints = draw->JointFrames;
 		}
 		scene::GatherSurfaceSlots(store, frame.Slots);
-		ApplySurfaceSlots(frame.Instances, frame.Slots, owner);
+		ApplySurfaceSlots(frame.Rows, frame.Slots, owner);
 		scene::CollectMeshDeformers(store, frame.MeshDeformers);
-		const uint64_t deformRevision = ApplyMeshDeformers(frame.Instances, frame.MeshDeformers);
+		const uint64_t deformRevision = ApplyMeshDeformers(frame.Rows, frame.MeshDeformers);
 		// The copy's rows are the source rows plus this slot assignment, so the
 		// inputs it read join the revision.
 		if (frame.InstanceRevision != 0) {

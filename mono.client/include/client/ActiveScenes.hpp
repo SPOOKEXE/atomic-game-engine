@@ -21,6 +21,8 @@
 #include <vector>
 
 namespace client {
+	class Compositor;
+
 	// Identifies a camera binding across renders while rejecting a replaced store
 	// or a new entity with the same authored path.
 	std::string CameraTemporalId(
@@ -44,6 +46,10 @@ namespace client {
 		std::unique_ptr<engine::render::WorldCameraFrame> CameraLayers;
 		// Render view that borrows the scene frames.
 		engine::render::View View;
+		// Whether the collect copied the rows straight into the compositor's
+		// channel and published them, so the caller must not publish again.
+		// `Frame->Rows` then borrows that channel slot.
+		bool Published = false;
 	};
 
 	// One product presentation request with the renderer key already selected
@@ -67,12 +73,15 @@ namespace client {
 		// @param extent Pixel extent used by camera-dependent spatial layers.
 		// @param frozen Collects the current tick's rows without PreRender. Only an immutable
 		// data-factory capture uses this path after its snapshot barrier.
+		// @param views When given, a world it tracks has its rows copied once,
+		// straight into its channel, and published there (`ActiveScene::Published`).
 		// @return The number of active camera packets collected.
 		size_t Collect(
 			engine::world::Universe &universe,
 			std::span<const ActiveSceneDemand> requests,
 			const engine::core::Vector2 &extent,
-			bool frozen = false
+			bool frozen = false,
+			Compositor *views = nullptr
 		);
 
 		// Copies the active-camera packet of one world that was presented on its

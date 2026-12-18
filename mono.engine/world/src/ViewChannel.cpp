@@ -63,6 +63,23 @@ namespace engine::world {
 		});
 	}
 
+	std::span<std::byte> ViewChannel::Open(size_t bytes) {
+		Opened = NONE;
+		if (bytes > Maximum.load(std::memory_order_relaxed)) return {};
+		Opened = FreeSlot();
+		OpenedBytes = bytes;
+		std::vector<std::byte> &payload = Slots[Opened].Payload;
+		payload.resize(bytes);
+		return payload;
+	}
+
+	bool ViewChannel::Close(const ViewHeader &header) {
+		if (Opened == NONE) return false;
+		Commit(Opened, header, OpenedBytes);
+		Opened = NONE;
+		return true;
+	}
+
 	bool ViewChannel::Acquire(ViewHeader &header, std::vector<std::byte> &payload) {
 		for (;;) {
 			const uint32_t ready = Published_.load(std::memory_order_acquire);

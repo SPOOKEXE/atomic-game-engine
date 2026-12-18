@@ -214,6 +214,42 @@ TEST_CASE("a borrowed frame stays in the channel and survives later publishes", 
 	REQUIRE(Text(payload) == "20");
 }
 
+TEST_CASE("a frame filled in place comes back whole", "[world]") {
+	ViewChannel channel(16);
+
+	// Nothing is open yet, and a slot larger than the limit is refused.
+	REQUIRE_FALSE(channel.Close(Frame(1)));
+	REQUIRE(channel.Open(17).empty());
+	REQUIRE_FALSE(channel.Close(Frame(1)));
+
+	std::span<std::byte> opened = channel.Open(6);
+	REQUIRE(opened.size() == 6);
+	std::memcpy(opened.data(), "filled", 6);
+	REQUIRE_FALSE(channel.Ready());
+	REQUIRE(channel.Close(Frame(7, 0.5f)));
+	REQUIRE_FALSE(channel.Close(Frame(8)));
+
+	ViewHeader header;
+	std::span<const std::byte> payload;
+	REQUIRE(channel.Borrow(header, payload));
+	REQUIRE(header.SourceTick == 7);
+	REQUIRE(header.Alpha == 0.5f);
+	REQUIRE(header.PayloadBytes == 6);
+	REQUIRE(Text(payload) == "filled");
+
+	// Filling the next slot in place must not write over the borrowed frame.
+	for (uint64_t tick = 8; tick <= 12; tick++) {
+		std::span<std::byte> next = channel.Open(2);
+		REQUIRE(next.size() == 2);
+		std::memcpy(next.data(), "zz", 2);
+		REQUIRE(channel.Close(Frame(tick)));
+		REQUIRE(Text(payload) == "filled");
+	}
+	REQUIRE(channel.Borrow(header, payload));
+	REQUIRE(header.SourceTick == 12);
+	REQUIRE(Text(payload) == "zz");
+}
+
 // --- concurrency ----------------------------------------------------------
 //
 // Each contended case has the producer publish a fixed number of frames while

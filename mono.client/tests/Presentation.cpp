@@ -38,9 +38,11 @@
 #include <algorithm>
 #include <array>
 #include <client/ActiveScenes.hpp>
+#include <client/Compositor.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>
+#include <cstring>
 #include <string_view>
 #include <vector>
 
@@ -55,6 +57,82 @@ using engine::ecs::Store;
 using engine::world::Universe;
 using engine::world::WorldId;
 using engine::world::WorldSettings;
+
+// A tracked world's rows are copied once, straight into its channel slot, and
+// compose to exactly what copying them into the packet and publishing that did.
+TEST_CASE("an active scene a compositor tracks publishes its rows from one copy", "[client][active-scenes]") {
+	using namespace engine;
+	effects::RegisterEffectComponents();
+	scene::RegisterSceneClasses();
+	gui::RegisterGuiComponents();
+	render::RegisterPresentationComponents();
+	Universe worlds({.Mode = world::ExecutionMode::WorldParallel});
+	const Name name("Sunk");
+	const auto sunkWorld = worlds.Create({.Name = name});
+	worlds.Enter(sunkWorld, [&](Store &store) {
+		const auto eye = store.CreateInstance(scene::CameraClass(), "Eye");
+		store.Set(eye, scene::Transform{core::CFrame(Vector3{0, 4, 20})});
+		store.Set(eye, scene::Camera{});
+		store.SetResource(scene::ActiveCamera{eye});
+		// Three rows: one naming no world, one naming another, and one whose
+		// skin range runs past the single joint, so both stamps are compared.
+		render::DrawList draw;
+		draw.Instances.resize(3);
+		for (size_t index = 0; index < draw.Instances.size(); index++)
+			draw.Instances[index].Frame.Position = Vector3{float(index), 1, 2};
+		draw.Instances[1].SourceWorld = Name("Elsewhere");
+		draw.Instances[2].SkinFirst = 0;
+		draw.Instances[2].SkinCount = 4;
+		draw.JointFrames.emplace_back(Vector3{1, 2, 3});
+		draw.RowsRevision = 7;
+		store.SetResource(std::move(draw));
+	});
+	const std::array demands{
+		client::ActiveSceneDemand{world::Presentation{sunkWorld, .016f, .5f}, Name("p")}
+	};
+
+	client::ActiveSceneCollector plain;
+	REQUIRE(plain.Collect(worlds, demands, {640, 480}) == 1);
+	const client::ActiveScene &packet = plain.Scenes()[0];
+	CHECK_FALSE(packet.Published);
+	client::Compositor copied;
+	copied.Track(sunkWorld, name, 1);
+	REQUIRE(copied.Publish(
+		sunkWorld,
+		packet.View.CameraFrame,
+		packet.View.Camera,
+		packet.Frame->Rows,
+		packet.Frame->Tick,
+		.5f,
+		packet.Frame->Joints,
+		packet.Frame->InstanceRevision
+	));
+	copied.Compose(0);
+
+	// Tracked at one row, so opening the slot also grows the channel.
+	client::Compositor sunk;
+	sunk.Track(sunkWorld, name, 1);
+	client::ActiveSceneCollector direct;
+	REQUIRE(direct.Collect(worlds, demands, {640, 480}, false, &sunk) == 1);
+	const client::ActiveScene &scene = direct.Scenes()[0];
+	CHECK(scene.Published);
+	CHECK(scene.Frame->Instances.empty());
+	CHECK(scene.View.Instances.data() == scene.Frame->Rows.data());
+	sunk.Compose(0);
+	REQUIRE(sunk.Instances().size() == 3);
+	CHECK(sunk.Instances().data() == scene.Frame->Rows.data());
+	REQUIRE(copied.Instances().size() == 3);
+	CHECK(
+		std::memcmp(copied.Instances().data(), sunk.Instances().data(), sunk.Instances().size_bytes()) == 0
+	);
+	CHECK(sunk.Instances()[0].SourceWorld == name);
+	CHECK(sunk.Instances()[1].SourceWorld == Name("Elsewhere"));
+	CHECK(sunk.Instances()[2].SkinCount == 0);
+	CHECK(sunk.Views()[0].Header.SourceTick == copied.Views()[0].Header.SourceTick);
+	CHECK(sunk.Views()[0].Header.Alpha == copied.Views()[0].Header.Alpha);
+	CHECK(sunk.InstanceRevision() == copied.InstanceRevision());
+	CHECK(sunk.CameraFrame().Position == copied.CameraFrame().Position);
+}
 
 TEST_CASE("active scenes copy valid cameras after one presentation batch", "[client][active-scenes]") {
 	using namespace engine;

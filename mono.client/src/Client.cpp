@@ -4258,7 +4258,8 @@ namespace client {
 				*Universe_,
 				presentationDemand,
 				engine::core::Vector2{static_cast<float>(pixelWidth), static_cast<float>(pixelHeight)},
-				factoryPaused && (renderOnlyPending || capturePending)
+				factoryPaused && (renderOnlyPending || capturePending),
+				&Views
 			);
 
 			const auto collectPresentation =
@@ -4329,11 +4330,13 @@ namespace client {
 						showScene(scene);
 					}
 				}
+				// A scene whose rows the collect already copied into its channel.
+				if (scene.Published) continue;
 				Views.Publish(
 					scene.World,
 					scene.View.CameraFrame,
 					scene.View.Camera,
-					scene.Frame->Instances,
+					scene.Frame->Rows,
 					scene.Frame->Tick,
 					PresentationAlpha(scene.World),
 					scene.Frame->Joints,
@@ -4469,7 +4472,7 @@ namespace client {
 							Replicated,
 							scene->View.CameraFrame,
 							scene->View.Camera,
-							scene->Frame->Instances,
+							scene->Frame->Rows,
 							scene->Frame->Tick,
 							store.Time().Alpha,
 							scene->Frame->Joints,

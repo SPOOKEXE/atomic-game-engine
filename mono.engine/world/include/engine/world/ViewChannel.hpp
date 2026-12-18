@@ -128,6 +128,25 @@ namespace engine::world {
 			return true;
 		}
 
+		// Opens the free slot for a producer that fills it over several calls,
+		// such as a collector that copies rows straight into it. `Close`
+		// publishes it; opening again first abandons it. The consumer never
+		// sees an open slot. The bytes stay where they are through the next
+		// publish (the slot is then published or held), so the producer may
+		// keep reading them until the publish after that one.
+		//
+		// @param bytes The payload size. Refused when larger than the maximum.
+		// @return The slot's bytes, or an empty span when refused.
+		// @since v0.27
+		std::span<std::byte> Open(size_t bytes);
+
+		// Publishes the slot `Open` returned.
+		//
+		// @param header What the frame is. `Serial` is overwritten.
+		// @return `false` when no slot is open.
+		// @since v0.27
+		bool Close(const ViewHeader &header);
+
 		// Takes the newest frame, if one has arrived since the last call.
 		//
 		// @param header  Filled with the frame's header.
@@ -251,6 +270,10 @@ namespace engine::world {
 		std::atomic<uint64_t> Drops{0};
 
 		uint32_t NextSerial = 1;
+
+		// The slot `Open` handed out, and its size, until `Close`.
+		uint32_t Opened = NONE;
+		size_t OpenedBytes = 0;
 
 		// Atomic because `MaximumPayload` is a question either side may ask,
 		// even though only the producer answers `Reserve`. Relaxed on both: it

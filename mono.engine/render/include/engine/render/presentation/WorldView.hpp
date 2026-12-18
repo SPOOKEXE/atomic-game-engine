@@ -16,7 +16,9 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace engine::render {
@@ -128,8 +130,13 @@ namespace engine::render {
 		uint64_t WeatherCheckpointChangeVersion = 0;
 		//@}
 
-		// Renderable instances in presentation order.
+		// Renderable instances in presentation order, when no sink took them.
 		std::vector<scene::DrawInstance> Instances;
+		// The rows this packet draws: `Instances`, or the storage a
+		// `DrawRowSink` handed the collect. Read this, not `Instances`; a frame
+		// filled by hand may leave it unset, and `BindWorldView` then reads
+		// `Instances`.
+		std::span<scene::DrawInstance> Rows;
 		// The source list's `DrawList::RowsRevision` folded with the surface
 		// slot assignment applied to this copy, for `View::InstanceRevision`.
 		uint64_t InstanceRevision = 0;
@@ -230,12 +237,29 @@ namespace engine::render {
 	// empty geometry layer. All particle pointers are detached before returning.
 	void CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame);
 
+	// Storage a collect copies its rows into instead of the packet's own
+	// `Instances`, such as a compositor's channel slot, so a large list is
+	// copied once rather than into the packet and then again into the slot.
+	// The rows stay the sink's; the packet only points at them.
+	struct DrawRowSink {
+		// Room for exactly `rows` rows beside `joints` joint frames, or an
+		// empty span to keep the packet's own copy.
+		std::function<std::span<scene::DrawInstance>(size_t rows, size_t joints)> Open;
+		// Copied rows that name no source world take this one, and a skin range
+		// past the joints is dropped, as `client::Compositor::Publish` does. Must
+		// be the collect's `owner`, or the sink is not used.
+		core::Name SourceWorld;
+	};
+
+	// `CollectWorldView` copying the rows into `sink` when it has room.
+	void
+	CollectWorldView(ecs::Store &store, core::Name owner, WorldViewFrame &frame, const DrawRowSink &sink);
+
 	// Marks the drawn rows of deformed parts: no lower level of detail stands
 	// in for them, and a part with a subdividing `WrinkleMesh` draws its split
 	// mesh (`WrinkleMeshName`), which the post-skin stage registers. Returns a
 	// signature of what it changed, for the rows' revision.
-	uint64_t
-	ApplyMeshDeformers(std::vector<scene::DrawInstance> &instances, const scene::MeshDeformRows &rows);
+	uint64_t ApplyMeshDeformers(std::span<scene::DrawInstance> instances, const scene::MeshDeformRows &rows);
 
 	// The name a part's mesh split `subdivision` times is drawn under.
 	core::Name WrinkleMeshName(core::Name source, int32_t subdivision);

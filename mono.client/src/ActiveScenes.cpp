@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <client/ActiveScenes.hpp>
+#include <client/Compositor.hpp>
 #include <string>
 
 namespace client {
@@ -23,8 +24,13 @@ namespace client {
 		// Copies the world's rows and its active camera's layers into `scene`,
 		// whose handle, name, pipeline and two packets the caller has filled in.
 		// False, leaving `scene.Camera` as it was, when no camera can be drawn.
+		// With a `sink`, the rows go into its storage rather than the packet's.
 		bool CopyActiveCamera(
-			engine::ecs::Store &store, const engine::core::Vector2 &extent, bool frozen, ActiveScene &scene
+			engine::ecs::Store &store,
+			const engine::core::Vector2 &extent,
+			bool frozen,
+			ActiveScene &scene,
+			const engine::render::DrawRowSink *sink = nullptr
 		) {
 			const auto *active = store.Resource<engine::scene::ActiveCamera>();
 			if (active == nullptr || !store.Alive(active->Entity)) return false;
@@ -32,7 +38,10 @@ namespace client {
 			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
 			if (placement == nullptr || lens == nullptr) return false;
 
-			engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
+			if (sink != nullptr)
+				engine::render::CollectWorldView(store, scene.Name, *scene.Frame, *sink);
+			else
+				engine::render::CollectWorldView(store, scene.Name, *scene.Frame);
 			scene.View.CameraFrame = placement->Frame;
 			scene.View.Camera = *lens;
 			// The camera layers read the world's lighting for its weather; the
@@ -93,7 +102,8 @@ namespace client {
 		engine::world::Universe &universe,
 		std::span<const ActiveSceneDemand> requests,
 		const engine::core::Vector2 &extent,
-		bool frozen
+		bool frozen,
+		Compositor *views
 	) {
 		Demands.assign(requests.begin(), requests.end());
 		Submitted.clear();
@@ -140,7 +150,37 @@ namespace client {
 			});
 			if (found == Collected.end() || !found->Name.IsValid()) return;
 			ActiveScene &scene = *found;
-			(void)CopyActiveCamera(store, extent, frozen, scene);
+			if (views == nullptr || views->WorldOf(world) != scene.Name) {
+				(void)CopyActiveCamera(store, extent, frozen, scene);
+				return;
+			}
+			// One copy of the rows, into the channel slot, instead of one into
+			// the packet and a second when the caller publishes the packet. At
+			// 100,000 rows each copy cost about 3.3 ms.
+			bool opened = false;
+			const engine::render::DrawRowSink sink{
+				.Open =
+					[&](size_t rows, size_t joints) {
+						const auto slot = views->OpenRows(world, rows, joints);
+						opened = !slot.empty();
+						return slot;
+					},
+				.SourceWorld = scene.Name,
+			};
+			const bool copied = CopyActiveCamera(store, extent, frozen, scene, &sink);
+			if (!copied || !opened || scene.Frame->Rows.data() == scene.Frame->Instances.data()) return;
+			const auto alpha = std::find_if(Demands.begin(), Demands.end(), [world](const auto &demand) {
+				return demand.Request.World == world;
+			});
+			scene.Published = views->CloseRows(
+				world,
+				scene.View.CameraFrame,
+				scene.View.Camera,
+				scene.Frame->Tick,
+				alpha != Demands.end() ? alpha->Request.Alpha : 0.0f,
+				scene.Frame->Joints,
+				scene.Frame->InstanceRevision
+			);
 		};
 		if (frozen) {
 			for (const ActiveScene &scene : Collected)
