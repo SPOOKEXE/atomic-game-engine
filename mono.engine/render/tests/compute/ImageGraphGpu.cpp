@@ -1324,6 +1324,44 @@ TEST_CASE(
 	}
 
 	{
+		// A still graph gives its intermediates up to a live one that would otherwise be sliced,
+		// once it has rested, and keeps answering from its published output.
+		const core::Name owner("gpu-imagegraph-resting"), still("still"), live("live"),
+			stillOutput("still.png"), liveOutput("live.png");
+		imagegraph::Diagnostic diagnostic;
+		// Each keeps thirteen coloured nodes of 32 MiB and twenty grey ones of 8 MiB: two do not fit.
+		const auto document = DetailGraph(2048, 10);
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, still, document, {}, diagnostic));
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, live, document, {}, diagnostic));
+		const auto evaluate = [&](core::Name graph, std::string_view output, core::Name published) {
+			return render::EvaluateImageGraph(fixture.Render, owner, graph, output, published, diagnostic);
+		};
+		REQUIRE(evaluate(still, "height", stillOutput) == render::ImageGraphEvaluation::Updated);
+		INFO(diagnostic.Message);
+		CHECK(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Pending);
+		SDL_Delay(2100);
+		REQUIRE(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Updated);
+		CHECK(
+			render::ImageGraphProfile(fixture.Render).ResidentBytes <=
+			imagegraph::Limits::MaximumRetainedBytes
+		);
+		CHECK(evaluate(still, "height", stillOutput) == render::ImageGraphEvaluation::Reused);
+		CHECK(
+			CaptureTexture(fixture.Render, stillOutput, owner).Bytes ==
+			CaptureTexture(fixture.Render, liveOutput, owner).Bytes
+		);
+		// The still graph's other output needs what it gave up, and the live graph has not rested.
+		size_t calls = 0;
+		REQUIRE(
+			Settle(fixture.Render, owner, still, "normal", core::Name("normal.png"), diagnostic, calls) ==
+			render::ImageGraphEvaluation::Updated
+		);
+		CHECK(calls > 1);
+		CHECK(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Reused);
+		fixture.Render.DropContentOwner(owner);
+	}
+
+	{
 		// An editable image factor leaves the other image unchanged and follows its edits.
 		using namespace engine::imagegraph;
 		scene::RegisterSceneClasses();

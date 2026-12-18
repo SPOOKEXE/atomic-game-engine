@@ -581,6 +581,40 @@ namespace engine::render {
 			imagegraph_gpu_detail::Release(device, pooled.Texture, pooled.Image.Extent.Bytes, *this);
 		Job = {};
 	}
+	void ImageGraphGpuState::EvictResting(
+		SDL_GPUDevice *device, const ImageGraphGpuDocument &keep, size_t wanted
+	) {
+		const auto fits = [&] {
+			return Profile.ResidentBytes <= imagegraph::Limits::MaximumRetainedBytes &&
+				   wanted <= imagegraph::Limits::MaximumRetainedBytes - Profile.ResidentBytes;
+		};
+		if (fits()) return;
+		const auto now = std::chrono::steady_clock::now();
+		std::vector<std::pair<uint64_t, ImageGraphGpuDocument *>> resting;
+		for (auto &[key, graph] : Documents) {
+			if (&graph == &keep || now - graph.Changed < JOB_IDLE) continue;
+			if (std::any_of(graph.Nodes.begin(), graph.Nodes.end(), [](const auto &node) {
+					return node.Texture != nullptr;
+				}))
+				resting.emplace_back(key, &graph);
+		}
+		// Longest resting first; the key breaks ties so the order never follows the hash map.
+		std::sort(resting.begin(), resting.end(), [](const auto &a, const auto &b) {
+			return a.second->Changed != b.second->Changed ? a.second->Changed < b.second->Changed
+														  : a.first < b.first;
+		});
+		for (const auto &[key, graph] : resting) {
+			(void)key;
+			if (fits()) return;
+			// SDL keeps a released texture alive until submitted readers complete.
+			for (auto &node : graph->Nodes) {
+				imagegraph_gpu_detail::Release(device, node.Texture, node.Image.Extent.Bytes, *this);
+				node.Texture = nullptr;
+				node.Image = {};
+				node.AcceptedSignature = 0;
+			}
+		}
+	}
 	void ImageGraphGpuState::ReleaseDocument(
 		SDL_GPUDevice *device, TextureTable &table, ImageGraphGpuDocument &graph
 	) {
@@ -1322,6 +1356,10 @@ namespace engine::render {
 				cleanup();
 				return refuse({}, "GPU output format is unavailable");
 			}
+			// A graph that keeps changing stays resident and redraws only its moving cone, rather
+			// than being sliced from nothing every frame, while a still one holds the budget.
+			if (execution.PixelWork <= ImageGraphGpuState::RESIDENT_WORK)
+				state.EvictResting(State->Device, graph, newBytes);
 			if (execution.PixelWork > ImageGraphGpuState::RESIDENT_WORK ||
 				state.Profile.ResidentBytes > imagegraph::Limits::MaximumRetainedBytes ||
 				newBytes > imagegraph::Limits::MaximumRetainedBytes - state.Profile.ResidentBytes) {
@@ -1348,6 +1386,10 @@ namespace engine::render {
 				graph.NeededSource = SourceBinding(graph, *source)->Texture;
 				return ImageGraphEvaluation::Pending;
 			}
+			// A slice job for this output, left when the graph came to fit, would hold its pool
+			// until another job took its place.
+			if (state.Job.Graph == &graph && state.Job.Published == publishedTexture)
+				state.AbandonJob(State->Device);
 			if (!state.Reserve(
 					State->Textures, owner, publishedTexture, published.Extent.Bytes, reservation
 				)) {
@@ -1483,6 +1525,7 @@ namespace engine::render {
 				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
 			graph.Executions[outputIndex] = std::move(execution);
 			graph.ExecutionSignatures[outputIndex] = executionSignature;
+			graph.Changed = std::chrono::steady_clock::now();
 			committed = true;
 			core::Metrics::Count("render.imagegraph.dispatches", dispatches);
 			core::Metrics::Count("render.imagegraph.command_buffers", 1);

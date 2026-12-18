@@ -63,6 +63,9 @@ namespace engine::render {
 		std::vector<uint64_t> ExecutionSignatures;
 		// Content-addressed source texture the last Pending evaluation waits for.
 		core::Name NeededSource;
+		// When this graph last recorded work into its resident nodes. One that has rested a
+		// JOB_IDLE gives them up to a graph that would otherwise be sliced; see EvictResting.
+		std::chrono::steady_clock::time_point Changed{};
 	};
 
 	// One evaluation too large to keep resident, recorded in slices. Intermediates come
@@ -172,6 +175,10 @@ namespace engine::render {
 		// A scratch of this shape, made when no earlier blur left one; null when that fails.
 		SDL_GPUTexture *TakeScratch(SDL_GPUDevice *, const ImageGraphGpuImage &);
 		void AbandonJob(SDL_GPUDevice *);
+		// Releases the resident nodes of graphs other than `keep` that have not changed in a
+		// JOB_IDLE, longest resting first, until `wanted` more bytes fit the retained budget.
+		// Their publications stay, so they keep answering Reused until their next edit.
+		void EvictResting(SDL_GPUDevice *, const ImageGraphGpuDocument &keep, size_t wanted);
 		void ReleaseDocument(SDL_GPUDevice *, TextureTable &, ImageGraphGpuDocument &);
 		void Shutdown(SDL_GPUDevice *, TextureTable &);
 	};

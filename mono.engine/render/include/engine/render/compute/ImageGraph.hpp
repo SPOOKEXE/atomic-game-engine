@@ -6,6 +6,8 @@
 // evaluates one named output per frame into an ordinary published texture.
 // Graphs too large to keep resident run in slices and report Pending; the
 // host provides the source `ImageGraphNeededSource` names and calls again.
+// A graph that has not changed for two seconds gives its resident intermediates
+// up to one that would otherwise be sliced, and keeps its published outputs.
 //
 //     imagegraph::Diagnostic diagnostic;
 //     render::SetImageGraph(renderer, owner, name, document, bindings, diagnostic);
