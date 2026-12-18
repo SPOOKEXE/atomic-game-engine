@@ -1257,6 +1257,36 @@ namespace engine::scene {
 		return CommitEditableMesh(store, instance, PrepareEditableMesh(std::move(geometry)), mesh->Revision);
 	}
 
+	uint64_t EditableMeshContentKey(const EditableMesh &mesh) {
+		if (mesh.PresentedRevision != 0 && mesh.Revision == mesh.PresentedRevision) return mesh.PresentedKey;
+		// Every editing call bumps `Revision`; the bulk signature and array
+		// sizes are mixed in as a guard against a different value carrying a
+		// reused revision.
+		uint64_t key = mesh.Revision;
+		const auto mix = [&key](uint64_t part) {
+			key ^= part + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2);
+		};
+		mix(mesh.Signature);
+		mix(mesh.Positions.size());
+		mix(mesh.Indices.size());
+		mix(mesh.Colours.size());
+		mix(mesh.UVs.size());
+		mix(mesh.Joints.size());
+		for (const auto &channel : mesh.Attributes)
+			mix(channel.size());
+		mix(mesh.Welds.size());
+		return key;
+	}
+
+	void NotePresentedEdit(ecs::Store &store, ecs::Entity instance, uint64_t held) {
+		const EditableMesh *mesh = store.Get<EditableMesh>(instance);
+		// A write that changed nothing left the key where it was.
+		if (mesh == nullptr || EditableMeshContentKey(*mesh) == held) return;
+		EditableMesh *written = store.GetMutable<EditableMesh>(instance);
+		written->PresentedRevision = written->Revision;
+		written->PresentedKey = held;
+	}
+
 	core::Name EditableMeshContentName(const ecs::Store &store, ecs::Entity instance) {
 		if (store.Get<EditableMesh>(instance) == nullptr) {
 			return {};

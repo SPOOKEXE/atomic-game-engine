@@ -224,6 +224,13 @@ namespace engine::scene {
 		// comparison it exists to avoid, so an integer that only moves
 		// forward is compared instead.
 		uint32_t Revision = 0;
+
+		// The `Revision` the last picture a presenting deform system drew into
+		// this mesh left, zero for none, and replication's content key from
+		// before its run of pictures began. Derived state, never saved or sent.
+		// See `EditableMeshContentKey`.
+		uint32_t PresentedRevision = 0;
+		uint64_t PresentedKey = 0;
 	};
 
 	// All semantic arrays needed to replace one editable mesh in one operation.
@@ -405,6 +412,28 @@ namespace engine::scene {
 	// @return The name, or an invalid one for anything but an `EditableMesh`.
 	// @since v0.18
 	core::Name EditableMeshContentName(const ecs::Store &store, ecs::Entity instance);
+
+	// Replication's content key: it moves whenever an edit would change the
+	// mesh's bytes, and not for a picture drawn into it.
+	//
+	// **A soft body deforming an authored mesh in place draws into the
+	// author's own row.** A server never draws, but Studio's Play server does
+	// while a panel shows it, and its every step crossed to the client as an
+	// oversized overlay, which the client took for an author's edit and built
+	// the body's rest shape again from. While the last write was such a
+	// picture (`NotePresentedEdit`) the key is the one from before it, so the
+	// link sends what a server that draws nothing sends. Any other edit moves
+	// the key, and the bytes cross as they are.
+	//
+	// @since v0.27
+	uint64_t EditableMeshContentKey(const EditableMesh &mesh);
+
+	// Marks the write just made to `instance`'s mesh as a picture drawn by a
+	// presenting deform system. `held` is `EditableMeshContentKey` read just
+	// before the write.
+	//
+	// @since v0.27
+	void NotePresentedEdit(ecs::Store &store, ecs::Entity instance, uint64_t held);
 
 	// Reads the entity id back out of an `EditableMeshContentName`.
 	//

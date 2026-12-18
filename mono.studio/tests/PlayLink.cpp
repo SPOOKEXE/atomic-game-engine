@@ -15,6 +15,7 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -50,6 +51,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
@@ -3645,28 +3647,33 @@ TEST_CASE(
 TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[studio][playlink]") {
 	// **The default Play layout shows the server, so its world presents.** Its
 	// cloth then writes a mesh, a transform and a box every tick for its own
-	// panel, and the client steps and draws its own cloth. Against the same
-	// scene served by an authority that draws nothing, as a real server, the
-	// link must carry the same bytes every tick, and what the client needs (a
-	// part the cloth hangs from, an authored colour and setting) must still
-	// cross.
+	// panel, and a soft body deforming an authored mesh in place writes that
+	// mesh; the client steps and draws its own of both. Against the same scene
+	// served by an authority that draws nothing, as a real server, the link
+	// must carry the same bytes every tick and the client must end up holding
+	// the same rows to the bit, and what it needs (a part the cloth hangs
+	// from, an authored colour and setting, an author's edit of the mesh) must
+	// still cross.
 	struct Run {
 		std::vector<size_t> Bytes;
 		size_t Chunks = 0;
 		Vector3 ClientPole;
 		engine::core::Color3 ClientColour;
 		Vector3 ClientWind;
+		std::vector<Vector3> ClientSheet, ClientSoft;
 		bool ServerDrew = false;
-		bool ClientDrew = false;
+		bool ServerDented = false;
 		bool ClientDrawsItsOwn = false;
 	};
 	const auto run = [](bool present) {
 		Run out;
 		Fixture fixture;
 		engine::scene::RegisterSceneClasses();
-		Entity pole, group, lattice;
+		Entity pole, group, lattice, mesh;
+		std::vector<Vector3> authored;
 		fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
 			engine::deform::RegisterClothSystem(systems, present);
+			engine::deform::RegisterSoftBodySystem(systems, present);
 			pole = store.CreateInstance(engine::scene::PartClass());
 			store.GetMutable<Transform>(pole)->Frame = CFrame(Vector3(0, 11, 0));
 			group = store.CreateInstance(engine::scene::ClothGroupClass());
@@ -3681,20 +3688,61 @@ TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[st
 			const Entity anchor = store.CreateInstance(engine::scene::ClothAnchorClass());
 			REQUIRE(store.SetParent(anchor, lattice));
 			store.GetMutable<engine::scene::ClothAnchor>(anchor)->Target = pole;
+
+			// An octahedron a falling soft body deforms in place.
+			mesh = store.CreateInstance(engine::ecs::Classes::Find(Name("EditableMesh")));
+			engine::scene::EditableMeshGeometry geometry;
+			geometry.Positions = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+			geometry.Normals = geometry.Positions;
+			geometry.UVs.assign(6, engine::core::Vector2());
+			geometry.Colours.assign(6, engine::core::Color3(1, 1, 1));
+			geometry.Alphas.assign(6, 0.0f);
+			geometry.Indices = {0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5};
+			REQUIRE(
+				engine::scene::ReplaceEditableMesh(store, mesh, geometry) ==
+				engine::scene::EditableMeshCommit::Applied
+			);
+			authored = geometry.Positions;
+			const Entity part = store.CreateInstance(engine::ecs::Classes::Find(Name("MeshPart")));
+			store.GetMutable<Visual>(part)->Mesh = engine::scene::EditableMeshContentName(store, mesh);
+			store.GetMutable<Transform>(part)->Frame = CFrame(Vector3(5, 5, 0));
+			store.GetMutable<Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
+			store.GetMutable<engine::scene::Collider>(part)->Trigger = true;
+			const Entity body = store.CreateInstance(engine::scene::SoftBodyClass());
+			auto *soft = store.GetMutable<engine::scene::SoftBody>(body);
+			soft->Mesh = part;
+			soft->DeformInPlace = true;
 		});
 		PlayLink link;
 		std::string error;
 		REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
 		const auto chunk = static_cast<size_t>(engine::replication::MessageKind::SnapshotChunk);
 		for (int frame = 0; frame < 90; ++frame) {
-			// The pole swings the cloth, and halfway an author recolours it and
-			// sets a wind: authoritative state the client needs.
+			// The pole swings the cloth, and halfway an author recolours it,
+			// sets a wind and stretches the soft body's mesh: authoritative
+			// state the client needs.
 			fixture.Worlds.Enter(fixture.Authority, [&](Store &store) {
 				store.GetMutable<Transform>(pole)->Frame =
 					CFrame(Vector3(std::sin(static_cast<float>(frame) * 0.1f), 11, 0));
 				if (frame == 45) {
 					store.GetMutable<Visual>(lattice)->Tint = engine::core::Color3(1, 0, 0);
 					store.GetMutable<engine::scene::ClothGroup>(group)->Wind = Vector3(5, 0, 0);
+					// Whole: an edit of a few vertices would cross with the
+					// server's picture under the rest of them, as it always
+					// has, since the store holds nothing else.
+					engine::scene::EditableMeshGeometry stretched;
+					stretched.Positions = authored;
+					stretched.Positions[0] = Vector3(2, 0, 0);
+					stretched.Normals = authored;
+					stretched.UVs.assign(6, engine::core::Vector2());
+					stretched.Colours.assign(6, engine::core::Color3(1, 1, 1));
+					stretched.Alphas.assign(6, 0.0f);
+					stretched.Indices = store.Get<engine::scene::EditableMesh>(mesh)->Indices;
+					REQUIRE(
+						engine::scene::ReplaceEditableMesh(store, mesh, stretched) ==
+						engine::scene::EditableMeshCommit::Applied
+					);
+					authored = stretched.Positions;
 				}
 			});
 			fixture.Step(link);
@@ -3703,18 +3751,19 @@ TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[st
 		}
 		fixture.Worlds.Enter(fixture.Authority, [&](const Store &store) {
 			out.ServerDrew = !store.Get<engine::scene::EditableMesh>(lattice)->Positions.empty();
+			out.ServerDented = store.Get<engine::scene::EditableMesh>(mesh)->Positions != authored;
 		});
 		fixture.Worlds.Enter(link.ReplicaWorld(), [&](const Store &store) {
 			out.ClientPole = store.Get<Transform>(pole)->Frame.Position;
 			out.ClientColour = store.Get<Visual>(lattice)->Tint;
 			out.ClientWind = store.Get<engine::scene::ClothGroup>(group)->Wind;
-			const auto &drawn = store.Get<engine::scene::EditableMesh>(lattice)->Positions;
-			out.ClientDrew = !drawn.empty();
+			out.ClientSheet = store.Get<engine::scene::EditableMesh>(lattice)->Positions;
+			out.ClientSoft = store.Get<engine::scene::EditableMesh>(mesh)->Positions;
 			// The mesh holds the client's own particles, front sheet first.
 			const auto particles = engine::deform::ParticlesOf(store, lattice);
 			out.ClientDrawsItsOwn =
-				particles && drawn.size() == particles->Positions.size() * 2 &&
-				std::equal(particles->Positions.begin(), particles->Positions.end(), drawn.begin());
+				particles && out.ClientSheet.size() == particles->Positions.size() * 2 &&
+				std::equal(particles->Positions.begin(), particles->Positions.end(), out.ClientSheet.begin());
 		});
 		link.Stop(fixture.Worlds);
 		return out;
@@ -3723,8 +3772,9 @@ TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[st
 	const Run server = run(false);
 
 	CHECK(shown.ServerDrew);
+	CHECK(shown.ServerDented);
 	CHECK_FALSE(server.ServerDrew);
-	CHECK(shown.ClientDrew);
+	CHECK_FALSE(server.ServerDented);
 	CHECK(shown.ClientDrawsItsOwn);
 	// No mesh crosses as an overlay; only the join does, as for a real server.
 	CHECK(shown.Chunks == server.Chunks);
@@ -3740,6 +3790,11 @@ TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[st
 		else
 			CHECK(shown.Bytes[frame] == server.Bytes[frame]);
 	}
+	// The client's cloth and soft body, the author's edit among what shaped
+	// it, are what a real server's client holds, to the bit.
+	CHECK(shown.ClientSheet == server.ClientSheet);
+	CHECK(shown.ClientSoft == server.ClientSoft);
+	CHECK(shown.ClientSoft.size() == 6);
 	CHECK(shown.ClientPole.X == server.ClientPole.X);
 	CHECK(shown.ClientPole.X != 0.0f);
 	CHECK(shown.ClientColour == engine::core::Color3(1, 0, 0));

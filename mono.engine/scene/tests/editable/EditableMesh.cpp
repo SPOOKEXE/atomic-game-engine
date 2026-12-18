@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -285,6 +286,44 @@ TEST_CASE("every door refuses an instance that is not an EditableMesh", "[scene]
 	CHECK_FALSE(ClearEditableMesh(store, notAMesh));
 	CHECK_FALSE(EditableMeshContentName(store, notAMesh).IsValid());
 	CHECK_FALSE(EditableMeshContentName(store, NULL_ENTITY).IsValid());
+}
+
+TEST_CASE(
+	"a picture drawn into a mesh leaves its content key where an edit put it", "[scene][editablemesh]"
+) {
+	Store store("editablemesh.contentkey");
+	engine::scene::RegisterSceneComponents();
+	const Entity mesh = MakeEditableMesh(store);
+	REQUIRE(ReplaceEditableMesh(store, mesh, BatchTriangle(0)) == EditableMeshCommit::Applied);
+	const auto key = [&] { return engine::scene::EditableMeshContentKey(*store.Get<EditableMesh>(mesh)); };
+	// As a soft body draws in place: read the key, write, note the picture.
+	const auto draw = [&](float lift) {
+		const uint64_t held = key();
+		const std::array<Vector3, 3> moved{Vector3{0, lift, 0}, Vector3{1, lift, 0}, Vector3{0, lift, 1}};
+		REQUIRE(
+			engine::scene::SetEditableVertexStream(
+				store, mesh, engine::scene::EditableVertexStream::Position, std::as_bytes(std::span(moved))
+			)
+		);
+		engine::scene::NotePresentedEdit(store, mesh, held);
+	};
+
+	const uint64_t authored = key();
+	draw(1);
+	draw(2);
+	CHECK(key() == authored);
+	CHECK(store.Get<EditableMesh>(mesh)->Positions[0].Y == 2);
+
+	// An author's edit moves it, and the pictures after hold the new key.
+	REQUIRE(SetVertexPosition(store, mesh, 0, Vector3{5, 0, 0}));
+	const uint64_t edited = key();
+	CHECK(edited != authored);
+	draw(3);
+	CHECK(key() == edited);
+
+	// So does a whole replacement, whatever the pictures before it.
+	REQUIRE(ReplaceEditableMesh(store, mesh, BatchTriangle(4)) == EditableMeshCommit::Applied);
+	CHECK(key() != edited);
 }
 
 TEST_CASE("the content name is stable and distinct per instance", "[scene][editablemesh]") {

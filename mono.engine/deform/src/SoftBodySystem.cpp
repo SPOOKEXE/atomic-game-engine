@@ -665,12 +665,17 @@ namespace engine::deform {
 			if (state.Written && !EditedElsewhere(store, state) && store.Alive(editable) &&
 				store.Get<scene::EditableMesh>(editable) &&
 				store.Get<scene::EditableMesh>(editable)->Positions.size() == state.Captured.Local.size()) {
+				// The author's shape again, so the content key from before
+				// the first picture stands.
+				const uint64_t held =
+					scene::EditableMeshContentKey(*store.Get<scene::EditableMesh>(editable));
 				(void)scene::SetEditableVertexStream(
 					store,
 					editable,
 					scene::EditableVertexStream::Position,
 					std::as_bytes(std::span(state.Captured.Local))
 				);
+				scene::NotePresentedEdit(store, editable, held);
 				if (state.AddedFit) store.Remove<scene::EditableMeshFit>(editable);
 			}
 			state.Written = state.AddedFit = false;
@@ -770,9 +775,14 @@ namespace engine::deform {
 						local[v] + inverse->X * offset.X + inverse->Y * offset.Y + inverse->Z * offset.Z;
 				}
 			}
+			// A picture in the author's mesh, which replication does not take
+			// for an edit (`EditableMeshContentKey`).
+			// Read again: adding the fit above may have moved the row.
+			const uint64_t held = scene::EditableMeshContentKey(*store.Get<scene::EditableMesh>(editable));
 			(void)scene::SetEditableVertexStream(
 				store, editable, scene::EditableVertexStream::Position, std::as_bytes(std::span(local))
 			);
+			scene::NotePresentedEdit(store, editable, held);
 			state.Written = true;
 			state.WrittenRevision = store.Get<scene::EditableMesh>(editable)->Revision;
 			// The Mesh is what is seen; the body draws nothing of its own but

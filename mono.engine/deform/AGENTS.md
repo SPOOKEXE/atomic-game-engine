@@ -37,6 +37,10 @@ from the same inputs.
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old
   and serves only the drawn box and the hand back to the CPU.
+- A drawing write into a mesh the author owns (a soft body in place) without
+  `scene::NotePresentedEdit` after it. Replication would send each picture as an
+  edit, as it did from a Studio Play server a panel shows. A cloth, strand or
+  soft body's own rows need nothing: the link never sends them as changes.
 
 Measure with `just cloth-solver-bench`, and the GPU with `just device-cloth-bench`.
 `just cloth-capture` then `just cloth-replay-bench` gives each demo cloth's cost

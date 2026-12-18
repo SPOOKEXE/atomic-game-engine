@@ -704,6 +704,8 @@ namespace engine::replication {
 				// own component is the tag, as `CharacterLimb` is for a limb. An
 				// `EditableMesh` a soft body deforms in place is not one of these:
 				// it is the author's mesh, and an edit of it must still cross.
+				// What keeps its pictures off is its content key
+				// (`scene::EditableMeshContentKey`).
 				const std::span<const std::string_view> suppressors =
 					name == "scene.Transform" ? std::span<const std::string_view>(DERIVED_POSES)
 					: name == "scene.Bounds" || name == "scene.EditableMesh"

@@ -19,7 +19,9 @@ figures are one thread's own CPU time, the least of 20 runs. "Before" is commit
   While no panel shows it, it presents nothing (`deform/Presentation.hpp`), as
   a server never does. While one does, the link leaves out what it draws: a
   drawable's `Transform`, `Bounds` and `EditableMesh` cross only when it
-  appears (`replication/Defaults.cpp`).
+  appears (`replication/Defaults.cpp`), and a mesh a soft body deforms in
+  place crosses only when someone else edits it
+  (`scene::EditableMeshContentKey`).
 - An overlay or a promotion gives a store a new identity. Cloth, soft bodies
   and strands keep their state by identity, so a client used to build every
   one of them again from rest on each overlay, a real client too whenever an

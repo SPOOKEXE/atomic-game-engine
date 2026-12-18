@@ -1719,25 +1719,9 @@ namespace engine::scene {
 			}
 		}
 
-		// Replication's content key for one mesh. Every editing call bumps
-		// `Revision`; the bulk signature and array sizes are mixed in as a
-		// guard against a different value carrying a reused revision.
+		// Replication's content key for one mesh. See `EditableMeshContentKey`.
 		uint64_t EditableMeshContentRevision(const void *value) {
-			const auto &mesh = *static_cast<const EditableMesh *>(value);
-			uint64_t key = mesh.Revision;
-			const auto mix = [&key](uint64_t part) {
-				key ^= part + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2);
-			};
-			mix(mesh.Signature);
-			mix(mesh.Positions.size());
-			mix(mesh.Indices.size());
-			mix(mesh.Colours.size());
-			mix(mesh.UVs.size());
-			mix(mesh.Joints.size());
-			for (const auto &channel : mesh.Attributes)
-				mix(channel.size());
-			mix(mesh.Welds.size());
-			return key;
+			return EditableMeshContentKey(*static_cast<const EditableMesh *>(value));
 		}
 
 		// **A written pair for `WriteShaderSources`' reason**: five
