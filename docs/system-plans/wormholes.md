@@ -337,6 +337,25 @@ and off. `render` test "a still camera on a still marched mouth keeps its
 exits" checks that the kept exits match freshly marched ones, and that a
 camera or mouth move marches again.
 
+The CPU `wormholes` span has child spans: `wormhole.cube` (one per cube
+capture), `wormhole.cube-light`, `wormhole.doorway-bodies`,
+`wormhole.body-layer`, `wormhole.lens` and, inside it, `wormhole.far-world`.
+In WormholeDoors (release, 1280x720, loaded machine) the span is 0.43 ms. Of
+that, the cube captures take 0.10 ms (3.5 a frame, most of it recording each
+face's world draws), the lens 0.10 ms (0.04 of it the far worlds behind the
+flat doorways), the cube light 0.06 ms and the doorway bodies 0.016 ms. The
+doorway bodies are now marked only for a cube captured that frame and a drawn
+mouth's partner. Before, every live mouth was marked every frame, measured at
+0.07 ms with timers in the same demo. Captures are unchanged.
+
+Refused: skipping the cube light for cubes whose level 0 no lens shows (flat
+doorways, pairs kept for their light). The mouth light reads level 0, not the
+low mips its comments name. `SurfaceSampler` has `max_lod` 0, so every
+`textureLod` level clamps to 0, and the mipmaps generated after each capture
+are never read. Making the light read the mips it was built for changes the
+light, so the change is not made here. Until then, `SDL_GenerateMipmapsForGPUTexture`
+on each cube is work that changes no pixel.
+
 ## Demos
 
 Each demo is a Luau scene with a client camera script, and doubles as a capture
