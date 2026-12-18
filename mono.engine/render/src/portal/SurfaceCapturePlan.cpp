@@ -6,6 +6,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -205,6 +206,94 @@ namespace engine::render {
 			return UINT32_MAX;
 		}
 		return uint32_t(extent);
+	}
+
+	bool BoxReachesPixelCentre(
+		const glm::mat4 &viewProjection,
+		const core::CFrame &frame,
+		const core::Vector3 &halfExtent,
+		uint32_t width,
+		uint32_t height
+	) {
+		// Rasterisers snap to a 1/256 pixel grid; the margin covers that and
+		// the rounding between this product and the vertex shader's.
+		constexpr float MARGIN = 1.0f / 16.0f;
+		// Past this many centres inside the box's bounds it is taken as covering one.
+		constexpr float MAX_TESTED_CENTRES = 64.0f;
+		std::array<glm::vec2, 8> corners;
+		size_t count = 0;
+		glm::vec2 least{std::numeric_limits<float>::max()};
+		glm::vec2 most{-std::numeric_limits<float>::max()};
+		const glm::vec2 size{float(width), float(height)};
+		for (const float x : {-1.0f, 1.0f}) {
+			for (const float y : {-1.0f, 1.0f}) {
+				for (const float z : {-1.0f, 1.0f}) {
+					const core::Vector3 corner =
+						frame.PointToWorldSpace({halfExtent.X * x, halfExtent.Y * y, halfExtent.Z * z});
+					const glm::vec4 clip = viewProjection * glm::vec4(corner.X, corner.Y, corner.Z, 1.0f);
+					if (!(clip.w > 1.0e-6f)) {
+						return true;
+					}
+					// Pixels from the image's edge. Flipping an axis maps the
+					// centres onto themselves, so its direction does not matter.
+					const glm::vec2 pixel = (glm::vec2(clip) / clip.w * 0.5f + 0.5f) * size;
+					if (!std::isfinite(pixel.x) || !std::isfinite(pixel.y)) {
+						return true;
+					}
+					corners[count++] = pixel;
+					least = glm::min(least, pixel);
+					most = glm::max(most, pixel);
+				}
+			}
+		}
+		// The centres are at k + 0.5 for k in [0, size).
+		const glm::vec2 first = glm::max(glm::ceil(least - MARGIN - 0.5f), glm::vec2(0.0f));
+		const glm::vec2 last = glm::min(glm::floor(most + MARGIN - 0.5f), size - 1.0f);
+		if (first.x > last.x || first.y > last.y) {
+			return false;
+		}
+		if ((last.x - first.x + 1.0f) * (last.y - first.y + 1.0f) > MAX_TESTED_CENTRES) {
+			return true;
+		}
+		// The outline of the projected box, counter-clockwise (monotone chain).
+		std::sort(corners.begin(), corners.end(), [](const glm::vec2 &left, const glm::vec2 &right) {
+			return left.x != right.x ? left.x < right.x : left.y < right.y;
+		});
+		const auto turn = [](const glm::vec2 &origin, const glm::vec2 &a, const glm::vec2 &b) {
+			return (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+		};
+		std::array<glm::vec2, 16> hull;
+		size_t points = 0;
+		for (size_t pass = 0; pass < 2; ++pass) {
+			const size_t floor = points;
+			for (size_t at = 0; at < corners.size(); ++at) {
+				const glm::vec2 &corner = corners[pass == 0 ? at : corners.size() - 1 - at];
+				while (points >= floor + 2 && turn(hull[points - 2], hull[points - 1], corner) <= 0.0f) {
+					--points;
+				}
+				hull[points++] = corner;
+			}
+			--points;
+		}
+		if (points < 3) {
+			// A box seen as a line or a point; too thin to decide here.
+			return true;
+		}
+		for (float y = first.y; y <= last.y; ++y) {
+			for (float x = first.x; x <= last.x; ++x) {
+				const glm::vec2 centre{x + 0.5f, y + 0.5f};
+				bool inside = true;
+				for (size_t edge = 0; edge < points && inside; ++edge) {
+					const glm::vec2 &a = hull[edge];
+					const glm::vec2 &b = hull[(edge + 1) % points];
+					inside = turn(a, b, centre) >= -MARGIN * glm::length(b - a);
+				}
+				if (inside) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	bool CaptureSlotBounds::Build(
@@ -436,6 +525,7 @@ namespace engine::render {
 			entry.Slot = slot;
 			entry.Arrival = slot;
 			entry.RootSlot = rootSlot;
+			entry.Parent = level.Capture;
 			if (root) {
 				plan.Roots[slot] = index;
 			} else {

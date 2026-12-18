@@ -517,6 +517,33 @@ TEST_CASE("a capture keeps only the world slots its frustum can see", "[render][
 	CHECK(bounds.Blocks.empty());
 }
 
+TEST_CASE("a pane box reaches a pixel only if it covers a pixel centre", "[render][surface-capture-plan]") {
+	// An identity projection onto a 4x4 image: world x and y in [-1, 1] land
+	// on pixels [0, 4], so the centres sit at world -0.75, -0.25, 0.25, 0.75.
+	const glm::mat4 flat{1.0f};
+	const auto at = [](float x, float y) { return core::CFrame(core::Vector3{x, y, 0.5f}); };
+
+	// Between four centres, and on one.
+	CHECK_FALSE(BoxReachesPixelCentre(flat, at(0, 0), {0.1f, 0.1f, 0.1f}, 4, 4));
+	CHECK(BoxReachesPixelCentre(flat, at(0.25f, 0.25f), {0.01f, 0.01f, 0.01f}, 4, 4));
+	// Within the sixteenth-of-a-pixel margin of a centre.
+	CHECK(BoxReachesPixelCentre(flat, at(0.25f + 0.03f, 0.25f), {0.01f, 0.01f, 0.01f}, 4, 4));
+	// Outside the image.
+	CHECK_FALSE(BoxReachesPixelCentre(flat, at(1.5f, 0), {0.2f, 0.2f, 0.2f}, 4, 4));
+
+	// A diagonal sliver whose bounds hold several centres but whose outline,
+	// on the pixel line y = x + 0.5, passes between them.
+	const core::CFrame turned = core::CFrame::FromAxisAngle(core::Vector3{0, 0, 1}, 0.78539816f);
+	const core::Vector3 sliver{0.6f, 0.02f, 0.02f};
+	CHECK_FALSE(BoxReachesPixelCentre(flat, at(0, 0.25f) * turned, sliver, 4, 4));
+	CHECK(BoxReachesPixelCentre(flat, at(0.25f, 0.25f) * turned, sliver, 4, 4));
+
+	// A corner behind the eye has no bounded footprint.
+	scene::Camera camera;
+	const glm::mat4 viewProjection = scene::ResolveCamera({}, camera, 1).ViewProjection;
+	CHECK(BoxReachesPixelCentre(viewProjection, core::CFrame(core::Vector3{0, 0, 0}), {1, 1, 1}, 4, 4));
+}
+
 TEST_CASE("a one-sided mirror seen from behind gets no capture", "[render][surface-capture-plan]") {
 	MirrorCaptures scene;
 	scene.Request.Depth = 1;

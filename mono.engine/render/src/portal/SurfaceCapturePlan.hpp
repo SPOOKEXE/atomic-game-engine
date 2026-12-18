@@ -35,6 +35,8 @@ namespace engine::render {
 		int16_t Slot = -1;
 		int16_t Arrival = -1;
 		int16_t RootSlot = -1;
+		// The capture whose picture shows this one, or NO_SURFACE_CAPTURE for a root.
+		uint16_t Parent = NO_SURFACE_CAPTURE;
 	};
 
 	// Every capture one view owes, in the order they were found. `Postorder`
@@ -103,6 +105,21 @@ namespace engine::render {
 		const core::Vector3 &centre,
 		const core::Vector3 &first,
 		const core::Vector3 &second,
+		uint32_t width,
+		uint32_t height
+	);
+
+	// Whether the box `frame` and `halfExtent` describe can cover the centre of
+	// a pixel of a `width` x `height` image seen through `viewProjection`. A box
+	// that covers none draws no fragment there, so nothing it would show is
+	// ever sampled. The projected outline is tested against each centre its
+	// bounds hold. Conservative: a corner at or behind the eye's plane, an
+	// outline within a sixteenth of a pixel of a centre, or bounds holding more
+	// than 64 centres answers true.
+	bool BoxReachesPixelCentre(
+		const glm::mat4 &viewProjection,
+		const core::CFrame &frame,
+		const core::Vector3 &halfExtent,
 		uint32_t width,
 		uint32_t height
 	);

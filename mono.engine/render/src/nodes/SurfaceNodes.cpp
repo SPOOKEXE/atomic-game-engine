@@ -46,6 +46,52 @@ namespace engine::render {
 		for (size_t index = 0; index < Prepared.AcceptedCount; ++index) {
 			refresh[Prepared.Accepted[index].Index] = Prepared.Accepted[index].Refresh;
 		}
+		// Whether a nested capture's pane covers no pixel centre of its parent's
+		// image. Its picture would never be sampled, so it and its subtree are
+		// not recorded and the parent draws the pane as a terminal one, which
+		// shades no pixel either. A pane whose instances might draw outside
+		// their boxes (a level of detail, an authored shader, a skin or a
+		// deformed mesh) is kept.
+		static thread_local std::vector<uint8_t> unseen;
+		unseen.assign(captures.Entries.size(), 0u);
+		if (!(State->MeshDeform && State->MeshDeform->HasDeformed())) {
+			ENGINE_PROFILE_CAT("find unseen captures", core::ProfileCategory::Portals);
+			const auto reaches = [&](const SurfaceCaptureEntry &parent, int16_t slot) {
+				const scene::SurfaceRun &run = Prepared.Plan.Runs[slot];
+				for (const auto [first, count] :
+					 {std::pair{run.OpaqueFirst, run.OpaqueCount},
+					  std::pair{run.BlendedFirst, run.BlendedCount}}) {
+					for (uint32_t at = first; at < first + count; ++at) {
+						if (at >= State->SceneOrder.size() || at >= State->SlotLod.size() ||
+							at >= State->SlotShader.size() || State->SlotLod[at] != NO_LOD_DRAW ||
+							State->SlotShader[at].IsValid() ||
+							State->SceneOrder[at] >= State->SceneInstances.size()) {
+							return true;
+						}
+						const scene::DrawInstance &instance = State->SceneInstances[State->SceneOrder[at]];
+						if (instance.SkinCount != 0 || BoxReachesPixelCentre(
+														   parent.Matrices.ViewProjection,
+														   instance.Frame,
+														   instance.HalfExtent,
+														   parent.Width,
+														   parent.Height
+													   )) {
+							return true;
+						}
+					}
+				}
+				return false;
+			};
+			// Entries are in discovery order, so a parent is decided before its children.
+			for (size_t index = 0; index < captures.Entries.size(); ++index) {
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				if (entry.Parent != NO_SURFACE_CAPTURE && entry.Slot >= 0 &&
+					size_t(entry.Slot) < scene::MAX_SURFACES) {
+					unseen[index] =
+						unseen[entry.Parent] != 0u || !reaches(captures.Entries[entry.Parent], entry.Slot);
+				}
+			}
+		}
 		bool captureUploadedRibbons = false;
 		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices) {
 			if (vertices.empty()) {
@@ -288,7 +334,10 @@ namespace engine::render {
 					!graph::VisiblePane(entry.Matrices.ViewProjection, centre, first, second)) {
 					return;
 				}
-				const uint16_t childIndex = entry.Children[slot];
+				const uint16_t childIndex =
+					entry.Children[slot] != NO_SURFACE_CAPTURE && unseen[entry.Children[slot]] == 0u
+						? entry.Children[slot]
+						: NO_SURFACE_CAPTURE;
 				if (batch && childIndex == NO_SURFACE_CAPTURE) {
 					terminalPanes.push_back({firstSlot, count, float(surface->Effect)});
 					return;
@@ -672,7 +721,7 @@ namespace engine::render {
 		}
 		for (const uint16_t index : captures.Postorder) {
 			const auto &entry = captures.Entries[index];
-			if (!refresh[entry.RootSlot]) {
+			if (!refresh[entry.RootSlot] || unseen[index] != 0u) {
 				continue;
 			}
 			if (entry.Depth == 1 && bank.Surfaces[entry.Slot].Atlas && !parents[entry.RootSlot]) {
