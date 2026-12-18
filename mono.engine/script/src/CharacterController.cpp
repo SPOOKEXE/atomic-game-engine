@@ -528,6 +528,8 @@ namespace engine::script {
 	size_t AnimateCharacters(ecs::Store &store, CharacterControllerBinding &binding) {
 		if (store.AdoptOnly()) return 0;
 		ENGINE_PROFILE_CAT("character.animate", core::ProfileCategory::Script);
+		// Wall time for the `character.animate.microseconds` gauge, as the step's.
+		const auto started = std::chrono::steady_clock::now();
 		binding.Forget(store);
 		if (binding.Luau() == nullptr) return 0;
 		std::vector<CharacterAnimateFrame> frames;
@@ -572,6 +574,10 @@ namespace engine::script {
 		);
 		for (const CharacterAnimateFrame &frame : frames)
 			binding.Animate(frame);
+		core::Metrics::SetGauge(
+			"character.animate.microseconds",
+			std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count()
+		);
 		return frames.size();
 	}
 

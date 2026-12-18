@@ -515,7 +515,8 @@ next `character.tier`, so the `Dead` state is decided by a Full step.
 Metrics (`core::Metrics`, process-wide: with several worlds the last one ticked
 wins): gauges `character.tier.full`, `.reduced`, `.coarse`, `.dormant`,
 `character.step.stepped`, `character.step.microseconds` (wall time of the last
-`character.step`) and `character.step.staleness_ticks` (the most ticks any step
+`character.step`), `character.animate.microseconds` (the same for
+`character.animate`) and `character.step.staleness_ticks` (the most ticks any step
 that tick covered), and the counter `character.tier.promotions`.
 `CharacterService:GetStatistics()` returns the gauges to a script, for display
 only.

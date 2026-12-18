@@ -624,6 +624,7 @@ TEST_CASE("crowd tick cost with and without simulation LOD", "[game][characterco
 		constexpr int TICKS = 240;
 		double tick = 0.0;
 		double step = 0.0;
+		double animate = 0.0;
 		for (int frame = 0; frame < TICKS; ++frame) {
 			for (size_t index = 0; index < walkers.size(); ++index) {
 				const Vector3 at = walkers[index].Pose(world).Position;
@@ -636,13 +637,15 @@ TEST_CASE("crowd tick cost with and without simulation LOD", "[game][characterco
 			tick +=
 				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
 			step += core::Metrics::GetGauge("character.step.microseconds")->Value;
+			animate += core::Metrics::GetGauge("character.animate.microseconds")->Value;
 		}
 		uint32_t tiers[4] = {};
 		for (const Walker &walker : walkers)
 			tiers[static_cast<size_t>(Fidelity(world, walker).Tier)]++;
 		std::cout << "crowd 300 characters, LOD " << (tiered ? "on " : "off") << ": tick " << tick / TICKS
 				  << " us, character.step " << step / TICKS << " us; full " << tiers[0] << ", reduced "
-				  << tiers[1] << ", coarse " << tiers[2] << ", dormant " << tiers[3] << "\n";
+				  << tiers[1] << ", coarse " << tiers[2] << ", dormant " << tiers[3] << "; character.animate "
+				  << animate / TICKS << " us\n";
 	}
 }
 
