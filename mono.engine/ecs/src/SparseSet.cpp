@@ -608,7 +608,13 @@ namespace engine::ecs {
 		if (index == NO_INDEX) {
 			return;
 		}
+		if (AdoptBirth(index, generation)) return;
 
+		const Adoption one{index, generation};
+		AdoptRebuilding({&one, 1});
+	}
+
+	bool SparseSet::AdoptBirth(uint32_t index, uint32_t generation) {
 		if (RegionAt(index) == nullptr) ReachBlock(index >> BLOCK_BITS);
 		Region &region = RegionOf(index);
 		const uint32_t local = index - region.Base;
@@ -627,24 +633,30 @@ namespace engine::ecs {
 		};
 		// Keep the rebuild's exact free order in the rebuilt regions. Contiguous
 		// births then need one slot write, rather than another whole-directory walk.
-		if (!RestorePending && local == region.Issued && region.Issued <= CoveredSlots(region) &&
-			allCanonical()) {
-			Slot &slot = Reach(index);
-			slot.Generation = generation == 0 ? FIRST_GENERATION : generation;
-			slot.Live = true;
-			slot.Location = EntityLocation{};
-			region.Issued++;
-			region.LiveInPage[SeatOf(local).Page]++;
-			Live_++;
-			return;
-		}
-
-		const Adoption one{index, generation};
-		AdoptAll({&one, 1});
+		if (RestorePending || local != region.Issued || region.Issued > CoveredSlots(region) ||
+			!allCanonical())
+			return false;
+		Slot &slot = Reach(index);
+		slot.Generation = generation == 0 ? FIRST_GENERATION : generation;
+		slot.Live = true;
+		slot.Location = EntityLocation{};
+		region.Issued++;
+		region.LiveInPage[SeatOf(local).Page]++;
+		Live_++;
+		return true;
 	}
 
 	void SparseSet::AdoptAll(std::span<const Adoption> batch) {
 		if (!batch.empty() && batch.back().Index == NO_INDEX) batch = batch.first(batch.size() - 1);
+		// Leading births that only extend their region take one slot write
+		// each, as `Adopt` gives them; the rest rebuild once together.
+		size_t born = 0;
+		while (born < batch.size() && AdoptBirth(batch[born].Index, batch[born].Generation))
+			born++;
+		AdoptRebuilding(batch.subspan(born));
+	}
+
+	void SparseSet::AdoptRebuilding(std::span<const Adoption> batch) {
 		if (batch.empty()) return;
 
 		// One region to rebuild, with the part of the batch that lands in it.

@@ -634,17 +634,17 @@ namespace engine::replication {
 				return created.contains(arriving.Entity);
 			});
 		}
+		// One poll can drain a forget and a later reappearance. The newest
+		// structure says this row is visible again. Discard its old row before
+		// creating the new arrival, or a component removed while it was hidden
+		// would survive because the reappearance only carries what exists now.
+		for (const ecs::Entity entity : structure.Created)
+			if (std::erase(Forgotten_, entity) > 0) store.Destroy(entity);
+		// All at once: one at a time, each index a churning world reuses
+		// rebuilt the directory's free list over every index it ever issued.
+		store.CreateAt(structure.Created);
 		for (size_t at = 0; at < structure.Created.size(); at++) {
 			const ecs::Entity entity = structure.Created[at];
-			// One poll can drain a forget and a later reappearance. The newest
-			// structure says this row is visible again. Discard its old row before
-			// creating the new arrival, or a component removed while it was hidden
-			// would survive because the reappearance only carries what exists now.
-			if (std::erase(Forgotten_, entity) > 0) {
-				store.Destroy(entity);
-			}
-			store.CreateAt(entity);
-
 			// **Recorded before a single component of it has arrived.** The
 			// hold is what stops a half-built entity being drawn - see
 			// `HoldArrivals` - and the moment to start holding is the moment the

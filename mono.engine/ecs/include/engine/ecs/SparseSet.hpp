@@ -465,6 +465,14 @@ namespace engine::ecs {
 		void Clear();
 
 	  private:
+		// `Adopt` for an index that only extends its region, when the free lists
+		// are already in the order a rebuild leaves: one slot write. `false`, and
+		// nothing changed, otherwise.
+		bool AdoptBirth(uint32_t index, uint32_t generation);
+
+		// `AdoptAll` without the birth path: rebuilds each region the batch is in.
+		void AdoptRebuilding(std::span<const Adoption> batch);
+
 		struct Slot {
 			uint32_t Generation = 0;
 			bool Live = false;

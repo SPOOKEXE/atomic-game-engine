@@ -439,6 +439,31 @@ namespace engine::ecs {
 		return true;
 	}
 
+	void Store::CreateAt(std::span<const Entity> entities) {
+		RequireOwningThread("CreateAt");
+
+		std::vector<SparseSet::Adoption> batch;
+		batch.reserve(entities.size());
+		for (const Entity entity : entities) {
+			const EntityId key = EntityId::Of(entity);
+			if (State->Directory.Alive(key.Index, key.Generation)) continue;
+			// As in `CreateAt`: an older generation still here is retired first.
+			if (State->Directory.Live(key.Index))
+				Destroy(EntityId::Pack(key.Index, State->Directory.Generation(key.Index)));
+			batch.push_back({key.Index, key.Generation});
+		}
+		// `AdoptAll` takes each index once, ascending. Of two generations of one
+		// index the later wins, as two calls of `CreateAt` would leave it.
+		std::stable_sort(batch.begin(), batch.end(), [](const auto &left, const auto &right) {
+			return left.Index < right.Index;
+		});
+		const auto last = std::unique(batch.rbegin(), batch.rend(), [](const auto &left, const auto &right) {
+			return left.Index == right.Index;
+		});
+		batch.erase(batch.begin(), last.base());
+		State->Directory.AdoptAll(batch);
+	}
+
 	bool Store::Reserve(Entity entity) {
 		RequireOwningThread("Reserve");
 

@@ -418,6 +418,17 @@ namespace engine::ecs {
 		// @return `false` when that handle is already live here.
 		bool CreateAt(Entity entity);
 
+		// Creates many entities at exact indices and generations, as calling
+		// `CreateAt` for each would.
+		//
+		// One at a time, an index inside the issued range rebuilds the free
+		// list over every index the directory issued. A replica of a world
+		// that destroys and creates every tick adopts a hundred such indices
+		// a tick, so this rebuilds once for all of them.
+		//
+		// @param entities The exact handles to bring into being, in any order.
+		void CreateAt(std::span<const Entity> entities);
+
 		// Brings a handle into being with no components, when nothing lives at
 		// its index.
 		//
