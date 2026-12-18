@@ -47,6 +47,7 @@ namespace engine::deform {
 		using detail::ShareContact;
 		using detail::SixVolume;
 		using detail::StepPhase;
+		using detail::TurnBetween;
 
 		// Where in the ascending `list` the first entry past `index` is.
 		size_t After(const std::vector<uint32_t> &list, uint32_t index) {
@@ -316,16 +317,48 @@ namespace engine::deform {
 
 		readying.reset();
 		if (settings.StretchLimit > 0.0f) StepStart = Positions;
+		ShoveDrift.assign(colliders.size(), Vector3());
+		TurnDrift.assign(colliders.size(), Vector3());
+		Told.assign(colliders.size(), Vector3());
+		ToldTurns.assign(colliders.size(), Vector3());
+		const bool pushable =
+			std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) { return c.Mass > 0.0f; });
+		const bool vbd = settings.Solver == SolverKind::VBD;
+		std::vector<Vector3> carried(colliders.size()), carriedTurns(colliders.size()), held;
+		std::vector<glm::quat> turnsHeld;
+		std::vector<float> overlaps(colliders.size());
 		for (int s = 0; s < substeps; ++s) {
 			SubstepsDone = float(s + 1);
 			SubstepShoves = ColliderShoves;
 			SubstepTurns = ColliderTurns;
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
-			if (settings.Solver == SolverKind::VBD)
+			if (pushable) {
+				// Only VBD carries a pushed shape's speed through a step. Its
+				// contacts give, so a particle a few thousandths inside as a
+				// later substep begins is their press, not an overlap.
+				if (vbd) {
+					carried = ShoveDrift;
+					carriedTurns = TurnDrift;
+				}
+				for (size_t c = 0; c < moving.size(); ++c)
+					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !vbd)
+									  ? Overlap(settings, moving[c], c, from)
+									  : 0.0f;
+			}
+			if (vbd)
 				SubstepDescent(h, settings, moving, from, to, planes);
 			else
 				Substep(h, settings, moving, from, to);
-			if (settings.StretchLimit > 0.0f) HoldLimits(settings, moving, from, to);
+			if (pushable) CarryShapes(moving, carried, carriedTurns, overlaps);
+			if (settings.StretchLimit > 0.0f) {
+				if (pushable) {
+					held = ColliderShoves;
+					turnsHeld = ColliderTurns;
+					Solved = Positions;
+				}
+				HoldLimits(settings, moving, from, to);
+				if (pushable) KeepStopping(settings, moving, from, to, held, turnsHeld);
+			}
 			if (after) {
 				const PhaseTimer timer(Profile, StepPhase::After);
 				after(h, from, to);
@@ -336,12 +369,19 @@ namespace engine::deform {
 			Profile->Counts.ListsMade += Near->Builds - listsBefore;
 		}
 
-		// What the contacts moved each pushable shape, as momentum over the step.
-		for (size_t c = 0; c < colliders.size(); ++c)
-			if (colliders[c].Mass > 0.0f) {
-				ColliderImpulses[c] = ColliderShoves[c] * (colliders[c].Mass / dt);
-				ColliderSpins[c] = ColliderSpins[c] / dt;
-			}
+		// What each pushable shape was told over the step, as momentum, and
+		// its spin on its inertia as it stands at the end.
+		for (size_t c = 0; c < colliders.size(); ++c) {
+			ColliderSpins[c] = Vector3();
+			if (colliders[c].Mass <= 0.0f) continue;
+			ColliderImpulses[c] = Told[c] * (colliders[c].Mass / dt);
+			if (!moving[c].Turns) continue;
+			const FrameMath frame = Standing(moving[c], ColliderTurns, c, 1.0f);
+			const Vector3 inverse = detail::InverseInertia(moving[c]),
+						  own = frame.VectorToObjectSpace(ToldTurns[c] / dt);
+			ColliderSpins[c] =
+				frame.VectorToWorldSpace(Vector3(own.X / inverse.X, own.Y / inverse.Y, own.Z / inverse.Z));
+		}
 
 		size_t torn = 0;
 		if (settings.TearStretch > 1.0f && settings.TearLattice) {
@@ -358,6 +398,101 @@ namespace engine::deform {
 		}
 		if (torn > 0 && !TetherHeld.empty()) Retether();
 		return torn;
+	}
+
+	float
+	ParticleSystem::Overlap(const Settings &settings, const Collider &collider, size_t c, float from) const {
+		const float grow = settings.Thickness;
+		const FrameMath start = Standing(collider, SubstepTurns, c, from);
+		const float reach = detail::ShapeReach(collider.Shape, collider.Size, grow);
+		float deepest = 0.0f;
+		for (size_t i = 0; i < Positions.size(); ++i) {
+			if (i < Collides.size() && !Collides[i]) continue;
+			const Vector3 local = start.PointToObjectSpace(Positions[i] - SubstepShoves[c]);
+			if (local.MagnitudeSquared() > reach * reach) continue;
+			Vector3 surface, normal;
+			float depth = 0.0f;
+			ClosestLocal(collider.Shape, collider.Size, local, surface, normal, depth);
+			deepest = std::max(deepest, depth + grow);
+		}
+		// Contact leaves a particle on the plane it came in by, which round a
+		// curve is a few hundred-thousandths inside: what a heavy shape's push
+		// a substep is made of. Under a hundredth of the thickness is touching.
+		return deepest > grow * 0.01f ? deepest : 0.0f;
+	}
+
+	void ParticleSystem::CarryShapes(
+		std::span<const Collider> colliders,
+		std::span<const Vector3> carried,
+		std::span<const Vector3> carriedTurns,
+		std::span<const float> overlaps
+	) {
+		for (size_t c = 0; c < colliders.size(); ++c) {
+			const Collider &collider = colliders[c];
+			if (collider.Mass <= 0.0f) continue;
+			Vector3 moved = ColliderShoves[c] - SubstepShoves[c];
+			Vector3 turned = collider.Turns ? TurnBetween(SubstepTurns[c], ColliderTurns[c]) : Vector3();
+			const Vector3 pushed = moved - carried[c];
+			const float length = ParticleLength(pushed);
+			if (length > 1e-9f && overlaps[c] > 0.0f) {
+				const float cleared = std::min(overlaps[c], length);
+				moved = moved - pushed * (cleared / length);
+				if (collider.Turns)
+					turned = carriedTurns[c] + (turned - carriedTurns[c]) * (1.0f - cleared / length);
+			}
+			ShoveDrift[c] = moved;
+			TurnDrift[c] = turned;
+			Told[c] = Told[c] + moved;
+			ToldTurns[c] = ToldTurns[c] + turned;
+		}
+	}
+
+	void ParticleSystem::KeepStopping(
+		const Settings &settings,
+		std::span<const Collider> colliders,
+		float from,
+		float to,
+		std::span<const Vector3> before,
+		std::span<const glm::quat> turnsBefore
+	) {
+		const float grow = settings.Thickness;
+		for (size_t c = 0; c < colliders.size(); ++c) {
+			const Collider &collider = colliders[c];
+			if (collider.Mass <= 0.0f) continue;
+			const Vector3 pushed = ColliderShoves[c] - before[c];
+			const float length = ParticleLength(pushed);
+			if (!(length > 1e-9f)) continue;
+			const Vector3 out = pushed / length;
+			// The cloth it touches, and how far the solve moved that this
+			// substep, before the limit put any of it back.
+			const FrameMath end = Standing(collider, ColliderTurns, c, to);
+			const float reach = detail::ShapeReach(collider.Shape, collider.Size, grow * 1.5f);
+			float cloth = 0.0f;
+			uint32_t touching = 0;
+			for (size_t i = 0; i < Positions.size(); ++i) {
+				if (i < Collides.size() && !Collides[i]) continue;
+				const Vector3 local = end.PointToObjectSpace(Positions[i] - ColliderShoves[c]);
+				if (local.MagnitudeSquared() > reach * reach) continue;
+				Vector3 surface, normal;
+				float depth = 0.0f;
+				ClosestLocal(collider.Shape, collider.Size, local, surface, normal, depth);
+				if (depth + grow * 1.5f < 0.0f) continue;
+				cloth += (Solved[i] - Previous[i]).Dot(out);
+				++touching;
+			}
+			if (touching > 0) cloth /= float(touching);
+			// What the limit stopped: the shape's own way in, or its way into
+			// cloth the solve moved toward it (a sheet drawn under a brick).
+			const Vector3 own = collider.From ? Between(*collider.From, collider.Frame, to).Position -
+													Between(*collider.From, collider.Frame, from).Position
+											  : Vector3();
+			const float going = (own + ShoveDrift[c]).Dot(out);
+			const float stopped = std::min(length, std::max({0.0f, -going, cloth - going}));
+			Told[c] = Told[c] + out * stopped;
+			if (collider.Turns)
+				ToldTurns[c] =
+					ToldTurns[c] + TurnBetween(turnsBefore[c], ColliderTurns[c]) * (stopped / length);
+		}
 	}
 
 	void ParticleSystem::Substep(

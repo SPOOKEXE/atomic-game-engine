@@ -1030,13 +1030,17 @@ namespace engine::deform {
 		void GiveBack(ecs::Store &store, BodyStep &step) {
 			BodyState &state = *step.State;
 			ParticleSystem &system = state.System;
-			// What the body was pushed by, it pushes back.
+			// What the body was pushed by, it pushes back, as an impulse only.
 			for (size_t c = 0; c < step.Parts.size() && c < system.ColliderImpulses.size(); ++c) {
 				const Collider &collider = step.Colliders[c];
-				if (collider.Mass <= 0.0f || system.ColliderImpulses[c].MagnitudeSquared() <= 0.0f) continue;
-				if (!physics::ApplyImpulse(store, step.Parts[c], system.ColliderImpulses[c])) continue;
-				// And moved where the solver left it, so the overlap it resolved
-				// stays resolved, and met there next step.
+				if (collider.Mass <= 0.0f) continue;
+				const bool told = system.ColliderImpulses[c].MagnitudeSquared() > 0.0f;
+				if (!told && system.ColliderShoves[c].MagnitudeSquared() <= 0.0f) continue;
+				if (told && !physics::ApplyImpulse(store, step.Parts[c], system.ColliderImpulses[c]))
+					continue;
+				// And placed where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step. The place adds no
+				// speed: the impulse above is all the speed the body gave it.
 				const ecs::Entity part = step.Parts[c];
 				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
 					CFrame moved = placed->Frame;

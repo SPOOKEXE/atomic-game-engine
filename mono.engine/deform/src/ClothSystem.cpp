@@ -854,15 +854,19 @@ namespace engine::deform {
 			// A tear rebuilds the tethers inside the solver, sewn paths included.
 			if (pending.Torn > 0) UntetherSprings(state);
 			state.Torn += pending.Torn;
-			// What the cloth was pushed by, it pushes back.
+			// What the cloth was pushed by, it pushes back, as an impulse only.
 			const std::vector<Collider> &colliders = pending.Colliders;
 			for (size_t c = 0; c < pending.Parts.size() && c < state.System.ColliderImpulses.size(); ++c) {
 				const Collider &collider = colliders[c];
-				if (collider.Mass <= 0.0f || state.System.ColliderImpulses[c].MagnitudeSquared() <= 0.0f)
+				if (collider.Mass <= 0.0f) continue;
+				const bool told = state.System.ColliderImpulses[c].MagnitudeSquared() > 0.0f;
+				const bool shoved =
+					state.System.ColliderShoves[c].MagnitudeSquared() > 0.0f ||
+					(collider.Turns && state.System.ColliderTurns[c] != glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+				if (!told && !shoved) continue;
+				if (told && !physics::ApplyImpulse(store, pending.Parts[c], state.System.ColliderImpulses[c]))
 					continue;
-				if (!physics::ApplyImpulse(store, pending.Parts[c], state.System.ColliderImpulses[c]))
-					continue;
-				if (collider.Turns)
+				if (told && collider.Turns)
 					(void)physics::ApplyAngularImpulse(
 						store, pending.Parts[c], state.System.ColliderSpins[c]
 					);
@@ -872,8 +876,9 @@ namespace engine::deform {
 								? CFrame(at, glm::normalize(state.System.ColliderTurns[c] * frame.Rotation()))
 								: CFrame(at, frame.Rotation());
 				};
-				// And moved where the solver left it, so the overlap it resolved
-				// stays resolved, and met there next step.
+				// And placed where the solver left it, so the overlap it resolved
+				// stays resolved, and met there next step. The place adds no
+				// speed: the impulse above is all the speed the cloth gave it.
 				const ecs::Entity part = pending.Parts[c];
 				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
 					CFrame moved = placed->Frame;

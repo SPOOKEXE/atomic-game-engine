@@ -285,19 +285,20 @@ namespace engine::deform {
 		std::vector<Vector3> Accelerations;
 		// Per collider of the last step, for colliders with a Mass, the
 		// momentum the cloth gave it (mass times studs a second): how far its
-		// contacts moved it inside the solver, over the step. Cloth on a table
-		// under a cup lifts the cup by the overlap once and then holds its
-		// weight; a sheet stretched by a brick throws it back.
+		// contacts moved it inside the solver, over the step, less what only
+		// put it in its place (`Told`). Cloth on a table under a cup holds the
+		// cup's weight and lifts it by no overlap; a sheet stretched by a brick
+		// throws it back as its links do, and not as its stretch limit does.
 		std::vector<Vector3> ColliderImpulses;
 		// Per collider of the last step, how far its contacts moved it inside
-		// the solver (world space). The caller gives the shape the impulse,
-		// which moves it this far over the next step, and meets it next step
-		// from where the solver left it (its last frame moved by this), so the
-		// overlap the solver already resolved is not resolved again.
+		// the solver (world space). The caller places the shape there, which
+		// gives it no speed, and meets it next step from there (its last frame
+		// moved by this), so the overlap the solver already resolved is not
+		// resolved again.
 		std::vector<Vector3> ColliderShoves;
 		// Per collider of the last step, how far its contacts turned it inside
 		// the solver about its centre (applied after its frame's own rotation,
-		// in world space), and the angular momentum that gave it, for a shape
+		// in world space), and the angular momentum they gave it, for a shape
 		// that turns. The caller passes both on as it does the two above.
 		std::vector<glm::quat> ColliderTurns;
 		std::vector<Vector3> ColliderSpins;
@@ -444,6 +445,49 @@ namespace engine::deform {
 		// so its moves within the substep are swept like any other.
 		std::vector<Vector3> SubstepShoves;
 		std::vector<glm::quat> SubstepTurns;
+		// Per pushable collider, how far the last substep's solve moved it and
+		// turned it (an axis times radians, world space), less any overlap it
+		// cleared: under VBD the speed it goes on with through the next
+		// substep. A stretch limit's moves stay out of it.
+		std::vector<Vector3> ShoveDrift;
+		std::vector<Vector3> TurnDrift;
+		// Per pushable collider, the part of this step's moves and turns that
+		// is speed, which Step tells it over the step. The rest, an overlap
+		// cleared or cloth put back to its stretch limit, is a place: the
+		// caller moves the shape there and gives it no speed for it.
+		std::vector<Vector3> Told;
+		std::vector<Vector3> ToldTurns;
+		// Sets `ShoveDrift` and `TurnDrift` from a substep's solve, `carried`
+		// and `carriedTurns` being what it began with, and adds them to
+		// `Told`. Of what the contacts added, as much as `overlaps` says the
+		// shape was inside the cloth as the substep began only cleared that.
+		void CarryShapes(
+			std::span<const Collider> colliders,
+			std::span<const Vector3> carried,
+			std::span<const Vector3> carriedTurns,
+			std::span<const float> overlaps
+		);
+		// After a stretch limit's pass, which moved the pushable shapes from
+		// `before` and turned them from `turnsBefore`, and the particles from
+		// `Solved`: as much of each move as stopped what was left of the
+		// shape's own way in, or of its way into cloth the solve moved toward
+		// it, is speed taken out, added to `Told`. The rest put back cloth the
+		// solve let stretch past its limit (the net coming back that threw a
+		// caught ball out at a quarter of its speed).
+		void KeepStopping(
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			float from,
+			float to,
+			std::span<const Vector3> before,
+			std::span<const glm::quat> turnsBefore
+		);
+		// The particles as the solve left them, before a stretch limit's pass.
+		std::vector<Vector3> Solved;
+		// How deep inside the cloth's thickness collider `c` was as the
+		// substep beginning `from` of the way through the step began, by its
+		// particles.
+		float Overlap(const Settings &settings, const Collider &collider, size_t c, float from) const;
 		// Where the particles were as the step began, kept with a StretchLimit,
 		// and how many substeps that is ago at the end of this one.
 		std::vector<Vector3> StepStart;

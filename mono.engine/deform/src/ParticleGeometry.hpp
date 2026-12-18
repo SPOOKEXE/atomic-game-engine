@@ -58,6 +58,13 @@ namespace engine::deform::detail {
 		}
 	};
 
+	// The turn taking `from` to `to`, as an axis times radians, for small ones.
+	inline Vector3 TurnBetween(const glm::quat &from, const glm::quat &to) {
+		const glm::quat by = to * glm::conjugate(from);
+		const float twice = by.w < 0.0f ? -2.0f : 2.0f;
+		return {by.x * twice, by.y * twice, by.z * twice};
+	}
+
 	// One over a shape's inertia about each of its own axes, zero for one that
 	// contacts do not turn.
 	inline Vector3 InverseInertia(const Collider &collider) {

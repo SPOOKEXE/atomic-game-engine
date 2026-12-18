@@ -168,8 +168,6 @@ namespace engine::deform::detail {
 		// centre, after its frame's own rotation), the aim as an axis times
 		// radians from `StartTurns`.
 		std::vector<glm::quat> StartTurns;
-		// `ColliderTurns` as the last substep's solve left it.
-		std::vector<glm::quat> SolvedTurns;
 		std::vector<Vector3> TurnAims;
 
 		// Contacts, and each particle's (in the same layout as links).

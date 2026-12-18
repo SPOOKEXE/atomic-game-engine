@@ -71,6 +71,7 @@ namespace engine::deform {
 		using detail::StepPhase;
 		using detail::Touch;
 		using detail::TouchKind;
+		using detail::TurnBetween;
 		namespace segments = core::math::segments;
 		namespace triangles = core::math::triangles;
 
@@ -256,13 +257,6 @@ namespace engine::deform {
 			std::vector<uint32_t> fill(state.ColourStart.begin(), state.ColourStart.end() - 1);
 			for (uint32_t i = 0; i < n; ++i)
 				state.ColourItems[fill[colour[i]]++] = i;
-		}
-
-		// The turn taking `from` to `to`, as an axis times radians, for small ones.
-		Vector3 TurnBetween(const glm::quat &from, const glm::quat &to) {
-			const glm::quat by = to * glm::conjugate(from);
-			const float twice = by.w < 0.0f ? -2.0f : 2.0f;
-			return {by.x * twice, by.y * twice, by.z * twice};
 		}
 
 		auto KeyOf(const Touch &touch) {
@@ -488,30 +482,20 @@ namespace engine::deform {
 			state.ShapeStart.push_back(Standing(colliders[c], SubstepTurns, c, from));
 			state.ShapeEnd.push_back(Standing(colliders[c], ColliderTurns, c, to));
 		}
-		// A shape goes on as fast as the last substep's solve left it. What
-		// the stretch limit then moved it only put it clear of the cloth: a
-		// millimetre of that kept as speed throws a resting brick for the rest
-		// of the step.
-		std::vector<Vector3> gained(colliders.size());
-		if (from > 0.0f)
-			for (size_t c = 0; c < colliders.size(); ++c)
-				gained[c] = state.Shoves[c] - state.StartShoves[c];
+		// A shape goes on as fast as the last substep's solve left it
+		// (`ShoveDrift`, `TurnDrift`, kept by Step).
 		state.StartShoves = SubstepShoves;
 		state.Shoves = ColliderShoves;
 		state.StartShoves.resize(colliders.size());
 		state.Shoves.resize(colliders.size());
 		state.ShoveAims = state.StartShoves;
-		if (from > 0.0f)
-			for (size_t c = 0; c < colliders.size(); ++c)
-				state.ShoveAims[c] = state.StartShoves[c] + gained[c];
-		// The same for how far contacts turned each, as axes times radians.
 		state.TurnAims.assign(colliders.size(), Vector3());
-		state.StartTurns.resize(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
-		if (from > 0.0f)
-			for (size_t c = 0; c < colliders.size(); ++c)
-				if (colliders[c].Turns)
-					state.TurnAims[c] = TurnBetween(state.StartTurns[c], state.SolvedTurns[c]);
+		for (size_t c = 0; c < colliders.size() && c < ShoveDrift.size(); ++c) {
+			state.ShoveAims[c] = state.StartShoves[c] + ShoveDrift[c];
+			if (colliders[c].Turns) state.TurnAims[c] = TurnDrift[c];
+		}
 		state.StartTurns = SubstepTurns;
+		state.StartTurns.resize(colliders.size(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 		// Whether particle i meets the colliders at all.
 		auto collides = [&](uint32_t i) { return i >= Collides.size() || Collides[i] != 0; };
 		// One over the mass of the shape a touch pushes, 0 for a fixed one or
@@ -1500,6 +1484,5 @@ namespace engine::deform {
 		// What the contacts moved each shape with a mass.
 		for (size_t c = 0; c < colliders.size() && c < ColliderShoves.size(); ++c)
 			ColliderShoves[c] = state.Shoves[c];
-		state.SolvedTurns = ColliderTurns;
 	}
 }

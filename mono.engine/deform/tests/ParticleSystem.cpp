@@ -326,9 +326,57 @@ TEST_CASE("a rotating cluster turns its lump with it instead of lagging as a tra
 		);
 }
 
+// Expected to fail: inside a step the solver meets the ball on the path it
+// came in with, at its old speed, and clears each substep's new overlap as a
+// place, so the sheet is pushed at the ball's speed while the ball is told
+// little. Measured, 30 steps after a 5 kg ball meets the sheet at 10 studs/s
+// (50 of momentum), the two carry 74.7 (XPBD) and 64.1 (VBD).
+TEST_CASE("a ball thrown at a free sheet gives it what it loses", "[deform][!mayfail]") {
+	// A ball thrown at a free sheet, with no gravity, moved by what the cloth
+	// tells it as the scene does: what the ball loses the sheet gains, so the
+	// two carry the momentum the ball came with.
+	ParticleSystem free;
+	const int across = 17;
+	for (int r = 0; r < across; ++r)
+		for (int c = 0; c < across; ++c)
+			free.AddParticle(Vector3(float(c - 8) * 0.25f, 0, float(r - 8) * 0.25f), 100.0f);
+	for (int r = 0; r < across; ++r)
+		for (int c = 0; c < across; ++c) {
+			const uint32_t p = uint32_t(r * across + c);
+			if (c + 1 < across) free.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+			if (r + 1 < across) free.Connect(p, p + uint32_t(across), 1e-3f, LinkKind::Stretch);
+		}
+	Settings still;
+	still.Solver = EachSolver();
+	still.Gravity = Vector3();
+	still.Damping = 1.0f;
+	still.Substeps = 8;
+	const float dt = 1.0f / 60.0f, h = dt / float(still.Substeps);
+	Collider thrown;
+	thrown.Size = Vector3(0.8f, 0, 0);
+	thrown.Frame = CFrame(Vector3(0, 1.0f, 0));
+	thrown.Mass = 5.0f;
+	Vector3 v(0, -10.0f, 0);
+	for (int i = 0; i < 30; ++i) {
+		thrown.From = thrown.Frame;
+		thrown.Frame = CFrame(thrown.Frame.Position + v * dt);
+		free.Step(dt, still, std::span(&thrown, 1));
+		v = v + free.ColliderImpulses[0] / thrown.Mass;
+		thrown.Frame = CFrame(thrown.Frame.Position + free.ColliderShoves[0]);
+	}
+	Vector3 carried = v * thrown.Mass;
+	for (size_t p = 0; p < free.Positions.size(); ++p)
+		carried = carried + (free.Positions[p] - free.Previous[p]) * (1.0f / (h * 100.0f));
+	UNSCOPED_INFO("solver " << int(still.Solver) << " ball " << v.Y << " momentum " << carried.Y);
+	CHECK(v.Y > -10.0f);
+	CHECK(carried.Y == Approx(-50.0f).epsilon(0.01));
+}
+
 TEST_CASE("a collider with mass is told the momentum the cloth gave it", "[deform]") {
-	// A ball held pressed into a sheet held at its rim: the sheet takes its
-	// share of each contact and pushes the ball up by the rest.
+	// A ball lying in a sheet held at its rim, moved as the scene moves it:
+	// once it has settled the sheet holds its weight, giving it each step
+	// the momentum gravity took, and no more.
+	const float dt = 1.0f / 60.0f;
 	ParticleSystem system;
 	const int side = 17;
 	for (int r = 0; r < side; ++r)
@@ -344,19 +392,31 @@ TEST_CASE("a collider with mass is told the momentum the cloth gave it", "[defor
 		}
 	Collider ball;
 	ball.Size = Vector3(0.8f, 0, 0);
-	ball.Frame = CFrame(Vector3(0, 0.6f, 0));
-	ball.Mass = 5.0f;
+	ball.Frame = CFrame(Vector3(0, 0.86f, 0));
+	ball.Mass = 0.5f;
 	Settings settings;
 	settings.Solver = EachSolver();
 	settings.Substeps = 8;
-	Vector3 total;
-	for (int i = 0; i < 60; ++i) {
-		system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+	settings.Damping = 0.1f;
+	Vector3 v, held;
+	for (int i = 0; i < 180; ++i) {
+		v = v + settings.Gravity * dt;
+		ball.From = ball.Frame;
+		ball.Frame = CFrame(ball.Frame.Position + v * dt);
+		system.Step(dt, settings, std::span(&ball, 1));
 		REQUIRE(system.ColliderImpulses.size() == 1);
-		total = total + system.ColliderImpulses[0];
+		v = v + system.ColliderImpulses[0] / ball.Mass;
+		ball.Frame = CFrame(ball.Frame.Position + system.ColliderShoves[0]);
+		if (i >= 150) held = held + system.ColliderImpulses[0];
 	}
-	UNSCOPED_INFO("solver " << int(settings.Solver) << " impulse " << total.Y);
-	CHECK(total.Y > 0.1f);
+	const float weight = -settings.Gravity.Y * ball.Mass * dt * 30.0f;
+	UNSCOPED_INFO(
+		"solver " << int(settings.Solver) << " held " << held.Y << " of " << weight << " speed " << Length(v)
+	);
+	CHECK(held.Y == Approx(weight).epsilon(0.03));
+	// It stays where it lies, still rocking a little on the sheet (0.07
+	// studs/s under XPBD, 0.21 under VBD).
+	CHECK(Length(v) < 0.3f);
 	// A collider without mass is told nothing.
 	ball.Mass = 0.0f;
 	system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
@@ -602,20 +662,28 @@ namespace {
 }
 
 TEST_CASE("a brick set a little into a taut sheet is cleared of it, not thrown", "[deform]") {
-	// With no speed and no gravity, a brick a millimetre and a half inside the
-	// thickness of a sheet at its stretch limit. The sheet gives a little and
-	// the limit clears the rest in one substep; carried on over the rest of
-	// the step as speed, that would move the brick further than it was ever in.
-	const float overlap = 0.0015f;
+	// With no speed and no gravity, a brick a millimetre and a half, or four
+	// centimetres, inside the thickness of a sheet at its stretch limit. The
+	// sheet gives a little and the limit clears the rest in one substep;
+	// carried on over the rest of the step as speed, that would move the brick
+	// further than it was ever in. The brick is told no speed for it: what
+	// clears an overlap is a place, not a push (four centimetres in, it was
+	// thrown at 0.95 studs/s under XPBD and 1.31 under VBD).
+	const float overlap = GENERATE(0.0015f, 0.04f);
 	ParticleSystem system = RimmedSheet(13, 0.35f);
 	Settings settings = TrampolineSettings();
 	settings.Gravity = Vector3();
 	settings.StretchLimit = 1e-6f;
 	const Collider brick = TrampolineBrick(Vector3(0.05f, 0.15f + settings.Thickness - overlap, 0.03f));
 	system.Step(1.0f / 60.0f, settings, std::span(&brick, 1));
-	INFO("solver " << int(settings.Solver));
+	INFO("solver " << int(settings.Solver) << " overlap " << overlap);
 	CHECK(system.ColliderShoves[0].Y > 0.0f);
 	CHECK(system.ColliderShoves[0].Y < overlap);
+	// VBD's soft contacts leave the brick a little inside after the first
+	// substep, and the solve after that is speed (0.10 studs/s, 0.015 spin).
+	const bool vbd = settings.Solver == SolverKind::VBD;
+	CHECK(Length(system.ColliderImpulses[0]) / brick.Mass < (vbd ? 0.15f : 0.01f));
+	CHECK(Length(system.ColliderSpins[0]) < (vbd ? 0.03f : 0.01f));
 }
 
 TEST_CASE("a brick on a taut sheet rides it drawn sideways", "[deform]") {

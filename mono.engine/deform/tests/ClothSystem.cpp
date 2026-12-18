@@ -1023,9 +1023,10 @@ namespace {
 	}
 }
 
-// Expected to fail until the coupling hands the ball impulses at the velocity
-// level (cloth-remake S2): measured at 15 studs/s the ball comes back at 3.5
-// (24%), at 40 at 5.3 (13%), and no lattice setting brings 15 under 15%.
+// Expected to fail at 15 studs/s: the ball comes back at 2.33 (15.6%), the
+// net's links giving back what it stretched them by (at 40, 2.38). It was
+// 3.5 at 15 while the stretch limit's put-back reached the ball as speed;
+// that is now a place, and what is left is the net's material.
 TEST_CASE("ball thrown into an anchored net is caught", "[deform][!mayfail]") {
 	// The posts hold the edges, the middle takes the ball's speed, and the
 	// ball comes back out slowly if at all.
