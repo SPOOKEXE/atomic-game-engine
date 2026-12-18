@@ -272,6 +272,15 @@ namespace engine::script {
 		const void *SoundServiceHandle = nullptr;
 		int InstanceMethodsRef = LUA_NOREF;
 
+		// Instance methods by `MethodAtom`: a registry ref to each closure in
+		// that table, filled as first asked for. And per class, by atom,
+		// whether the method is what `__index` answers, so a method call skips
+		// the signal and property lookups that come before it. Cleared when
+		// `ecs::Classes::Revision` moves.
+		std::vector<int> InstanceMethodRefs;
+		std::vector<std::vector<uint8_t>> InstanceMethodRoutes;
+		uint64_t InstanceMethodRoutesRevision = 0;
+
 		// Modules part way through evaluating, innermost last.
 		//
 		// **Cycle detection, and it has to be by instance.** `a` requiring `b`
@@ -763,6 +772,18 @@ namespace engine::script {
 	//
 	// @param state The VM.
 	void OpenDatatypes(lua_State *state);
+
+	// The runtime's `useratom` callback. A method name of a value type, of
+	// `NeutralInstanceMethods` or of `EcsInstanceMethods` gets a number shared
+	// by every VM; any other string gets -1. The VM hands the number to a
+	// method call, so a handler indexes an array instead of hashing a name.
+	int16_t MethodAtom(lua_State *state, const char *text, size_t length);
+
+	// The name `MethodAtom` gave `atom`, or empty.
+	std::string_view MethodAtomName(int atom);
+
+	// How many names have an atom: every atom is below this.
+	size_t MethodAtomCount();
 
 	// Pushes a tagged userdata carrying the metatable registered as
 	// `metatable`. The registry is searched by name once per VM; later pushes

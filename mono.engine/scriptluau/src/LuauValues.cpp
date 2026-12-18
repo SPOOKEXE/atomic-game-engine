@@ -4,6 +4,8 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/script/Datatypes.hpp>
+#include <engine/script/EcsInstanceMethods.hpp>
+#include <engine/script/ScriptCall.hpp>
 
 #include <algorithm>
 #include <array>
@@ -898,40 +900,42 @@ namespace engine::script {
 		// `__index` found the method in a registry table and handed back a
 		// closure the VM then called. The VM numbers a string with an atom the
 		// runtime chooses, and calls a tag's `__namecall` handler with it
-		// directly, so a method is one array read. Only the method names below
-		// get an atom; every other string answers -1 and keeps the plain path.
+		// directly, so a method is one array read. Only method names get an
+		// atom (see `MethodAtom`); every other string keeps the plain path.
 
-		// Every value method name, numbered, and each type's function per number.
-		struct ValueMethodTable {
+		// Every method name, numbered, and each value type's function per number.
+		struct MethodAtomTable {
 			std::unordered_map<std::string_view, int16_t> Atoms;
+			std::vector<std::string_view> Names;
 			std::vector<lua_CFunction> Vector3, Color3, CFrame;
 		};
 
-		const ValueMethodTable &ValueMethods() {
-			static const ValueMethodTable table = [] {
-				ValueMethodTable made;
-				const auto number = [&made](const luaL_Reg *methods, std::vector<lua_CFunction> &into) {
+		const MethodAtomTable &MethodAtoms() {
+			static const MethodAtomTable table = [] {
+				MethodAtomTable made;
+				const auto number = [&made](std::string_view name) {
+					const auto [found, added] =
+						made.Atoms.try_emplace(name, static_cast<int16_t>(made.Names.size()));
+					if (added) made.Names.push_back(name);
+					return static_cast<size_t>(found->second);
+				};
+				const auto values = [&number](const luaL_Reg *methods, std::vector<lua_CFunction> &into) {
 					for (const luaL_Reg *entry = methods; entry->name != nullptr; entry++) {
-						const auto atom = static_cast<int16_t>(made.Atoms.size());
-						const auto [found, added] = made.Atoms.try_emplace(entry->name, atom);
-						const auto slot = static_cast<size_t>(found->second);
+						const size_t slot = number(entry->name);
 						if (into.size() <= slot) into.resize(slot + 1, nullptr);
 						into[slot] = entry->func;
 					}
 				};
-				number(VECTOR3_METHODS, made.Vector3);
-				number(COLOR3_METHODS, made.Color3);
-				number(CFRAME_METHODS, made.CFrame);
+				values(VECTOR3_METHODS, made.Vector3);
+				values(COLOR3_METHODS, made.Color3);
+				values(CFRAME_METHODS, made.CFrame);
+				for (const InstanceMethod &method : NeutralInstanceMethods())
+					number(method.Name);
+				for (const EcsInstanceMethodDescriptor &method : EcsInstanceMethods())
+					number(method.Name);
 				return made;
 			}();
 			return table;
-		}
-
-		// The `useratom` callback: a value method's number, or -1.
-		int16_t ValueMethodAtom(lua_State *, const char *text, size_t length) {
-			const auto &atoms = ValueMethods().Atoms;
-			const auto found = atoms.find(std::string_view(text, length));
-			return found != atoms.end() ? found->second : -1;
 		}
 
 		// Calls the method a namecall names on the value at index one. A name
@@ -952,13 +956,13 @@ namespace engine::script {
 		}
 
 		int Vector3Namecall(lua_State *state) {
-			return CallValueMethod(state, ValueMethods().Vector3);
+			return CallValueMethod(state, MethodAtoms().Vector3);
 		}
 		int Color3Namecall(lua_State *state) {
-			return CallValueMethod(state, ValueMethods().Color3);
+			return CallValueMethod(state, MethodAtoms().Color3);
 		}
 		int CFrameNamecall(lua_State *state) {
-			return CallValueMethod(state, ValueMethods().CFrame);
+			return CallValueMethod(state, MethodAtoms().CFrame);
 		}
 
 		// The VM's direct entry for a namecall whose name has an atom. It has
@@ -1084,6 +1088,22 @@ namespace engine::script {
 			RegisterProfiledFunctions(state, constructors);
 			lua_setglobal(state, name);
 		}
+	}
+
+	int16_t MethodAtom(lua_State *, const char *text, size_t length) {
+		const auto &atoms = MethodAtoms().Atoms;
+		const auto found = atoms.find(std::string_view(text, length));
+		return found != atoms.end() ? found->second : -1;
+	}
+
+	std::string_view MethodAtomName(int atom) {
+		const auto &names = MethodAtoms().Names;
+		return atom >= 0 && static_cast<size_t>(atom) < names.size() ? names[static_cast<size_t>(atom)]
+																	 : std::string_view();
+	}
+
+	size_t MethodAtomCount() {
+		return MethodAtoms().Names.size();
 	}
 
 	void *NewTypedUserdata(lua_State *state, size_t bytes, int tag, const char *metatable) {
@@ -1412,7 +1432,7 @@ namespace engine::script {
 		SetVectorConstant(state, "Vector3", "zAxis", core::Vector3::ZAxis);
 
 		// Before any script loads: the VM numbers a chunk's names as it loads it.
-		lua_callbacks(state)->useratom = ValueMethodAtom;
+		lua_callbacks(state)->useratom = MethodAtom;
 		InstallDirectAccess(
 			state,
 			"Vector3",

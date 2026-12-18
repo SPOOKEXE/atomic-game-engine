@@ -824,3 +824,35 @@ workspace.Name = 'ok'
 		CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "ok");
 	}
 }
+
+// An instance method found by atom must be what the full `__index` lookup
+// answers: a child cannot shadow it, `game` and a destroyed instance keep the
+// full lookup, and a method read as a value is the same closure.
+TEST_CASE("instance methods reached by atom answer what the full lookup answers", "[scriptluau][values]") {
+	RegisterClasses();
+	Store store("luau_instance_routes");
+	engine::scene::InstallServices(store);
+	const auto runtime = MakeLuauRuntime(store);
+	REQUIRE(runtime != nullptr);
+	const bool ran = runtime->Run(R"(
+local part = Instance.new('Part')
+part.Parent = workspace
+local shadow = Instance.new('Folder')
+shadow.Name = 'GetAttribute'
+shadow.Parent = part
+part:SetAttribute('Phase', 0)
+for _ = 1, 50 do part:SetAttribute('Phase', part:GetAttribute('Phase') + 1) end
+assert(part:GetAttribute('Phase') == 50)
+assert(part.GetAttribute == part.GetAttribute and part.GetAttribute(part, 'Phase') == 50)
+assert(part:FindFirstChild('GetAttribute') == shadow)
+assert(game:GetService('Workspace') == workspace and workspace:FindFirstChild(part.Name) == part)
+local ok = pcall(function() return part:Name() end)
+assert(not ok)
+part:Destroy()
+assert(part.Parent == nil)
+workspace.Name = 'ok'
+)");
+	INFO(runtime->LastError());
+	REQUIRE(ran);
+	CHECK(store.InstanceNameOf(engine::scene::WorkspaceOf(store)).Text() == "ok");
+}

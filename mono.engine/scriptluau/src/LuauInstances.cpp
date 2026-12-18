@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <lualib.h>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -277,11 +278,86 @@ namespace engine::script {
 			);
 		}
 
+		// --- methods by atom ------------------------------------------------
+		//
+		// `part:GetAttribute(name)` asks `__index` for `GetAttribute`, which
+		// tried every signal name, the class's properties and the other-class
+		// methods before it reached the method table, and hashed the name again
+		// to look it up there. What wins depends only on the name and the
+		// class, so the answer is kept per class and atom.
+
+		constexpr uint8_t ROUTE_UNKNOWN = 0;
+		constexpr uint8_t ROUTE_METHOD = 1;
+		constexpr uint8_t ROUTE_INDEX = 2;
+		constexpr int METHOD_REF_UNKNOWN = -2;
+
+		// Whether `InstanceIndex` answers `name` on `instance` from the shared
+		// method table: no branch above that table claims it. Every signal
+		// name is refused outright, whatever the class, since some of them
+		// depend on a component rather than the class.
+		bool MethodWins(const Store &store, Entity instance, std::string_view name) {
+			if (name == "Changed" || name == "Event" || name == "OnServerEvent" || name == "OnClientEvent")
+				return false;
+			if (name.starts_with("On") && name.ends_with("Invoke")) return false;
+			if (VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() || FindSignal(name))
+				return false;
+			if (ScriptableProperty(store, instance, name) != nullptr) return false;
+			return !IsOtherClassMethod(store, instance, name);
+		}
+
+		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
+		int MethodRef(lua_State *state, LuauContext &context, int atom) {
+			std::vector<int> &refs = context.InstanceMethodRefs;
+			if (refs.size() <= static_cast<size_t>(atom)) refs.resize(MethodAtomCount(), METHOD_REF_UNKNOWN);
+			int &ref = refs[static_cast<size_t>(atom)];
+			if (ref != METHOD_REF_UNKNOWN) return ref;
+			const std::string name(MethodAtomName(atom));
+			PushMethods(state);
+			lua_getfield(state, -1, name.c_str());
+			ref = lua_isfunction(state, -1) ? lua_ref(state, -1) : LUA_NOREF;
+			lua_pop(state, 2);
+			return ref;
+		}
+
+		// Pushes the method `atom` names when `InstanceIndex` would answer it
+		// from the method table. False leaves the stack alone, for the full
+		// lookup. A destroyed or classless instance always takes the full one.
+		bool PushRoutedMethod(lua_State *state, const Store &store, Entity held, int atom) {
+			if (held == DATA_MODEL || !store.Alive(held)) return false;
+			const ecs::ClassId id = store.ClassOf(held);
+			if (!id.IsValid()) return false;
+			LuauContext &context = ContextOf(state);
+			if (const uint64_t revision = ecs::Classes::Revision();
+				context.InstanceMethodRoutesRevision != revision) {
+				context.InstanceMethodRoutes.clear();
+				context.InstanceMethodRoutesRevision = revision;
+			}
+			std::vector<std::vector<uint8_t>> &routes = context.InstanceMethodRoutes;
+			if (routes.size() <= id.Index) routes.resize(static_cast<size_t>(id.Index) + 1);
+			std::vector<uint8_t> &row = routes[id.Index];
+			if (row.size() <= static_cast<size_t>(atom)) row.resize(MethodAtomCount(), ROUTE_UNKNOWN);
+			uint8_t &route = row[static_cast<size_t>(atom)];
+			if (route == ROUTE_UNKNOWN) {
+				const bool method = MethodWins(store, held, MethodAtomName(atom)) &&
+									MethodRef(state, context, atom) != LUA_NOREF;
+				route = method ? ROUTE_METHOD : ROUTE_INDEX;
+				if (!method) return false;
+			} else if (route != ROUTE_METHOD) {
+				return false;
+			}
+			lua_getref(state, context.InstanceMethodRefs[static_cast<size_t>(atom)]);
+			return true;
+		}
+
 		int InstanceIndex(lua_State *state) {
 			Store &store = InstanceStoreOf(state);
+			const Entity held = CheckInstance(state, 1);
+			int atom = -1;
+			if (lua_tostringatom(state, 2, &atom) != nullptr && atom >= 0 &&
+				PushRoutedMethod(state, store, held, atom))
+				return 1;
 			const HostRole role = ExecutionRole(state);
 			const bool clientExecution = role.Client && !role.Server;
-			const Entity held = CheckInstance(state, 1);
 			const char *field = luaL_checkstring(state, 2);
 			const std::string_view name(field);
 
