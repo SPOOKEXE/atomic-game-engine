@@ -413,40 +413,46 @@ namespace engine::render {
 			}
 			{
 				ENGINE_PROFILE_CAT("resident.camera", core::ProfileCategory::Render);
+				// Table by table within each range, so a pass reads one table and
+				// writes its own tail. Row by row it walked some sixty streams at
+				// once, more than the prefetchers follow: 100,000 visible rows took
+				// 2.6 to 3.0 ms that way and 1.8 to 1.9 ms this way
+				// (`scene-preparation-bench`, loaded machine). The same split of the
+				// probe's metadata writes measured no change and was not kept.
 				const auto mapCameraRows = [&](size_t begin, size_t end) {
-					for (size_t index = begin; index < end; index++) {
-						const uint32_t source = State->DrawOrder[index];
-						const uint32_t drawSlot = cameraBase + static_cast<uint32_t>(index);
-						const uint32_t sceneSlot = State->SceneSlotOfSource[source];
-						target.InstanceIndices[drawSlot] = target.InstanceIndices[sceneSlot];
-						State->SlotMesh[drawSlot] = State->SlotMesh[sceneSlot];
-						State->SlotTexture[drawSlot] = State->SlotTexture[sceneSlot];
-						State->SlotContentOwner[drawSlot] = State->SlotContentOwner[sceneSlot];
-						State->SlotShaderOwner[drawSlot] = State->SlotShaderOwner[sceneSlot];
-						State->SlotImageGraphWorld[drawSlot] = State->SlotImageGraphWorld[sceneSlot];
-						State->SlotImageGraphFallbackWorld[drawSlot] =
-							State->SlotImageGraphFallbackWorld[sceneSlot];
-						State->SlotNormalMap[drawSlot] = State->SlotNormalMap[sceneSlot];
-						State->SlotRoughnessMap[drawSlot] = State->SlotRoughnessMap[sceneSlot];
-						State->SlotOcclusionMap[drawSlot] = State->SlotOcclusionMap[sceneSlot];
-						State->SlotHeightMap[drawSlot] = State->SlotHeightMap[sceneSlot];
-						State->SlotMetalnessMap[drawSlot] = State->SlotMetalnessMap[sceneSlot];
-						State->SlotEmissiveMap[drawSlot] = State->SlotEmissiveMap[sceneSlot];
-						State->SlotPackedPbrMap[drawSlot] = State->SlotPackedPbrMap[sceneSlot];
-						State->SlotPackedPbrChannels[drawSlot] = State->SlotPackedPbrChannels[sceneSlot];
-						State->SlotSpecularFactor[drawSlot] = State->SlotSpecularFactor[sceneSlot];
-						State->SlotTransmissionFactor[drawSlot] = State->SlotTransmissionFactor[sceneSlot];
-						State->SlotIndexOfRefraction[drawSlot] = State->SlotIndexOfRefraction[sceneSlot];
-						State->SlotThickness[drawSlot] = State->SlotThickness[sceneSlot];
-						State->SlotMaterialTexture0[drawSlot] = State->SlotMaterialTexture0[sceneSlot];
-						State->SlotMaterialTexture1[drawSlot] = State->SlotMaterialTexture1[sceneSlot];
-						State->SlotMaterialValues[drawSlot] = State->SlotMaterialValues[sceneSlot];
-						State->SlotResample[drawSlot] = State->SlotResample[sceneSlot];
-						State->SlotShadowDetail[drawSlot] = State->SlotShadowDetail[sceneSlot];
-						State->SlotTwoSided[drawSlot] = State->SlotTwoSided[sceneSlot];
-						State->SlotShader[drawSlot] = State->SlotShader[sceneSlot];
-						State->SlotTags[drawSlot] = State->SlotTags[sceneSlot];
-					}
+					const auto gather = [&](auto &table) {
+						for (size_t index = begin; index < end; index++) {
+							table[cameraBase + index] =
+								table[State->SceneSlotOfSource[State->DrawOrder[index]]];
+						}
+					};
+					gather(target.InstanceIndices);
+					gather(State->SlotMesh);
+					gather(State->SlotTexture);
+					gather(State->SlotContentOwner);
+					gather(State->SlotShaderOwner);
+					gather(State->SlotImageGraphWorld);
+					gather(State->SlotImageGraphFallbackWorld);
+					gather(State->SlotNormalMap);
+					gather(State->SlotRoughnessMap);
+					gather(State->SlotOcclusionMap);
+					gather(State->SlotHeightMap);
+					gather(State->SlotMetalnessMap);
+					gather(State->SlotEmissiveMap);
+					gather(State->SlotPackedPbrMap);
+					gather(State->SlotPackedPbrChannels);
+					gather(State->SlotSpecularFactor);
+					gather(State->SlotTransmissionFactor);
+					gather(State->SlotIndexOfRefraction);
+					gather(State->SlotThickness);
+					gather(State->SlotMaterialTexture0);
+					gather(State->SlotMaterialTexture1);
+					gather(State->SlotMaterialValues);
+					gather(State->SlotResample);
+					gather(State->SlotShadowDetail);
+					gather(State->SlotTwoSided);
+					gather(State->SlotShader);
+					gather(State->SlotTags);
 				};
 				constexpr size_t CAMERA_ROWS_GRAIN = 4096;
 				constexpr size_t CAMERA_ROWS_PARALLEL_MINIMUM = 16'384;
