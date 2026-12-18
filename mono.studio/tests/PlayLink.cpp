@@ -3016,7 +3016,14 @@ TEST_CASE(
 			store.Set<Transform>(entity, Transform{CFrame(Vector3{42.0f, 0.0f, 0.0f})});
 		});
 
-		fixture.Step(link, 4);
+		// Each step's traffic breakdown counts each message it delivered once.
+		bool carried = false;
+		for (int step = 0; step < 4; ++step) {
+			fixture.Step(link, 1);
+			carried = carried || link.Report().Bytes > 0;
+			CHECK(link.Report().Downstream.TotalBytes() == link.Report().Bytes);
+		}
+		CHECK(carried);
 
 		// The delta, rather than the snapshot. This is the half that fails when
 		// nothing marks a write, and it fails by the client keeping a stale value

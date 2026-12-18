@@ -797,7 +797,6 @@ namespace studio {
 					for (const std::vector<std::byte> &message : messages) {
 						step.Report.Bytes += message.size();
 						step.Report.Downstream.Count(message);
-						step.Report.Downstream.Count(message);
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, message.size());
 						link.Client.Receive(store, message);
 					}
@@ -817,7 +816,6 @@ namespace studio {
 					for (const auto &anchor : step.ClockAnchors) {
 						++step.Report.Messages;
 						step.Report.Bytes += anchor.size();
-						step.Report.Downstream.Count(anchor);
 						step.Report.Downstream.Count(anchor);
 						step.Report.LargestMessage = std::max(step.Report.LargestMessage, anchor.size());
 						(void)engine::scene::AcceptWeatherClockUpdate(store, anchor, nowSeconds, 0);
