@@ -104,6 +104,12 @@ TEST_CASE(
 	CHECK(sources == std::vector<std::string>{"a.atex", "b.atex"});
 	REQUIRE(RuntimeSources(document, sources, diagnostic));
 	CHECK(sources == std::vector<std::string>{"a.atex", "b.atex", "unused.atex"});
+	// A host that resolved the graph hands its plan over and gets the same cones.
+	Document resolved;
+	Plan plan;
+	REQUIRE(ResolveInputs(document, {}, resolved, plan, diagnostic));
+	REQUIRE(RuntimeSources(resolved, plan, sources, diagnostic, both));
+	CHECK(sources == std::vector<std::string>{"a.atex", "b.atex"});
 }
 
 TEST_CASE(

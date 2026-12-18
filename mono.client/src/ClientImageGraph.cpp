@@ -218,8 +218,9 @@ namespace client {
 					const auto text = uri.Text();
 					selectedOutputs.push_back(text.substr(text.find('#') + 1));
 				}
-				if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, diagnostic) ||
-					!imagegraph::RuntimeSources(resolved, sources, diagnostic, selectedOutputs))
+				imagegraph::Plan plan;
+				if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, plan, diagnostic) ||
+					!imagegraph::RuntimeSources(resolved, plan, sources, diagnostic, selectedOutputs))
 					continue;
 				for (const auto &source : sources) {
 					const core::Name texture(source);
