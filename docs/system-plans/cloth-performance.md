@@ -17,9 +17,13 @@ figures are one thread's own CPU time, the least of 20 runs. "Before" is commit
 - Studio's Play steps the server world and its client world in one process,
   and its server world is registered to present, since a panel may show it.
   While no panel shows it, it presents nothing (`deform/Presentation.hpp`), as
-  a server never does. Otherwise its drawn meshes go over the play link, the
-  client applies them as overlays, and each overlay gives the client store a
-  new identity, so the client builds every cloth and soft body again.
+  a server never does. Otherwise its drawn meshes go over the play link and
+  the client applies them as overlays.
+- An overlay or a promotion gives a store a new identity. Cloth, soft bodies
+  and strands keep their state by identity, so a client used to build every
+  one of them again from rest on each overlay, a real client too whenever an
+  oversized row arrived. Their state now moves to the new identity when the
+  clock went on by one tick across the change (`WorldLease.hpp`).
 - The device solves a group only when nothing but the picture depends on it.
   In `Cloth` that is the flag, the stall and the crane's banner. The rest use
   self collision, tear, or are read by the script. In `ClothBench` it is none:
@@ -99,6 +103,7 @@ Same bits as solving one by one, at any number of workers, unless it says so.
 | A soft body's links in colours, not by corner (`ColourOrder`) | `SoftBodySystem` | the soft ball's step 3.54 to 2.73 ms, its links 1.67 to 0.82 |
 | The cloth step's last solve beside the soft bodies, while none may meet a part it pushes | `ClothHandoff`, `ClothMayReach` | server ClothBench: `deform.cloth` and `deform.softbody` 16.9 to 11.9 ms, `simulation` 20.1 to 15.2 (six pairs, same binary, load 29) |
 | A Studio Play server world that no panel shows draws no cloth, soft bodies or strands | `deform/Presentation.hpp`, `Editor::Simulate` | release studio, headless, ClothBench, play with the server panel closed, 900 frames, three interleaved pairs at a load of 15 to 24: frame 54 to 59 ms became 11 to 19, play links 20 to 23 ms became 0.6 to 0.9, the client world 15 ms became 8 to 9, overlays (`replica.snapshot`) in 56 to 62 frames of the window became none, client cloth builds in 29 to 32 frames became 2 |
+| A client keeps its cloth, soft body and strand state across an overlay or promotion, which give its store a new identity with the clock kept | `WorldLease.hpp` | release studio, headless, Play with the default panels (server view open), 30 s, two interleaved pairs, ms a tick: ClothBench client world 15.7 to 16.7 became 8.0 to 9.9, client cloth builds in 29 to 30 frames of the window became 1, frame 56 to 61 ms became 36 to 42; Cloth client world 5.4 to 6.7 became 0.9 to 1.0, builds in 183 to 189 frames became at most 1 |
 | A drawn particle is two octahedra, the one its look does not show shrunk to a point, so touching or not moves vertices instead of recolouring them, which made the renderer build the whole mesh again | `ParticleView` | client ClothBench capped at 60 fps, four pairs, ranges: `mesh-residency` 0.58 to 0.97 ms became 0.44 to 0.45, `cloth finish` 0.71 to 1.05 became 0.59 to 0.63, CPU per drawn frame 5.0 to 10.6 became 3.2 to 3.4 |
 
 Results that differ from the one by one solver:

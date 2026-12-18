@@ -3,6 +3,7 @@
 // presenting and writes nothing when not, rebuilds when an authored row
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -99,6 +100,50 @@ TEST_CASE("only a presenting step writes the lattice's mesh and bounds", "[defor
 		scene::EditableMeshContentName(world.Store, world.Lattice)
 	);
 	CHECK(world.Store.Get<scene::Transform>(world.Lattice)->Frame.Position.Y < 11.0f);
+}
+
+TEST_CASE("a world overlaid between steps keeps its cloth, and one loaded starts afresh", "[deform]") {
+	// Stepped as a system: the system is what follows the store's identity.
+	Scene steady, overlaid, loaded, fresh;
+	std::array<ecs::Scheduler, 4> systems;
+	for (ecs::Scheduler &scheduler : systems)
+		deform::RegisterClothSystem(scheduler, false);
+	auto step = [&](Scene &scene, ecs::Scheduler &scheduler, int ticks) {
+		for (int i = 0; i < ticks; ++i)
+			scheduler.Tick(scene.Store, 1.0f / 60.0f);
+	};
+	auto particles = [](const Scene &scene) {
+		const auto found = deform::ParticlesOf(scene.Store, scene.Lattice);
+		REQUIRE(found);
+		return std::vector<core::Vector3>(found->Positions.begin(), found->Positions.end());
+	};
+	step(steady, systems[0], 30);
+	step(overlaid, systems[1], 30);
+	step(loaded, systems[2], 1);
+	core::ByteWriter saved;
+	REQUIRE(loaded.Store.Save(saved));
+	step(loaded, systems[2], 29);
+
+	// The rows a replica is sent as an overlay, here its own: a new identity,
+	// the clock kept. The cloth goes on from where it hung.
+	core::ByteWriter rows;
+	REQUIRE(overlaid.Store.Save(rows));
+	const uint64_t before = overlaid.Store.Identity();
+	core::ByteReader overlay(rows.Bytes());
+	REQUIRE(overlaid.Store.Apply(overlay, ecs::ApplyMode::Overlay, ecs::ApplyClock::PreserveLocal));
+	REQUIRE(overlaid.Store.Identity() != before);
+	step(steady, systems[0], 1);
+	step(overlaid, systems[1], 1);
+	CHECK(particles(overlaid) == particles(steady));
+
+	// A load sets the clock it saved, so the cloth is built again from its
+	// rows, as a world stepped once from them is.
+	core::ByteReader load(saved.Bytes());
+	REQUIRE(loaded.Store.Load(load));
+	step(loaded, systems[2], 1);
+	step(fresh, systems[3], 1);
+	CHECK(particles(loaded) == particles(fresh));
+	CHECK(particles(loaded) != particles(steady));
 }
 
 TEST_CASE("a lattice drawn with its particles moves them as a mesh made afresh would", "[deform]") {

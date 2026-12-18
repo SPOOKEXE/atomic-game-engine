@@ -281,6 +281,11 @@ namespace engine::deform {
 			Worlds().erase(identity);
 		}
 
+		void MoveSoftBodyWorld(uint64_t from, uint64_t to) {
+			std::lock_guard guard(Lock());
+			detail::Rekey(Worlds(), from, to);
+		}
+
 		uint64_t Mix(uint64_t hash, const void *data, size_t size) {
 			const auto *bytes = static_cast<const unsigned char *>(data);
 			for (size_t i = 0; i < size; ++i)
@@ -2131,8 +2136,10 @@ namespace engine::deform {
 		scheduler.Add(
 			"deform.softbody",
 			ecs::Phase::Simulation,
-			[present, lease = std::make_shared<detail::WorldLease>(&ForgetSoftBodyWorld)](ecs::Store &store) {
-				lease->Note(store.Identity());
+			[present, lease = std::make_shared<detail::WorldLease>(&ForgetSoftBodyWorld, &MoveSoftBodyWorld)](
+				ecs::Store &store
+			) {
+				lease->Note(store.Identity(), store.Time().Tick);
 				(void)StepSoftBodies(store, store.Time().Delta, Presents(store, present));
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}

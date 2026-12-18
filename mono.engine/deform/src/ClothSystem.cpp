@@ -159,6 +159,17 @@ namespace engine::deform {
 			Worlds().erase(identity);
 		}
 
+		// The device's board is not moved: the renderer offers again under the
+		// new identity on its next frame, and a group it held meanwhile goes
+		// back to the CPU as when an offer lapses.
+		void MoveClothWorld(uint64_t from, uint64_t to) {
+			scene::ForgetDeviceCloth(from);
+			if (std::optional<detail::ClothHandoff> left = detail::TakeCloth(from))
+				detail::LeaveCloth(to, std::move(*left));
+			std::lock_guard guard(WorldsLock());
+			detail::Rekey(Worlds(), from, to);
+		}
+
 		uint64_t Mix(uint64_t hash, const void *data, size_t size) {
 			const auto *bytes = static_cast<const unsigned char *>(data);
 			for (size_t i = 0; i < size; ++i)
@@ -1293,8 +1304,10 @@ namespace engine::deform {
 		ecs::Scheduler::System ClothSystemBody(bool present, bool leave) {
 			return [present,
 					leave,
-					lease = std::make_shared<detail::WorldLease>(&ForgetClothWorld)](ecs::Store &store) {
-				lease->Note(store.Identity());
+					lease = std::make_shared<detail::WorldLease>(&ForgetClothWorld, &MoveClothWorld)](
+					   ecs::Store &store
+				   ) {
+				lease->Note(store.Identity(), store.Time().Tick);
 				(void)StepClothRun(store, store.Time().Delta, Presents(store, present), leave);
 			};
 		}

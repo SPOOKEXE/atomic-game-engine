@@ -107,6 +107,11 @@ namespace engine::deform {
 			StrandWorlds().erase(identity);
 		}
 
+		void MoveStrandWorld(uint64_t from, uint64_t to) {
+			std::lock_guard guard(StrandWorldsLock());
+			detail::Rekey(StrandWorlds(), from, to);
+		}
+
 		uint64_t StrandMix(uint64_t hash, const void *data, size_t size) {
 			const auto *bytes = static_cast<const unsigned char *>(data);
 			for (size_t i = 0; i < size; ++i)
@@ -602,8 +607,10 @@ namespace engine::deform {
 		scheduler.Add(
 			"deform.strands",
 			ecs::Phase::Simulation,
-			[present, lease = std::make_shared<detail::WorldLease>(&ForgetStrandWorld)](ecs::Store &store) {
-				lease->Note(store.Identity());
+			[present, lease = std::make_shared<detail::WorldLease>(&ForgetStrandWorld, &MoveStrandWorld)](
+				ecs::Store &store
+			) {
+				lease->Note(store.Identity(), store.Time().Tick);
 				(void)StepStrands(store, store.Time().Delta, Presents(store, present));
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
