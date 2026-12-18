@@ -31,6 +31,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -880,6 +881,47 @@ TEST_CASE("an overlap box finds what it encloses", "[physics][query]") {
 	REQUIRE(result.Written == 1);
 	CHECK(found[0] == inside);
 	CHECK_FALSE(result.Overflowed);
+}
+
+TEST_CASE("colliders in a box are found by their bounds, still and moving each in its own box", "[physics][query]") {
+	// What cloth meets parts through: every row whatever queries may report,
+	// a moving collider farther out than a still one, and the bounds as the
+	// last sync left them.
+	Store store("query.collidersinbox");
+	PreparePhysicsWorld(store, 2.0f);
+	const Entity hidden = Place(store, Placed{.Position = Vector3{1.0f, 0.0f, 0.0f}, .Moving = false, .CanQuery = false});
+	const Entity corner = Place(store, Placed{.Position = Vector3{1.0f, 1.3f, 1.3f}, .Moving = false});
+	const Entity farStill = Place(store, Placed{.Position = Vector3{6.0f, 0.0f, 0.0f}, .Moving = false});
+	const Entity farMoving = Place(store, Placed{.Position = Vector3{-6.0f, 0.0f, 0.0f}});
+	Place(store, Placed{.Position = Vector3{20.0f, 0.0f, 0.0f}});
+	const Entity zone = Place(store, Placed{.Position = Vector3{0.0f, 1.0f, 0.0f}, .Moving = false});
+	store.GetMutable<Collider>(zone)->Trigger = true;
+	Index(store);
+
+	const AABB box = AABB::FromCentre(Vector3::Zero, Vector3{1.0f, 1.0f, 1.0f});
+	const AABB reach = AABB::FromCentre(Vector3::Zero, Vector3{8.0f, 8.0f, 8.0f});
+	std::array<Entity, 8> found{};
+	QueryResult result = engine::physics::CollidersInBox(store, box, reach, found);
+	// The corner box's bound meets the query box though its centre is outside
+	// it; the still one at 6 is past `box`, the moving one at -6 inside `reach`.
+	REQUIRE(result.Written == 4);
+	CHECK_FALSE(result.Overflowed);
+	CHECK(std::vector<Entity>(found.begin(), found.begin() + 4) == std::vector<Entity>{hidden, corner, farMoving, zone});
+	CHECK(std::is_sorted(found.begin(), found.begin() + 4, [](Entity a, Entity b) { return a.Id < b.Id; }));
+
+	// Both boxes wide: the still one at 6 too. A span too short says so.
+	std::array<Entity, 2> narrow{};
+	result = engine::physics::CollidersInBox(store, reach, reach, narrow);
+	CHECK(result.Written == 2);
+	CHECK(result.Overflowed);
+	result = engine::physics::CollidersInBox(store, reach, reach, found);
+	CHECK(result.Written == 5);
+	CHECK(std::find(found.begin(), found.begin() + 5, farStill) != found.begin() + 5);
+
+	// Moved after the sync: still found where the index last saw it.
+	store.GetMutable<Transform>(hidden)->Frame = CFrame{Vector3{30.0f, 0.0f, 0.0f}};
+	result = engine::physics::CollidersInBox(store, box, box, found);
+	CHECK(std::find(found.begin(), found.begin() + result.Written, hidden) != found.begin() + result.Written);
 }
 
 TEST_CASE("an oriented-box overlap filters candidates outside its rotated shape", "[physics][query]") {

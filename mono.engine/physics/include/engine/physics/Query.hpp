@@ -307,6 +307,25 @@ namespace engine::physics {
 		std::span<ecs::Entity> found
 	);
 
+	// Finds the collider rows of Workspace whose indexed bounds meet a box, by
+	// ascending entity id: the still ones that meet `still`, and the moving
+	// ones (with a `scene::Motion`) that meet `moving`, which may be larger
+	// for a caller that also wants what may arrive. Every row the index holds
+	// counts, triggers and colliders queries may not report among them, and
+	// no shape is tested: for a caller that reads and tests each row itself,
+	// as cloth does. The bounds are those of the last `SyncBroadphase`, so a
+	// collider moved or made since is not where it is now.
+	//
+	// @param store  The world to ask.
+	// @param still  Where to look for still colliders, in world space.
+	// @param moving Where to look for moving ones.
+	// @param found  Where to write the rows, owned by the caller.
+	// @return How many were written, and whether there were more.
+	// @threadsafe
+	spatial::QueryResult CollidersInBox(
+		const ecs::Store &store, const core::AABB &still, const core::AABB &moving, std::span<ecs::Entity> found
+	);
+
 	// Tests up to a caller-bounded batch of world-space AABBs. Contact includes
 	// boundary contact, as the physics narrow phase does. This reports collider
 	// contact only, not whether an AABB is filled volume. A mesh or hull candidate

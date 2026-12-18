@@ -937,6 +937,36 @@ namespace engine::physics {
 		return gathered;
 	}
 
+	spatial::QueryResult CollidersInBox(
+		const ecs::Store &store, const core::AABB &still, const core::AABB &moving, std::span<ecs::Entity> found
+	) {
+		static thread_local std::vector<uint64_t> candidates(QUERY_CANDIDATE_LIMIT);
+		static thread_local std::vector<ecs::Entity> rows;
+		rows.clear();
+		const Indexes indexes = IndexesOf(store);
+		if (!indexes.Valid) return {};
+		for (const Index &index : indexes.Entry) {
+			const core::AABB &box = index.Statics != nullptr ? still : moving;
+			spatial::QueryResult reached;
+			for (;;) {
+				reached = QueryOverlap(index, box, spatial::LayerMask::All(), candidates);
+				if (!reached.Overflowed) break;
+				candidates.resize(candidates.size() * 2);
+			}
+			const std::vector<ColliderRecord> &records = *index.Records;
+			for (size_t at = 0; at < reached.Written; at++)
+				if (const auto record = static_cast<size_t>(candidates[at]); record < records.size())
+					rows.push_back(records[record].Owner);
+		}
+		std::sort(rows.begin(), rows.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+		rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+		spatial::QueryResult result;
+		result.Written = std::min(rows.size(), found.size());
+		result.Overflowed = rows.size() > found.size();
+		std::copy_n(rows.begin(), result.Written, found.begin());
+		return result;
+	}
+
 	AuthoredNavmeshPath FindAuthoredNavmeshPath(
 		ecs::Store &store,
 		const core::Vector3 &start,
