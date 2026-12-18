@@ -94,6 +94,10 @@ namespace engine::replication {
 		// Pose-lane sends kept for one client while it has not acknowledged them.
 		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
 
+		// Changed poses one worker encodes at a time: about 0.1 ms of work, so a
+		// few thousand moved parts stay on the owning thread.
+		constexpr size_t POSE_ENCODE_GRAIN = 4096;
+
 		size_t WireBytes(const ecs::TypeDescriptor &descriptor) {
 			return descriptor.Wire.Present() ? descriptor.Wire.Size : descriptor.Size;
 		}
@@ -1121,9 +1125,19 @@ namespace engine::replication {
 					std::sort(crossing.Rows.begin(), crossing.Rows.end(), byEntity);
 
 				if (poses) {
+					// Each row writes only its own code, so the codes are the same
+					// however the rows are split. About 24 ns a row on one thread:
+					// StressPhysics moves 100,000 bodies a tick, 2.4 ms of encoding.
 					crossing.Codes.resize(crossing.Rows.size());
-					for (size_t row = 0; row < crossing.Rows.size(); row++)
-						EncodePose(*crossing.Descriptor, crossing.Rows[row].Value, crossing.Codes[row]);
+					const ecs::TypeDescriptor &descriptor = *crossing.Descriptor;
+					parallel::Jobs::For(
+						crossing.Rows.size(),
+						POSE_ENCODE_GRAIN,
+						[&crossing, &descriptor](size_t begin, size_t end) {
+							for (size_t row = begin; row < end; row++)
+								EncodePose(descriptor, crossing.Rows[row].Value, crossing.Codes[row]);
+						}
+					);
 				}
 			}
 			if (poses) {
