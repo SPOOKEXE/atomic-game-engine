@@ -650,6 +650,11 @@ namespace engine::render {
 			info.num_levels = 1;
 			return gpu::CreateTexture(device, &info);
 		};
+		// New textures hold nothing yet.
+		if (!bake.Texture || std::ranges::find(bake.Detail, nullptr) != bake.Detail.end()) {
+			bake.Contents = {};
+			bake.DetailContents = {};
+		}
 		if (!bake.Texture) bake.Texture = make(WeatherBake::CAPACITY);
 		bool made = bake.Texture != nullptr;
 		for (auto &detail : bake.Detail) {
@@ -666,6 +671,8 @@ namespace engine::render {
 			detail = nullptr;
 		}
 		bake.Texture = nullptr;
+		bake.Contents = {};
+		bake.DetailContents = {};
 	}
 
 	bool RecordWeatherDetail(
@@ -724,6 +731,120 @@ namespace engine::render {
 				uniforms.DetailVoxels[level] = {};
 		}
 		return recorded;
+	}
+
+	namespace {
+		// Whether `contents` hold `signature` for a read recorded on `command`.
+		// A write still pending on another command may already have cycled the
+		// texture, so it never certifies the older contents.
+		bool BakeHolds(const GraphHistoryGeneration &contents, uint64_t signature, const void *command) {
+			if (contents.Pending && contents.PendingCommand != GpuCommandIdentity(command)) return false;
+			return contents.Matches(signature, command);
+		}
+
+		uint64_t MixVector(uint64_t signature, const glm::vec4 &vector) {
+			for (int lane = 0; lane < 4; ++lane)
+				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(vector[lane]));
+			return signature;
+		}
+	}
+
+	uint64_t WeatherBakeFieldSignature(
+		const WeatherGpuGeneration &generation,
+		const WeatherGpuInputs &inputs,
+		uint64_t sourceTick,
+		const void *command
+	) {
+		uint64_t signature = scene::MixSignature(1, generation.Field.SignatureFor(command));
+		signature = scene::MixSignature(signature, generation.Residency.SignatureFor(command));
+		signature = scene::MixSignature(signature, generation.Summary.SignatureFor(command));
+		signature = scene::MixSignature(signature, sourceTick);
+		const auto &time = inputs.Time;
+		for (const uint64_t word : {time.Tick, time.PhaseTick})
+			signature = scene::MixSignature(signature, word);
+		for (const auto &words : {time.DisplacementQ8, time.DisplacementRemainderQ12})
+			for (const uint32_t word : words)
+				signature = scene::MixSignature(signature, word);
+		signature = scene::MixSignature(signature, time.PhaseFractionQ16);
+		signature = scene::MixSignature(signature, time.Revision);
+		return scene::MixSignature(signature, inputs.Stateful ? 1u : 0u);
+	}
+
+	size_t PrepareWeatherBake(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUComputePipeline *bakePipeline,
+		SDL_GPUComputePipeline *detailPipeline,
+		SDL_GPUBuffer *cells,
+		SDL_GPUBuffer *summaries,
+		SDL_GPUBuffer *pages,
+		SDL_GPUBuffer *previousPages,
+		WeatherBake &bake,
+		SDL_GPUSampler *sampler,
+		WeatherRayUniforms &uniforms,
+		SDL_GPUBuffer *clock,
+		uint64_t fieldSignature
+	) {
+		size_t dispatches = 0;
+		// Every input the bake shader reads: the field, its buffers and clock,
+		// the cell size, the LOD and transition controls, and the box.
+		uint64_t bakeSignature = scene::MixSignature(fieldSignature, WeatherSignature(uniforms.Field));
+		for (const void *buffer :
+			 {static_cast<const void *>(cells),
+			  static_cast<const void *>(summaries),
+			  static_cast<const void *>(pages),
+			  static_cast<const void *>(previousPages),
+			  static_cast<const void *>(clock)})
+			bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uintptr_t>(buffer));
+		bakeSignature = scene::MixSignature(bakeSignature, std::bit_cast<uint32_t>(uniforms.Minimum.w));
+		for (int lane = 1; lane < 4; ++lane)
+			bakeSignature = scene::MixSignature(bakeSignature, uniforms.Quality[lane]);
+		bakeSignature = MixVector(MixVector(bakeSignature, uniforms.BakeOrigin), uniforms.BakeVoxels);
+		const bool cached = fieldSignature != 0;
+		if (cached && uniforms.BakeVoxels.w != 0.0f && BakeHolds(bake.Contents, bakeSignature, command)) {
+			// Kept: fewer `WeatherBakeDispatches` than marches shows it.
+		} else if (bakePipeline && RecordWeatherBake(
+									   command,
+									   bakePipeline,
+									   cells,
+									   summaries,
+									   pages,
+									   previousPages,
+									   bake.Texture,
+									   uniforms,
+									   clock
+								   )) {
+			++dispatches;
+			bake.Contents.Stage(cached ? bakeSignature : 0, command);
+		} else {
+			uniforms.BakeVoxels = {};
+			bake.Contents.Ready = false;
+			bake.Contents.Discard();
+		}
+		for (size_t level = 0; level < WeatherBake::DETAIL_LEVELS; ++level) {
+			auto &contents = bake.DetailContents[level];
+			// The coarse bake it samples and every word of its uniform block.
+			uint64_t signature = MixVector(bakeSignature, uniforms.DetailOrigin[level]);
+			signature = MixVector(signature, uniforms.DetailVoxels[level]);
+			signature = MixVector(
+				signature,
+				glm::vec4(uniforms.Minimum.y, uniforms.Maximum.y, float(uniforms.ImageExtent.z), 0.0f)
+			);
+			signature = MixVector(signature, uniforms.Texture);
+			signature = scene::MixSignature(signature, uniforms.LookKeys.x);
+			if (cached && uniforms.BakeVoxels.w != 0.0f && uniforms.DetailVoxels[level].w != 0.0f &&
+				detailPipeline && BakeHolds(contents, signature, command))
+				continue;
+			if (detailPipeline &&
+				RecordWeatherDetail(
+					command, detailPipeline, bake.Texture, bake.Detail[level], sampler, uniforms, level
+				)) {
+				++dispatches;
+				contents.Stage(cached ? signature : 0, command);
+			} else {
+				uniforms.DetailVoxels[level] = {};
+			}
+		}
+		return dispatches;
 	}
 
 	bool RecordWeatherBake(

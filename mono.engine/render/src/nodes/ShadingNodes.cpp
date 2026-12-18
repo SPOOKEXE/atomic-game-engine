@@ -1841,22 +1841,24 @@ namespace engine::render {
 		// Bake the field into the 3D texture the march reads, then march.
 		if (!EnsureWeatherBake(State->Device, generation->Bake)) return true;
 		PlanWeatherBake(uniforms);
-		if (!State->WeatherBakeCompute || !RecordWeatherBake(
-											  Live.Command,
-											  State->WeatherBakeCompute,
-											  cells,
-											  summaries,
-											  pages,
-											  previousPages,
-											  generation->Bake.Texture,
-											  uniforms,
-											  generation->Clock.Buffer
-										  ))
-			uniforms.BakeVoxels = {};
-		else
-			++Result.ComputeDispatches;
-		Result.ComputeDispatches += RecordWeatherDetails(
-			Live.Command, State->WeatherDetailCompute, generation->Bake, State->WeatherSampler, uniforms
+		Result.ComputeDispatches += PrepareWeatherBake(
+			Live.Command,
+			State->WeatherBakeCompute,
+			State->WeatherDetailCompute,
+			cells,
+			summaries,
+			pages,
+			previousPages,
+			generation->Bake,
+			State->WeatherSampler,
+			uniforms,
+			generation->Clock.Buffer,
+			WeatherBakeFieldSignature(
+				*generation,
+				*inputs,
+				environment.HasWeatherClock ? environment.Clock.Tick : inputs->Time.PhaseTick,
+				Live.Command
+			)
 		);
 		ReadLocalShadows(context);
 		if (!RecordWeatherRays(

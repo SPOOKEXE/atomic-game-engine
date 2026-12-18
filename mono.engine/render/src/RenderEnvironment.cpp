@@ -575,6 +575,7 @@ namespace engine::render {
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			CommitWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Commit(command);
+			generation.Bake.Commit(command);
 			generation.Residency.Commit(command);
 			if (generation.Field.Pending && generation.Field.PendingCommand == GpuCommandIdentity(command) &&
 				generation.PendingRenderInputs) {
@@ -623,6 +624,7 @@ namespace engine::render {
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			DiscardWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Discard(command);
+			generation.Bake.Discard(command);
 			for (auto *content : {&generation.Residency, &generation.Field, &generation.Summary}) {
 				if (content->Pending &&
 					(!command || content->PendingCommand == GpuCommandIdentity(command))) {

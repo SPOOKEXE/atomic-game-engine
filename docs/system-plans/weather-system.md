@@ -140,6 +140,11 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    cubic B-spline reaches baked data at the layer's top and bottom. Levels 1
    and 2 are read with the B-spline; `ProfileDetail` keeps only the octaves a
    level's voxel can hold, and the coarse path keeps the broadest one.
+   Both run inside the `weather-integrate` node. `PrepareWeatherBake` keeps the
+   box and each level while their inputs (field contents, clock sample, box,
+   look) are unchanged, so at the default 20 Hz weather tick five of six
+   frames at 120 FPS march without baking. A LOD transition changes the bake
+   every frame for its half second.
 4. `weather-clouds.comp` marches the bake within a fixed 640x360 ray budget.
    `weather-profile.glsl` shapes Cumulus, Stratus, Storm and Voxel bodies and
    `ProfileErode` detail.
@@ -215,6 +220,16 @@ Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
   0.7 ms. Refused, no measurable change: reusing the sample's page for its
   corners, and caching the eight canonical codes while a ray stays in one cell
   (rays in a warp leave their cells on different steps).
+
+- `weather-integrate` holds the coarse bake and three clipmap levels as well
+  as the march. In the busy bench scene at 1280x720, a frame of the same tick
+  cost 0.355 ms with the bake and levels rebuilt every frame and 0.168 ms with
+  them kept; the march alone is about 0.16 ms. A tick that moves the field
+  still pays the full cost.
+- The round-1 sweep's higher `weather-integrate` and `clouds-compute` in
+  light demos (Weather, RainYard, Planet, SoftBodies, Cloth) came with the
+  same 2x to 4x growth on passes no change touched (overlay, output-image),
+  so it is the GPU's clock at low load, not weather work.
 
 ## Open work
 

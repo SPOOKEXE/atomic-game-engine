@@ -29,6 +29,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -760,6 +761,24 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	render();
 	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
 	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
+
+	// The same weather tick marches again from the density it already baked,
+	// once the LOD transition (half a second of presentation time) has ended.
+	std::this_thread::sleep_for(std::chrono::milliseconds(600));
+	render();
+	const uint64_t marches = work[RenderCounter::WeatherRayDispatches];
+	const uint64_t bakes = work[RenderCounter::WeatherBakeDispatches];
+	const uint64_t details = work[RenderCounter::WeatherDetailDispatches];
+	render();
+	CHECK(work[RenderCounter::WeatherRayDispatches] == marches + 1);
+	CHECK(work[RenderCounter::WeatherBakeDispatches] == bakes);
+	CHECK(work[RenderCounter::WeatherDetailDispatches] == details);
+	// A new look reshapes the clipmap levels from the same coarse bake.
+	environment.CloudVolume.Detail *= 2.0f;
+	render();
+	CHECK(work[RenderCounter::WeatherBakeDispatches] == bakes);
+	CHECK(work[RenderCounter::WeatherDetailDispatches] > details);
+	environment.CloudVolume.Detail *= 0.5f;
 }
 
 // Each cloud preset draws its own body profile.

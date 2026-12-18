@@ -203,22 +203,26 @@ namespace engine::render {
 			WeatherBake &bake = resident ? found->Bake : State->WeatherFallbackBake;
 			if (!EnsureWeatherBake(State->Device, bake)) return false;
 			PlanWeatherBake(rays);
-			if (!State->WeatherBakeCompute || !RecordWeatherBake(
-												  Live.Command,
-												  State->WeatherBakeCompute,
-												  cells,
-												  summaries,
-												  pages,
-												  previous,
-												  bake.Texture,
-												  rays,
-												  resident ? found->Clock.Buffer : nullptr
-											  ))
-				rays.BakeVoxels = {};
-			else
-				++Result.ComputeDispatches;
-			Result.ComputeDispatches += RecordWeatherDetails(
-				Live.Command, State->WeatherDetailCompute, bake, State->WeatherSampler, rays
+			// The canonical fallback's scratch bindings name no field contents.
+			Result.ComputeDispatches += PrepareWeatherBake(
+				Live.Command,
+				State->WeatherBakeCompute,
+				State->WeatherDetailCompute,
+				cells,
+				summaries,
+				pages,
+				previous,
+				bake,
+				State->WeatherSampler,
+				rays,
+				resident ? found->Clock.Buffer : nullptr,
+				resident ? WeatherBakeFieldSignature(
+							   *found,
+							   *inputs,
+							   environment.HasWeatherClock ? environment.Clock.Tick : inputs->Time.PhaseTick,
+							   Live.Command
+						   )
+						 : 0
 			);
 			if (!RecordWeatherRays(
 					Live.Command,
