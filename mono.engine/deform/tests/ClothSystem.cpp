@@ -9,6 +9,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
@@ -16,6 +17,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/deform/DeformCollider.hpp>
 #include <engine/scene/deform/DeviceCloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
@@ -1690,3 +1692,207 @@ TEST_CASE("a part a script moves, frees or makes in the heartbeat is met by clot
 	CHECK(inside(sheets[0], store.Get<scene::Transform>(parts[0])->Frame) == 0);
 	CHECK(inside(sheets[2], store.Get<scene::Transform>(parts[2])->Frame) == 0);
 }
+
+#if ENGINE_TEST_HOOKS
+namespace {
+	// ClothBench's shared ball (two nets half a stud apart, held on three
+	// sides, a free ball dropped on the gap), a net far off with a sheet
+	// anchored to it, two sheets reading one DeformColliderGroup, and two
+	// sheets an anchored part lies across, stepped at a server's 30 ticks.
+	struct IslandWorld {
+		ecs::Store Store{"islands"};
+		ecs::Scheduler Scheduler;
+		ecs::Entity Ball, Still;
+		std::array<ecs::Entity, 2> Nets, Read, Crossed;
+		ecs::Entity Far, Follower;
+		std::array<ecs::Entity, 2> NetSheets;
+
+		IslandWorld() {
+			scene::EnsureClassTree();
+			physics::PreparePhysicsWorld(Store);
+			physics::RegisterPhysicsSystems(Scheduler);
+			deform::RegisterClothSystem(Scheduler, false);
+			scene::PrepareGravity(Store);
+			scene::RegisterGravitySystem(Scheduler);
+			for (size_t k = 0; k < 2; ++k) {
+				const float side = k == 0 ? -1.0f : 1.0f;
+				ecs::Entity sheet;
+				Nets[k] = Group(core::Vector3(side * 2.25f, 4, 0), 4, 12, true, sheet);
+				NetSheets[k] = sheet;
+				for (const scene::ClothEdge edge :
+					 {scene::ClothEdge::Top,
+					  scene::ClothEdge::Bottom,
+					  k == 0 ? scene::ClothEdge::Left : scene::ClothEdge::Right})
+					Hold(sheet, edge, ecs::NULL_ENTITY);
+			}
+			Ball = Part(core::Vector3(0, 6.5f, 0), 1.6f, false);
+			Write(Ball, "Shape", core::Name("Ball"));
+
+			ecs::Entity farSheet, followerSheet;
+			Far = Group(core::Vector3(60, 4, 0), 4, 8, false, farSheet);
+			for (const scene::ClothEdge edge : {scene::ClothEdge::Left, scene::ClothEdge::Right})
+				Hold(farSheet, edge, ecs::NULL_ENTITY);
+			Follower = Group(core::Vector3(60, 2, 0), 2, 6, false, followerSheet);
+			Hold(followerSheet, scene::ClothEdge::Top, farSheet);
+
+			const ecs::Entity holder = Part(core::Vector3(-60, 10, 0), 1, true);
+			const ecs::Entity post = Store.CreateInstance(scene::DeformColliderClass());
+			Store.GetMutable<scene::DeformCollider>(post)->Group = core::Name("Posts");
+			Store.SetParent(post, holder);
+			for (size_t k = 0; k < 2; ++k) {
+				ecs::Entity sheet;
+				Read[k] = Group(core::Vector3(-60.0f - 30.0f * float(k), 4, 0), 4, 6, false, sheet);
+				Hold(sheet, scene::ClothEdge::Left, ecs::NULL_ENTITY);
+				Store.GetMutable<scene::DeformColliderGroup>(Read[k])->Group = core::Name("Posts");
+			}
+
+			for (size_t k = 0; k < 2; ++k) {
+				ecs::Entity sheet;
+				Crossed[k] = Group(core::Vector3(float(k) * 4.5f, 4, 60), 4, 6, true, sheet);
+				Hold(sheet, scene::ClothEdge::Left, ecs::NULL_ENTITY);
+				Hold(sheet, scene::ClothEdge::Right, ecs::NULL_ENTITY);
+			}
+			Still = Part(core::Vector3(2.25f, 4.5f, 60), 1.6f, true);
+		}
+
+		template <class T> void Write(ecs::Entity entity, const char *name, const T &value) {
+			REQUIRE(Store.SetProperty(entity, core::Name(name), &value, sizeof(value)));
+		}
+
+		ecs::Entity Part(const core::Vector3 &at, float size, bool anchored) {
+			const ecs::Entity part = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(part, scene::WorkspaceOf(Store)));
+			Write(part, "Size", core::Vector3(size, size, size));
+			Write(part, "CFrame", core::CFrame(at));
+			Write(part, "Anchored", anchored);
+			return part;
+		}
+
+		// A group of one flat sheet `size` studs square, centred at `at`.
+		ecs::Entity Group(const core::Vector3 &at, float size, int cells, bool push, ecs::Entity &sheet) {
+			const ecs::Entity group = Store.CreateInstance(scene::ClothGroupClass());
+			REQUIRE(Store.SetParent(group, scene::WorkspaceOf(Store)));
+			auto *row = Store.GetMutable<scene::ClothGroup>(group);
+			row->PushParts = push;
+			row->Thickness = 0.05f;
+			sheet = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(sheet, group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(sheet);
+			lattice->Columns = lattice->Rows = cells;
+			lattice->Width = lattice->Height = size;
+			lattice->Origin = core::CFrame(at) * core::CFrame::Angles(-1.5707963f, 0, 0);
+			return group;
+		}
+
+		void Hold(ecs::Entity sheet, scene::ClothEdge edge, ecs::Entity target) {
+			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+			Store.SetParent(anchor, sheet);
+			auto *row = Store.GetMutable<scene::ClothAnchor>(anchor);
+			row->Edge = edge;
+			row->Target = target;
+		}
+
+		deform::ClothIslandRecord Tick() {
+			Scheduler.Tick(Store, 1.0f / 30.0f);
+			const std::optional<deform::ClothIslandRecord> record = deform::ClothIslandsOf(Store);
+			REQUIRE(record);
+			return *record;
+		}
+
+		// The island holding `group`.
+		static const deform::ClothIsland *
+		IslandOf(const deform::ClothIslandRecord &record, ecs::Entity group) {
+			for (const deform::ClothIsland &island : record.Islands)
+				if (std::ranges::find(island.Groups, group) != island.Groups.end()) return &island;
+			return nullptr;
+		}
+	};
+
+	// The pool at `workers` for one scope (none: the caller alone), and back
+	// to what it was after.
+	struct PoolOf {
+		unsigned Before = parallel::Jobs::WorkerCount();
+		explicit PoolOf(std::optional<unsigned> workers) {
+			parallel::Jobs::Stop();
+			if (workers) parallel::Jobs::Start(*workers);
+		}
+		~PoolOf() {
+			parallel::Jobs::Stop();
+			if (Before > 0) parallel::Jobs::Start(Before);
+		}
+	};
+
+	struct Watch {
+		Watch() {
+			deform::WatchClothIslands();
+		}
+		~Watch() {
+			deform::UnwatchClothIslands();
+		}
+	};
+}
+
+TEST_CASE("cloths that may reach one moving part are one island, solved alike on any pool", "[deform]") {
+	Watch watch;
+	IslandWorld world;
+	using Groups = std::vector<ecs::Entity>;
+	deform::ClothIslandRecord record = world.Tick();
+	// The ball over the gap ties the two nets; the follower steps after the
+	// net it hangs from; a shared collider group ties its readers; the
+	// anchored part across two sheets ties nothing.
+	REQUIRE(record.Islands.size() == 5);
+	CHECK(record.Islands[0].Groups == Groups{world.Nets[0], world.Nets[1]});
+	CHECK(record.Islands[0].Bodies == Groups{world.Ball});
+	CHECK(record.Islands[0].Particles == 2 * 12 * 12);
+	CHECK(record.Islands[1].Groups == Groups{world.Far, world.Follower});
+	CHECK(record.Islands[1].Bodies.empty());
+	CHECK(record.Islands[2].Groups == Groups{world.Read[0], world.Read[1]});
+	CHECK(record.Islands[3].Groups == Groups{world.Crossed[0]});
+	CHECK(record.Islands[4].Groups == Groups{world.Crossed[1]});
+
+	// Resting on both nets.
+	for (int tick = 0; tick < 45; ++tick)
+		record = world.Tick();
+	const float y = world.Store.Get<scene::Transform>(world.Ball)->Frame.Position.Y;
+	CHECK(y > 3.0f);
+	CHECK(y < 5.5f);
+	CHECK(IslandWorld::IslandOf(record, world.Nets[0]) == IslandWorld::IslandOf(record, world.Nets[1]));
+
+	// Anchored where it lies, the ball ties nothing, and freed it ties them
+	// again.
+	world.Write(world.Ball, "Anchored", true);
+	record = world.Tick();
+	CHECK(IslandWorld::IslandOf(record, world.Nets[0])->Groups == Groups{world.Nets[0]});
+	CHECK(IslandWorld::IslandOf(record, world.Nets[1])->Bodies.empty());
+	world.Write(world.Ball, "Anchored", false);
+	record = world.Tick();
+	CHECK(IslandWorld::IslandOf(record, world.Nets[0])->Groups == Groups{world.Nets[0], world.Nets[1]});
+
+	// Taken far off, it is still swept from where it was the tick it went,
+	// and the nets part the tick after.
+	world.Write(world.Ball, "CFrame", core::CFrame(core::Vector3(0, 6.5f, 200)));
+	record = world.Tick();
+	CHECK(IslandWorld::IslandOf(record, world.Nets[0])->Groups.size() == 2);
+	record = world.Tick();
+	CHECK(IslandWorld::IslandOf(record, world.Nets[0])->Groups == Groups{world.Nets[0]});
+	CHECK(IslandWorld::IslandOf(record, world.Nets[1])->Groups == Groups{world.Nets[1]});
+	CHECK(record.Islands.size() == 6);
+
+	// The same world after 60 ticks, whatever the pool: the caller alone,
+	// one worker, three, and every core but the caller's.
+	auto hash = [](std::optional<unsigned> workers) {
+		PoolOf pool(workers);
+		IslandWorld again;
+		deform::ClothIslandRecord last;
+		for (int tick = 0; tick < 60; ++tick)
+			last = again.Tick();
+		// The ball came to rest in the nets, so they stayed one island.
+		CHECK(IslandWorld::IslandOf(last, again.Nets[0])->Bodies == std::vector<ecs::Entity>{again.Ball});
+		return last.Hash;
+	};
+	const uint64_t alone = hash(std::nullopt);
+	CHECK(hash(1u) == alone);
+	CHECK(hash(3u) == alone);
+	CHECK(hash(0u) == alone);
+}
+#endif

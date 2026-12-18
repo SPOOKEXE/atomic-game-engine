@@ -86,12 +86,26 @@ namespace engine::deform::detail {
 		std::vector<ecs::Entity> &parts,
 		float dt
 	) {
+		std::map<uint64_t, CFrame> seen;
+		GatherPartColliders(store, positions, reach, last, seen, out, parts, dt);
+		last = std::move(seen);
+	}
+
+	void GatherPartColliders(
+		ecs::Store &store,
+		std::span<const Vector3> positions,
+		const PartReach &reach,
+		const std::map<uint64_t, CFrame> &last,
+		std::map<uint64_t, CFrame> &seen,
+		std::vector<Collider> &out,
+		std::vector<ecs::Entity> &parts,
+		float dt,
+		std::vector<uint64_t> *moving
+	) {
 		out.clear();
 		parts.clear();
-		if (positions.empty()) {
-			last.clear();
-			return;
-		}
+		seen.clear();
+		if (positions.empty()) return;
 		Vector3 low = positions[0], high = low;
 		for (const Vector3 &p : positions) {
 			low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
@@ -104,7 +118,6 @@ namespace engine::deform::detail {
 			physics::HasPhysicsWorld(store) ? physics::PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
 		static thread_local std::vector<ecs::Entity> candidates;
 		Candidates(store, world, low, high, last, candidates);
-		std::map<uint64_t, CFrame> seen;
 		for (const ecs::Entity entity : candidates) {
 			// Most candidates are only near: where it is and how big, first.
 			const scene::Transform *transform = store.Get<scene::Transform>(entity);
@@ -125,12 +138,19 @@ namespace engine::deform::detail {
 				hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
 			}
 			const bool near = !Outside(lo, hi, r, low, high);
-			if (!remembered && !near) continue;
+			const bool ties = moving != nullptr && !Outside(lo, hi, r + reach.Ties, low, high);
+			if (!remembered && !near && !ties) continue;
 			const scene::Collider *collider = store.Get<scene::Collider>(entity);
 			if (collider == nullptr || collider->Trigger || store.Has<scene::OutsideWorld>(entity)) continue;
 			// Remembered within a sweep's reach, so a fast part arriving next
 			// step is swept from here.
 			if (remembered) seen.emplace_hint(seen.end(), entity.Id, transform->Frame);
+			if (ties) {
+				const scene::RigidBody *body = store.Get<scene::RigidBody>(entity);
+				if (body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
+					store.Has<scene::Simulated>(entity))
+					moving->push_back(entity.Id);
+			}
 			if (!near) continue;
 			Collider shape;
 			shape.Frame = transform->Frame;
@@ -186,7 +206,6 @@ namespace engine::deform::detail {
 			out.push_back(shape);
 			parts.push_back(entity);
 		}
-		last = std::move(seen);
 	}
 
 	bool Jumped(const ecs::Store &store, ecs::Entity part, const CFrame &from, const CFrame &to, float dt) {

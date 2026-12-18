@@ -8,6 +8,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -182,6 +183,11 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value(
 		"test-cloth-step-capture-every", "TICKS", "Ticks between captured cloth steps (default 100)"
+	);
+	arguments.Value(
+		"test-cloth-islands",
+		"TICKS",
+		"Test hook: log each world's cloth islands and state hash every TICKS ticks"
 	);
 #endif
 	arguments.Value("processes", "N", "How many processes share this machine (default: worked out)");
@@ -474,6 +480,8 @@ int main(int argc, char **argv) {
 		engine::deform::CaptureSteps(
 			*directory, static_cast<int>(arguments.GetNumber("test-cloth-step-capture-every", 100.0))
 		);
+	if (arguments.Has("test-cloth-islands"))
+		engine::deform::WatchClothIslands(static_cast<int>(arguments.GetNumber("test-cloth-islands", 100.0)));
 #endif
 	if (auto directory = arguments.Get("observe-dir")) options.ObserveDirectory = *directory;
 	options.ObserveTrace =

@@ -28,11 +28,18 @@ from the same inputs.
 - Work done four at a time or on another worker that does not give the answer of
   one by one, to the bit. `LinkBatches`, `NearLists`, `ShapeCodes` and `SelfGrid`
   each have a test that holds them to it.
-- Two cloths solved side by side that may touch the same part or Body. Groups
-  wait by `MeetsPushed` in `ClothSystem.cpp`, and cloths on one Body are a chain
-  in `SoftBodySystem.cpp`. The cloth step's last solve runs beside the soft
-  bodies (`ClothHandoff.hpp`) only while `ClothMayReach` finds no soft body that
-  may meet or read a part it pushes.
+- Two cloths solved side by side that may touch the same part or Body. Each
+  step joins cloth groups into islands (`ClothIslands.hpp`): groups whose
+  gather reaches one moving part (`SHOVE_REACH` past its margin), whose anchors
+  or deform colliders ride one, that read one DeformColliderGroup, or where one
+  follows cloth another draws. Static and anchored parts tie nothing. Only
+  islands solve side by side; inside one, groups go in entity order, each
+  readied after the one before it finished. `test.cloth-islands` keeps the
+  islands and a hash of the step, which the island case in
+  `tests/ClothSystem.cpp` holds equal on no pool, 1, 3 and every worker. Cloths
+  on one Body are a chain in `SoftBodySystem.cpp`. The cloth step's last solve
+  runs beside the soft bodies (`ClothHandoff.hpp`) only while `ClothMayReach`
+  finds no soft body that may meet or read a part it pushes.
 - A wait inside that joint solve for an item not yet taken. Item 0 readies the
   soft bodies on the stepping thread and the body chains wait only for it;
   under a busy pool the caller is one of few threads, so it must not wait on

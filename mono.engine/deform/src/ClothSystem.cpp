@@ -1,6 +1,7 @@
 // See `engine/deform/ClothSystem.hpp`.
 
 #include "ClothHandoff.hpp"
+#include "ClothIslands.hpp"
 #include "DeformColliders.hpp"
 #include "DeviceGroup.hpp"
 #include "Inertia.hpp"
@@ -11,6 +12,7 @@
 #include "WorldLease.hpp"
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/Presentation.hpp>
@@ -33,8 +35,10 @@
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -125,6 +129,12 @@ namespace engine::deform {
 			// Particles the device could have solved at the last step.
 			size_t Solvable = 0;
 			bool UsesDevice = false;
+			// The last step's islands, whose lists the next step rebuilds.
+			detail::Islands Islands;
+#if ENGINE_TEST_HOOKS
+			// The last step's islands, kept while `test.cloth-islands` is armed.
+			std::optional<ClothIslandRecord> Record;
+#endif
 		};
 
 		// Worlds by `Store::Identity`. A step only touches its own world's
@@ -664,6 +674,12 @@ namespace engine::deform {
 			bool ShowParticles = false;
 			float Thickness = 0.0f;
 			size_t Torn = 0;
+			// Its island in this step's list, and with `test.cloth-islands`
+			// armed, how long its solve took.
+			size_t Island = 0;
+			uint64_t SolveNanoseconds = 0;
+			// Its group's place in the step's `ClothRun::Active`.
+			size_t Active = 0;
 		};
 
 		void Solve(PendingStep &pending, float dt) {
@@ -674,64 +690,38 @@ namespace engine::deform {
 			pending.Torn = system.Step(dt, pending.Solve, pending.Colliders, damp);
 		}
 
-		// A part a group not yet finished may push, as a sphere round it.
+		// `Solve`, timed while `test.cloth-islands` is armed, to say which
+		// island the step's time goes to.
+		void SolveWatched(PendingStep &pending, float dt) {
+			if (!detail::IslandHook.Armed()) [[likely]] {
+				Solve(pending, dt);
+				return;
+			}
+			const auto start = std::chrono::steady_clock::now();
+			Solve(pending, dt);
+			pending.SolveNanoseconds = uint64_t(
+				std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start)
+					.count()
+			);
+		}
+
+		// A part a group left to the soft body step may push, as a sphere round it.
 		struct PushablePart {
 			ecs::Entity Part;
 			Vector3 Position;
 			float Radius = 0.0f;
 		};
 
-		// Whether a push on one of `pushed` could reach the group: a part it
-		// may gather as a collider, one its anchors follow, or any part at all
-		// that may carry a collider of its ColliderGroup.
-		bool MeetsPushed(
-			const ecs::Store &store,
-			ecs::Entity group,
-			const GroupState &state,
-			const scene::ClothGroup &row,
-			std::span<const PushablePart> pushed
-		) {
-			if (pushed.empty()) return false;
-			if (const auto *colliders = store.Get<scene::DeformColliderGroup>(group);
-				colliders != nullptr && colliders->Group.IsValid())
-				return true;
-			auto among = [&](ecs::Entity e) {
-				return std::any_of(pushed.begin(), pushed.end(), [&](const PushablePart &part) {
-					return part.Part == e;
-				});
-			};
-			for (const AnchorSlot &anchor : state.Anchors)
-				for (ecs::Entity e = anchor.Target; e != ecs::NULL_ENTITY; e = store.ParentOf(e))
-					if (among(e)) return true;
-			if (!row.CollideWithParts) return false;
-			const std::vector<Vector3> &positions = state.System.Positions;
-			Vector3 low = positions[0], high = low;
-			for (const Vector3 &p : positions) {
-				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-			}
-			const float margin = PART_REACH + row.Thickness + SHOVE_REACH;
-			return std::any_of(pushed.begin(), pushed.end(), [&](const PushablePart &part) {
-				const auto last = state.LastFrames.find(part.Part.Id);
-				const Vector3 &a = part.Position;
-				const Vector3 &b = last != state.LastFrames.end() ? last->second.Position : a;
-				const float r = part.Radius + margin;
-				// Written so that a NaN counts as near.
-				auto apart = [&](float low, float high, float from, float to) {
-					return std::max(from, to) + r < low || std::min(from, to) - r > high;
-				};
-				return !(
-					apart(low.X, high.X, a.X, b.X) || apart(low.Y, high.Y, a.Y, b.Y) ||
-					apart(low.Z, high.Z, a.Z, b.Z)
-				);
-			});
-		}
-
 		// Gives a solved group's results to the scene: the parts it pushed are
-		// pushed back, and with `present` its lattices are drawn. The groups of
-		// `later`, readied before this one finished, remember those parts where
-		// they are now.
-		void Finish(ecs::Store &store, PendingStep &pending, std::span<PendingStep> later, bool present) {
+		// pushed back, and with `present` its lattices are drawn. Each frame
+		// list of `later` (the groups after it, gathered before it finished)
+		// remembers those parts where they are now.
+		void Finish(
+			ecs::Store &store,
+			PendingStep &pending,
+			std::span<std::map<uint64_t, CFrame> *const> later,
+			bool present
+		) {
 			GroupState &state = *pending.State;
 			// A tear rebuilds the tethers inside the solver, sewn paths included.
 			if (pending.Torn > 0) UntetherSprings(state);
@@ -766,36 +756,14 @@ namespace engine::deform {
 					CFrame moved = placed->Frame;
 					shift(moved);
 					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
-					for (const PendingStep &other : later)
-						if (const auto seen = other.State->LastFrames.find(part.Id);
-							seen != other.State->LastFrames.end())
+					for (std::map<uint64_t, CFrame> *frames : later)
+						if (const auto seen = frames->find(part.Id); seen != frames->end())
 							seen->second = store.Get<scene::Transform>(part)->Frame;
 				}
 				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
 					shift(last->second);
 			}
 			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness);
-		}
-
-		// Whether an anchor or a deform collider takes its frame from a cloth
-		// lattice or a point tracked on a mesh, either of which a finished
-		// group may have just redrawn. Groups are then readied only after the
-		// groups before them have finished.
-		bool FollowsDrawnCloth(ecs::Store &store) {
-			auto drawn = [&](ecs::Entity e) {
-				return store.Get<scene::ClothLattice>(e) != nullptr ||
-					   store.Get<scene::TrackedVertex>(e) != nullptr ||
-					   store.Get<scene::TrackedTriangle>(e) != nullptr;
-			};
-			bool follows = false;
-			store.Query<const scene::ClothAnchor>().Each([&](ecs::Entity, const scene::ClothAnchor &anchor) {
-				follows = follows || drawn(anchor.Target);
-			});
-			store.Query<const scene::DeformCollider>().Each([&](ecs::Entity e,
-																const scene::DeformCollider &) {
-				follows = follows || drawn(store.ParentOf(e));
-			});
-			return follows;
 		}
 
 		// Whether a shape can pass between the group's particles where only the
@@ -957,6 +925,29 @@ namespace engine::deform {
 	}
 
 	namespace {
+		// A group stepped this tick, in ascending entity id.
+		struct ActiveGroup {
+			ecs::Entity Group;
+			scene::ClothGroup Row;
+			GroupState *State = nullptr;
+			GroupPieces Pieces;
+			// Its DeformColliderGroup's name, which ties it and picks its
+			// deform colliders.
+			core::Name ColliderGroup;
+			// Built this step: one that waits for others in its island is
+			// built again once they finish, as its anchors are measured off
+			// their targets.
+			bool Built = false;
+			// Its gather before the islands, which it takes when readied. A
+			// group that waits is gathered again where the others left its
+			// parts.
+			std::vector<Collider> Colliders;
+			std::vector<ecs::Entity> Parts;
+			std::map<uint64_t, CFrame> Seen;
+			// Readied: its own frame list is the one its gather filled.
+			bool Readied = false;
+		};
+
 		// What one cloth step carries to its end, which may come in the soft
 		// body step (`ClothHandoff.hpp`).
 		struct ClothRun {
@@ -967,7 +958,111 @@ namespace engine::deform {
 			size_t Sent = 0, Solvable = 0;
 			// Colliders the groups met, summed.
 			size_t Gathered = 0;
+			// The groups stepped and the islands made of them, whose lists
+			// go back to the world at the end.
+			std::vector<ActiveGroup> Active;
+			detail::Islands Islands;
 		};
+
+		// Finishes the run's next pending group. Every group after it by
+		// entity id remembers the parts it moved where they are now: in its
+		// own frames once readied, else in what its gather saw, as if it had
+		// been gathered after this finish. One readied earlier keeps them
+		// where it met them.
+		void FinishNext(ecs::Store &store, ClothRun &run, bool present) {
+			PendingStep &step = run.Pending[run.Finished++];
+			std::vector<std::map<uint64_t, CFrame> *> later;
+			for (size_t k = step.Active + 1; k < run.Active.size(); ++k) {
+				ActiveGroup &after = run.Active[k];
+				later.push_back(after.Readied ? &after.State->LastFrames : &after.Seen);
+			}
+			Finish(store, step, later, present);
+		}
+
+#if ENGINE_TEST_HOOKS
+		// Where every group's particles are and were a substep before, then
+		// each body an island holds: where it is and how fast it goes. Equal
+		// for two runs only if every step gave the same answer to the bit.
+		uint64_t
+		StateHash(const ecs::Store &store, const WorldState &world, std::span<const ecs::Entity> bodies) {
+			uint64_t hash = 1469598103934665603ull;
+			auto mix = [&](const Vector3 &v) {
+				for (const float f : {v.X, v.Y, v.Z})
+					hash = Mix(hash, &f, sizeof(f));
+			};
+			for (const auto &[id, state] : world.Groups) {
+				hash = Mix(hash, &id, sizeof(id));
+				for (const Vector3 &p : state.System.Positions)
+					mix(p);
+				for (const Vector3 &p : state.System.Previous)
+					mix(p);
+			}
+			for (const ecs::Entity body : bodies) {
+				hash = Mix(hash, &body.Id, sizeof(body.Id));
+				if (const auto *placed = store.Get<scene::Transform>(body)) {
+					const CFrame &f = placed->Frame;
+					mix(f.Position);
+					mix(Vector3(f.QuaternionX, f.QuaternionY, f.QuaternionZ));
+					hash = Mix(hash, &f.QuaternionW, sizeof(f.QuaternionW));
+				}
+				mix(physics::LinearVelocity(store, body));
+				mix(physics::AngularVelocity(store, body));
+			}
+			return hash;
+		}
+
+		// Keeps the step's islands and state hash for `ClothIslandsOf`, and
+		// logs them every `IslandHook.Value()` ticks.
+		void RecordIslands(const ecs::Store &store, WorldState &world, const ClothRun &run) {
+			ClothIslandRecord record;
+			record.Tick = store.Time().Tick;
+			std::vector<uint64_t> solved(run.Islands.Count(), 0);
+			for (const PendingStep &step : run.Pending)
+				solved[step.Island] += step.SolveNanoseconds;
+			std::vector<ecs::Entity> bodies;
+			for (size_t i = 0; i < run.Islands.Count(); ++i) {
+				ClothIsland &island = record.Islands.emplace_back();
+				for (const size_t group : run.Islands.GroupsOf(i))
+					island.Groups.push_back(run.Active[group].Group);
+				for (const uint64_t body : run.Islands.BodiesOf(i))
+					island.Bodies.push_back(ecs::Entity{body});
+				bodies.insert(bodies.end(), island.Bodies.begin(), island.Bodies.end());
+				for (const size_t group : run.Islands.GroupsOf(i))
+					island.Particles += run.Active[group].State->System.Count();
+				island.SolveNanoseconds = solved[i];
+			}
+			std::sort(bodies.begin(), bodies.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			record.Hash = StateHash(store, world, bodies);
+			const int64_t every = detail::IslandHook.Value();
+			if (every > 0 && record.Tick % uint64_t(every) == 0) {
+				size_t largest = 0;
+				uint64_t total = 0, busiest = 0;
+				for (size_t i = 0; i < record.Islands.size(); ++i) {
+					total += record.Islands[i].SolveNanoseconds;
+					busiest = std::max(busiest, record.Islands[i].SolveNanoseconds);
+					if (record.Islands[i].Particles > record.Islands[largest].Particles) largest = i;
+				}
+				const auto share = [&](uint64_t part) {
+					return total > 0 ? 100.0 * double(part) / double(total) : 0.0;
+				};
+				const ClothIsland *big = record.Islands.empty() ? nullptr : &record.Islands[largest];
+				ENGINE_INFO(
+					"cloth islands at tick {}: {} islands, the largest {} particles in {} groups with {} "
+					"bodies and {:.1f}% of {:.3f} ms solving, the busiest {:.1f}%; state hash {:016x}",
+					record.Tick,
+					record.Islands.size(),
+					big ? big->Particles : 0,
+					big ? big->Groups.size() : 0,
+					big ? big->Bodies.size() : 0,
+					share(big ? big->SolveNanoseconds : 0),
+					double(total) / 1e6,
+					share(busiest),
+					record.Hash
+				);
+			}
+			world.Record = std::move(record);
+		}
+#endif
 
 		// The step's end: the device's groups handed on, and its counts.
 		void EndCloth(ecs::Store &store, WorldState &world, ClothRun &run) {
@@ -991,6 +1086,127 @@ namespace engine::deform {
 			core::FrameGraph::Count(
 				"cloth colliders gathered", core::ProfileCategory::Cloth, static_cast<double>(run.Gathered)
 			);
+			size_t largest = 0;
+			for (size_t i = 0; i < run.Islands.Count(); ++i) {
+				size_t held = 0;
+				for (const size_t k : run.Islands.GroupsOf(i))
+					held += run.Active[k].State->System.Count();
+				largest = std::max(largest, held);
+			}
+			core::FrameGraph::Count(
+				"cloth islands", core::ProfileCategory::Cloth, static_cast<double>(run.Islands.Count())
+			);
+			core::FrameGraph::Count(
+				"cloth largest island", core::ProfileCategory::Cloth, static_cast<double>(largest)
+			);
+#if ENGINE_TEST_HOOKS
+			if (detail::IslandHook.Armed()) RecordIslands(store, world, run);
+#endif
+			world.Islands = std::move(run.Islands);
+		}
+
+		detail::PartReach ReachOf(const scene::ClothGroup &row) {
+			detail::PartReach reach;
+			reach.Margin = PART_REACH + row.Thickness;
+			reach.Push = row.PushParts;
+			reach.Turns = true;
+			reach.Friction = row.Friction;
+			// A part within SHOVE_REACH more ties the group to it, so a push
+			// by another cloth that carries it into reach is met this step.
+			reach.Ties = SHOVE_REACH;
+			return reach;
+		}
+
+		// Whether the physics moves `part`: dynamic and simulated, not anchored.
+		bool Moves(const ecs::Store &store, ecs::Entity part) {
+			const auto *body = store.Get<scene::RigidBody>(part);
+			return body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
+				   store.Has<scene::Simulated>(part);
+		}
+
+		// Ties a group to what `followed` (an anchor's target, a deform
+		// collider's parent) takes its frame from: the nearest part at or
+		// above it, when the physics moves it, and the group drawing the
+		// lattice or the tracked mesh it follows. A part's own frame is the
+		// last link, so the walk stops there.
+		void TieTo(
+			const ecs::Store &store,
+			ecs::Entity followed,
+			const std::function<const std::map<uint64_t, size_t> &()> &drawnBy,
+			detail::IslandTies &ties
+		) {
+			if (followed == ecs::NULL_ENTITY) return;
+			// Most targets are parts, which are never lattices or tracked points.
+			if (const auto *body = store.Get<scene::RigidBody>(followed)) {
+				if (body->Kind == scene::BodyKind::Dynamic && store.Has<scene::Simulated>(followed))
+					ties.Bodies.push_back(followed.Id);
+				return;
+			}
+			ecs::Entity drawn = followed;
+			if (store.Get<scene::TrackedVertex>(followed) != nullptr ||
+				store.Get<scene::TrackedTriangle>(followed) != nullptr)
+				if (const auto *tracker = store.Get<scene::MeshTracker>(store.ParentOf(followed))) {
+					drawn = tracker->Mesh;
+					if (Moves(store, drawn)) ties.Bodies.push_back(drawn.Id);
+				}
+			if (store.Get<scene::ClothLattice>(drawn) != nullptr)
+				if (const auto found = drawnBy().find(drawn.Id); found != drawnBy().end())
+					ties.Follows.push_back(found->second);
+			for (ecs::Entity e = store.ParentOf(followed); e != ecs::NULL_ENTITY; e = store.ParentOf(e))
+				if (const auto *body = store.Get<scene::RigidBody>(e)) {
+					if (body->Kind == scene::BodyKind::Dynamic && store.Has<scene::Simulated>(e))
+						ties.Bodies.push_back(e.Id);
+					return;
+				}
+		}
+
+		// Adds each group's anchors and deform colliders to the bodies its
+		// gather tied it to, and joins the groups into islands.
+		void TieIslands(
+			ecs::Store &store,
+			std::span<const ActiveGroup> active,
+			std::vector<detail::IslandTies> &ties,
+			detail::Islands &islands
+		) {
+			// Which group draws each lattice, made only once something follows one.
+			std::optional<std::map<uint64_t, size_t>> lattices;
+			const std::function<const std::map<uint64_t, size_t> &()> drawnBy = [&]() -> const auto & {
+				if (!lattices) {
+					lattices.emplace();
+					for (size_t k = 0; k < active.size(); ++k)
+						for (const ecs::Entity lattice : active[k].Pieces.Lattices)
+							lattices->emplace(lattice.Id, k);
+				}
+				return *lattices;
+			};
+			bool colliders = false;
+			for (size_t k = 0; k < active.size(); ++k) {
+				// A target held by each lattice of a group comes up once per lattice.
+				ecs::Entity last = ecs::NULL_ENTITY;
+				for (const AnchorSlot &anchor : active[k].State->Anchors)
+					if (anchor.Target != last) {
+						last = anchor.Target;
+						TieTo(store, anchor.Target, drawnBy, ties[k]);
+					}
+				if (active[k].ColliderGroup.IsValid()) {
+					ties[k].Colliders = active[k].ColliderGroup.Id();
+					colliders = true;
+				}
+			}
+			if (colliders) {
+				// What each deform collider rides, by its group's name.
+				std::vector<std::pair<uint32_t, ecs::Entity>> riders;
+				store.Query<const scene::DeformCollider>().Each([&](ecs::Entity e,
+																	const scene::DeformCollider &row) {
+					if (row.Enabled && row.Group.IsValid())
+						riders.emplace_back(row.Group.Id(), store.ParentOf(e));
+				});
+				for (size_t k = 0; k < active.size(); ++k)
+					for (const auto &[name, parent] : riders)
+						if (ties[k].Colliders != 0 && name == ties[k].Colliders)
+							TieTo(store, parent, drawnBy, ties[k]);
+			}
+			detail::BuildIslands(ties, islands);
 		}
 	}
 
@@ -1013,10 +1229,11 @@ namespace engine::deform {
 			it = alive ? std::next(it) : world.Groups.erase(it);
 		}
 
-		// Groups are readied in turn and solved side by side, then finished in
-		// turn. A group that the parts an earlier one pushes might meet is
-		// readied only once that one has finished (`MeetsPushed`).
-		const bool together = !FollowsDrawnCloth(store);
+		// Groups in different islands share no part, collider or drawn cloth
+		// (`ClothIslands.hpp`), so they solve side by side. Each wave readies
+		// the next group of every island in island order, solves them
+		// together and finishes them in that order. A group that waits for
+		// others in its island is readied once they finish, as alone.
 		const bool offered = present && scene::TakeDeviceClothOffer(store);
 		const auto run = std::make_shared<ClothRun>();
 		std::vector<PendingStep> &pending = run->Pending;
@@ -1031,7 +1248,6 @@ namespace engine::deform {
 				found->second.Device.Accept(found->second.System, std::move(moved));
 		pending.reserve(groups.size());
 		auto flush = [&] {
-			pushed.clear();
 			const size_t first = finished;
 			if (first == pending.size()) return;
 			{
@@ -1041,27 +1257,30 @@ namespace engine::deform {
 					1,
 					[&](size_t begin, size_t end) {
 						for (size_t k = begin; k < end; ++k)
-							Solve(pending[first + k], dt);
+							SolveWatched(pending[first + k], dt);
 					},
 					2
 				);
 			}
 			ENGINE_PROFILE_CAT("cloth finish", core::ProfileCategory::Cloth);
-			for (; finished < pending.size(); ++finished)
-				Finish(store, pending[finished], std::span(pending).subspan(finished + 1), present);
+			while (finished < pending.size())
+				FinishNext(store, *run, present);
 		};
+		std::vector<ActiveGroup> &active = run->Active;
+		active.reserve(groups.size());
 		for (const ecs::Entity group : groups) {
 			const scene::ClothGroup settingsRow = *store.Get<scene::ClothGroup>(group);
-			const auto [lattices, seams, anchors] = PiecesOf(store, group);
+			GroupPieces pieces = PiecesOf(store, group);
 
 			GroupState &state = world.Groups[group.Id];
-			const uint64_t signature = SignatureOf(store, group, lattices, seams, anchors);
+			const uint64_t signature =
+				SignatureOf(store, group, pieces.Lattices, pieces.Seams, pieces.Anchors);
+			bool built = false;
 			if (signature != state.Signature) {
-				// Anchors are measured off their targets as it is built.
-				if (!pushed.empty()) flush();
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
-				Build(store, state, lattices, seams, anchors);
+				Build(store, state, pieces.Lattices, pieces.Seams, pieces.Anchors);
 				state.Signature = signature;
+				built = true;
 			}
 			if (!settingsRow.Enabled || state.System.Positions.empty()) {
 				// Held still where it is, which only the device knows to the frame.
@@ -1075,8 +1294,54 @@ namespace engine::deform {
 				}
 				continue;
 			}
+			ActiveGroup &entry = active.emplace_back();
+			entry.Group = group;
+			entry.Row = settingsRow;
+			entry.State = &state;
+			entry.Pieces = std::move(pieces);
+			if (const auto *colliderGroup = store.Get<scene::DeformColliderGroup>(group))
+				entry.ColliderGroup = colliderGroup->Group;
+			entry.Built = built;
+		}
 
-			if (MeetsPushed(store, group, state, settingsRow, pushed)) flush();
+		// Each group's parts, before any group moves them, and the moving
+		// ones that tie it to others.
+		std::vector<detail::IslandTies> ties(active.size());
+		for (size_t k = 0; k < active.size(); ++k) {
+			ActiveGroup &entry = active[k];
+			if (!entry.Row.CollideWithParts) continue;
+			ENGINE_PROFILE_CAT("cloth colliders", core::ProfileCategory::Cloth);
+			detail::GatherPartColliders(
+				store,
+				entry.State->System.Positions,
+				ReachOf(entry.Row),
+				entry.State->LastFrames,
+				entry.Seen,
+				entry.Colliders,
+				entry.Parts,
+				dt,
+				&ties[k].Bodies
+			);
+		}
+		{
+			ENGINE_PROFILE_CAT("cloth island build", core::ProfileCategory::Cloth);
+			run->Islands = std::move(world.Islands);
+			TieIslands(store, active, ties, run->Islands);
+		}
+
+		// One group readied: its anchors, tuning, settings and colliders, then
+		// sent to the device or left pending. `waited`: others in its island
+		// finished before it this step.
+		auto ready = [&](size_t index, size_t island, bool waited, bool follows) {
+			ActiveGroup &entry = active[index];
+			entry.Readied = true;
+			const ecs::Entity group = entry.Group;
+			const scene::ClothGroup &settingsRow = entry.Row;
+			GroupState &state = *entry.State;
+			if (waited && entry.Built) {
+				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
+				Build(store, state, entry.Pieces.Lattices, entry.Pieces.Seams, entry.Pieces.Anchors);
+			}
 
 			// Anchors follow their targets, from where they were last step.
 			state.System.Anchors.clear();
@@ -1137,29 +1402,26 @@ namespace engine::deform {
 			std::vector<Collider> colliders;
 			std::vector<ecs::Entity> colliderParts;
 			if (settingsRow.CollideWithParts) {
-				ENGINE_PROFILE_CAT("cloth colliders", core::ProfileCategory::Cloth);
-				detail::CollectPartColliders(
-					store,
-					state.System.Positions,
-					{.Margin = PART_REACH + settingsRow.Thickness,
-					 .Push = settingsRow.PushParts,
-					 .Turns = true,
-					 .Friction = settingsRow.Friction},
-					state.LastFrames,
-					colliders,
-					colliderParts,
-					dt
-				);
+				if (waited) {
+					ENGINE_PROFILE_CAT("cloth colliders", core::ProfileCategory::Cloth);
+					detail::CollectPartColliders(
+						store,
+						state.System.Positions,
+						ReachOf(settingsRow),
+						state.LastFrames,
+						colliders,
+						colliderParts,
+						dt
+					);
+				} else {
+					state.LastFrames = std::move(entry.Seen);
+					colliders = std::move(entry.Colliders);
+					colliderParts = std::move(entry.Parts);
+				}
 				run->Gathered += colliders.size();
-			} else
-				colliders.clear();
-			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(group);
+			}
 			detail::AppendDeformColliders(
-				store,
-				group,
-				colliderGroup ? colliderGroup->Group : core::Name(),
-				state.LastColliderFrames,
-				colliders
+				store, group, entry.ColliderGroup, state.LastColliderFrames, colliders
 			);
 			// The inertia block, against the first held anchor's target: what
 			// the cloth hangs from.
@@ -1175,7 +1437,7 @@ namespace engine::deform {
 					// A reset teleport rebuilds the group at its targets.
 					if (outcome == detail::InertiaOutcome::Reset) {
 						state.Signature = 0;
-						continue;
+						return;
 					}
 				} else {
 					state.Reference.reset();
@@ -1183,14 +1445,15 @@ namespace engine::deform {
 			}
 			state.Substep = dt / float(settings.Substeps);
 			std::vector<SpringDamper> dampers = SpringDampers(store, state);
+			// A group that follows drawn cloth needs this step's drawing.
 			const bool may =
-				offered && together && DeviceMaySolve(store, group, state, settingsRow, settings, colliders);
+				offered && !follows && DeviceMaySolve(store, group, state, settingsRow, settings, colliders);
 			if (may) solvable += state.System.Count();
 			if (may && world.UsesDevice &&
 				state.Device.Send(group.Id, state.System, settings, state.Tuned, dampers, colliders, dt)) {
 				PresentDevice(store, state, settings, settingsRow.ShowParticles, deviceParts);
 				++sent;
-				continue;
+				return;
 			}
 			state.Device = {};
 			for (size_t c = 0; c < colliderParts.size(); ++c)
@@ -1211,21 +1474,36 @@ namespace engine::deform {
 			step.Dampers = std::move(dampers);
 			step.ShowParticles = settingsRow.ShowParticles;
 			step.Thickness = settingsRow.Thickness;
-			if (!together) flush();
+			step.Island = island;
+			step.Active = index;
+		};
+		// Each island's last group goes in the last wave, so the most is
+		// left to solve beside the soft bodies.
+		size_t waves = 0;
+		for (size_t i = 0; i < run->Islands.Count(); ++i)
+			waves = std::max(waves, run->Islands.GroupsOf(i).size());
+		for (size_t wave = 0; wave < waves; ++wave) {
+			// What the soft body step must know of is the last wave's pushes.
+			pushed.clear();
+			for (size_t i = 0; i < run->Islands.Count(); ++i) {
+				const std::span<const size_t> island = run->Islands.GroupsOf(i);
+				const size_t start = waves - island.size();
+				if (wave >= start) ready(island[wave - start], i, wave > start, run->Islands.Follows[i]);
+			}
+			if (wave + 1 < waves) flush();
 		}
 		const size_t stepped = pending.size() + sent;
 		if (leave && finished < pending.size()) {
 			// Solved beside the soft bodies, and finished before any of them.
 			detail::ClothHandoff handoff;
 			handoff.Groups = pending.size() - finished;
-			handoff.Solve = [run, first = finished, dt](size_t k) { Solve(run->Pending[first + k], dt); };
+			handoff.Solve = [run, first = finished, dt](size_t k) {
+				SolveWatched(run->Pending[first + k], dt);
+			};
 			handoff.Finish = [run, store = &store, world = &world, present] {
 				ENGINE_PROFILE_CAT("cloth finish", core::ProfileCategory::Cloth);
-				std::vector<PendingStep> &steps = run->Pending;
-				for (; run->Finished < steps.size(); ++run->Finished)
-					Finish(
-						*store, steps[run->Finished], std::span(steps).subspan(run->Finished + 1), present
-					);
+				while (run->Finished < run->Pending.size())
+					FinishNext(*store, *run, present);
 				EndCloth(*store, *world, *run);
 			};
 			for (const PushablePart &part : pushed)
@@ -1460,4 +1738,20 @@ namespace engine::deform {
 	void ForgetCloth(const ecs::Store &store) {
 		ForgetClothWorld(store.Identity());
 	}
+
+#if ENGINE_TEST_HOOKS
+	void WatchClothIslands(int logEvery) {
+		detail::IslandHook.Arm(std::max(logEvery, 0));
+	}
+
+	void UnwatchClothIslands() {
+		detail::IslandHook.Disarm();
+	}
+
+	std::optional<ClothIslandRecord> ClothIslandsOf(const ecs::Store &store) {
+		const WorldState *world = WorldOf(store, false);
+		if (world == nullptr || !detail::IslandHook.Armed()) return std::nullopt;
+		return world->Record;
+	}
+#endif
 }

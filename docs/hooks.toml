@@ -470,6 +470,11 @@ family = "test"
 name = "test.cloth-step-capture"
 boundary = "Before a cloth or soft body solver step, whose inputs are written to a directory"
 
+[[hook]]
+family = "test"
+name = "test.cloth-islands"
+boundary = "At the end of a cloth step, which keeps its islands and a hash of every particle and island part it left"
+
 [[rule]]
 title = "Stable string names"
 body = "`<prefix><boundary>` is the identity in manifests, logs, MCP and benchmark output. Enum values and slot indices are process-local and never saved."

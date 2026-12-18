@@ -34,6 +34,9 @@ namespace engine::deform::detail {
 		// Mixed with a part's own friction where it has one. Without, every
 		// part takes the solver's.
 		std::optional<float> Friction;
+		// How far past `Margin` a part the physics moves is listed as one the
+		// particles may meet, for whoever must step them after its pusher.
+		float Ties = 0.0f;
 	};
 
 	// Replaces `out` with the parts whose bounds come within `reach.Margin`
@@ -50,6 +53,22 @@ namespace engine::deform::detail {
 		std::vector<Collider> &out,
 		std::vector<ecs::Entity> &parts,
 		float dt
+	);
+
+	// The same, but `last` is kept and the frames that would replace it go
+	// to `seen`, so a step can gather early and again once the parts have
+	// moved. With `moving`, it also gets the entity id of each dynamic,
+	// simulated part within `reach.Ties` more, swept the same way.
+	void GatherPartColliders(
+		ecs::Store &store,
+		std::span<const Vector3> positions,
+		const PartReach &reach,
+		const std::map<uint64_t, CFrame> &last,
+		std::map<uint64_t, CFrame> &seen,
+		std::vector<Collider> &out,
+		std::vector<ecs::Entity> &parts,
+		float dt,
+		std::vector<uint64_t> *moving = nullptr
 	);
 
 	// Whether a dynamic part moved from `from` to `to` further than its own

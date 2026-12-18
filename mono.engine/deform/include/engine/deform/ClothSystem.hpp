@@ -23,9 +23,11 @@
 //
 // @tier L9 · shared
 
+#include <engine/core/Hooks.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <vector>
@@ -107,4 +109,37 @@ namespace engine::deform {
 
 	// Forgets the runtime for a world, e.g. when it closes.
 	void ForgetCloth(const ecs::Store &store);
+
+#if ENGINE_TEST_HOOKS
+	// Groups that may meet, push or follow the same movable part, read the
+	// same DeformColliderGroup, or follow cloth one of them draws, stepped
+	// in order; other islands step beside them. Rebuilt every step.
+	struct ClothIsland {
+		// By ascending entity id; the first names the island.
+		std::vector<ecs::Entity> Groups;
+		// The parts the physics moves that tie it, by ascending entity id.
+		std::vector<ecs::Entity> Bodies;
+		size_t Particles = 0;
+		// Its groups' solves, summed: worker time, not the step's.
+		uint64_t SolveNanoseconds = 0;
+	};
+
+	// One step's islands, as the test hook `test.cloth-islands` keeps them.
+	struct ClothIslandRecord {
+		uint64_t Tick = 0;
+		std::vector<ClothIsland> Islands;
+		// Every group's particles (where each is and was a substep before),
+		// then each island part's frame and velocities, as the step left
+		// them. Two runs agree on it only if every step agreed to the bit.
+		uint64_t Hash = 0;
+	};
+
+	// Arms `test.cloth-islands`: each world's cloth step keeps its islands,
+	// and with `logEvery` above 0 logs a summary every that many ticks.
+	void WatchClothIslands(int logEvery = 0);
+	void UnwatchClothIslands();
+
+	// The islands of the world's last cloth step while watched, else nullopt.
+	std::optional<ClothIslandRecord> ClothIslandsOf(const ecs::Store &store);
+#endif
 }
