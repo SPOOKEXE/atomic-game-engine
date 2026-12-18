@@ -48,8 +48,10 @@ namespace engine::render {
 		uint32_t Dispatches = 0;
 		// Device milliseconds of the latest timed stage, from timestamps.
 		double DeviceMilliseconds = -1.0;
-		// Particles of the cloth the device solves.
+		// Particles of the cloth the device solves, and the device
+		// milliseconds of its latest timed solve.
 		uint32_t ClothParticles = 0;
+		double ClothDeviceMilliseconds = -1.0;
 	};
 
 	class MeshDeformStage {

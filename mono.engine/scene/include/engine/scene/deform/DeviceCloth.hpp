@@ -41,6 +41,9 @@ namespace engine::scene {
 		uint32_t B = 0;
 		float Rest = 0.0f;
 		float Compliance = 0.0f;
+		// How fast it loses its stretching speed, per second: a Spring
+		// lattice's `SpringDamping`, 0 for none.
+		float Damping = 0.0f;
 	};
 
 	// What a group is made of, and where it was when the device took it.
@@ -57,6 +60,10 @@ namespace engine::scene {
 		std::vector<uint32_t> ColourEnds;
 		// From a held particle `A` to a free `B`, at most one each.
 		std::vector<DeviceClothLink> Tethers;
+		// With `CollisionMode` Edge, the Stretch links kept off shapes as
+		// segments, by colour as `Links` are; empty otherwise.
+		std::vector<DeviceClothLink> Edges;
+		std::vector<uint32_t> EdgeColourEnds;
 	};
 
 	// Where one anchored particle is held in a step.
@@ -98,8 +105,9 @@ namespace engine::scene {
 	// A group as the device is given it.
 	struct DeviceClothSheet {
 		uint64_t Group = 0;
-		// Changes with `Shape`, and the device then starts from the shape's
-		// particles. Never the same for two shapes of one process.
+		// Changes when `Shape`'s particles or links do, and the device then
+		// starts from the shape's particles; a new `Shape` of the same build
+		// only retunes its links. Never the same for two groups of one process.
 		uint64_t Build = 0;
 		std::shared_ptr<const DeviceClothShape> Shape;
 		// The latest steps, oldest first.
@@ -107,11 +115,14 @@ namespace engine::scene {
 	};
 
 	// A lattice's part of a sheet. Its mesh is the particles twice over, front
-	// and back.
+	// and back, then with `ShowParticles` twelve corners a particle: an
+	// octahedron of `ParticleRadius` round it (+X, -X, +Y, -Y, +Z, -Z), and
+	// six more on its centre.
 	struct DeviceClothPart {
 		std::shared_ptr<const DeviceClothSheet> Sheet;
 		uint32_t First = 0;
 		uint32_t Count = 0;
+		float ParticleRadius = 0.0f;
 	};
 
 	// Where a group's particles were after step `Sequence`.

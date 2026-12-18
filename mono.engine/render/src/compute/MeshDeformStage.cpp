@@ -592,12 +592,21 @@ namespace engine::render {
 				glm::length(entry.Rest[c[2]] - entry.Rest[c[1]]) / std::max(std::abs(up.y), 1e-6f)
 			);
 			std::vector<glm::vec3> flat(count), normals(count);
+			// Particles' spheres keep the places and normals they were drawn
+			// with, set apart from the sheet so none welds to it.
+			float reach = 0.0f;
+			for (size_t v = size_t(cloth->Count) * 2; v < count; ++v)
+				reach = std::max(reach, glm::length(entry.Rest[v]));
+			const glm::vec3 apart(0.0f, 0.0f, reach + 2.0f * (size.x + size.y) + 1.0f);
 			for (size_t v = 0; v < count; ++v) {
-				const bool front = v < cloth->Count;
-				flat[v] = glm::vec3(
-					entry.UVs[v].x * size.x, -entry.UVs[v].y * size.y, front ? 0.0f : -(size.x + size.y)
-				);
-				normals[v] = glm::vec3(0.0f, 0.0f, front ? 1.0f : -1.0f);
+				const bool front = v < cloth->Count, sheet = v < size_t(cloth->Count) * 2;
+				flat[v] = sheet ? glm::vec3(
+									  entry.UVs[v].x * size.x,
+									  -entry.UVs[v].y * size.y,
+									  front ? 0.0f : -(size.x + size.y)
+								  )
+								: entry.Rest[v] + apart;
+				normals[v] = sheet ? glm::vec3(0.0f, 0.0f, front ? 1.0f : -1.0f) : entry.RestNormals[v];
 			}
 			entry.Topology = md::BuildTopology(flat, normals, data.Indices);
 		} else
@@ -1375,9 +1384,10 @@ namespace engine::render {
 							{view.MeshDeformWorld.IsValid() ? view.MeshDeformWorld : view.WorldName,
 							 row.Cloth->Sheet.get()}
 						);
-			state.Cloth.Run(sheets);
+			state.Cloth.Run(sheets, state.Timing || state.Host.ProfileTier == ProfilingTier::Full);
 			state.Statistics.Dispatches += state.Cloth.Dispatches();
 			state.Statistics.ClothParticles = state.Cloth.Particles();
+			state.Statistics.ClothDeviceMilliseconds = state.Cloth.DeviceMilliseconds();
 		}
 		if (!any) return;
 		if (!state.Ensure(state.Empty, 256)) return;
@@ -1605,7 +1615,9 @@ namespace engine::render {
 				const uint32_t first = state.Cloth.FirstOf(entry.World, *cloth.Sheet);
 				if (first != NONE) {
 					DeformUniforms uniforms = base;
-					uniforms.Slots = glm::uvec4(first + cloth.First, cloth.Count, 0u, 0u);
+					uniforms.Slots = glm::uvec4(
+						first + cloth.First, cloth.Count, std::bit_cast<uint32_t>(cloth.ParticleRadius), 0u
+					);
 					state.Dispatch(
 						command,
 						state.Pipeline("deform-cloth.comp", 3, 1, 64),
@@ -1925,7 +1937,8 @@ namespace engine::render {
 			statistics.Vertices,
 			statistics.Dispatches,
 			statistics.DeviceMilliseconds,
-			statistics.ClothParticles
+			statistics.ClothParticles,
+			statistics.ClothDeviceMilliseconds
 		};
 	}
 }

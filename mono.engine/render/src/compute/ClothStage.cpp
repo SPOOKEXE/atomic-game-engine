@@ -4,8 +4,10 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/VulkanTimestamps.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -38,16 +40,22 @@ namespace engine::render {
 			std::array<uint32_t, 4> At{};
 		};
 
-		enum Kernel : uint8_t { Predict, Links, Collide, Anchor, KernelCount };
+		enum Kernel : uint8_t { Predict, Links, Collide, Anchor, Edges, KernelCount };
+		// `At.z` of a `Links` dispatch.
+		enum class LinkPass : uint32_t { Links, Tethers, Damp };
+		// The sign bit of a link row's compliance: its ends lose their
+		// stretching speed at the rate in their particle rows' w.
+		constexpr uint32_t DAMPED = 0x80000000u;
 		struct KernelSource {
 			const char *Name;
 			uint32_t Readonly, Writable;
 		};
 		constexpr std::array<KernelSource, KernelCount> KERNELS{{
 			{"cloth-predict.comp", 2, 2},
-			{"cloth-links.comp", 3, 1},
+			{"cloth-links.comp", 3, 2},
 			{"cloth-collide.comp", 3, 1},
 			{"cloth-anchor.comp", 2, 2},
+			{"cloth-edges.comp", 4, 1},
 		}};
 
 		glm::vec4 Row(const core::Vector3 &v, float w) {
@@ -89,17 +97,24 @@ namespace engine::render {
 		uint64_t Frame = 0;
 		std::map<SheetKey, Slot> Slots;
 		uint32_t Particles = 0;
-		std::vector<Range> Colours;
+		std::vector<Range> Colours, EdgeColours;
 		Range Tethers;
+		// Whether any link held loses its stretching speed.
+		bool Damped = false;
 
-		SDL_GPUBuffer *ParticleRows = nullptr, *LinkRows = nullptr, *Positions = nullptr, *Previous = nullptr,
-					  *StepRows = nullptr;
+		SDL_GPUBuffer *ParticleRows = nullptr, *LinkRows = nullptr, *EdgeRows = nullptr, *Positions = nullptr,
+					  *Previous = nullptr, *StepRows = nullptr;
 		uint32_t StepBytes = 0;
 		SDL_GPUTransferBuffer *Upload = nullptr, *Download = nullptr;
 		uint32_t UploadBytes = 0, DownloadBytes = 0;
 		Flight Back;
 		std::map<SheetKey, scene::DeviceClothReturn> Returns;
 		uint32_t Dispatches = 0;
+		// Device time of timed runs, collected when resolved, never waited for.
+		VulkanTimestamps Timestamps;
+		bool Probed = false;
+		std::vector<uint32_t> Timed;
+		double DeviceMilliseconds = -1.0;
 
 		explicit State(RendererAccess::Impl &host) : Host(host) {}
 
@@ -204,18 +219,18 @@ namespace engine::render {
 	bool ClothStage::State::Rebuild(SDL_GPUCommandBuffer *command, const std::map<SheetKey, Slot> &wanted) {
 		std::map<SheetKey, Slot> next = wanted;
 		uint32_t count = 0, sheet = 0;
-		size_t links = 0, tethers = 0, colours = 0;
+		size_t links = 0, tethers = 0;
 		for (auto &[key, slot] : next) {
 			slot.First = count;
 			slot.Count = static_cast<uint32_t>(slot.Shape->Positions.size());
 			count += slot.Count;
 			links += slot.Shape->Links.size();
 			tethers += slot.Shape->Tethers.size();
-			colours = std::max(colours, slot.Shape->ColourEnds.size());
 		}
-		std::vector<std::array<uint32_t, 4>> particles(count), rows;
+		std::vector<std::array<uint32_t, 4>> particles(count), rows, edges;
 		std::vector<glm::vec4> positions(count), previous(count);
 		rows.reserve(links + tethers);
+		bool damped = false;
 		for (const auto &[key, slot] : next) {
 			const scene::DeviceClothShape &shape = *slot.Shape;
 			for (uint32_t p = 0; p < slot.Count; ++p) {
@@ -223,47 +238,72 @@ namespace engine::render {
 				positions[slot.First + p] = Row(shape.Positions[p], shape.InverseMasses[p]);
 				previous[slot.First + p] = Row(shape.Previous[p], shape.InverseMasses[p]);
 			}
+			// A lattice's links share one rate, so its particles carry it.
+			for (const scene::DeviceClothLink &link : shape.Links)
+				if (link.Damping > 0.0f) {
+					particles[slot.First + link.A][3] = particles[slot.First + link.B][3] =
+						std::bit_cast<uint32_t>(link.Damping);
+					damped = true;
+				}
 			++sheet;
 		}
-		const auto add = [&](const Slot &slot, const scene::DeviceClothLink &link) {
-			rows.push_back(
+		const auto add = [](std::vector<std::array<uint32_t, 4>> &into,
+							const Slot &slot,
+							const scene::DeviceClothLink &link) {
+			into.push_back(
 				{slot.First + link.A,
 				 slot.First + link.B,
 				 std::bit_cast<uint32_t>(link.Rest),
-				 std::bit_cast<uint32_t>(link.Compliance)}
+				 std::bit_cast<uint32_t>(link.Compliance) | (link.Damping > 0.0f ? DAMPED : 0u)}
 			);
 		};
-		std::vector<Range> ranges;
-		for (size_t c = 0; c < colours; ++c) {
-			const auto first = static_cast<uint32_t>(rows.size());
-			for (const auto &[key, slot] : next) {
-				const scene::DeviceClothShape &shape = *slot.Shape;
-				if (c >= shape.ColourEnds.size()) continue;
-				for (uint32_t l = c == 0 ? 0 : shape.ColourEnds[c - 1]; l < shape.ColourEnds[c]; ++l)
-					add(slot, shape.Links[l]);
+		// Each sheet's colour c joins every other's, so a colour stays one dispatch.
+		const auto colour = [&](std::vector<std::array<uint32_t, 4>> &into,
+								const std::vector<scene::DeviceClothLink> scene::DeviceClothShape::*list,
+								const std::vector<uint32_t> scene::DeviceClothShape::*ends) {
+			size_t colours = 0;
+			for (const auto &[key, slot] : next)
+				colours = std::max(colours, ((*slot.Shape).*ends).size());
+			std::vector<Range> ranges;
+			for (size_t c = 0; c < colours; ++c) {
+				const auto first = static_cast<uint32_t>(into.size());
+				for (const auto &[key, slot] : next) {
+					const std::vector<uint32_t> &end = (*slot.Shape).*ends;
+					if (c >= end.size()) continue;
+					for (uint32_t l = c == 0 ? 0 : end[c - 1]; l < end[c]; ++l)
+						add(into, slot, ((*slot.Shape).*list)[l]);
+				}
+				ranges.push_back({first, static_cast<uint32_t>(into.size()) - first});
 			}
-			ranges.push_back({first, static_cast<uint32_t>(rows.size()) - first});
-		}
+			return ranges;
+		};
+		std::vector<Range> ranges =
+			colour(rows, &scene::DeviceClothShape::Links, &scene::DeviceClothShape::ColourEnds);
+		std::vector<Range> edgeRanges =
+			colour(edges, &scene::DeviceClothShape::Edges, &scene::DeviceClothShape::EdgeColourEnds);
 		const Range held{static_cast<uint32_t>(rows.size()), static_cast<uint32_t>(tethers)};
 		for (const auto &[key, slot] : next)
 			for (const scene::DeviceClothLink &tether : slot.Shape->Tethers)
-				add(slot, tether);
+				add(rows, slot, tether);
 
 		SDL_GPUBuffer *particleRows = Make(size_t(count) * 16), *linkRows = Make(rows.size() * 16),
-					  *newPositions = Make(size_t(count) * 16), *newPrevious = Make(size_t(count) * 16);
+					  *edgeRows = Make(edges.size() * 16), *newPositions = Make(size_t(count) * 16),
+					  *newPrevious = Make(size_t(count) * 16);
 		SDL_GPUCopyPass *copy = nullptr;
-		const bool made = particleRows != nullptr && linkRows != nullptr && newPositions != nullptr &&
-						  newPrevious != nullptr && (copy = SDL_BeginGPUCopyPass(command)) != nullptr;
+		const bool made = particleRows != nullptr && linkRows != nullptr && edgeRows != nullptr &&
+						  newPositions != nullptr && newPrevious != nullptr &&
+						  (copy = SDL_BeginGPUCopyPass(command)) != nullptr;
 		const auto bytes = [](const auto &values) { return uint32_t(values.size() * sizeof(values[0])); };
-		const std::array<Sent, 4> sent{{
+		const std::array<Sent, 5> sent{{
 			{particleRows, 0, particles.data(), bytes(particles)},
 			{linkRows, 0, rows.data(), bytes(rows)},
+			{edgeRows, 0, edges.data(), bytes(edges)},
 			{newPositions, 0, positions.data(), bytes(positions)},
 			{newPrevious, 0, previous.data(), bytes(previous)},
 		}};
 		if (!made || !Send(copy, sent)) {
 			if (copy != nullptr) SDL_EndGPUCopyPass(copy);
-			for (SDL_GPUBuffer *buffer : {particleRows, linkRows, newPositions, newPrevious})
+			for (SDL_GPUBuffer *buffer : {particleRows, linkRows, edgeRows, newPositions, newPrevious})
 				Drop(buffer);
 			return false;
 		}
@@ -280,16 +320,19 @@ namespace engine::render {
 			}
 		}
 		SDL_EndGPUCopyPass(copy);
-		for (SDL_GPUBuffer **buffer : {&ParticleRows, &LinkRows, &Positions, &Previous})
+		for (SDL_GPUBuffer **buffer : {&ParticleRows, &LinkRows, &EdgeRows, &Positions, &Previous})
 			Drop(*buffer);
 		ParticleRows = particleRows;
 		LinkRows = linkRows;
+		EdgeRows = edgeRows;
 		Positions = newPositions;
 		Previous = newPrevious;
 		Particles = count;
 		Slots = std::move(next);
 		Colours = std::move(ranges);
+		EdgeColours = std::move(edgeRanges);
 		Tethers = held;
+		Damped = damped;
 		return true;
 	}
 
@@ -385,13 +428,31 @@ namespace engine::render {
 				Dispatch(
 					command, Predict, {ParticleRows, StepRows}, {Positions, Previous}, uniforms, Particles
 				);
-				const auto links = [&](const Range &range, uint32_t tethers) {
+				const auto links = [&](const Range &range, LinkPass pass) {
 					if (range.Count == 0) return;
 					uniforms.Counts[2] = range.First;
 					uniforms.Counts[3] = range.Count;
-					uniforms.At[2] = tethers;
+					uniforms.At[2] = static_cast<uint32_t>(pass);
 					Dispatch(
-						command, Links, {ParticleRows, StepRows, LinkRows}, {Positions}, uniforms, range.Count
+						command,
+						Links,
+						{ParticleRows, StepRows, LinkRows},
+						{Positions, Previous},
+						uniforms,
+						range.Count
+					);
+				};
+				const auto edges = [&](const Range &range) {
+					if (range.Count == 0 || !top.Colliders) return;
+					uniforms.Counts[2] = range.First;
+					uniforms.Counts[3] = range.Count;
+					Dispatch(
+						command,
+						Edges,
+						{ParticleRows, StepRows, EdgeRows, Previous},
+						{Positions},
+						uniforms,
+						range.Count
 					);
 				};
 				const auto collide = [&](uint32_t again) {
@@ -402,14 +463,22 @@ namespace engine::render {
 					);
 				};
 				for (const Range &colour : Colours)
-					links(colour, 0);
-				links(Tethers, 1);
+					links(colour, LinkPass::Links);
+				links(Tethers, LinkPass::Tethers);
+				// Links against shapes first, so the particles' own test has the last word.
+				for (const Range &colour : EdgeColours)
+					edges(colour);
 				collide(0);
-				if (!top.Anchors) continue;
-				Dispatch(
-					command, Anchor, {ParticleRows, StepRows}, {Positions, Previous}, uniforms, Particles
-				);
-				if (top.Pulls) collide(1);
+				if (top.Anchors) {
+					Dispatch(
+						command, Anchor, {ParticleRows, StepRows}, {Positions, Previous}, uniforms, Particles
+					);
+					if (top.Pulls) collide(1);
+				}
+				// Once a substep is solved, as `DampSprings` is after each of the CPU's.
+				if (Damped)
+					for (const Range &colour : Colours)
+						links(colour, LinkPass::Damp);
 			}
 		}
 		return true;
@@ -439,7 +508,7 @@ namespace engine::render {
 		Shutdown();
 	}
 
-	void ClothStage::Run(std::span<const ClothSheetView> sheets) {
+	void ClothStage::Run(std::span<const ClothSheetView> sheets, bool timed) {
 		State &state = *Held;
 		ENGINE_PROFILE_CAT("device cloth", core::ProfileCategory::Cloth);
 		++state.Frame;
@@ -461,11 +530,14 @@ namespace engine::render {
 		for (const auto &[key, sheet] : named) {
 			Slot &slot = wanted[key];
 			slot.Frame = state.Frame;
-			if (slot.Build == sheet->Build) continue;
+			if (slot.Build == sheet->Build && slot.Shape == sheet->Shape) continue;
+			// A new shape of the same build is retuned links: its particles stay.
+			if (slot.Build != sheet->Build) {
+				slot.Sequence = 0;
+				slot.Shift = {};
+			}
 			slot.Build = sheet->Build;
 			slot.Shape = sheet->Shape;
-			slot.Sequence = 0;
-			slot.Shift = {};
 			changed = true;
 		}
 		if (wanted.empty()) {
@@ -474,22 +546,49 @@ namespace engine::render {
 		}
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(state.Host.Device);
 		if (command == nullptr) return;
+		uint32_t timing = VulkanTimestamps::NO_SLOT;
+		if (timed) {
+			if (!state.Probed) {
+				state.Probed = true;
+				(void)state.Timestamps.Probe(state.Host.Device);
+			}
+			timing = state.Timestamps.Begin(command);
+			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Mark(command);
+		}
 		if (changed && !state.Rebuild(command, wanted)) {
 			ENGINE_ERROR("device cloth: {}", SDL_GetError());
+			if (timing != VulkanTimestamps::NO_SLOT) state.Timestamps.Abandon(timing);
 			SDL_CancelGPUCommandBuffer(command);
 			return;
 		}
 		const bool stepped = state.Step(command, named);
-		if (!stepped || state.Back.Fence != nullptr) {
-			SDL_SubmitGPUCommandBuffer(command);
-			return;
+		const bool read = stepped && state.Back.Fence == nullptr;
+		if (read) state.ReadBack(command);
+		if (timing != VulkanTimestamps::NO_SLOT) {
+			state.Timestamps.Mark(command);
+			state.Timestamps.Submitted(timing);
+			state.Timed.push_back(timing);
 		}
-		state.ReadBack(command);
-		state.Back.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+		if (read)
+			state.Back.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+		else
+			SDL_SubmitGPUCommandBuffer(command);
 	}
 
 	void ClothStage::Poll() {
 		State &state = *Held;
+		for (auto at = state.Timed.begin(); at != state.Timed.end();) {
+			std::array<double, VulkanTimestamps::MARKS> times{};
+			uint32_t count = 0;
+			if (!state.Timestamps.Collect(*at, times.data(), count)) {
+				++at;
+				continue;
+			}
+			at = state.Timed.erase(at);
+			if (count < 2) continue;
+			state.DeviceMilliseconds = VulkanTimestamps::Between(times.data(), 0, count - 1) * 1e-6;
+			core::GpuFrameGraph::Report("gpu device cloth", static_cast<float>(state.DeviceMilliseconds));
+		}
 		Flight &back = state.Back;
 		if (back.Fence == nullptr || !SDL_QueryGPUFence(state.Host.Device, back.Fence)) return;
 		SDL_ReleaseGPUFence(state.Host.Device, back.Fence);
@@ -546,6 +645,10 @@ namespace engine::render {
 		return Held->Dispatches;
 	}
 
+	double ClothStage::DeviceMilliseconds() const {
+		return Held->DeviceMilliseconds;
+	}
+
 	void ClothStage::Shutdown() {
 		State &state = *Held;
 		if (state.Host.Device == nullptr) return;
@@ -554,8 +657,18 @@ namespace engine::render {
 			SDL_ReleaseGPUFence(state.Host.Device, state.Back.Fence);
 		}
 		state.Back = {};
+		// Timestamps are released with the pools, which a timed run in flight may still write.
+		if (!state.Timed.empty()) SDL_WaitForGPUIdle(state.Host.Device);
+		state.Timestamps.Shutdown();
+		state.Timed.clear();
+		state.Probed = false;
 		for (SDL_GPUBuffer **buffer :
-			 {&state.ParticleRows, &state.LinkRows, &state.Positions, &state.Previous, &state.StepRows})
+			 {&state.ParticleRows,
+			  &state.LinkRows,
+			  &state.EdgeRows,
+			  &state.Positions,
+			  &state.Previous,
+			  &state.StepRows})
 			state.Drop(*buffer);
 		for (SDL_GPUTransferBuffer **buffer : {&state.Upload, &state.Download}) {
 			if (*buffer != nullptr) gpu::ReleaseTransferBuffer(state.Host.Device, *buffer);

@@ -450,13 +450,7 @@ namespace engine::deform {
 			}
 		}
 
-		// One Spring lattice's links and how fast they lose their stretching
-		// speed, per second.
-		struct SpringDamper {
-			uint32_t FirstLink = 0;
-			uint32_t EndLink = 0;
-			float RatePerSecond = 0.0f;
-		};
+		using detail::SpringDamper;
 
 		std::vector<SpringDamper> SpringDampers(const ecs::Store &store, const GroupState &state) {
 			std::vector<SpringDamper> dampers;
@@ -914,6 +908,40 @@ namespace engine::deform {
 			return follows;
 		}
 
+		// Whether a shape can pass between the group's particles where only the
+		// CPU's face test (`CollideFaces`) holds it: one no wider round its
+		// core than half a cell's diagonal, a ball or a rod (one 0.1 round over
+		// cells 0.27 wide fell through on the device and stood on the CPU, 0.15
+		// stood on both); or a box that fits inside a cell. A thin long box is
+		// held by its edges.
+		bool PassesBetween(const GroupState &state, std::span<const Collider> colliders, float thickness) {
+			float across = 0.0f;
+			for (const LatticeSlot &slot : state.Lattices)
+				across = std::max(
+					across,
+					std::sqrt(
+						slot.Material.CellWidth * slot.Material.CellWidth +
+						slot.Material.CellHeight * slot.Material.CellHeight
+					) * 0.5f
+				);
+			for (const Collider &collider : colliders) {
+				float reach = INFINITY;
+				switch (collider.Shape) {
+				case ColliderShape::Sphere:
+				case ColliderShape::Capsule:
+					reach = collider.Size.X;
+					break;
+				case ColliderShape::Box:
+					reach = std::sqrt(collider.Size.MagnitudeSquared());
+					break;
+				case ColliderShape::Plane:
+					break;
+				}
+				if (reach + thickness < across) return true;
+			}
+			return false;
+		}
+
 		// Whether nothing but the picture depends on where the group's cloth
 		// is, and the device's solver does all its settings ask.
 		bool DeviceMaySolve(
@@ -921,47 +949,60 @@ namespace engine::deform {
 			ecs::Entity group,
 			const GroupState &state,
 			const scene::ClothGroup &row,
-			const Settings &settings
+			const Settings &settings,
+			std::span<const Collider> colliders
 		) {
-			if (state.Asked || state.Torn > 0 || !state.Pinned.empty() || settings.TearStretch > 0.0f ||
-				settings.Solver != SolverKind::XPBD || settings.SelfCollision || settings.EdgeCollision ||
-				row.PushParts || row.ShowParticles)
-				return false;
-			// An inertia block as it is made changes nothing.
+			// A script reads or pins its particles, which must be this tick's.
+			if (state.Asked || !state.Pinned.empty()) return false;
+			// The device never tears a link.
+			if (state.Torn > 0 || settings.TearStretch > 0.0f) return false;
+			// The device solves XPBD by colour, with no particle against particle.
+			if (settings.Solver != SolverKind::XPBD || settings.SelfCollision) return false;
+			// What it pushes decides the tick, which a frames-late answer cannot.
+			if (row.PushParts) return false;
+			// The device keeps links off shapes, but has no face test.
+			if (settings.EdgeCollision && PassesBetween(state, colliders, settings.Thickness)) return false;
+			// The device has no inertia block; one as it is made changes nothing.
 			if (const auto *inertia = store.Get<scene::DeformInertia>(group);
 				inertia != nullptr &&
 				(inertia->WorldInertia < 1.0f || inertia->WorldSpeedLimit > 0.0f ||
 				 inertia->WorldRotationLimit > 0.0f || inertia->ParticleSpeedLimit > 0.0f ||
 				 inertia->TeleportDistance > 0.0f || inertia->TeleportRotation > 0.0f))
 				return false;
-			for (const LatticeSlot &slot : state.Lattices) {
-				if (slot.Mode != scene::ClothStretchMode::Fixed) return false;
-				const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
-				if (tuning != nullptr && tuning->UVMode != scene::ClothUVMode::Rest) return false;
-			}
+			// Unrolled UVs follow the particles each draw; the device writes positions only.
+			for (const LatticeSlot &slot : state.Lattices)
+				if (const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
+					tuning != nullptr && tuning->UVMode != scene::ClothUVMode::Rest)
+					return false;
 			return true;
 		}
 
 		// Draws a group the device solves: its meshes are made once, and then
 		// only their boxes follow, with room for what the particles did since
-		// the device last said.
+		// the device last said. The device places their particles' spheres too.
 		void PresentDevice(
 			ecs::Store &store,
 			GroupState &state,
 			const Settings &settings,
+			bool particles,
 			std::map<uint64_t, scene::DeviceClothPart> &parts
 		) {
-			if (std::any_of(state.Lattices.begin(), state.Lattices.end(), [](const LatticeSlot &slot) {
-					return !slot.MeshBuilt || slot.DrewParticles || slot.DrawnUVs != LatticeUVLayout::Rest;
+			if (std::any_of(state.Lattices.begin(), state.Lattices.end(), [&](const LatticeSlot &slot) {
+					return !slot.MeshBuilt || slot.DrewParticles != particles ||
+						   slot.DrawnUVs != LatticeUVLayout::Rest;
 				}))
-				Publish(store, state, false, settings.Thickness);
+				Publish(store, state, particles, settings.Thickness);
+			const float radius = particles ? std::max(settings.Thickness, 1e-3f) : 0.0f;
 			for (const LatticeSlot &slot : state.Lattices) {
 				if (!store.Alive(slot.Entity)) continue;
 				PlaceDrawable(
-					store, slot, state.System.Positions.data() + slot.Grid.First, detail::DEVICE_MARGIN
+					store,
+					slot,
+					state.System.Positions.data() + slot.Grid.First,
+					detail::DEVICE_MARGIN + radius
 				);
 				parts[slot.Entity.Id] = {
-					state.Device.Sheet, slot.Grid.First, slot.Grid.Columns * slot.Grid.Rows
+					state.Device.Sheet, slot.Grid.First, slot.Grid.Columns * slot.Grid.Rows, radius
 				};
 			}
 		}
@@ -1129,9 +1170,11 @@ namespace engine::deform {
 			}
 			if (!settingsRow.Enabled || state.System.Positions.empty()) {
 				// Held still where it is, which only the device knows to the frame.
-				if (state.Device.Sheet != nullptr && offered)
-					PresentDevice(store, state, Settings{}, deviceParts);
-				else if (state.Device.Sheet != nullptr) {
+				if (state.Device.Sheet != nullptr && offered) {
+					Settings held;
+					held.Thickness = settingsRow.Thickness;
+					PresentDevice(store, state, held, settingsRow.ShowParticles, deviceParts);
+				} else if (state.Device.Sheet != nullptr) {
 					Publish(store, state, false, settingsRow.Thickness);
 					state.Device = {};
 				}
@@ -1240,12 +1283,13 @@ namespace engine::deform {
 				}
 			}
 			state.Substep = dt / float(settings.Substeps);
+			std::vector<SpringDamper> dampers = SpringDampers(store, state);
 			const bool may =
-				offered && together && DeviceMaySolve(store, group, state, settingsRow, settings);
+				offered && together && DeviceMaySolve(store, group, state, settingsRow, settings, colliders);
 			if (may) solvable += state.System.Count();
 			if (may && world.UsesDevice &&
-				state.Device.Send(group.Id, state.System, settings, colliders, dt)) {
-				PresentDevice(store, state, settings, deviceParts);
+				state.Device.Send(group.Id, state.System, settings, dampers, colliders, dt)) {
+				PresentDevice(store, state, settings, settingsRow.ShowParticles, deviceParts);
 				++sent;
 				continue;
 			}
@@ -1265,7 +1309,7 @@ namespace engine::deform {
 			step.Solve = settings;
 			step.Colliders = std::move(colliders);
 			step.Parts = std::move(colliderParts);
-			step.Dampers = SpringDampers(store, state);
+			step.Dampers = std::move(dampers);
 			step.ShowParticles = settingsRow.ShowParticles;
 			step.Thickness = settingsRow.Thickness;
 			if (!together) flush();

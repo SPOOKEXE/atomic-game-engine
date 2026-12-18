@@ -1436,6 +1436,54 @@ TEST_CASE("a device is given cloth only while it offers, and only cloth nothing 
 		REQUIRE(deform::ParticlesOf(world.Store, world.Lattice));
 		CHECK_FALSE(given());
 	}
+	SECTION("springs, shown particles and edge contact go, and retuned springs keep their place") {
+		scene::ClothLatticeTuning tuning;
+		tuning.StretchMode = scene::ClothStretchMode::Spring;
+		world.Store.Set(world.Lattice, tuning);
+		auto *group = world.Store.GetMutable<scene::ClothGroup>(world.Group);
+		group->ShowParticles = true;
+		group->CollisionMode = scene::ClothCollisionMode::Edge;
+		REQUIRE(given());
+		const scene::DeviceClothPart part = scene::DeviceClothOf(world.Store).at(world.Lattice.Id);
+		CHECK(part.ParticleRadius == Approx(scene::ClothGroup{}.Thickness));
+		// A 32 x 32 lattice has 2 x 31 x 32 stretch links, all tested against shapes.
+		CHECK(part.Sheet->Shape->Edges.size() == 2 * 31 * 32);
+		const auto &links = part.Sheet->Shape->Links;
+		CHECK(std::all_of(links.begin(), links.end(), [&](const scene::DeviceClothLink &link) {
+			return link.Damping == tuning.SpringDamping;
+		}));
+		tuning.StretchStrength = 5.0f;
+		world.Store.Set(world.Lattice, tuning);
+		REQUIRE(given());
+		const scene::DeviceClothPart retuned = scene::DeviceClothOf(world.Store).at(world.Lattice.Id);
+		CHECK(retuned.Sheet->Build == part.Sheet->Build);
+		CHECK(retuned.Sheet->Shape != part.Sheet->Shape);
+	}
+	SECTION("edge contact with a part that can pass between its particles stays") {
+		// Cells 0.65 studs wide: a ball 0.2 across can pass one's middle, and a
+		// rod 0.4 across between two particles, which only the CPU's face test
+		// holds; a rod 1 across meets them.
+		auto *lattice = world.Store.GetMutable<scene::ClothLattice>(world.Lattice);
+		lattice->Width = lattice->Height = 20.0f;
+		auto *group = world.Store.GetMutable<scene::ClothGroup>(world.Group);
+		group->CollideWithParts = true;
+		group->CollisionMode = scene::ClothCollisionMode::Edge;
+		const ecs::Entity ball = world.Store.CreateInstance(scene::PartClass());
+		world.Store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(core::Vector3(3, 6, 0.3f));
+		const auto size = [&](scene::ShapeKind shape, float radius) {
+			scene::Collider collider = *world.Store.Get<scene::Collider>(ball);
+			collider.Shape = shape;
+			collider.Extent = core::Vector3(radius, 4.0f, radius);
+			world.Store.Set(ball, collider);
+			world.Store.GetMutable<scene::Bounds>(ball)->HalfExtent = collider.Extent;
+		};
+		size(scene::ShapeKind::Sphere, 0.1f);
+		CHECK_FALSE(given());
+		size(scene::ShapeKind::Cylinder, 0.2f);
+		CHECK_FALSE(given());
+		size(scene::ShapeKind::Cylinder, 0.5f);
+		CHECK(given());
+	}
 	SECTION("a lapsed offer leaves the CPU to carry on from what the device said last") {
 		const auto sheet = scene::DeviceClothOf(world.Store).at(world.Lattice.Id).Sheet;
 		scene::DeviceClothReturn moved{

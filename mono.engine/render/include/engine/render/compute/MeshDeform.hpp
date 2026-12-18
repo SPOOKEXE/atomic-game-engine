@@ -35,8 +35,10 @@ namespace engine::render {
 		uint32_t Vertices = 0;
 		uint32_t Dispatches = 0;
 		double DeviceMilliseconds = -1.0;
-		// Particles of the cloth the device solves.
+		// Particles of the cloth the device solves, and the device milliseconds
+		// of its most recent solve timed as the stage is.
 		uint32_t ClothParticles = 0;
+		double ClothDeviceMilliseconds = -1.0;
 	};
 	MeshDeformFrame LastMeshDeformFrame(const Renderer &renderer);
 }

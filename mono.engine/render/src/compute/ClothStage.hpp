@@ -40,8 +40,9 @@ namespace engine::render {
 		ClothStage &operator=(const ClothStage &) = delete;
 
 		// Takes the steps each sheet has that the device has not taken, in a
-		// command buffer of its own. A sheet named twice is stepped once.
-		void Run(std::span<const ClothSheetView> sheets);
+		// command buffer of its own. A sheet named twice is stepped once. With
+		// `timed`, the device's time for it is measured.
+		void Run(std::span<const ClothSheetView> sheets, bool timed = false);
 
 		// Takes in what has come back, without waiting.
 		void Poll();
@@ -57,6 +58,9 @@ namespace engine::render {
 		// Particles held, and dispatches the last `Run` recorded.
 		uint32_t Particles() const;
 		uint32_t Dispatches() const;
+		// The device milliseconds of the latest timed `Run` whose timestamps
+		// resolved, negative before any.
+		double DeviceMilliseconds() const;
 
 		void Shutdown();
 

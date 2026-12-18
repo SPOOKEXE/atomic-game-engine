@@ -86,8 +86,9 @@ namespace {
 		test::FixtureDevice Fixture;
 		SceneTarget Target{WIDTH, HEIGHT};
 		View Camera;
-		// The one lattice a frame draws, if any.
+		// The one lattice a frame draws, if any, and whether its drawn vertices come back.
 		ecs::Entity Drawn;
+		bool WantDrawn = false;
 		scene::DrawInstance Instance;
 		EditableMeshUploader Uploader;
 
@@ -113,6 +114,8 @@ namespace {
 			}
 			scene::MeshDeformRows rows;
 			scene::CollectMeshDeformers(world.Store, rows);
+			for (scene::MeshDeformRow &row : rows.Rows)
+				row.WantPositions = WantDrawn && row.Part == Drawn.Id;
 			Camera.MeshDeformers = rows.Rows;
 			Camera.DeformSeconds += TICK;
 			OverlayImage overlay;
@@ -190,7 +193,7 @@ namespace {
 	}
 }
 
-TEST_CASE("cloth solved on the device settles where the CPU solves it", "[render][gpu][cloth][.]") {
+TEST_CASE("cloth solved on the device settles where the CPU solves it", "[render][gpu][cloth]") {
 	Screen screen;
 	if (!screen.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
 	auto device = Stations(), host = Stations();
@@ -221,6 +224,133 @@ TEST_CASE("cloth solved on the device settles where the CPU solves it", "[render
 	const core::CFrame box(Vector3(40, 2, 0), glm::quat(glm::vec3(0.0f, 0.0f, 0.15f)));
 	for (const Vector3 &p : device->Positions(2))
 		CHECK(box.PointToObjectSpace(p).Y > 1.0f);
+}
+
+namespace {
+	// A sheet of soft springs hung by its top edge and drawn with its
+	// particles; two held by their corners over bars, a round one about as
+	// thick as a cell and a square one so thin it passes between their
+	// particles, which only their links meet; and undamped springs beside.
+	constexpr float BAR = 0.04f;
+	constexpr float BAR_HEIGHT = 6.85f;
+
+	std::unique_ptr<World> Options() {
+		scene::EnsureClassTree();
+		auto world = std::make_unique<World>();
+		const auto springs = [&](const Vector3 &at, float damping) {
+			const ecs::Entity lattice = world->Sheet(SIDE, SIZE, core::CFrame(at));
+			world->Hold(lattice, scene::ClothAnchorRegion::Edge);
+			scene::ClothLatticeTuning tuning;
+			tuning.StretchMode = scene::ClothStretchMode::Spring;
+			tuning.StretchStrength = 5.0f;
+			tuning.SpringDamping = damping;
+			world->Store.Set(lattice, tuning);
+			return lattice;
+		};
+		const auto draped =
+			[&](float x, scene::ShapeKind shape, const Vector3 &extent, const glm::quat &turn) {
+				const ecs::Entity lattice = world->Sheet(SIDE, SIZE, core::CFrame(Vector3(x, 7, 0)) * FLAT);
+				for (const auto [column, row] :
+					 {std::pair(0, 0), {SIDE - 1, 0}, {0, SIDE - 1}, {SIDE - 1, SIDE - 1}}) {
+					auto *anchor = world->Store.GetMutable<scene::ClothAnchor>(
+						world->Hold(lattice, scene::ClothAnchorRegion::Point)
+					);
+					anchor->Column = column;
+					anchor->Row = row;
+				}
+				world->Store.GetMutable<scene::ClothGroup>(world->Groups.back())->CollisionMode =
+					scene::ClothCollisionMode::Edge;
+				world->Part(shape, extent, core::CFrame(Vector3(x, BAR_HEIGHT, 0), turn));
+			};
+		springs(Vector3(0, 10, 0), 6.0f);
+		world->Store.GetMutable<scene::ClothGroup>(world->Groups[0])->ShowParticles = true;
+		draped(
+			20.0f,
+			scene::ShapeKind::Cylinder,
+			Vector3(0.2f, 4.0f, 0.2f),
+			glm::quat(glm::vec3(0.0f, 0.0f, 1.5707963f))
+		);
+		draped(40.0f, scene::ShapeKind::Box, Vector3(4.0f, BAR, BAR), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		springs(Vector3(60, 10, 0), 0.0f);
+		return world;
+	}
+}
+
+TEST_CASE(
+	"springs, drawn particles and edge contact are solved on the device as on the CPU", "[render][gpu][cloth]"
+) {
+	Screen screen;
+	if (!screen.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto device = Options(), host = Options();
+	screen.Drawn = device->Lattices[0];
+	constexpr int STEPS = 420;
+	for (int i = 0; i < STEPS; ++i) {
+		screen.Frame(*device);
+		deform::StepCloth(host->Store, TICK, true);
+	}
+	REQUIRE(LastMeshDeformFrame(screen.Fixture.Render).ClothParticles == 4 * SIDE * SIDE);
+
+	// The spheres are drawn round where the device has each particle: the
+	// first six corners of a particle's twelve out by the thickness along an
+	// axis, the hidden six on its centre.
+	screen.WantDrawn = true;
+	const scene::DeformReadback *drawn = nullptr;
+	for (int frame = 0; frame < 60 && drawn == nullptr; ++frame) {
+		screen.Frame(*device, false);
+		SDL_WaitForGPUIdle(RendererAccess::State(screen.Fixture.Render)->Device);
+		PublishMeshDeformReadbacks(screen.Fixture.Render, device->Store, WORLD);
+		drawn = device->Store.Get<scene::DeformReadback>(device->Lattices[0]);
+	}
+	screen.WantDrawn = false;
+	REQUIRE(drawn != nullptr);
+	constexpr uint32_t COUNT = SIDE * SIDE, CORNERS = 12;
+	REQUIRE(drawn->Positions.size() == COUNT * (2 + CORNERS));
+	const float radius = scene::ClothGroup{}.Thickness;
+	const std::array<Vector3, 6> axes{
+		Vector3(1, 0, 0),
+		Vector3(-1, 0, 0),
+		Vector3(0, 1, 0),
+		Vector3(0, -1, 0),
+		Vector3(0, 0, 1),
+		Vector3(0, 0, -1)
+	};
+	float off = 0.0f;
+	for (uint32_t p = 0; p < COUNT; ++p) {
+		const Vector3 centre = drawn->Positions[p];
+		off = std::max(off, std::sqrt((drawn->Positions[COUNT + p] - centre).MagnitudeSquared()));
+		for (uint32_t corner = 0; corner < CORNERS; ++corner) {
+			const Vector3 wanted = centre + (corner < 6 ? axes[corner] * radius : Vector3());
+			off = std::max(
+				off,
+				std::sqrt((drawn->Positions[2 * COUNT + p * CORNERS + corner] - wanted).MagnitudeSquared())
+			);
+		}
+	}
+	CHECK(off < 1e-4f);
+
+	screen.Settle(*device);
+	// Takes in the last particles, then asks: these sheets are the CPU's from here.
+	screen.Frame(*device);
+	screen.Settle(*device);
+	deform::StepCloth(device->Store, TICK, true);
+	const float rest = SIZE / float(SIDE - 1);
+	for (size_t sheet = 0; sheet < 4; ++sheet) {
+		const std::vector<Vector3> there = device->Positions(sheet), here = host->Positions(sheet);
+		CAPTURE(sheet, Largest(there, here), LongestLink(there, SIDE, rest), LongestLink(here, SIDE, rest));
+		for (const Vector3 &p : there)
+			REQUIRE(std::isfinite(p.X + p.Y + p.Z));
+		CHECK(LongestLink(there, SIDE, rest) < LongestLink(here, SIDE, rest) + 0.02f);
+		CHECK(Largest(there, here) < 0.25f);
+	}
+	// The two rows either side of each bar hang from it on both, not fallen
+	// past, though the square bar meets only the links between them.
+	for (World *world : {device.get(), host.get()})
+		for (const size_t sheet : {1, 2}) {
+			const std::vector<Vector3> draped = world->Positions(sheet);
+			for (const uint32_t row : {SIDE / 2 - 1, SIDE / 2})
+				for (uint32_t column = 2; column + 2 < SIDE; ++column)
+					CHECK(draped[row * SIDE + column].Y > BAR_HEIGHT - 0.1f);
+		}
 }
 
 TEST_CASE(
