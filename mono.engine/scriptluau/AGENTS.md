@@ -50,6 +50,25 @@ reads. A second name there needs its own argument.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 
+## Paths around `__index`
+
+The VM reaches some members without calling a metamethod. Each must answer
+exactly what the metamethod would, and nothing in the build checks that.
+
+- **Atoms are method names only.** `MethodAtom` (the `useratom` callback set in
+  `OpenValues`) numbers the value-type method tables, `NeutralInstanceMethods`
+  and `EcsInstanceMethods`. Any other string gets -1 and keeps the plain path.
+- **A value type's number fields** (`Vector3.X`, `Color3.R`, `CFrame.X` and the
+  lower-case spellings, `Vector3.Magnitude`) are registered with
+  `lua_registeruserdatadirectfieldget` and are read before `__index`. A field
+  added to an `__index` with the same name as one of these never runs.
+- **Value-type methods** go through `__namecall` by atom. Their metamethods
+  are pushed with `PushUnprofiledFunction`, so they have no binding span.
+- **Instance methods** are routed in `InstanceIndex` by atom and class
+  (`PushRoutedMethod`). A new branch above the method table in `InstanceIndex`
+  (a signal, a property kind, a name with its own meaning) must also be refused
+  in `MethodWins`, or a method of the same name answers instead of it.
+
 ## Tests
 
 `engine.scriptluau.runtime` proves this adapter opens a runtime with nothing but
