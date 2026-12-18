@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <span>
 #include <thread>
 
 #if defined(__x86_64__) || defined(_M_X64)
@@ -1035,7 +1036,7 @@ namespace engine::physics {
 			);
 		}
 
-		// One claim counter per wave, alone on its cache line.
+		// One claim counter per step, alone on its cache line.
 		struct alignas(64) Cursor {
 			std::atomic<uint32_t> Claimed{0};
 			std::atomic<uint32_t> Done{0};
@@ -1048,15 +1049,76 @@ namespace engine::physics {
 				Run(p, step.Kind, step.First, step.First + step.Count);
 		}
 
-		// One island across workers: each participant walks the same plan, claims
-		// blocks of the current step and moves on when every claimed block of it
-		// is finished. A wave never holds two bodies sharing a constraint, so
-		// claim order changes no result.
-		void SolveWide(RigidBlocks &p, const BlockIsland &island, std::atomic<uint64_t> &worked) {
-			static thread_local std::vector<Step> ownedPlan;
-			std::vector<Step> &plan = ownedPlan;
-			Plan(p, island, plan);
-			const size_t steps = plan.size();
+		// Small islands one worker solves whole, `Last` excluded.
+		struct Task {
+			uint32_t First;
+			uint32_t Last;
+			uint32_t Constraints;
+		};
+
+		// One range of a shared step, and the first claim of the step it takes.
+		struct Part {
+			Work Kind;
+			uint32_t First;
+			uint32_t Count;
+			uint32_t Claim;
+			uint32_t ClaimSize;
+		};
+
+		// Every wide island's plan laid side by side: step `n` of the shared plan
+		// holds step `n` of each island that has one. Islands share no body, so
+		// each keeps its own order and nothing else is ordered.
+		struct SharedPlan {
+			std::vector<Part> Parts;
+			// Each step's first part, then one past the last step's parts.
+			std::vector<uint32_t> Starts;
+			std::vector<uint32_t> Claims;
+		};
+
+		void Share(const RigidBlocks &p, std::span<const uint32_t> wide, SharedPlan &shared) {
+			static thread_local std::vector<std::vector<Step>> plans;
+			if (plans.size() < wide.size()) plans.resize(wide.size());
+			size_t longest = 0;
+			for (size_t at = 0; at < wide.size(); at++) {
+				Plan(p, p.Islands[wide[at]], plans[at]);
+				longest = std::max(longest, plans[at].size());
+			}
+			shared.Parts.clear();
+			shared.Starts.clear();
+			shared.Claims.clear();
+			for (size_t step = 0; step < longest; step++) {
+				shared.Starts.push_back(static_cast<uint32_t>(shared.Parts.size()));
+				uint32_t claims = 0;
+				for (size_t at = 0; at < wide.size(); at++) {
+					if (step >= plans[at].size()) continue;
+					const auto [kind, first, count] = plans[at][step];
+					const uint32_t size = static_cast<uint32_t>(
+						kind == Work::Bodies || kind == Work::Strike ? SOLVER_BODY_CLAIM
+																	 : SOLVER_CONSTRAINT_CLAIM
+					);
+					shared.Parts.push_back({kind, first, count, claims, size});
+					claims += (count + size - 1) / size;
+				}
+				shared.Claims.push_back(claims);
+			}
+			shared.Starts.push_back(static_cast<uint32_t>(shared.Parts.size()));
+		}
+
+		// The wide islands across every worker, and the small ones in the gaps.
+		// Each participant walks the shared plan, claims blocks of the current
+		// step and moves on when every claimed block of it is finished. A wave
+		// never holds two bodies sharing a constraint, so claim order changes no
+		// result. While it waits for others to finish a step, a participant
+		// solves a whole small island instead of spinning; with none left it
+		// spins. Small islands share nothing with the wide ones, so when one is
+		// solved changes no result either.
+		void SolveShared(
+			RigidBlocks &p,
+			const SharedPlan &shared,
+			std::span<const Task> tasks,
+			std::atomic<uint64_t> &worked
+		) {
+			const size_t steps = shared.Claims.size();
 			static thread_local std::vector<Cursor> owned;
 			if (owned.size() < steps) owned = std::vector<Cursor>(steps);
 			for (size_t step = 0; step < steps; step++) {
@@ -1064,29 +1126,48 @@ namespace engine::physics {
 				owned[step].Done.store(0, std::memory_order_relaxed);
 			}
 			Cursor *cursors = owned.data();
-			const Step *list = plan.data();
-			const auto participate = [&, cursors, list](size_t, size_t) {
+			std::atomic<uint32_t> nextTask{0};
+			const uint32_t taskCount = static_cast<uint32_t>(tasks.size());
+			// Solves one small task if any is left.
+			const auto side = [&p, tasks, taskCount, &nextTask] {
+				if (nextTask.load(std::memory_order_relaxed) >= taskCount) return false;
+				const uint32_t task = nextTask.fetch_add(1, std::memory_order_relaxed);
+				if (task >= taskCount) return false;
+				for (uint32_t at = tasks[task].First; at < tasks[task].Last; at++)
+					SolveIsland(p, p.Islands[at]);
+				return true;
+			};
+			const auto participate = [&, cursors](size_t, size_t) {
 				const Clock::time_point start = Clock::now();
 				uint64_t waited = 0;
 				for (size_t step = 0; step < steps; step++) {
-					const auto [kind, first, count] = list[step];
-					const uint32_t claim = static_cast<uint32_t>(
-						kind == Work::Bodies || kind == Work::Strike ? SOLVER_BODY_CLAIM
-																	 : SOLVER_CONSTRAINT_CLAIM
-					);
-					const uint32_t claims = (count + claim - 1) / claim;
+					const Part *parts = shared.Parts.data() + shared.Starts[step];
+					const Part *partsEnd = shared.Parts.data() + shared.Starts[step + 1];
+					const uint32_t claims = shared.Claims[step];
 					Cursor &cursor = cursors[step];
+					const Part *part = parts;
 					for (;;) {
 						const uint32_t claimed = cursor.Claimed.fetch_add(1, std::memory_order_relaxed);
 						if (claimed >= claims) break;
-						const uint32_t begin = first + claimed * claim;
-						Run(p, kind, begin, std::min(begin + claim, first + count));
+						while (part + 1 != partsEnd && part[1].Claim <= claimed)
+							part++;
+						const uint32_t begin = part->First + (claimed - part->Claim) * part->ClaimSize;
+						Run(
+							p, part->Kind, begin, std::min(begin + part->ClaimSize, part->First + part->Count)
+						);
 						cursor.Done.fetch_add(1, std::memory_order_release);
 					}
 					if (cursor.Done.load(std::memory_order_acquire) >= claims) continue;
-					const Clock::time_point idle = Clock::now();
-					for (uint32_t spin = 0; cursor.Done.load(std::memory_order_acquire) < claims; spin++) {
-						if (spin < 256) {
+					uint32_t spin = 0;
+					Clock::time_point idle = Clock::now();
+					while (cursor.Done.load(std::memory_order_acquire) < claims) {
+						if (side()) {
+							waited += Since(idle);
+							idle = Clock::now();
+							spin = 0;
+							continue;
+						}
+						if (spin++ < 256) {
 #if defined(__x86_64__) || defined(_M_X64)
 							_mm_pause();
 #endif
@@ -1096,6 +1177,7 @@ namespace engine::physics {
 					}
 					waited += Since(idle);
 				}
+				while (side()) {}
 				worked.fetch_add(Since(start) - waited, std::memory_order_relaxed);
 			};
 			parallel::Jobs::For(static_cast<size_t>(parallel::Jobs::WorkerCount()) + 1, 1, participate, 2);
@@ -1139,16 +1221,15 @@ namespace engine::physics {
 		p.Times = {};
 		p.Struck.resize(p.Inertias.size());
 		ClusterJoints(p);
-		// Wide islands one after another, then the small ones as whole tasks.
-		struct Task {
-			uint32_t First;
-			uint32_t Last;
-			uint32_t Constraints;
-		};
-		static thread_local std::vector<Task> ownerTasks;
-		std::vector<Task> &tasks = ownerTasks;
+		// Wide islands share one plan; the small ones are whole tasks.
+		static thread_local std::vector<blocks::Task> ownerTasks;
+		static thread_local std::vector<uint32_t> ownerWide;
+		static thread_local blocks::SharedPlan ownerShared;
+		std::vector<blocks::Task> &tasks = ownerTasks;
+		std::vector<uint32_t> &wide = ownerWide;
 		tasks.clear();
-		Task open{0, 0, 0};
+		wide.clear();
+		blocks::Task open{0, 0, 0};
 		const auto close = [&](uint32_t last) {
 			open.Last = last;
 			if (open.First < open.Last) tasks.push_back(open);
@@ -1159,27 +1240,36 @@ namespace engine::physics {
 			if (island.Constraints() >= SOLVER_WIDE_ISLAND) {
 				close(at);
 				open.First = at + 1;
-				blocks::SolveWide(p, island, worked);
+				wide.push_back(at);
 				continue;
 			}
 			open.Constraints += island.Constraints();
 			if (open.Constraints >= SOLVER_ISLAND_TASK) close(at + 1);
 		}
 		close(static_cast<uint32_t>(p.Islands.size()));
-		if (tasks.size() == 1) p.Times.SerialConstraints = tasks.front().Constraints;
-		parallel::Jobs::For(
-			tasks.size(),
-			1,
-			[&](size_t begin, size_t end) {
-				const blocks::Clock::time_point began = blocks::Clock::now();
-				for (size_t task = begin; task < end; task++) {
-					for (uint32_t at = tasks[task].First; at < tasks[task].Last; at++)
-						blocks::SolveIsland(p, p.Islands[at]);
-				}
-				worked.fetch_add(blocks::Since(began), std::memory_order_relaxed);
-			},
-			2
-		);
+		if (tasks.size() == 1 && wide.empty()) p.Times.SerialConstraints = tasks.front().Constraints;
+		if (!wide.empty()) {
+			// The longest small tasks first, so none of them is left to run alone
+			// at the end.
+			std::sort(tasks.begin(), tasks.end(), [](const blocks::Task &a, const blocks::Task &b) {
+				return a.Constraints != b.Constraints ? a.Constraints > b.Constraints : a.First < b.First;
+			});
+			blocks::Share(p, wide, ownerShared);
+			blocks::SolveShared(p, ownerShared, tasks, worked);
+		} else
+			parallel::Jobs::For(
+				tasks.size(),
+				1,
+				[&](size_t begin, size_t end) {
+					const blocks::Clock::time_point began = blocks::Clock::now();
+					for (size_t task = begin; task < end; task++) {
+						for (uint32_t at = tasks[task].First; at < tasks[task].Last; at++)
+							blocks::SolveIsland(p, p.Islands[at]);
+					}
+					worked.fetch_add(blocks::Since(began), std::memory_order_relaxed);
+				},
+				2
+			);
 		p.Times.Work = static_cast<double>(worked.load(std::memory_order_relaxed)) * 1e-9;
 		p.Times.Span = static_cast<double>(blocks::Since(start)) * 1e-9;
 	}
