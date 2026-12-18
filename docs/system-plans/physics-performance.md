@@ -18,6 +18,71 @@ Release preset, 24-thread machine, other builds running at the same time
   seconds. Headless Studio also ticks its small demo worlds (MeshGrid, Rings,
   Hallway) and the client replica.
 
+## Fifth round: the descent's threads (Studio Play)
+
+Target: `physics.contacts` in release Studio Play, 19.1 ms a frame in
+StressPhysics and 9.1 in Cube. Measured with `just physics-stress-replay`
+(bench preset, 23 workers, load 8 to 34 from other builds) and `just ab-bench`
+in interleaved pairs. Wall time moved 2x between runs of one binary, so the
+counts below are user cycles, cache misses and the p50 or minimum of a span
+over 12 to 16 replayed ticks, with how many pairs agreed. Every hash of both
+scenes is equal before and after, also with 3 and 1 workers, and
+`just physics-rigid-quality` is equal digit for digit.
+
+Where the contacts go, from a release server run (worker time summed, ms a
+tick): the descent 131, the narrow phase's measure 40, the broad phase's
+queries 37, contact setup 27, remember 15, contact events 13. The descent of
+the Cube heap is 31 ms on one thread; spread over 24 participants it was 80 to
+97 ms of their time, about half of it SMT and half shared cache lines.
+
+### Changes kept
+
+21. **Wide islands share one plan, small islands fill the waits**
+    (`RigidBlocks.cpp`, `SolveShared`). Wide islands were solved one after
+    another, each with its own 130 waits, and the small islands as tasks after
+    them, so the largest small island (up to 2,047 constraints, 2 to 4 ms)
+    ran alone at the end. Step `n` of every wide island's plan is now one step,
+    and a participant that waits for a step solves a whole small island
+    instead of spinning, largest first. Churn moment, base against this:
+    descent p50 -19%, minimum -23%, `physics.contacts` -7.5%, user cycles -5%
+    (6 of 6 pairs). Landing and the Cube heap: no change (one wide island).
+22. **A participant claims its own share of each step first** (same file).
+    Blocks were claimed from one counter, so a body went to another core every
+    sweep. Each participant now starts at the same share of every step and
+    takes others' leftovers after. Cube heap: descent p50 -7.6%, minimum
+    -7.9%, cycles -3.9%, cache misses -15.7% (8 of 8 pairs). Churn: no change.
+
+Studio Play, one windowed 20 s run after both (release, others' changes
+included, load 8 to 12): Cube `physics.contacts` 7.5 ms and descent 3.1,
+against 9.1 and 4.2 in the earlier sweep, while the spans not changed moved
+about 10% too. StressPhysics 20.7 against 19.1: no change visible in a single
+run.
+
+### Tried and refused
+
+- **Updating a contact right after its later body in the sweep**, instead of in
+  a pass after it, for islands without joints. Same bits, 15 fewer waits per
+  solve. Cube heap: descent minimum +5% (6 of 8), cycles -0.9%. Not kept: the
+  waits are not what the descent pays for.
+- **One count of finished blocks per participant and step** instead of one
+  per block: cycles -0.7%, descent within noise. Reverted.
+- **Finding each contact's run of the impulse cache in one walk in pair order**
+  before setup, instead of a binary search per contact in island order. The
+  search is a quarter of the setup loop's cycles, but the extra pass cost more:
+  `solve-prepare` +14% on churn (6 of 8). Reverted.
+- **Skipping the second axis test of a box pair that does not touch.** The
+  speculative test exits at the first axis with a gap over 2 mm, so it is
+  already cheap: `SeparatedBetween` is 0.7% of cycles. Not built.
+
+### What is left
+
+The descent is still the largest cost: 15 iterations and two settling sweeps
+over every contact, three responses per contact per iteration, SSE only. The
+shares above help only as far as entity order keeps neighbours together. Bodies
+of one wave share no contact, so ordering each wave by place instead of by
+entity should change no number and keep a share's neighbours on one core; it
+was not tried.
+
 ## Fourth round: why `Cube` costs what it does
 
 The demo sweep (release, 1280x720, 8 s) gave `Cube.luau` 9.8 ms of
