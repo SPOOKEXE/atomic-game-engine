@@ -113,7 +113,7 @@ Counts: `wc -l mono.engine/deform/src/*` gives 13,378 lines in 43 files; `GetPar
 | map | island without movable body | GPU sheet rows (K18) | positions, links, anchors, colliders | cloth | each frame on a client | GPU gone: CPU path; result only drawn |
 | join | cloth | renderer | particle and mesh rows | cloth writes, render reads | after the step | unchanged |
 | join | ClothBench | e2e test | printed PASS and FAIL lines | script | each promise window | no line in time: FAIL |
-| map | `TearStretch` | torn links | Stretch, Shear and Bend of a cell side | solver | end of each substep | old saves: same property, more torn links |
+| map | `TearStretch` | torn links | Stretch, Shear and Bend of a cell side | solver | end of each step | old saves: same property, more torn links |
 
 Not touched: save format (no new properties beyond the D2 material), wire format (cloth is not sent), Studio tools, audio, input, strands (they only read colliders, `PartColliders.cpp:23-103`), soft body solver.
 
@@ -222,6 +222,8 @@ P8 GPU field budget.
 | S8 | Three rounds against the budgets; `cloth-performance.md` and `deform/AGENTS.md` updated | every budget row met or the miss written with numbers | `just ab-bench`; `just cloth-replay-bench` | | a round gains under 3% |
 
 Changed from the plan: S7's gate for edge contact on the device was "edge pass at most 1.5 x the point collide pass". It is now "device edge pass total under the CPU path and within P8's GPU budget". On 64 flags of 32 x 32, three runs, device solve 0.419/0.449/0.401 ms with no poles, 0.429/0.488/0.395 with point contact, 0.627/0.568/0.580 with edge contact: the edge pass is about 0.15 ms against about 0.01 for the point pass, because it is 4 coloured dispatches a substep against 1. The CPU tick for the same flags is 6.2/6.7/5.8 ms; with the device, the host tick is 0.46 to 0.61 ms over 12 runs (1.3 to 1.5 before `DeviceGroup::Send` stopped hashing every link each tick) and the device 0.51 to 0.64 ms. Reopen when edge contact has an unordered formulation of one dispatch a substep.
+
+Changed from the plan: S3 checks the tear once a step, as the step ends, not each substep. Both pass P5 and free the scrap on the net case (`ClothSystem.cpp`, `a ball shot through a net tears it without throwing its particles`), but the substep check cost 1.03 ms a step on `dev` against 0.085 ms. A substep check would also have to drop tethers to cut-off cloth at once: kept to the step's end, they yanked the 80 studs/s XPBD scrap toward the bar and threw it 73 studs up. `GetTornCount` still counts torn cell sides only.
 
 Per visible slice (S4, S7):
 - Actors: server script, headless client, windowed client, free camera.

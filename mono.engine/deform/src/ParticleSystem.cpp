@@ -17,6 +17,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <optional>
 #include <queue>
 #include <utility>
@@ -81,6 +82,66 @@ namespace engine::deform {
 		bool Holds(const Link &link) {
 			return !link.Torn && (link.Kind == LinkKind::Stretch || link.Kind == LinkKind::Shear ||
 								  link.Kind == LinkKind::Seam);
+		}
+
+		// Tears each Shear and Bend link that every way round it between its
+		// ends, over cell sides (Stretch links), crosses a torn side: it would
+		// tie together cloth its sides have cut apart, and hold a scrap on
+		// whatever carries it. A Shear link goes two ways, by its cell's other
+		// corners, and a Bend link one, over the particle in its middle.
+		// Returns how many tore.
+		size_t TearAcrossCuts(std::vector<Link> &links, size_t particles) {
+			// Each particle's sides, by the particle at their other end.
+			std::vector<uint32_t> start(particles + 1, 0);
+			for (const Link &link : links)
+				if (link.Kind == LinkKind::Stretch) ++start[link.A + 1], ++start[link.B + 1];
+			std::partial_sum(start.begin(), start.end(), start.begin());
+			std::vector<std::pair<uint32_t, uint32_t>> ends(start.back());
+			std::vector<uint32_t> filled(start.begin(), start.end() - 1);
+			for (uint32_t l = 0; l < uint32_t(links.size()); ++l) {
+				const Link &link = links[l];
+				if (link.Kind != LinkKind::Stretch) continue;
+				ends[filled[link.A]++] = {link.B, l};
+				ends[filled[link.B]++] = {link.A, l};
+			}
+			auto side = [&](uint32_t a, uint32_t b) -> const Link * {
+				for (uint32_t k = start[a]; k < start[a + 1]; ++k)
+					if (ends[k].first == b) return &links[ends[k].second];
+				return nullptr;
+			};
+			size_t torn = 0;
+			for (Link &link : links) {
+				if (link.Torn || (link.Kind != LinkKind::Shear && link.Kind != LinkKind::Bend)) continue;
+				bool around = false, whole = false;
+				for (uint32_t k = start[link.A]; k < start[link.A + 1]; ++k) {
+					const Link *on = side(ends[k].first, link.B);
+					if (on == nullptr) continue;
+					around = true;
+					whole = whole || (!links[ends[k].second].Torn && !on->Torn);
+				}
+				if (!around || whole) continue;
+				link.Torn = true;
+				++torn;
+			}
+			return torn;
+		}
+
+		// A lattice's tear, as its step ends: a link of any kind past `stretch`
+		// times its rest, then the links across the cuts. Once a step: after
+		// every substep it cost 12 times as much and freed ClothBench's net no
+		// better.
+		size_t TearLattice(std::vector<Link> &links, std::span<const Vector3> positions, float stretch) {
+			size_t torn = 0;
+			bool sides = false;
+			for (Link &link : links) {
+				if (link.Torn || link.Kind == LinkKind::Tether) continue;
+				const float most = link.Rest * stretch;
+				if (!((positions[link.B] - positions[link.A]).MagnitudeSquared() > most * most)) continue;
+				link.Torn = true;
+				sides = sides || link.Kind == LinkKind::Stretch;
+				++torn;
+			}
+			return sides ? torn + TearAcrossCuts(links, positions.size()) : torn;
 		}
 	}
 
@@ -283,7 +344,9 @@ namespace engine::deform {
 			}
 
 		size_t torn = 0;
-		if (settings.TearStretch > 1.0f) {
+		if (settings.TearStretch > 1.0f && settings.TearLattice) {
+			torn = TearLattice(Links, Positions, settings.TearStretch);
+		} else if (settings.TearStretch > 1.0f) {
 			for (Link &link : Links) {
 				if (link.Torn || (link.Kind != LinkKind::Stretch && link.Kind != LinkKind::Seam)) continue;
 				if (ParticleLength(Positions[link.B] - Positions[link.A]) >

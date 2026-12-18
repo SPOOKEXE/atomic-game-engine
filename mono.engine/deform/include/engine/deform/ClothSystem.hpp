@@ -87,11 +87,17 @@ namespace engine::deform {
 	// particle still follows its anchor.
 	bool Pin(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, bool pinned);
 
-	// How many of the links inside `lattice` have torn.
+	// How many of the cell sides (Stretch and Seam links) inside `lattice`
+	// have torn. The Shear and Bend links that tear with them are not counted.
 	size_t TornLinks(const ecs::Store &store, ecs::Entity lattice);
 
+	// The links inside `lattice` as the last step left them, torn ones too,
+	// with their ends counted from its first particle as in `ParticlesOf`.
+	std::vector<Link> LinksOf(const ecs::Store &store, ecs::Entity lattice);
+
 	// Rejoins every torn link inside `lattice`; each pulls its ends back to
-	// its rest length over the next steps. Returns how many.
+	// its rest length over the next steps. Returns how many cell sides, as
+	// `TornLinks` counts them.
 	size_t Mend(ecs::Store &store, ecs::Entity lattice);
 
 	// Rebuilds a group (named by the group or any lattice in it) from its

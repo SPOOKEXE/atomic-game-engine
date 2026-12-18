@@ -222,8 +222,14 @@ namespace engine::deform {
 		// share otherwise. So cloth stays on slopes gentler than atan(Friction).
 		float Friction = 0.3f;
 		// Stretch past which a Stretch or Seam link tears (1.5 is half again
-		// its rest length). 0 never tears.
+		// its rest length), checked as the step ends; with TearLattice, a link
+		// of any kind. 0 never tears.
 		float TearStretch = 0.0f;
+		// Tear as a cloth lattice: links of every kind tear past TearStretch,
+		// and a Shear or Bend link tears once every way round it between its
+		// ends over cell sides (Stretch links) crosses a torn one, so a scrap
+		// its sides cut free is free.
+		bool TearLattice = false;
 		bool SelfCollision = false;
 		// Also test each Stretch link as a segment against sphere and capsule
 		// colliders, so a bar thinner than the particle spacing cannot slip

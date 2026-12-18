@@ -41,7 +41,9 @@ namespace engine::deform {
 				);
 			} else if constexpr (std::is_same_v<Plain, Settings>) {
 				archive(value.Gravity, value.Wind, value.WindDrag, value.Damping, value.Substeps);
-				archive(value.Iterations, value.Thickness, value.Friction, value.TearStretch);
+				archive(
+					value.Iterations, value.Thickness, value.Friction, value.TearStretch, value.TearLattice
+				);
 				archive(value.SelfCollision, value.EdgeCollision, value.SweepLimit, value.StretchLimit);
 				archive(value.MaxSpeed, value.PullFirst, value.Solver);
 			} else {

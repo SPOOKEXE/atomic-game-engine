@@ -957,7 +957,7 @@ namespace engine::deform {
 		) {
 			// A script reads or pins its particles, which must be this tick's.
 			if (state.Asked || !state.Pinned.empty()) return false;
-			// The device never tears a link.
+			// The device never tears a link, so TearLattice is never asked of it.
 			if (state.Torn > 0 || settings.TearStretch > 0.0f) return false;
 			// The device solves XPBD by colour, with no particle against particle.
 			if (settings.Solver != SolverKind::XPBD || settings.SelfCollision) return false;
@@ -1228,6 +1228,7 @@ namespace engine::deform {
 					row && row->TearStretch > 1.0f)
 					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
 			settings.TearStretch = tear;
+			settings.TearLattice = true;
 			// A sheet that pushes parts back has to stop them, however its
 			// solver is getting on: nothing but the limit holds a fast brick.
 			// Cloth that tears must get past it, and Spring cloth is its springs.
@@ -1452,6 +1453,12 @@ namespace engine::deform {
 			const uint32_t end = grid.First + grid.Columns * grid.Rows;
 			return link.A >= grid.First && link.A < end && link.B >= grid.First && link.B < end;
 		}
+
+		// What a script counts as torn: a cell side, not the Shear and Bend
+		// links that go with it.
+		bool TornSide(const Link &link) {
+			return link.Torn && (link.Kind == LinkKind::Stretch || link.Kind == LinkKind::Seam);
+		}
 	}
 
 	std::optional<Vector3>
@@ -1507,8 +1514,22 @@ namespace engine::deform {
 		if (slot == nullptr) return 0;
 		size_t torn = 0;
 		for (const Link &link : group->System.Links)
-			torn += link.Torn && Inside(slot->Grid, link) ? 1 : 0;
+			torn += TornSide(link) && Inside(slot->Grid, link) ? 1 : 0;
 		return torn;
+	}
+
+	std::vector<Link> LinksOf(const ecs::Store &store, ecs::Entity lattice) {
+		GroupState *group = nullptr;
+		const LatticeSlot *slot = MutableSlot(store, lattice, group);
+		if (slot == nullptr) return {};
+		std::vector<Link> links;
+		for (Link link : group->System.Links) {
+			if (!Inside(slot->Grid, link)) continue;
+			link.A -= slot->Grid.First;
+			link.B -= slot->Grid.First;
+			links.push_back(link);
+		}
+		return links;
 	}
 
 	size_t Mend(ecs::Store &store, ecs::Entity lattice) {
@@ -1516,12 +1537,14 @@ namespace engine::deform {
 		LatticeSlot *slot = MutableSlot(store, lattice, group);
 		if (slot == nullptr) return 0;
 		size_t mended = 0;
+		bool any = false;
 		for (Link &link : group->System.Links) {
 			if (!link.Torn || !Inside(slot->Grid, link)) continue;
+			mended += TornSide(link) ? 1 : 0;
 			link.Torn = false;
-			++mended;
+			any = true;
 		}
-		if (mended > 0) slot->TornSeen = SIZE_MAX;
+		if (any) slot->TornSeen = SIZE_MAX;
 		return mended;
 	}
 

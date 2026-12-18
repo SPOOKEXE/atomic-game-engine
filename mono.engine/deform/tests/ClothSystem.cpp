@@ -30,7 +30,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <numeric>
 #include <thread>
 #include <vector>
 
@@ -777,7 +779,7 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("a ball shot through a net tears it without throwing its particles", "[deform]") {
+TEST_CASE("a ball shot through a net tears it without throwing its particles", "[deform][slow]") {
 	// ClothBench's net: held along both sides by the posts and by the bar over
 	// it, met with its faces and links. Its held corners lie on the posts'
 	// faces, so contact there falls on faces with one free corner far from it,
@@ -832,20 +834,85 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	for (int i = 0; i < 10; ++i)
 		deform::StepCloth(store, 1.0f / 60.0f, false);
 	CHECK(deform::TornLinks(store, net) == 0);
+	// After every step, the longest link still holding as a share of the
+	// length it tears at.
+	float overlong = 0.0f;
+	auto measure = [&] {
+		const auto particles = deform::ParticlesOf(store, net);
+		for (const deform::Link &link : deform::LinksOf(store, net))
+			if (!link.Torn)
+				overlong = std::max(
+					overlong,
+					std::sqrt(
+						(particles->Positions[link.B] - particles->Positions[link.A]).MagnitudeSquared()
+					) / (link.Rest * lattice->TearStretch)
+				);
+	};
 	// The ball ends 6 studs past the net. Whatever it tears off goes at most
 	// as far as the ball carries it, with the net's own size round that.
 	float farthest = 0.0f;
+	core::Vector3 last;
+	int ticks = 0, tore = -1;
 	for (float z = 4.0f; z > -6.0f; z -= speed / 60.0f) {
-		store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
+		last = core::Vector3(0, 0, z);
+		store.GetMutable<scene::Transform>(ball)->Frame = core::CFrame(last);
 		deform::StepCloth(store, 1.0f / 60.0f, false);
+		++ticks;
+		if (tore < 0 && deform::TornLinks(store, net) > 0) tore = ticks;
 		const auto particles = deform::ParticlesOf(store, net);
 		for (const core::Vector3 &p : particles->Positions)
 			farthest = std::max(farthest, std::sqrt(p.MagnitudeSquared()));
+		measure();
 	}
 	CHECK(farthest < 10.0f);
 	const size_t torn = deform::TornLinks(store, net);
 	CHECK(torn > 0);
 	CHECK(torn < 200);
+
+	// The ball stops where it ended. A second after the first tear, what it
+	// tore off has left it and fallen below the posts' feet: a scrap is cut
+	// off from the posts and the bar by torn cell sides, and nothing else may
+	// hold it on the ball.
+	for (; ticks < tore + 60; ++ticks) {
+		deform::StepCloth(store, 1.0f / 60.0f, false);
+		measure();
+	}
+	CHECK(overlong <= 1.05f);
+	const auto particles = deform::ParticlesOf(store, net);
+	const uint32_t columns = particles->Columns, rows = particles->Rows;
+	std::vector<uint32_t> piece(particles->Positions.size());
+	std::iota(piece.begin(), piece.end(), 0u);
+	auto root = [&](uint32_t p) {
+		while (piece[p] != p)
+			p = piece[p] = piece[piece[p]];
+		return p;
+	};
+	// Every held particle is one piece with a particle that stands for them all.
+	const uint32_t held = rows * columns - 1;
+	for (uint32_t r = 0; r < rows; ++r)
+		for (const uint32_t c : {0u, columns - 1})
+			piece[root(r * columns + c)] = root(held);
+	for (uint32_t c = 0; c < columns; ++c)
+		piece[root((rows - 1) * columns + c)] = root(held);
+	for (const deform::Link &link : deform::LinksOf(store, net))
+		if (!link.Torn && link.Kind == deform::LinkKind::Stretch) {
+			const uint32_t a = root(link.A), b = root(link.B);
+			if (a != b) piece[std::max(a, b)] = std::min(a, b);
+		}
+	size_t scrap = 0;
+	float nearest = std::numeric_limits<float>::max(), highest = -std::numeric_limits<float>::max();
+	for (uint32_t p = 0; p < particles->Positions.size(); ++p) {
+		if (root(p) == root(held)) continue;
+		++scrap;
+		nearest = std::min(nearest, std::sqrt((particles->Positions[p] - last).MagnitudeSquared()) - 0.8f);
+		highest = std::max(highest, particles->Positions[p].Y);
+	}
+	INFO(scrap << " torn off, nearest " << nearest << " from the ball, highest at " << highest);
+	// At 15 studs a second the ball may only slit the net; at 80 it punches a
+	// scrap out.
+	if (speed > 50.0f) CHECK(scrap > 0);
+	CHECK(nearest > 0.5f);
+	CHECK(highest < -4.0f);
 }
 
 namespace {
