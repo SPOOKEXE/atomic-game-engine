@@ -143,9 +143,11 @@ void main() {
 		float stepLength = (exit - enter) / float(steps);
 		for (uint index = 0u; index < steps; ++index) {
 			vec3 world = origin + pass.ToSun.xyz * (enter + (float(index) + 0.5) * stepLength);
-			uint band = min(uint((world.y - pass.Minimum.y) * 4.0 / (pass.Maximum.y - pass.Minimum.y)), 3u);
 			uint profile = uint(pass.OpticalError.z);
 			float height = ProfileHeight(world, pass.Minimum.y, pass.Maximum.y);
+			// A stratus sheet fills a third of the layer: the rest adds nothing.
+			if (ProfileEmpty(profile, height)) continue;
+			uint band = min(uint((world.y - pass.Minimum.y) * 4.0 / (pass.Maximum.y - pass.Minimum.y)), 3u);
 			// The field and texture are read at canonical height, as the march reads them.
 			vec3 canonical = vec3(world.x, world.y * pass.Vertical.x + pass.Vertical.y, world.z);
 			float density = ProfileErode(

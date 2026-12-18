@@ -314,6 +314,13 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	if (scenario != "inactive" && scenario != "empty" && scenario != "simple" && scenario != "complex" &&
 		scenario != "busy")
 		throw std::runtime_error("unknown weather GPU benchmark scene");
+	// The cloud preset shapes the shadow march: stratus fills a third of the layer.
+	const auto profile =
+		ray_consumer_bench::Setting("MONO_WEATHER_GPU_BENCH_PROFILE", std::string_view("cumulus"));
+	constexpr std::array<std::string_view, 4> PROFILES{"cumulus", "stratus", "storm", "voxel"};
+	const auto profileIndex = std::ranges::find(PROFILES, profile) - PROFILES.begin();
+	if (profileIndex == std::ssize(PROFILES))
+		throw std::runtime_error("unknown weather GPU benchmark profile");
 	try {
 		const char *configuredDiagnostics = std::getenv("MONO_WEATHER_GPU_BENCH_DIAGNOSTICS");
 		const std::string_view diagnosticsText = configuredDiagnostics ? configuredDiagnostics : "0";
@@ -421,6 +428,7 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 	environment.Clock.Tick = initialTick;
 	environment.CloudLayer.Cover = 1;
 	environment.CloudLayer.Density = 1;
+	environment.CloudVolume.Shader = static_cast<scene::CloudComputeShader>(profileIndex);
 	const auto compiled = weather::Compile(environment.Weather);
 	if (!compiled) throw std::runtime_error("weather benchmark descriptor refused");
 	environment.Clock.WindQ20 = compiled->Definition.WindQ20;
@@ -590,7 +598,7 @@ BENCH("opt-in weather device scenario CPU harness", 1) {
 		   << " page_budget=" << environment.Weather.MaximumResidentBricks
 		   << " lod=" << environment.Weather.MaximumLod
 		   << " cell_size_metres=" << environment.Weather.CellSizeMetres
-		   << " cloud_steps=" << environment.CloudVolume.Steps
+		   << " cloud_steps=" << environment.CloudVolume.Steps << " profile=" << profile
 		   << " tick_rate=" << environment.Weather.TickRate
 		   << " shadow_resolution=" << environment.Weather.ShadowResolution
 		   << " shadow_cascades=" << environment.Weather.ShadowCascades << " initial_tick=" << initialTick

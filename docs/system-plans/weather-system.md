@@ -150,7 +150,12 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    lamp sits inside is left out of that lamp's shadow map, so a lamp with a
    solid housing still lights the cloud around it.
 5. `weather-shadow.comp`: cloud shadow map. A stale ready map is kept one frame
-   and rebuilt on the next record of its world, never deferred twice.
+   and rebuilt on the next record of its world, never deferred twice. Field
+   motion rebuilds it every `ShadowUpdateSeconds`. Between those steps a sun
+   turned by under 0.1 degrees or a cover changed by under 1 percent keeps the
+   map (`HoldsCloudShadowLighting`), so a script easing the time of day or the
+   cover does not rebuild it every frame. The march skips the heights where the
+   preset's body is empty (`ProfileEmpty`): two thirds of a stratus layer.
    `environment-cloud-shadow.comp` fills the same map for a `CloudCompute`
    painted on the sky, from the noise `environment-clouds.glsl` shares with it.
 6. `weather-temporal.comp`, `weather-reconstruct.comp`: depth-aware temporal
@@ -174,7 +179,7 @@ scratch, the generation's clock and no shared temporal history.
 | `just weather-metal` (a Mac, or `.github/workflows/weather-metal.yml`) | MSL through Apple's compiler, the suite on native NEON, the GPU cases on Metal |
 | `just weather-bench` | Shared module: sampling, packing, clocks, assemblies, residency, solver |
 | `just weather-residency-bench`, `weather-temporal-bench`, `weather-shadow-bench`, `weather-effects-bench`, `weather-descriptor-bench` | Device-free render planning |
-| `just weather-gpu-bench 3 bench 1920 1080 256` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase |
+| `just weather-gpu-bench 3 bench 1920 1080 256` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase, the last argument the cloud preset |
 | `just gpu-particle-field-bench` | GPU particle presets |
 | `just ray-environment-tornado-bench` | TornadoSim cloud deck |
 
@@ -190,6 +195,26 @@ on a physical Mac, and no Metal cost has been measured.
 Metal's compiler does not finish a kernel that inlines the canonical evaluator
 once per trilinear corner. Read corners in a loop through `TrilinearCorner` in
 `weather-field.glsl`, and keep the number of `WeatherDensityCode` calls small.
+
+## Cloud shadow map cost
+
+Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
+2 cascades, 64 march steps.
+
+- The `Weather` demo eases `ClockTime`, `Cover` and `Density` towards its preset
+  every frame for about 17 s after start or a preset change. Each frame's tiny
+  change rebuilt the map: 55 to 58 rebuilds a second (the stagger's maximum)
+  against 5 in steady state. Holding small sun and cover changes keeps it at 5
+  to 6.
+- One rebuild in `just weather-gpu-bench 1 bench 1280 720 256 busy 512 <profile>`:
+  stratus 5.2 ms before the empty-height skip, 1.42 ms after; cumulus and storm
+  3.7 to 3.9 ms, unchanged. Images of every preset in the GPU profile fixture are
+  identical byte for byte.
+- Most of a cumulus rebuild is the canonical cross-check at coarse or merged
+  pages: eight `WeatherDensityCode` calls a sample. Without it the map cost
+  0.7 ms. Refused, no measurable change: reusing the sample's page for its
+  corners, and caching the eight canonical codes while a ray stays in one cell
+  (rays in a warp leave their cells on different steps).
 
 ## Open work
 

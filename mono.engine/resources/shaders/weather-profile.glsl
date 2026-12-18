@@ -36,6 +36,15 @@ float ProfileDensity(uint profile, float density, float height) {
 	return density;
 }
 
+// Whether `ProfileDensity` is zero at this height for every density, so a
+// march may skip reading the field there. The products repeat
+// `ProfileDensity`'s own factors, which are zero only at these edges.
+bool ProfileEmpty(uint profile, float height) {
+	if (profile == PROFILE_STRATUS) return height <= 0.05 || height >= 0.4;
+	if (profile == PROFILE_STORM) return height <= 0.0 || height >= 1.0;
+	return false;
+}
+
 // Value noise in [0, 1], for presentation detail only. Built on the field's
 // own hash so it needs no texture. Its lattice repeats every 1024 cells, far
 // past a cloud's size, so `WeatherLookOf` can wrap the drift seamlessly.
