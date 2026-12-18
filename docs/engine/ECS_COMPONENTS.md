@@ -296,7 +296,7 @@ state until v0.19.
 | `scene.IKBoneController` | 32 | 8 | yes | yes | . | . | . | The settings every IK bone controller solves with: its target and pole instances, solver, iterations, tolerance, blend weight, and whether it solves itself each presented frame. |
 | `scene.IKCustomChain` | 264 | 8 | yes | yes | . | . | . | An IK chain listed bone by bone, up to 32, in the order a script set it. |
 | `scene.IKHierarchyChain` | 16 | 8 | yes | yes | . | . | . | An IK chain read off the bone tree: a root bone and how many first-child bones below it to follow. |
-| `scene.ImageGraph` | 80 | 8 | yes | . | . | . | . | On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed input overrides and local revision the client watches to resolve ordinary image outputs. |
+| `scene.ImageGraph` | 88 | 8 | yes | . | . | . | . | On an `ImageGraph` instance: the signed graph asset, world-unique key, selected output, typed input overrides and local revision the client watches to resolve ordinary image outputs. |
 | `scene.InputState` | 112 | 8 | yes | yes | . | . | yes | Resource: this host's keyboard, mouse and focus state for the current frame, with last-frame copies and sticky press edges. It is a machine's own input, never another's. |
 | `scene.InsideWorld` | 0 | 1 | . | . | . | . | yes | Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each host; never authored, saved or replicated. |
 | `scene.IntValue` | 8 | 8 | yes | yes | . | . | . | The signed 64-bit integer stored by an `IntValue` instance. |

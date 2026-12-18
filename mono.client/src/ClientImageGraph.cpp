@@ -93,7 +93,10 @@ namespace client {
 						{},
 						InputFingerprint(graph.Inputs),
 						world,
-						graph.Document.empty() ? 0 : std::hash<std::string>{}(graph.Document) | 1,
+						// A row written without the setter has no hash yet.
+						graph.DocumentHash != 0 || graph.Document.empty()
+							? graph.DocumentHash
+							: scene::ImageGraphDocumentHash(graph.Document),
 						{},
 						graph.CacheGeneration
 					};
