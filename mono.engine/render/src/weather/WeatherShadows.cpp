@@ -16,6 +16,13 @@ namespace engine::render {
 		constexpr float MINIMUM_SUN_HEIGHT = .025f;
 		constexpr float FULL_SUN_HEIGHT = .12f;
 		constexpr float MAXIMUM_FOOTPRINT_RATIO = 4.0f;
+		// A held map lags a turning sun by at most this angle and a changing cover
+		// by this fraction of its optical depth. At 0.1 degrees the shadow of a
+		// 1.2 km cloud top under a 50 degree sun moves about 3.5 m, under half a
+		// texel of the 256 texel, 2 km map; a 1 percent optical depth change moves
+		// transmittance by under 0.004.
+		constexpr float HELD_SUN_COSINE = 0.99999848f;
+		constexpr float HELD_DENSITY_FRACTION = 0.01f;
 
 		// The look's drawn band, or the weather's own when the look has none.
 		glm::vec4 DrawnVertical(const WeatherLook &look, const scene::WeatherCompute &controls) {
@@ -157,6 +164,8 @@ namespace engine::render {
 		const WeatherLook &look
 	) {
 		WeatherShadowPlan plan = PlaceCloudShadow(controls, sunDirection, views, look);
+		plan.Sun = sunDirection;
+		plan.Density = appearanceDensity;
 		plan.Enabled = plan.Enabled && controls.Enabled && appearanceDensity > 0;
 		if (!plan.Enabled) return plan;
 		const uint64_t interval = std::max<uint64_t>(
@@ -183,6 +192,15 @@ namespace engine::render {
 		signature = Mix(signature, controls.LodError);
 		plan.Signature = FoldCloudShadowPlacement(signature, plan);
 		return plan;
+	}
+
+	bool
+	HoldsCloudShadowLighting(core::Vector3 heldSun, float heldDensity, core::Vector3 sun, float density) {
+		if (heldSun == sun && heldDensity == density) return true;
+		if (!(heldDensity > 0) || !(density > 0)) return false;
+		if (!(std::abs(density - heldDensity) <= HELD_DENSITY_FRACTION * heldDensity)) return false;
+		const float lengths = heldSun.Magnitude() * sun.Magnitude();
+		return lengths > 0 && std::isfinite(lengths) && heldSun.Dot(sun) >= HELD_SUN_COSINE * lengths;
 	}
 
 	size_t AppendWeatherShadowDemand(

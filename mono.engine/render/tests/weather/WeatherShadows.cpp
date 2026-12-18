@@ -222,6 +222,27 @@ TEST_CASE(
 	CHECK(low.Lighting.Receiver.w < 1);
 }
 
+TEST_CASE("a retained cloud shadow map holds small sun and cover changes", "[render][weather][shadows]") {
+	const core::Vector3 sun{-.3f, -.9f, .1f};
+	const auto turned = [&](float degrees) {
+		const float radians = degrees * 3.14159265f / 180.0f;
+		return core::Vector3{
+			sun.X * std::cos(radians) - sun.Y * std::sin(radians),
+			sun.X * std::sin(radians) + sun.Y * std::cos(radians),
+			sun.Z
+		};
+	};
+	CHECK(HoldsCloudShadowLighting(sun, .5f, sun, .5f));
+	CHECK(HoldsCloudShadowLighting(sun, .5f, turned(.05f), .5f));
+	CHECK(HoldsCloudShadowLighting(sun, .5f, sun * 2.0f, .5f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, .5f, turned(.2f), .5f));
+	CHECK(HoldsCloudShadowLighting(sun, .5f, sun, .504f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, .5f, sun, .51f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, 0, sun, .001f));
+	CHECK_FALSE(HoldsCloudShadowLighting({}, .5f, sun, .5f));
+	CHECK_FALSE(HoldsCloudShadowLighting(sun, .5f, {std::nanf(""), 0, 0}, .5f));
+}
+
 TEST_CASE(
 	"a cloud painted on the sky plans a map that resolves and follows it", "[render][weather][shadows]"
 ) {

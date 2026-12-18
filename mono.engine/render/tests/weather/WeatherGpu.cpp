@@ -753,6 +753,13 @@ static void CheckStaleShadowMapWaitsOneFrame(test::FixtureDevice &fixture) {
 	render();
 	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
 	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
+
+	// Cover eased by a fraction of a percent keeps the map until the next motion step.
+	environment.CloudLayer.Density = .451f;
+	render();
+	render();
+	CHECK(work[RenderCounter::WeatherShadowRebuilds] == rebuilds + 1);
+	CHECK(work[RenderCounter::WeatherShadowStaggered] == staggered + 1);
 }
 
 // Each cloud preset draws its own body profile.

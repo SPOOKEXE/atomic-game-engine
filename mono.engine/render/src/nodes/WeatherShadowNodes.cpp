@@ -51,17 +51,28 @@ namespace engine::render {
 		const core::Vector3 sun{State->Sun.x, State->Sun.y, State->Sun.z};
 		const auto receivers = std::span(views).first(viewCount);
 		const DomeCloudShadowPlan dome = BuildDomeCloudShadowPlan(environment, sun, receivers);
-		const WeatherShadowPlan plan =
-			painted ? dome.Map
-					: BuildWeatherShadowPlan(
-						  controls,
-						  *inputs,
-						  sun,
-						  effectiveDensity,
-						  scene::MixSignature(environment.Clock.Epoch, environment.WeatherHistoryRevision),
-						  receivers,
-						  WeatherLookOf(environment, controls)
-					  );
+		const auto weatherPlan = [&](core::Vector3 planSun, float planDensity) {
+			return BuildWeatherShadowPlan(
+				controls,
+				*inputs,
+				planSun,
+				planDensity,
+				scene::MixSignature(environment.Clock.Epoch, environment.WeatherHistoryRevision),
+				receivers,
+				WeatherLookOf(environment, controls)
+			);
+		};
+		WeatherShadowPlan plan = painted ? dome.Map : weatherPlan(sun, effectiveDensity);
+		// A retained map built from nearly this sun and cover stands in until the
+		// next motion step, so easing either does not rebuild the map every frame.
+		if (!painted && plan.Enabled && !found->Shadows.Contents.Matches(plan.Signature, Live.Command) &&
+			found->Shadows.Held &&
+			HoldsCloudShadowLighting(
+				found->Shadows.HeldSun, found->Shadows.HeldDensity, sun, effectiveDensity
+			)) {
+			auto held = weatherPlan(found->Shadows.HeldSun, found->Shadows.HeldDensity);
+			if (held.Enabled && found->Shadows.Contents.Matches(held.Signature, Live.Command)) plan = held;
+		}
 		if (!plan.Enabled) {
 			found->Shadows = {};
 			return true;
@@ -156,7 +167,7 @@ namespace engine::render {
 											plan,
 											*inputs,
 											controls,
-											effectiveDensity,
+											plan.Density,
 											found->Clock.Buffer
 										);
 		if (!recorded) {
