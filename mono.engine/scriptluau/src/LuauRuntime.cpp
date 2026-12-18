@@ -686,25 +686,6 @@ namespace engine::script {
 		BoundsOf(state).StepsBase = BoundsOf(state).StepsTaken;
 	}
 
-	HostRole ExecutionRole(lua_State *state) {
-		LuauContext &context = ContextOf(state);
-		lua_Debug frame{};
-		for (int level = 0; lua_getinfo(state, level, "s", &frame) != 0; ++level) {
-			if (frame.what == nullptr || std::strcmp(frame.what, "C") == 0 || frame.source == nullptr)
-				continue;
-			if (frame.source == context.LastRoleSource &&
-				std::strcmp(frame.source, context.LastRole->first.c_str()) == 0)
-				return context.LastRole->second;
-			const auto found = context.SourceRoles.find(frame.source);
-			if (found != context.SourceRoles.end()) {
-				context.LastRoleSource = frame.source;
-				context.LastRole = &*found;
-				return found->second;
-			}
-		}
-		return context.Role;
-	}
-
 	std::string ExecutionChunkName(LuauContext &context, std::string_view name, HostRole role) {
 		const std::string chunk =
 			"=" + std::string(name) +

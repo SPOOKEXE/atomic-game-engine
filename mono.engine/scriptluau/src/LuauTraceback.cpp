@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <lstate.h>
 #include <lualib.h>
 #include <new>
@@ -324,6 +325,28 @@ namespace engine::script {
 				(void)ReplaceTraceback(state, index);
 			return (*static_cast<const lua_CFunction *>(lua_touserdata(state, lua_upvalueindex(1))))(state);
 		}
+	}
+
+	// Here rather than beside the role table because it reads the frames
+	// directly. `lua_getinfo(..., "s")` formats a short source name for every
+	// frame it describes, and every instance member access asks for the role.
+	HostRole ExecutionRole(lua_State *state) {
+		LuauContext &context = ContextOf(state);
+		for (const CallInfo *frame = state->ci; frame > state->base_ci; frame--) {
+			if (!isLua(frame)) continue;
+			const TString *named = clvalue(frame->func)->l.p->source;
+			if (named == nullptr) continue;
+			const char *source = getstr(named);
+			if (source == context.LastRoleSource && std::strcmp(source, context.LastRole->first.c_str()) == 0)
+				return context.LastRole->second;
+			const auto found = context.SourceRoles.find(std::string_view(source, named->len));
+			if (found != context.SourceRoles.end()) {
+				context.LastRoleSource = source;
+				context.LastRole = &*found;
+				return found->second;
+			}
+		}
+		return context.Role;
 	}
 
 	bool ReplaceTraceback(lua_State *state, int index) {

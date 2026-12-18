@@ -204,6 +204,49 @@ BENCH("C++ to Luau · 10000 Vector3 Cross and Dot calls", 20) {
 	}
 }
 
+// The shape of a script's vector loop: field reads, arithmetic and a method
+// call on values, with no instance in sight.
+BENCH("C++ to Luau · 10000 Vector3 field reads, sums and Dot calls", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.vector.fields");
+		Consume(
+			Run(store, R"(
+			local a, b, total = Vector3.new(1, 2, 3), Vector3.new(3, 1, 2), 0
+			for _ = 1, 10000 do
+				local d = a - b
+				total += d.X + d.Y + d.Z + d:Dot(b)
+			end
+			assert(total == -30000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
+// What a small per-actor script does each beat: read an attribute, write it
+// back, read a property.
+BENCH("C++ to Luau · 10000 attribute reads and writes", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.attributes");
+		Consume(
+			Run(store, R"(
+			local part = Instance.new('Part')
+			part:SetAttribute('Phase', 0)
+			for _ = 1, 10000 do
+				part:SetAttribute('Phase', (part:GetAttribute('Phase') :: number) + 1)
+				if part.Transparency ~= 0 then part.Transparency = 0 end
+			end
+			assert(part:GetAttribute('Phase') == 10000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
 BENCH("C++ to Luau · 10000 math.streams.axpy calls over 4 values", 20) {
 	Prepare();
 	for (int pass = 0; pass < 20; pass++) {
