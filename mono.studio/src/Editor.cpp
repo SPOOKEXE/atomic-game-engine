@@ -13,6 +13,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/Presentation.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -1967,6 +1968,24 @@ namespace studio {
 		// below then clears exactly what was just sent.
 		{
 			ENGINE_PROFILE_CAT("replication links", engine::core::ProfileCategory::Network);
+			// **A Play authority that no panel shows draws no cloth, soft
+			// bodies or strands, as a server never does.** Its client steps and
+			// draws its own copies, so the authority's meshes were only sent
+			// over the link and written over in the replica, which then rebuilt
+			// its cloth: in ClothBench the links took 20 ms a frame and under 1
+			// without. A panel showing the authority brings them back next tick.
+			std::vector<WorldId> shownWorlds;
+			for (size_t panel = 0; panel <= Extras.size(); ++panel)
+				if (ViewportOpen(panel)) shownWorlds.push_back(ViewportWorld(panel));
+			for (const WorldRun &run : Runs)
+				for (const std::unique_ptr<PlayLink> &link : run.Links) {
+					if (link == nullptr) continue;
+					const WorldId authority = link->AuthorityWorld();
+					const bool withheld = std::ranges::find(shownWorlds, authority) == shownWorlds.end();
+					Universe->Enter(authority, [withheld](const Store &store) {
+						engine::deform::WithholdPresentation(store, withheld);
+					});
+				}
 			ActivePlayLinks.clear();
 			for (WorldRun &run : Runs) {
 				if (effectivelyPaused(run)) {

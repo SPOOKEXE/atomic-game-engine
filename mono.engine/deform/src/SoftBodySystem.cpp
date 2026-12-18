@@ -17,6 +17,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
+#include <engine/deform/Presentation.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -82,6 +83,9 @@ namespace engine::deform {
 			size_t DrawnTorn = 0;
 			// Whether the last draw added the particle spheres.
 			bool DrewParticles = false;
+			// Whether this world has drawn the body, so a step that draws
+			// nothing (`Presentation.hpp`) still gives its Mesh back.
+			bool Drawn = false;
 			// In place: the Mesh's shape as captured before anything was
 			// written, each vertex's local-to-world map this step, whether
 			// the Mesh now holds written positions, and whether this body
@@ -1048,6 +1052,7 @@ namespace engine::deform {
 				Publish(
 					store, job.Body, *step.State, row.PreviewMode, job.Look, job.ShowParticles, row.Thickness
 				);
+			step.State->Drawn = true;
 		}
 
 		// Solves a readied body, after every substep held against the body's
@@ -1574,7 +1579,7 @@ namespace engine::deform {
 		for (auto it = world.Bodies.begin(); it != world.Bodies.end();) {
 			const bool alive =
 				std::any_of(bodies.begin(), bodies.end(), [&](ecs::Entity b) { return b.Id == it->first; });
-			if (!alive && present && store.Alive(it->second.Mesh)) {
+			if (!alive && (present || it->second.Drawn) && store.Alive(it->second.Mesh)) {
 				(void)scene::SetLocalTransparency(store, it->second.Mesh, 0.0f);
 				Restore(store, it->second);
 			}
@@ -1658,7 +1663,7 @@ namespace engine::deform {
 			// Leaving in place, or switched off: the Mesh gets its shape back.
 			if (state.Written && (!row.DeformInPlace || !row.Enabled ||
 								  state.Captured.Editable == ecs::NULL_ENTITY || row.Mesh != state.Mesh)) {
-				if (present) Restore(store, state);
+				Restore(store, state);
 				state.Written = false;
 			}
 			std::vector<Vector3> rest;
@@ -1673,7 +1678,7 @@ namespace engine::deform {
 				}
 				if (state.Captured.Local.empty() || state.Mesh != row.Mesh ||
 					!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) {
-					if (state.Written && present) Restore(store, state);
+					if (state.Written) Restore(store, state);
 					if (!scene::CaptureRestPose(store, row.Mesh, state.Captured)) continue;
 					if (!scene::PoseRest(store, row.Mesh, state.Captured, rest, &state.Linear)) continue;
 				}
@@ -2128,7 +2133,7 @@ namespace engine::deform {
 			ecs::Phase::Simulation,
 			[present, lease = std::make_shared<detail::WorldLease>(&ForgetSoftBodyWorld)](ecs::Store &store) {
 				lease->Note(store.Identity());
-				(void)StepSoftBodies(store, store.Time().Delta, present);
+				(void)StepSoftBodies(store, store.Time().Delta, Presents(store, present));
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);

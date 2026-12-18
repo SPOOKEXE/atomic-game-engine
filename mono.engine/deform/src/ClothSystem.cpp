@@ -13,6 +13,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/ClothSystem.hpp>
+#include <engine/deform/Presentation.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -1294,7 +1295,7 @@ namespace engine::deform {
 					leave,
 					lease = std::make_shared<detail::WorldLease>(&ForgetClothWorld)](ecs::Store &store) {
 				lease->Note(store.Identity());
-				(void)StepClothRun(store, store.Time().Delta, present, leave);
+				(void)StepClothRun(store, store.Time().Delta, Presents(store, present), leave);
 			};
 		}
 	}

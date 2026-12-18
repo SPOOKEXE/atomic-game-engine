@@ -11,6 +11,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>
+#include <engine/deform/Presentation.hpp>
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -603,7 +604,7 @@ namespace engine::deform {
 			ecs::Phase::Simulation,
 			[present, lease = std::make_shared<detail::WorldLease>(&ForgetStrandWorld)](ecs::Store &store) {
 				lease->Note(store.Identity());
-				(void)StepStrands(store, store.Time().Delta, present);
+				(void)StepStrands(store, store.Time().Delta, Presents(store, present));
 			},
 			ecs::SystemOrder{{}, {}, {}, {"physics.simulation", "script-heartbeat"}}
 		);
