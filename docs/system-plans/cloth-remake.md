@@ -1,0 +1,242 @@
+# Cloth remake plan
+
+**Status: proposed.** Branch: new (remake), with faster as second. Checked against
+`21d827ca6` on 2026-12-19.
+
+## Goal
+
+A ball thrown into a cloth net is caught: the anchored edges stay on their posts,
+the middle stretches round the ball and takes its speed, and the ball stays in
+the net or drops out under it, instead of being rammed through or thrown back.
+Every ClothBench station proves one numbered promise and says PASS or FAIL.
+
+| budget | limit | scene, size, machine, build | today |
+|---|---|---|---|
+| anchored particle error | 0.001 studs, every step | any pinned edge, any variant | 0.0000 [M] probe A, B, C |
+| catch depth | ball stops 2.5 studs or less past the net plane | net 8 x 6, 32 x 24 particles, ball 1.6 at 15 and 40 studs/s | 15: -1.04, then thrown back; 40: breaks through [M] probe B15p, B40p |
+| rebound | 15% of entry speed or less | same | 70% [M] B15p |
+| hidden momentum | 0 position shoves a tick | any cloth with `PushParts` | every pushed part shoved [C] `ClothSystem.cpp:859-877` |
+| ClothBench cloth time | `deform.cloth` + `deform.softbody` no more than 1.1 x the baseline on the kept stations | bench server, 300 ticks unpaced, 5 runs, Ryzen 9 9900X | 11.9 ms [M] `cloth-performance.md:94`, load 29 |
+| island build | 50 us a tick | ClothBench, 31 cloths, 120 bricks | does not exist |
+| GPU field | 0.6 ms CPU host, 2 ms GPU a frame | 64 flags of 32 x 32 (65,536 particles), release client | 0.5 ms host per GPU solve [C] `ClothSystem.cpp:118-122` |
+
+Real uses:
+1. A goal net or a cargo net that catches a thrown ball or crate and holds it.
+2. A trampoline or awning that a heap of parts lands on and that throws them back
+   only as much as its material says.
+3. Many flags, banners and curtains that nothing touches: drawn, never decided.
+
+References: Augmented VBD (Giles, Diaz, Yuksel, SIGGRAPH 2025) [W], which the
+rigid solver already uses (`physics/include/engine/physics/Solver.hpp:12-18`); we
+take "one descent can hold rigid and particle rows" as a rival, not the plan.
+XPBD rigid bodies (Mueller et al. 2020) [W]: we take two-way coupling through
+position corrections turned into velocities; we leave its rigid integrator.
+
+## Decisions for you
+
+| # | question | recommended | if not |
+|---|---|---|---|
+| D1 | Rewrite the particle solver from nothing, or remake what is broken? | Remake what is broken. The probe shows the pins hold to 0.0000 studs in six variants; the faults are the demo's kinematic ball, the coupling, the tear rule and the catch material. 13,378 lines of solver with bit-exact tests stay | A full rewrite adds about 10 slices and loses the measured speedups in `cloth-performance.md` (ClothBench tick 98.9 to 32.3 ms) until they are redone |
+| D2 | What does the net do? | Two stations: a catch net (no tearing, holds the ball) and a tear wall (a fast ball cuts a clean hole, the scrap falls free) | One station that tears: a slow ball is caught, a fast ball tears through |
+| D3 | GPU for cloth that pushes parts? | No. Cloth that touches a movable body decides the tick, and a server has no GPU (`placement` rule, `deform/AGENTS.md` last rule). The GPU gets every island with no movable body, and more settings than today | A client-only GPU cloth that pushes parts: client and server disagree on where the ball is |
+| D4 | Keep ClothBench's other stations? | Keep all 15, replace the net, add catch net, tear wall, shared ball and flag field. Baseline once, then compare | A new bench from nothing: `cloth-performance.md` and `just cloth-capture` lose every comparison |
+| D5 | Should ClothBench fail a run? | Yes: each station prints PASS or FAIL; a new `[slow]` e2e case loads it and fails on any FAIL | It stays a show piece, and nothing catches the next break |
+| D6 | One solver for cloth and rigid bodies (cloth particles as AVBD blocks)? | Not now: VBD cloth costs 7 times XPBD on the CPU (64 x 64: 12.5 ms against 1.8 ms, `cloth-performance.md:67-71`) | Islands with a ball would run in the rigid solve; the 7 x lands on every caught ball |
+
+Assumed, say if wrong:
+- "The cloth wall" is the net station (`ClothBench.luau:281-302`). No station is named wall.
+- The thrown ball is an unanchored part with a real mass, thrown by script velocity.
+- Cloth stays simulated on both server and client from the same rows and is never sent (`cloth-performance.md:13-16`).
+- Units are world units (studs); physics comments say metres for the same numbers.
+
+## Known
+
+| # | part | where | gives | must change |
+|---|---|---|---|---|
+| K1 | Net station | `examples/assets/scripts/ClothBench.luau:281-302, 1447-1459` | Ball `Anchored = true` (`:113`), position set each heartbeat from z +18 to -18 at 15 or 80 studs/s, `PushParts` off, `TearStretch` 1.35, Fixed lattice | Replace (D2) |
+| K2 | Hard pins | `deform/src/ParticleSystem.cpp:332-337, 376-383`; VBD `VertexBlockDescent.cpp:456-460` | Strength 1 puts the particle on its target with weight 0 and sets both positions | Keep; partial strength is a per-substep lerp, not a compliance |
+| K3 | Probe runs | scratch `probe/*.luau` on the release client | Edges 0.0000 drift in all runs; kinematic ram carries 169 to 239 particles up to 18.8 studs behind the posts; a 13 stud snap back in one frame; dynamic ball with `PushParts` off is not slowed (15 stays 15, 40 stays 40) | Cause list, not code |
+| K4 | Tear rule | `ParticleSystem.cpp:284-296` | Only Stretch and Seam links tear, once a step at its end | Shear and Bend links crossing a torn cell must tear too |
+| K5 | Torn drawing | `ClothSystem.cpp:656-671` | A triangle with a torn edge is not drawn | Keep; with K4 fixed the scrap also falls away |
+| K6 | Catch material | `deform/src/Lattice.cpp:34-71` | Fixed: tether slack `0.005 + 0.5 e^2` (1.6% at Elasticity 0.15), stretch limit `0.01 + 0.2 e^2` | The net cannot bag; a catch needs slack and damping |
+| K7 | Two collider gathers | `ClothSystem.cpp:495-603`, `PartColliders.cpp:23-94` | Same logic twice; a whole `store.Query<Transform,Collider,Bounds>` walk per group per tick. `PartColliders` also serves strands (`StrandSystem.cpp:502`) and soft bodies (`SoftBodySystem.cpp:9`); it reads `physics::LinearVelocity` (`:100`) | One gather through the physics index, for all three callers |
+| K8 | Shapes cloth sees | `ClothSystem.cpp:551-567` | Sphere, cylinder as capsule, box; a hull, mesh or compound is its `Collider::Extent` box | Hulls by `physics::ClosestPointOn` (`physics/include/engine/physics/Query.hpp:478`, threadsafe) |
+| K9 | Pushable mass | `ClothSystem.cpp:568-589` | Mass only if `PushParts`, Dynamic and `Simulated`; spin only for a Box or Sphere outside a weld | Keep the test; take mass and inertia of the assembly |
+| K10 | Push inside cloth | `ParticleSystem.cpp:568-575, 860-876, 279-283` | Contact moves the shape by its inverse-mass share; impulse = shoves x m / dt | Velocity-level impulse; no position effect |
+| K11 | Write back | `ClothSystem.cpp:843-880` | `physics::ApplyImpulse` and `ApplyAngularImpulse`, then `scene::BulkMoveTo` by the shove | Delete the shove; physics rule 7 says impulses only (`physics-expansion.md:163-165`) |
+| K12 | Tick order | phases `ecs/include/engine/ecs/Scheduler.hpp:36-52`; edges `ClothSystem.cpp:1311`, `SoftBodySystem.cpp:2133`, `StrandSystem.cpp:608`; `physics/src/Pipeline.cpp:188-216` | `physics.simulation` (integrate, sweep, `SyncBroadphase`), then `script-heartbeat`, then `deform.cloth`, `deform.softbody`, `deform.strands` (each after only the first two; `ClothHandoff` orders cloth before soft bodies), then `physics.contacts` | Keep; the index is older than the script's moves (U5) |
+| K13 | Push API | `physics/include/engine/physics/BodyMotion.hpp:49-100` | `ApplyImpulse`, `...AtPosition`, `...Angular`; refused for Static or Anchored | Use as is; no constraint rows API |
+| K14 | Rigid islands | `physics/src/SolveOrder.cpp:73-123` | Union-find with path halving, canonical by lowest body, rebuilt each step; static and kinematic join nothing | Copy the pattern for cloth islands |
+| K15 | Group barrier | `ClothSystem.cpp:793-837, 1085-1104, 1129` | `MeetsPushed` AABB test serialises groups that may meet one pushed part; others in `Jobs::For` | Replace by islands |
+| K16 | Sheets in a group | `deform/src/LinkBatches.hpp:126` (`LinkOrder`), `ParticleSystem.cpp:391-411` | Union-find of a group's links into shares of 3,000 links or more, only with no colliders | Keep inside an island |
+| K17 | Cloth beside soft bodies | `deform/src/ClothHandoff.hpp:1-17`; `SoftBodySystem.cpp:1280, 1547` | Last cloth solve overlaps the soft bodies while `ClothMayReach` finds no shared part | Keep; islands feed `ClothMayReach` |
+| K18 | GPU cloth | `render/src/compute/ClothStage.cpp:379-413`; `ClothSystem.cpp:905-931` (`DeviceMaySolve`) | XPBD by colour, one-way colliders, readback frames late, client only; refused for edge contact, `ShowParticles`, Spring, self collision, tear, `PushParts`, pinned particles, non-default inertia, `UVMode` not Rest, VBD | Widen to every island with no movable body; each refusal kept or removed by name |
+| K19 | GPU hysteresis | `ClothSystem.cpp:118-122, 1079-1080` | 1,024 eligible particles to enter, 512 to stay, counted per world | Keep |
+| K20 | Tests | `deform/tests/ClothSystem.cpp:71, 735, 1006, 1070`; `ParticleSystem.cpp:204, 329-363` | Net test checks no edges and accepts dragging; momentum test checks only `total.Y > 0.1` | New catch, tear and momentum promises |
+| K21 | No ClothBench test | `examples/tests/e2e/DeformDemos.cpp:149-284` | Covers Cloth and SoftBodies only | Add a ClothBench case (D5) |
+| K23 | MeshCloth push | `SoftBodySystem.cpp:1018-1025, 1487` | MeshCloth's own `PushParts`: `ApplyImpulse`, then `BulkMoveTo` | Same change as K11 |
+| K24 | Cloth ordering by drawn cloth | `ClothSystem.cpp:886-903` (`FollowsDrawnCloth`), `:803-805`, `:1203-1207` (deform colliders) | Groups whose anchors or colliders follow a lattice, tracked vertex or deform collider group run in order | Becomes an island edge |
+| K25 | Worker count | flag `engine.jobs.workers` (`parallel/src/Settings.cpp:11`) | Sets the pool size | Used by the S6 hash check |
+| K22 | Replication | `mono.server/src/Simulation.cpp:91-93`; `mono.client/src/Replicated.cpp:932-938` | Both sides step cloth; particles never sent | See U9 |
+
+Counts: `wc -l mono.engine/deform/src/*` gives 13,378 lines in 43 files; `GetParticles()` on the net returns 768 [M]. ClothBench has 15 stations (`ClothBench.luau:2-58`, header).
+
+## Unknown
+
+| # | question | matters because | probe | settles | answer |
+|---|---|---|---|---|---|
+| U1 | Why does a caught ball come back at 70%? | Decides if S1 is material or coupling | S1 test: log the stretch energy and the ball's dv a substep; vary `SpringDamping` 0 to 1000 and impulse from shove/dt against velocity only | Energy in links: material and damping. Energy from the shove/dt term: S2 first | open |
+| U2 | Does a heap stay at rest on the trampoline without the shove? | The shove may hide sinking | Delete the `BulkMoveTo` in K11, run the `ClothSystem.cpp:1006` and `:1070` cases | Pass: delete in S2. Fail: the impulse carries the correction velocity, tested again | open |
+| U3 | Does the rigid solve undo cloth's impulse on a ball that also lies on the floor? | Ball jitters in a low net | S2 test: ball resting in a net 0.2 studs over the floor, 300 ticks, ball speed | Under 0.05 studs/s: done. Over: cloth rows go to the rigid solve (D6 rival) | open |
+| U4 | How many islands and how big in ClothBench? | Sizes the job split | Count in S6 with the new counter | Any island over 50% of cloth time: split it inside (K16) | open |
+| U5 | Does `physics::OverlapBox` see a part the script moved this tick? | `SyncBroadphase` runs before `script-heartbeat` (K12): handles and posts may be a tick stale | S5 test: move a part in the heartbeat, query in `deform.cloth` | Stale: add the script-moved set from `Transform` change marks to the query | open |
+| U6 | What does `ClosestPointOn` cost a particle on a hull? | 2,376 particles against hulls a substep | Time 10,000 calls on one hull in a test | Over 0.2 us: hull tests only on the near list (`NearLists`) | open |
+| U7 | What does the GPU cost at 64 x 32 x 32? | GPU field budget | `just device-cloth-bench`, rows 32x32 and 128x32 | Over 2 ms: fewer substeps on the device | open |
+| U8 | Does a ball held in a net ever sleep? | Cloth never sleeps (`cloth-performance.md:150`), so a held ball keeps its island awake | S2 test: ball `Motion` after 5 s held | Awake costs only that island; accept and record | open |
+| U9 | Does a client push a replicated ball it does not own? | Client and server would disagree | Read `Simulated` on a replicated body in `mono.client/src/Replicated.cpp`; a host test with one ball | Client pushes: cloth treats parts not simulated here as kinematic | open |
+
+## Joins
+
+| kind | from | to | what crosses | owner | when | if missing or stale |
+|---|---|---|---|---|---|---|
+| join | physics index | cloth gather (new, one path) | colliders overlapping an island's swept box | physics writes, cloth reads | `deform.cloth`, after `script-heartbeat` | U5: script-moved parts added from change marks |
+| join | cloth | `physics::ApplyImpulse` | linear and angular impulse a body a tick | cloth writes `Motion` | end of each island, in island order | body gone or Anchored: refused, counted |
+| link | `ClothAnchor.Target` | Transform | entity handle | scene | each step | target gone: anchor dropped (`ClothSystem.cpp:1134-1138`), now counted and warned once |
+| link | anchor or collider on another cloth (K24) | that cloth's particles | lattice, tracked vertex or triangle | cloth | each step | both cloths in one island, the followed one first |
+| join | `DeformColliderGroup` | island | authored shapes (`DeformColliders.cpp:15-50`) | scene | each step | groups sharing one are one island |
+| join | MeshCloth (K23) | `physics::ApplyImpulse` | as cloth | soft body step | its finish | same rules as cloth |
+| map | GPU sheet | CPU `System` | `scene::TakeDeviceClothReturns`, `Device.Accept` (`ClothSystem.cpp:1081-1083`) | cloth | when an island gains a body | the CPU resumes from the last return; frames old, counted |
+| join | world origin | particles | `world::RegisterOriginShift("deform.cloth")` (`ClothSystem.cpp:1304`) | world | on shift | unchanged |
+| join | step capture | tests, replay bench | `test.cloth-step-capture` (`StepCapture.hpp:21`), per group | cloth | each step | captures per island after S6; replay reads both |
+| join | script | lattice | `GetTornCount`, `Reset`, `GetParticles` | script | heartbeat | the PASS checks read these |
+| join | island | `ClothMayReach` | parts an island pushes | cloth | last solve | unchanged rule, island list as input |
+| map | island without movable body | GPU sheet rows (K18) | positions, links, anchors, colliders | cloth | each frame on a client | GPU gone: CPU path; result only drawn |
+| join | cloth | renderer | particle and mesh rows | cloth writes, render reads | after the step | unchanged |
+| join | ClothBench | e2e test | printed PASS and FAIL lines | script | each promise window | no line in time: FAIL |
+| map | `TearStretch` | torn links | Stretch, Shear and Bend of a cell side | solver | end of each substep | old saves: same property, more torn links |
+
+Not touched: save format (no new properties beyond the D2 material), wire format (cloth is not sent), Studio tools, audio, input, strands (they only read colliders, `PartColliders.cpp:23-103`), soft body solver.
+
+## Model
+
+**Rule:** Each tick every cloth belongs to one island, made of the cloths and movable bodies that may reach each other; an island with a movable body is solved on the CPU in the fixed tick and gives bodies only impulses, and an island without one may go to the GPU.
+
+Shape:
+
+```
+physics.simulation -> script-heartbeat -> deform.cloth
+  gather: swept box per cloth -> physics::OverlapBox -> colliders (+ script-moved)
+  islands: union(cloth, body) when boxes meet; union(cloth, cloth) through a shared body
+           canonical id = lowest entity; static and anchored parts join nothing
+  solve: Jobs::For over islands in id order; inside, LinkOrder shares as today
+  finish: in island id order, ApplyImpulse, no Transform writes
+-> deform.softbody (ClothHandoff) -> physics.contacts
+```
+
+A merge needs no state: islands are built fresh each tick, so two nets that catch
+one ball join on the tick their boxes meet and part on the tick they do not.
+The same unit is what a future shard would move whole (`distributed-world-sim.md:264-271`); not built here.
+
+Rivals:
+- Unified AVBD (D6): removes the need for cloth and rigid to agree. Loses on cost now; reopen when VBD cloth is under 2 x XPBD or the fixed tick may use a GPU.
+- Keep `MeetsPushed` barriers: a chain of flushes, no merge, cost grows with groups x pushed parts. Islands give the same serial order where needed and parallel elsewhere.
+- Cloth on the GPU with readback into the tick: breaks rule 5 in `AGENTS.md`; a server has no GPU.
+
+Catch material: a net is a Spring lattice with tether slack from `Elasticity` and a
+strain-rate damping on links, so stretch absorbs energy instead of storing it. The
+gate is the behaviour (P2, P3); the damping form is chosen by S1.
+
+### Use and avoid
+
+| use | pays when | avoid | because |
+|---|---|---|---|
+| `physics::OverlapBox` | always: replaces two store walks | `store.Query` per group | O(all parts) per group (K7) |
+| `physics::ClosestPointOn` | hull, mesh, compound near cloth | box fallback for hulls | wrong shape (K8) |
+| union-find as in `SolveOrder.cpp` | any tick with cloth | AABB barriers (K15) | no merge, serial chains |
+| `ApplyImpulse` | each pushed body | `BulkMoveTo` | rule 7, hidden momentum (K11) |
+| existing XPBD, `LinkBatches`, `SelfGrid` | always | a new solver core | D1 |
+
+## Placement
+
+| data | lives | who marks change | crosses, bytes a frame | decides or only shown |
+|---|---|---|---|---|
+| particles of an island with a body | CPU, `ParticleSystem` | solver | 0 to the GPU | decides |
+| particles of an island without one | GPU `ClothStage` buffers, client | upload on rebuild only | step rows: 6 vec4 a sheet a round plus anchors and colliders (`cloth-common.glsl:22-78`) | only shown |
+| island list | CPU, per tick, per world | built in `deform.cloth` | 0 | decides |
+| impulses | `Motion` rows | cloth at finish | 0 | decides |
+
+| stage | thread or queue | may wait for | grain |
+|---|---|---|---|
+| gather and islands | world's thread | nothing | 1 tick |
+| island solve | `Jobs::For`, one island a job | its own island only | island; inline under 30 us |
+| finish | world's thread, island order | all solves | island |
+| GPU field | graphics queue, client | nothing, readback polled | all sheets |
+
+Determinism: a whole-tick state hash (S6) equal at 1, 3 and all workers. `just cloth-replay-bench` hashes one group's captured steps only, so it cannot show island order.
+
+## Instruments
+
+| counter or span | at which dispatch point | unit | proves |
+|---|---|---|---|
+| `cloth islands`, `cloth largest island` | island build in `deform.cloth` | count, particles | U4, S6 |
+| `cloth island build` span | same | us | island budget |
+| `cloth colliders gathered` | new gather | count a group | K7 gone |
+| `cloth shoves` | finish | count | 0 (P4) |
+| `cloth anchors dropped` | anchor step | count | link join |
+| `cloth anchor error` | anchor step | studs, max | P1 |
+
+All counters on the frame graph as the existing deform spans are (`91a3531ba`).
+A hook `test.cloth-islands` (new, `test.` family, `docs/hooks.toml:106-108`) lets tests
+read the island list and a whole-tick state hash; checked by `just hooks-check`.
+
+## Goes away
+
+| old part | keep, modernise, replace, delete | proof | in slice |
+|---|---|---|---|
+| net station, kinematic ram (K1) | replace | new stations print PASS | S4 |
+| `BulkMoveTo` shove (K11) | delete | U2, trampoline tests pass | S2 |
+| collider gather in `ClothSystem.cpp:495-603` (K7) | delete | one gather, callers listed | S5 |
+| box fallback for hulls (K8) | replace | hull test | S5 |
+| `MeetsPushed` (K15) | replace by islands | hash equal at 1, 3, all workers | S6 |
+| tether-only Fixed net | modernise (material) | P2 | S1 |
+| `cloth-performance.md` numbers | modernise | rebaselined | S8 |
+
+## Slices
+
+Promises: P1 anchors within 0.001 studs. P2 ball at 15 and 40 studs/s stops 2.5 studs
+or less past the plane. P3 rebound 15% or less. P4 0 shoves; ball dv x m equals the
+handed impulse within 1%. P5 no surviving link longer than `TearStretch` x rest x 1.05
+after a step; the torn scrap leaves the ball. P6 two nets that touch one ball are one
+island; hash equal at 1, 3, all workers. P7 ClothBench prints PASS for every station.
+P8 GPU field budget.
+
+| id | what | done when | command | cost limit | stop when |
+|---|---|---|---|---|---|
+| S1 | Catch probe: new case in `deform/tests/ClothSystem.cpp`, the net's sizes, dynamic ball, `PushParts`; sweep `Elasticity` (tether slack), `SpringDamping` and a link damping (new) on a Spring lattice; answers U1 | P1, P2, P3 at 15 and 40 studs/s, XPBD | `just test` (case `ball thrown into an anchored net is caught`) | those 3 knobs, 1 day | rebound over 30% with every setting: do S2 first |
+| S2 | Impulse-only coupling in `ClothSystem.cpp` and MeshCloth (K23): velocity-level impulse, shove deleted, assembly mass; U2, U3, U8 | P4; cases `:1006`, `:1070` and `ParticleSystem.cpp:329` pass with momentum checked | `just test` | trampoline tick no more than 1.1 x | a heap sinks over 0.1 studs: keep correction as velocity, not position |
+| S3 | Tearing: a torn cell side tears its Shear and Bend links, checked each substep | P5 on the existing case `ClothSystem.cpp:735` at 80 studs/s, plus: 1 s after the tear no torn-off particle within 0.5 studs of the ball | `just test` | net step 1.1 x | trampoline or tablecloth stops tearing the same: keep shear tearing for lattices with `TearStretch` only |
+| S4 | ClothBench remake: catch net, tear wall, shared ball (two nets, one ball), PASS or FAIL lines, views in `examples/assets/scripts/client/DemoCameras/ClothBench.client.luau`; e2e case `ClothBench stations pass` in `examples/tests/e2e/DeformDemos.cpp`, `[slow]` | P7: every station prints PASS within 30 s of start; `just typecheck` and `just demo-check` pass | `just test --slow only`; `just demo-check` | e2e case under 60 s on `dev` | a station has no promise: cut it |
+| S5 | One gather through `physics::OverlapBox`, script-moved parts (U5), hulls by `ClosestPointOn` (U6) | `cloth colliders gathered` at most the colliders in reach; hull test: no particle inside a hull | `just test`; `just cloth-capture` | gather no slower than today on ClothBench | `OverlapBox` order changes a station's PASS: keep the old order by sorting by build order |
+| S6 | Islands replace `MeetsPushed` and `FollowsDrawnCloth` ordering; hook and counters; island case in `deform/tests/ClothSystem.cpp` reads the whole-tick hash through the hook with the pool at 1, 3 and all workers | P6; island build 50 us or less | `just test`; `just hooks-check`; bench server with `--flag engine.jobs.workers=N` | `deform.cloth` 1.1 x baseline | hash differs by worker count |
+| S7 | GPU for every island with no movable body: edge contact, `ShowParticles`, Spring on the device; flag field station (8 x 8 poles, 32 x 32 flags, gusting wind); the hidden compare case `render/tests/compute/ClothGpu.cpp:193-224` runs under `--gpu-tests` | P8; compare case within 0.25 studs | `just device-cloth-bench`; `just test --gpu-tests` | host 0.6 ms | host cost over 1 ms: keep refusals |
+| S8 | Three rounds against the budgets; `cloth-performance.md` and `deform/AGENTS.md` updated | every budget row met or the miss written with numbers | `just ab-bench`; `just cloth-replay-bench` | | a round gains under 3% |
+
+Per visible slice (S4, S7):
+- Actors: server script, headless client, windowed client, free camera.
+- Settings with ranges: shot speed 0 to 200 studs/s (0: ball drops into the net; junk clamps), `TearStretch` 0 to 100, `SpringDamping` 0 to 1000, flag count 0 to 256.
+- Walk: open ClothBench in a client, look at the catch net: the ball sinks into the net, the edges stay on the posts, the ball rests or drops out below; the tear wall shows a hole and a falling scrap; the console has only PASS lines.
+
+## Not doing
+
+- Cloth across a shard border (`distributed-world-sim.md:278-279` refuses it); islands are the unit it would move.
+- A GPU fixed tick, or GPU results read by the simulation (D3).
+- Cloth sleep: refused with numbers in `cloth-performance.md:150`.
+- New script API beyond what the stations need.
+
+## Tried and rejected
+
+| idea | number | why | reopen when |
+|---|---|---|---|
+| Kinematic ball through the net | 169 to 239 particles carried 18.8 studs; 13 stud snap [M] | infinite mass can only drag or tear | never for a catch |
+| Stretch limit started from last substep's pulls | yanked cup 1.0 studs against 0.18 (`cloth-performance.md:146`) | drags parts | |
+| Sleep for settled cloth | 3.3 of 30 ms (`cloth-performance.md:150`) | little to gain | more than half of cloths still |
