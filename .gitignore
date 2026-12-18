@@ -37,3 +37,6 @@ __pycache__/
 
 imgui.ini
 
+
+# Build-tree lock from mono.build/NinjaLock.cmake
+.ninja.lock
