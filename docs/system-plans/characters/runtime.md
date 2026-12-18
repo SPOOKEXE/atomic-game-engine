@@ -660,8 +660,8 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
   zero: `input` 84 down to 18 ms a second, `scene.world-origin` 67 down to
   0.2 ms a second (release, headless, 8 s, one run each).
 
-  Left in `CrowdStress`: `CFrame` products in the limb pass (its largest share
-  it), component lookups across both passes, and
+  Left in `CrowdStress`: `CFrame` products in the limb pass (its largest
+  share), component lookups across both passes, and
   `UpdateAccessoryAttachments`, which rebinds every accessory every frame.
 - **Joint chains.** Long joint and weld chains against the 4,096 joint cap
   (`JointChainStress.luau`, `just joint-chain-stress`). The cap degrades, not
