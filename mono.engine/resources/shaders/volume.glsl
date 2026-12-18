@@ -248,10 +248,12 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 
 // The fraction of light that crosses every medium between `point` and a local
 // light at `lightPosition`. This is how a local light casts the shadow of a
-// volume or a cloud onto the medium behind it. Two samples per light keep the
-// cost bounded at sixteen lights and sixty-four view steps.
+// volume or a cloud onto the medium behind it. One sample at the middle of each
+// medium's stretch keeps the cost bounded at sixteen lights and sixty-four view
+// steps: this loop was the largest part of LightingStress's fog, and a second
+// sample changed no pixel of its capture by more than 1 in 255.
 float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
-	const uint SHADOW_STEPS = 2u;
+	const uint SHADOW_STEPS = 1u;
 	vec3 offset = lightPosition - point;
 	float span = length(offset);
 	if (span < 1e-3) return 1.0;

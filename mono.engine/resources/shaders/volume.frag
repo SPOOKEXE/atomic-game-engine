@@ -53,6 +53,9 @@ void main() {
 	// step inside a medium and held between. Each sample loops every light.
 	vec3 heldLocal = vec3(0.0);
 	bool held = false;
+	// Negative until a volume's sun march first runs.
+	float sunHeld[MAX_VOLUMES];
+	for (uint index = 0u; index < MAX_VOLUMES; index++) sunHeld[index] = -1.0;
 	uint lights = MarchedLights(ray, first, last);
 	for (uint stepIndex = 0u; stepIndex < 64u; stepIndex++) {
 		if (stepIndex >= steps) break;
@@ -71,7 +74,12 @@ void main() {
 			if (!Interval(volume, pass.Eye.xyz, ray, maximum, enter, exit) || distanceAlongRay < enter ||
 				distanceAlongRay > exit) continue;
 			float density = DensityAt(volume, volumeIndex, point);
-			float light = hasDirectLight ? LightTransmittance(volume, volumeIndex, point) : 1.0;
+			// The sun's march through this volume runs on even steps and is held
+			// for the odd one after, as local light is. A volume is one stretch
+			// of the ray, so the held value is always its own from the step before.
+			if ((stepIndex & 1u) == 0u || !(sunHeld[volumeIndex] >= 0.0))
+				sunHeld[volumeIndex] = hasDirectLight ? LightTransmittance(volume, volumeIndex, point) : 1.0;
+			float light = sunHeld[volumeIndex];
 			extinction += volume.ExtinctionNoise.x * density;
 			if (refresh && !localSampled && density > 0.0) {
 				local = LocalInScatter(point, lights);
