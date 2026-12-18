@@ -37,6 +37,11 @@ from the same inputs.
   soft bodies on the stepping thread and the body chains wait only for it;
   under a busy pool the caller is one of few threads, so it must not wait on
   or hoard the chains.
+- A second way to find the parts particles meet. Cloth, soft bodies and strands
+  all gather through `CollectPartColliders` (`PartColliders.cpp`): the physics
+  index (`physics::CollidersInBox`) plus every part written since it was synced,
+  since a script's heartbeat moves come after `SyncBroadphase`. A store walk per
+  group is what it replaced; it runs only in a world with no physics index.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

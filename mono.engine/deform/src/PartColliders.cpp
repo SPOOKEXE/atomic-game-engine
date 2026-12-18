@@ -4,10 +4,16 @@
 
 #include "DeformColliders.hpp"
 
+#include <engine/core/types/AABB.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/PhysicsWorld.hpp>
+#include <engine/physics/Query.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Enums.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/WorldMembership.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -18,19 +24,70 @@ namespace engine::deform::detail {
 		// How far from the particles a part's frame is remembered: as far as a
 		// collider may move in a step and still be swept (Settings::SweepLimit).
 		constexpr float PART_SWEEP_REACH = 20.0f;
+
+		// The parts that may be in reach or be remembered, by ascending id:
+		// the still parts the physics index finds in the box, the moving ones
+		// within a sweep's reach of it, what was in reach last step, and every
+		// part written since the index was built. That last is a script's
+		// move in the heartbeat, which runs after `SyncBroadphase`, or a push
+		// from a cloth finished this tick. A still part further out than the
+		// box is not remembered: it can only move by being written, and is
+		// met where it lands on the tick it is.
+		void Candidates(
+			ecs::Store &store,
+			const physics::PhysicsWorld *world,
+			const Vector3 &low,
+			const Vector3 &high,
+			const std::map<uint64_t, CFrame> &last,
+			std::vector<ecs::Entity> &into
+		) {
+			into.clear();
+			// A world with no physics, or one never indexed (a test stepping
+			// deform alone), has every part as a candidate.
+			if (world == nullptr || world->BroadphaseChangeVersion() == 0) {
+				store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
+					[&](ecs::Entity entity, const scene::Transform &, const scene::Collider &, const scene::Bounds &) {
+						into.push_back(entity);
+					}
+				);
+			} else {
+				static thread_local std::vector<ecs::Entity> found(256);
+				const Vector3 sweep(PART_SWEEP_REACH, PART_SWEEP_REACH, PART_SWEEP_REACH);
+				const core::AABB still{low, high}, moving{low - sweep, high + sweep};
+				spatial::QueryResult reached;
+				while ((reached = physics::CollidersInBox(store, still, moving, found)).Overflowed)
+					found.resize(found.size() * 2);
+				into.assign(found.begin(), found.begin() + reached.Written);
+				for (const auto &[id, frame] : last)
+					into.push_back(ecs::Entity{id});
+				if (store.ChangeVersion() != world->BroadphaseChangeVersion()) {
+					for (const ecs::Entity moved : store.ChangedEntitiesOf<scene::Transform>())
+						into.push_back(moved);
+					for (const ecs::Entity resized : store.ChangedEntitiesOf<scene::Collider>())
+						into.push_back(resized);
+				}
+			}
+			std::sort(into.begin(), into.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
+			into.erase(std::unique(into.begin(), into.end()), into.end());
+		}
+
+		bool Outside(const Vector3 &lo, const Vector3 &hi, float r, const Vector3 &low, const Vector3 &high) {
+			return hi.X + r < low.X || lo.X - r > high.X || hi.Y + r < low.Y || lo.Y - r > high.Y ||
+				   hi.Z + r < low.Z || lo.Z - r > high.Z;
+		}
 	}
 
 	void CollectPartColliders(
 		ecs::Store &store,
 		std::span<const Vector3> positions,
-		float margin,
-		ecs::Entity skip,
+		const PartReach &reach,
 		std::map<uint64_t, CFrame> &last,
 		std::vector<Collider> &out,
+		std::vector<ecs::Entity> &parts,
 		float dt
 	) {
 		out.clear();
-		std::map<uint64_t, CFrame> seen;
+		parts.clear();
 		if (positions.empty()) {
 			last.clear();
 			return;
@@ -40,56 +97,95 @@ namespace engine::deform::detail {
 			low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
 			high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
 		}
+		const float margin = reach.Margin;
 		low = low - Vector3(margin, margin, margin);
 		high = high + Vector3(margin, margin, margin);
-		store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
-			[&](ecs::Entity entity,
-				const scene::Transform &transform,
-				const scene::Collider &collider,
-				const scene::Bounds &bounds) {
-				if (collider.Trigger || entity == skip) return;
-				const Vector3 &c = transform.Frame.Position;
-				const float r = std::sqrt(bounds.HalfExtent.MagnitudeSquared());
-				const auto was = last.find(entity.Id);
-				const bool wasNear = was != last.end();
-				// Tested over the box of where it was and where it is.
-				Vector3 lo = c, hi = c;
-				if (wasNear) {
-					const Vector3 &p = was->second.Position;
-					lo = Vector3(std::min(lo.X, p.X), std::min(lo.Y, p.Y), std::min(lo.Z, p.Z));
-					hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
-				}
-				const float memory = r + PART_SWEEP_REACH;
-				if (!(c.X + memory < low.X || c.X - memory > high.X || c.Y + memory < low.Y ||
-					  c.Y - memory > high.Y || c.Z + memory < low.Z || c.Z - memory > high.Z))
-					seen[entity.Id] = transform.Frame;
-				if (hi.X + r < low.X || lo.X - r > high.X || hi.Y + r < low.Y || lo.Y - r > high.Y ||
-					hi.Z + r < low.Z || lo.Z - r > high.Z)
-					return;
-				Collider shape;
-				shape.Frame = transform.Frame;
-				if (wasNear && !SameFrame(was->second, transform.Frame) &&
-					!Jumped(store, entity, was->second, transform.Frame, dt))
-					shape.From = was->second;
-				switch (collider.Shape) {
-				case scene::ShapeKind::Sphere:
-					shape.Shape = ColliderShape::Sphere;
-					shape.Size = Vector3(collider.Extent.X, 0, 0);
-					break;
-				case scene::ShapeKind::Cylinder:
-					// A capsule as wide as the cylinder, its caps inside the ends.
-					shape.Shape = ColliderShape::Capsule;
-					shape.Size =
-						Vector3(collider.Extent.X, std::max(0.0f, collider.Extent.Y - collider.Extent.X), 0);
-					break;
-				default:
-					shape.Shape = ColliderShape::Box;
-					shape.Size = collider.Extent;
-					break;
-				}
-				out.push_back(shape);
+		const physics::PhysicsWorld *world =
+			physics::HasPhysicsWorld(store) ? physics::PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
+		static thread_local std::vector<ecs::Entity> candidates;
+		Candidates(store, world, low, high, last, candidates);
+		std::map<uint64_t, CFrame> seen;
+		for (const ecs::Entity entity : candidates) {
+			// Most candidates are only near: where it is and how big, first.
+			const scene::Transform *transform = store.Get<scene::Transform>(entity);
+			const scene::Bounds *bounds = transform != nullptr ? store.Get<scene::Bounds>(entity) : nullptr;
+			if (bounds == nullptr || entity == reach.Skip) continue;
+			const Vector3 &c = transform->Frame.Position;
+			const float r = std::sqrt(bounds->HalfExtent.MagnitudeSquared());
+			const bool remembered = !Outside(c, c, r + PART_SWEEP_REACH, low, high);
+			// A part that was in reach last step is still swept from there.
+			const auto was = last.find(entity.Id);
+			const bool wasNear = was != last.end();
+			// Tested over the box of where it was and where it is, so a part
+			// that crossed the particles this step is not missed.
+			Vector3 lo = c, hi = c;
+			if (wasNear) {
+				const Vector3 &p = was->second.Position;
+				lo = Vector3(std::min(lo.X, p.X), std::min(lo.Y, p.Y), std::min(lo.Z, p.Z));
+				hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
 			}
-		);
+			const bool near = !Outside(lo, hi, r, low, high);
+			if (!remembered && !near) continue;
+			const scene::Collider *collider = store.Get<scene::Collider>(entity);
+			if (collider == nullptr || collider->Trigger || store.Has<scene::OutsideWorld>(entity)) continue;
+			// Remembered within a sweep's reach, so a fast part arriving next
+			// step is swept from here.
+			if (remembered) seen.emplace_hint(seen.end(), entity.Id, transform->Frame);
+			if (!near) continue;
+			Collider shape;
+			shape.Frame = transform->Frame;
+			if (wasNear && !SameFrame(was->second, transform->Frame) &&
+				!Jumped(store, entity, was->second, transform->Frame, dt))
+				shape.From = was->second;
+			switch (collider->Shape) {
+			case scene::ShapeKind::Sphere:
+				shape.Shape = ColliderShape::Sphere;
+				shape.Size = Vector3(collider->Extent.X, 0, 0);
+				break;
+			case scene::ShapeKind::Cylinder:
+				// A capsule as wide as the cylinder, its caps inside the ends.
+				shape.Shape = ColliderShape::Capsule;
+				shape.Size =
+					Vector3(collider->Extent.X, std::max(0.0f, collider->Extent.Y - collider->Extent.X), 0);
+				break;
+			default:
+				// A hull, mesh or compound meets particles as its box.
+				// `physics::ClosestPointOn` on a 6 point hull took 2.3 us a call
+				// on `dev` (cloth-remake.md U6), over the 0.2 us a particle's
+				// substep can spend on one shape.
+				shape.Shape = ColliderShape::Box;
+				shape.Size = collider->Extent;
+				break;
+			}
+			if (const scene::RigidBody *body = reach.Push ? store.Get<scene::RigidBody>(entity) : nullptr;
+				body != nullptr && body->Kind == scene::BodyKind::Dynamic && store.Has<scene::Simulated>(entity)) {
+				// The mass the physics moves it with, which an impulse is
+				// divided by. An anchored part (no `Simulated`) keeps its
+				// authored kind but never moves, so it has none.
+				shape.Mass = std::max(
+					scene::MassOf(
+						*collider,
+						*body,
+						store.Get<scene::PhysicsProperties>(entity),
+						scene::CollisionShapesOf(store)
+					),
+					1e-6f
+				);
+				// One joined to others turns with them, about a centre that is
+				// not its own: left to the joints.
+				shape.Turns = reach.Turns &&
+							  (collider->Shape == scene::ShapeKind::Box ||
+							   collider->Shape == scene::ShapeKind::Sphere) &&
+							  (world == nullptr || world->RigidAssemblyRoot(entity) == ecs::NULL_ENTITY);
+			}
+			// A part with its own friction meets the particles with the mean of
+			// the two (a slippery table, a grippy cup).
+			if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
+				reach.Friction && props != nullptr && props->Custom)
+				shape.Friction = std::sqrt(std::max(*reach.Friction, 0.0f) * std::max(props->Friction, 0.0f));
+			out.push_back(shape);
+			parts.push_back(entity);
+		}
 		last = std::move(seen);
 	}
 

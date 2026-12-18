@@ -43,10 +43,6 @@
 namespace engine::deform {
 
 	namespace {
-		// How far from the cloth a part's frame is remembered: as far as a
-		// collider may move in a step and still be swept (Settings::SweepLimit).
-		constexpr float SWEEP_REACH = 20.0f;
-
 		// How far past the cloth and its thickness parts are gathered.
 		constexpr float PART_REACH = 2.0f;
 
@@ -495,120 +491,6 @@ namespace engine::deform {
 					system.Previous[link.B] = system.Previous[link.B] + taken * wb;
 				}
 			}
-		}
-
-		// The non-trigger parts near the cloth as colliders, each with where it
-		// was at the last step (`LastFrames`, updated here) so it is swept.
-		// With `push`, each dynamic part's collider carries its mass so the
-		// cloth can push it back; `bodies` gets each collider's part.
-		void Collect(
-			ecs::Store &store,
-			GroupState &state,
-			float margin,
-			bool push,
-			float friction,
-			std::vector<Collider> &out,
-			std::vector<ecs::Entity> &bodies,
-			float dt
-		) {
-			bodies.clear();
-			out.clear();
-			std::map<uint64_t, CFrame> seen;
-			if (state.System.Positions.empty()) return;
-			Vector3 low = state.System.Positions[0], high = low;
-			for (const Vector3 &p : state.System.Positions) {
-				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-			}
-			low = low - Vector3(margin, margin, margin);
-			high = high + Vector3(margin, margin, margin);
-			const physics::PhysicsWorld *physicsWorld =
-				push ? physics::PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
-			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
-				[&](ecs::Entity entity,
-					const scene::Transform &transform,
-					const scene::Collider &collider,
-					const scene::Bounds &bounds) {
-					if (collider.Trigger) return;
-					const Vector3 &c = transform.Frame.Position;
-					const float r = std::sqrt(bounds.HalfExtent.MagnitudeSquared());
-					// A part that was in reach last step is still swept from there.
-					const auto last = state.LastFrames.find(entity.Id);
-					const bool wasNear = last != state.LastFrames.end();
-					// Tested over the box of where it was and where it is, so a part
-					// that crossed the cloth this step is not missed.
-					Vector3 lo = c, hi = c;
-					if (wasNear) {
-						const Vector3 &p = last->second.Position;
-						lo = Vector3(std::min(lo.X, p.X), std::min(lo.Y, p.Y), std::min(lo.Z, p.Z));
-						hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
-					}
-					// Remembered within a sweep's reach of the cloth, so a fast part
-					// arriving next step is swept from here.
-					const float memory = r + SWEEP_REACH;
-					if (!(c.X + memory < low.X || c.X - memory > high.X || c.Y + memory < low.Y ||
-						  c.Y - memory > high.Y || c.Z + memory < low.Z || c.Z - memory > high.Z))
-						seen[entity.Id] = transform.Frame;
-					if (hi.X + r < low.X || lo.X - r > high.X || hi.Y + r < low.Y || lo.Y - r > high.Y ||
-						hi.Z + r < low.Z || lo.Z - r > high.Z)
-						return;
-					Collider shape;
-					shape.Frame = transform.Frame;
-					if (wasNear && !detail::SameFrame(last->second, transform.Frame) &&
-						!detail::Jumped(store, entity, last->second, transform.Frame, dt))
-						shape.From = last->second;
-					switch (collider.Shape) {
-					case scene::ShapeKind::Sphere:
-						shape.Shape = ColliderShape::Sphere;
-						shape.Size = Vector3(collider.Extent.X, 0, 0);
-						break;
-					case scene::ShapeKind::Cylinder:
-						// A capsule as wide as the cylinder, its caps inside the ends.
-						shape.Shape = ColliderShape::Capsule;
-						shape.Size = Vector3(
-							collider.Extent.X, std::max(0.0f, collider.Extent.Y - collider.Extent.X), 0
-						);
-						break;
-					default:
-						shape.Shape = ColliderShape::Box;
-						shape.Size = collider.Extent;
-						break;
-					}
-					if (const scene::RigidBody *body = push ? store.Get<scene::RigidBody>(entity) : nullptr;
-						body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
-						store.Has<scene::Simulated>(entity)) {
-						// The mass the physics moves it with, which an impulse
-						// is divided by. An anchored part (no `Simulated`) keeps
-						// its authored kind but never moves, so it has none.
-						shape.Mass = std::max(
-							scene::MassOf(
-								collider,
-								*body,
-								store.Get<scene::PhysicsProperties>(entity),
-								scene::CollisionShapesOf(store)
-							),
-							1e-6f
-						);
-						// One joined to others turns with them, about a centre
-						// that is not its own: left to the joints.
-						shape.Turns = (collider.Shape == scene::ShapeKind::Box ||
-									   collider.Shape == scene::ShapeKind::Sphere) &&
-									  (physicsWorld == nullptr ||
-									   physicsWorld->RigidAssemblyRoot(entity) == ecs::NULL_ENTITY);
-					}
-					// A part with its own friction meets the cloth with the mean of
-					// the two (a slippery table, a grippy cup).
-					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
-						props != nullptr && props->Custom)
-						shape.Friction =
-							std::sqrt(std::max(friction, 0.0f) * std::max(props->Friction, 0.0f));
-					out.push_back(shape);
-					bodies.push_back(entity);
-				}
-			);
-			state.LastFrames.clear();
-			for (auto &[id, frame] : seen)
-				state.LastFrames.emplace(id, frame);
 		}
 
 		// The drawable sits at the particles' centre with the particles' own
@@ -1083,6 +965,8 @@ namespace engine::deform {
 			size_t Finished = 0;
 			std::map<uint64_t, scene::DeviceClothPart> DeviceParts;
 			size_t Sent = 0, Solvable = 0;
+			// Colliders the groups met, summed.
+			size_t Gathered = 0;
 		};
 
 		// The step's end: the device's groups handed on, and its counts.
@@ -1104,6 +988,9 @@ namespace engine::deform {
 				"cloth particles", core::ProfileCategory::Cloth, static_cast<double>(particles)
 			);
 			core::FrameGraph::Count("cloth links", core::ProfileCategory::Cloth, static_cast<double>(links));
+			core::FrameGraph::Count(
+				"cloth colliders gathered", core::ProfileCategory::Cloth, static_cast<double>(run.Gathered)
+			);
 		}
 	}
 
@@ -1251,16 +1138,19 @@ namespace engine::deform {
 			std::vector<ecs::Entity> colliderParts;
 			if (settingsRow.CollideWithParts) {
 				ENGINE_PROFILE_CAT("cloth colliders", core::ProfileCategory::Cloth);
-				Collect(
+				detail::CollectPartColliders(
 					store,
-					state,
-					PART_REACH + settingsRow.Thickness,
-					settingsRow.PushParts,
-					settingsRow.Friction,
+					state.System.Positions,
+					{.Margin = PART_REACH + settingsRow.Thickness,
+					 .Push = settingsRow.PushParts,
+					 .Turns = true,
+					 .Friction = settingsRow.Friction},
+					state.LastFrames,
 					colliders,
 					colliderParts,
 					dt
 				);
+				run->Gathered += colliders.size();
 			} else
 				colliders.clear();
 			const scene::DeformColliderGroup *colliderGroup = store.Get<scene::DeformColliderGroup>(group);

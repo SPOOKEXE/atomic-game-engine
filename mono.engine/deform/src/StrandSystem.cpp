@@ -504,9 +504,16 @@ namespace engine::deform {
 			const bool jumped = outcome != detail::InertiaOutcome::Felt;
 
 			std::vector<Collider> colliders;
+			std::vector<ecs::Entity> colliderParts;
 			if (row.CollideWithParts)
 				detail::CollectPartColliders(
-					store, system.Positions, 2.0f + thickness, parent, set.LastFrames, colliders, dt
+					store,
+					system.Positions,
+					{.Margin = 2.0f + thickness, .Skip = parent},
+					set.LastFrames,
+					colliders,
+					colliderParts,
+					dt
 				);
 			else
 				set.LastFrames.clear();

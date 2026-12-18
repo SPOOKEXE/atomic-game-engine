@@ -552,12 +552,11 @@ namespace engine::deform {
 			);
 		}
 
-		// The non-trigger parts near the body as colliders, each swept from
-		// where it was at the last step (`last`, updated here).
-		// The parts near the body, but `skip` (the part a body is the soft
-		// copy of); with `push`, a dynamic part's collider carries its mass so
-		// the body can push it back. `parts` gets each collider's part, and
-		// `box` the span of the particles the parts were measured against.
+		// The parts near the body as colliders (`CollectPartColliders`), but
+		// `skip` (the part a body is the soft copy of); with `push`, a dynamic
+		// part's collider carries its mass so the body can push it back.
+		// `parts` gets each collider's part, and `box` the span of the
+		// particles the parts were measured against.
 		std::vector<Collider> Colliders(
 			ecs::Store &store,
 			const ParticleSystem &system,
@@ -571,82 +570,23 @@ namespace engine::deform {
 			float dt
 		) {
 			std::vector<Collider> out;
-			parts.clear();
-			std::map<uint64_t, CFrame> seen;
-			if (system.Positions.empty()) {
-				last.clear();
-				return out;
-			}
-			Vector3 low = system.Positions[0], high = low;
-			for (const Vector3 &p : system.Positions) {
-				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-			}
-			box = {low, high};
-			store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
-				[&](ecs::Entity entity,
-					const scene::Transform &transform,
-					const scene::Collider &collider,
-					const scene::Bounds &bounds) {
-					if (collider.Trigger || entity == skip) return;
-					const Vector3 &c = transform.Frame.Position;
-					const float r = Length(bounds.HalfExtent) + margin;
-					if (Remembered(c, r, low, high)) seen[entity.Id] = transform.Frame;
-					// Over the box of where it was and where it is.
-					const auto was = last.find(entity.Id);
-					Vector3 lo = c, hi = c;
-					if (was != last.end()) {
-						const Vector3 &p = was->second.Position;
-						lo = Vector3(std::min(lo.X, p.X), std::min(lo.Y, p.Y), std::min(lo.Z, p.Z));
-						hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
-					}
-					if (hi.X + r < low.X || lo.X - r > high.X || hi.Y + r < low.Y || lo.Y - r > high.Y ||
-						hi.Z + r < low.Z || lo.Z - r > high.Z)
-						return;
-					Collider shape;
-					shape.Frame = transform.Frame;
-					if (was != last.end() && !detail::SameFrame(was->second, transform.Frame) &&
-						!detail::Jumped(store, entity, was->second, transform.Frame, dt))
-						shape.From = was->second;
-					if (collider.Shape == scene::ShapeKind::Sphere) {
-						shape.Shape = ColliderShape::Sphere;
-						shape.Size = Vector3(collider.Extent.X, 0, 0);
-					} else if (collider.Shape == scene::ShapeKind::Cylinder) {
-						shape.Shape = ColliderShape::Capsule;
-						shape.Size = Vector3(
-							collider.Extent.X, std::max(0.0f, collider.Extent.Y - collider.Extent.X), 0
-						);
-					} else {
-						shape.Shape = ColliderShape::Box;
-						shape.Size = collider.Extent;
-					}
-					if (push)
-						if (const scene::RigidBody *rigid = store.Get<scene::RigidBody>(entity);
-							rigid != nullptr && rigid->Kind == scene::BodyKind::Dynamic &&
-							store.Has<scene::Simulated>(entity))
-							// The mass the physics moves it with, which an impulse
-							// is divided by. An anchored part (no `Simulated`) keeps
-							// its authored kind but never moves, so it has none.
-							shape.Mass = std::max(
-								scene::MassOf(
-									collider,
-									*rigid,
-									store.Get<scene::PhysicsProperties>(entity),
-									scene::CollisionShapesOf(store)
-								),
-								1e-6f
-							);
-					// A part with its own friction meets the cloth with the mean of
-					// the two (a slippery table, a grippy cup).
-					if (const scene::PhysicsProperties *props = store.Get<scene::PhysicsProperties>(entity);
-						props != nullptr && props->Custom)
-						shape.Friction =
-							std::sqrt(std::max(friction, 0.0f) * std::max(props->Friction, 0.0f));
-					out.push_back(shape);
-					parts.push_back(entity);
+			if (!system.Positions.empty()) {
+				Vector3 low = system.Positions[0], high = low;
+				for (const Vector3 &p : system.Positions) {
+					low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+					high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
 				}
+				box = {low, high};
+			}
+			detail::CollectPartColliders(
+				store,
+				system.Positions,
+				{.Margin = margin, .Skip = skip, .Push = push, .Friction = friction},
+				last,
+				out,
+				parts,
+				dt
 			);
-			last = std::move(seen);
 			return out;
 		}
 

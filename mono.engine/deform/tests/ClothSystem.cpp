@@ -1592,3 +1592,95 @@ TEST_CASE("a device is given cloth only while it offers, and only cloth nothing 
 		CHECK(particles->Positions[16].Z > 0.3f);
 	}
 }
+
+TEST_CASE("a part a script moves, frees or makes in the heartbeat is met by cloth that tick", "[deform]") {
+	// Three flat sheets held on all sides. On one tick the heartbeat, after
+	// physics has indexed its colliders, puts an anchored part into the first,
+	// a falling one into the second and a new one into the third. Cloth runs
+	// after the heartbeat and must push each sheet out of its part that tick.
+	ecs::Store store{"heartbeat"};
+	ecs::Scheduler scheduler;
+	scene::EnsureClassTree();
+	physics::PreparePhysicsWorld(store);
+	physics::RegisterPhysicsSystems(scheduler);
+	deform::RegisterClothSystem(scheduler, false);
+	scene::PrepareGravity(store);
+	scene::RegisterGravitySystem(scheduler);
+	auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+		REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
+	};
+	const core::Vector3 size(1.2f, 0.6f, 1.2f);
+	auto part = [&](const core::Vector3 &at, bool anchored) {
+		const ecs::Entity made = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(made, scene::WorkspaceOf(store)));
+		write(made, "Size", size);
+		write(made, "CFrame", core::CFrame(at));
+		write(made, "Anchored", anchored);
+		return made;
+	};
+	std::array<ecs::Entity, 3> sheets{};
+	for (size_t k = 0; k < sheets.size(); ++k) {
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		store.GetMutable<scene::ClothGroup>(group)->Gravity = core::Vector3();
+		sheets[k] = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheets[k], group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheets[k]);
+		lattice->Columns = lattice->Rows = 12;
+		lattice->Width = lattice->Height = 4;
+		lattice->Origin =
+			core::CFrame(core::Vector3(20.0f * float(k), 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		for (const scene::ClothEdge edge :
+			 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheets[k]);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+	}
+	// Far from every sheet until the heartbeat moves them.
+	const ecs::Entity still = part(core::Vector3(0, 5, 200), true);
+	const ecs::Entity falling = part(core::Vector3(20, 5, 200), false);
+	const core::Vector3 middle(0, 5, 0);
+	std::array<core::CFrame, 3> placed{};
+	std::array<ecs::Entity, 3> parts{still, falling, ecs::NULL_ENTITY};
+	constexpr int MOVE = 30;
+	int tick = 0;
+	scheduler.Add(
+		"script-heartbeat",
+		ecs::Phase::Simulation,
+		[&](ecs::Store &) {
+			if (tick != MOVE) return;
+			placed = {
+				core::CFrame(middle), core::CFrame(middle + core::Vector3(20, 0, 0)),
+				core::CFrame(middle + core::Vector3(40, 0, 0))
+			};
+			write(still, "CFrame", placed[0]);
+			write(falling, "CFrame", placed[1]);
+			parts[2] = part(placed[2].Position, true);
+		},
+		ecs::SystemOrder{{}, {"physics.simulation"}}
+	);
+	// How many of a sheet's particles lie inside the box at `frame`.
+	auto inside = [&](ecs::Entity sheet, const core::CFrame &frame) {
+		const auto particles = deform::ParticlesOf(store, sheet);
+		REQUIRE(particles);
+		int count = 0;
+		for (const core::Vector3 &p : particles->Positions) {
+			const core::Vector3 local = frame.PointToObjectSpace(p);
+			count += std::abs(local.X) < size.X * 0.5f && std::abs(local.Y) < size.Y * 0.5f &&
+					 std::abs(local.Z) < size.Z * 0.5f;
+		}
+		return count;
+	};
+	for (; tick <= MOVE; ++tick)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	for (size_t k = 0; k < sheets.size(); ++k) {
+		INFO(k);
+		CHECK(inside(sheets[k], placed[k]) == 0);
+	}
+	// And they stayed met: the parts are not let through on later ticks.
+	for (int more = 0; more < 10; ++more)
+		scheduler.Tick(store, 1.0f / 60.0f);
+	CHECK(inside(sheets[0], store.Get<scene::Transform>(parts[0])->Frame) == 0);
+	CHECK(inside(sheets[2], store.Get<scene::Transform>(parts[2])->Frame) == 0);
+}
