@@ -33,6 +33,10 @@ from the same inputs.
   in `SoftBodySystem.cpp`. The cloth step's last solve runs beside the soft
   bodies (`ClothHandoff.hpp`) only while `ClothMayReach` finds no soft body that
   may meet or read a part it pushes.
+- A wait inside that joint solve for an item not yet taken. Item 0 readies the
+  soft bodies on the stepping thread and the body chains wait only for it;
+  under a busy pool the caller is one of few threads, so it must not wait on
+  or hoard the chains.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

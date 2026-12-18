@@ -109,6 +109,9 @@ Same bits as solving one by one, at any number of workers, unless it says so.
 | With a server panel open, the play link leaves out what the server draws: a drawable's `Transform`, `Bounds` and `EditableMesh`, and an in-place soft body's picture of its mesh | `replication/Defaults.cpp`, `scene::EditableMeshContentKey` | release studio, headless, server panel open, 900 frames, three interleaved pairs: ClothBench frame 33.4 to 34.5 ms became 19.6 to 21.1, play links 12.1 to 12.7 became 0.62 to 0.66, `Authority::Streaming` 5.6 to 6.0 became 0; Cloth frame 3.1 to 3.6 became 1.6 to 1.8, play links 0.87 to 1.04 became 0.14 to 0.17. `just studio-cloth-play-bench`: 627,280 bytes a tick became 1,337, as a non-presenting server sends |
 | A client keeps its cloth, soft body and strand state across an overlay or promotion, which give its store a new identity with the clock kept | `WorldLease.hpp` | release studio, headless, Play with the default panels (server view open), 30 s, two interleaved pairs, ms a tick: ClothBench client world 15.7 to 16.7 became 8.0 to 9.9, client cloth builds in 29 to 30 frames of the window became 1, frame 56 to 61 ms became 36 to 42; Cloth client world 5.4 to 6.7 became 0.9 to 1.0, builds in 183 to 189 frames became at most 1 |
 | A drawn particle is two octahedra, the one its look does not show shrunk to a point, so touching or not moves vertices instead of recolouring them, which made the renderer build the whole mesh again | `ParticleView` | client ClothBench capped at 60 fps, four pairs, ranges: `mesh-residency` 0.58 to 0.97 ms became 0.44 to 0.45, `cloth finish` 0.71 to 1.05 became 0.59 to 0.63, CPU per drawn frame 5.0 to 10.6 became 3.2 to 3.4 |
+| Soft bodies readied while the cloth's last solve runs: item 0 of the joint solve readies them on the stepping thread, the cloth's groups start at once, and each body's chain waits only for item 0 | `SoftBodySystem` | bench server, ClothBench, 400 ticks, four interleaved pairs beside other agents' builds: `deform.softbody` outside its parallel solve 0.58 to 0.59 ms became 0.05, the span 9.95 to 10.27 ms became 9.57 to 9.66; every captured step of 600 ticks the same file for file |
+| A soft body's picture (its drawn vertices, a body in place's mesh-space vertices, its particles' looks) made on the worker that solved its chain, and its triangles listed only when its mesh is built again | `SoftBodySystem` | release studio, headless, ClothBench Play, three interleaved pairs: the stepping thread's `soft body finish` 0.45 to 0.52 ms of CPU a tick (mean) became 0.39 to 0.46; every drawn mesh, normal, box and revision over the soft body tests the same |
+| Both, as they ship | `SoftBodySystem` | release studio, windowed 1280 x 720, default Play layout (server view open), 60 tps, 900 frames, seven interleaved pairs, load about 11: `deform.softbody` (the worse of the two worlds each frame) p50 2.50 to 2.82 ms became 1.56 to 1.93, mean 2.84 to 4.21 became 2.17 to 2.51; frame time moved within its noise (mean 36 to 45 ms either way) |
 
 Results that differ from the one by one solver:
 
@@ -142,6 +145,16 @@ Results that differ from the one by one solver:
   not settled) though the run does 0.5% fewer instructions. The cover is links,
   self contact and its two shapes, each about a third; its particles are all
   touching the ball, so most of that is real contact.
+- `deform.softbody` waits for the cloth more than for its own bodies. Its
+  joint solve holds the cloth's last solve, and in ClothBench that is the
+  trampoline's group: on a bench server it took 9 to 11 ms and the solve as
+  long, while the longest body chain (the cover) took 4 to 5. In headless
+  Studio Play, thread CPU over 1,122 ticks, the longest cloth group's p50 was
+  5.8 ms and the cover's 4.7; the cover was the longer in 8% of ticks. Faster
+  soft bodies only shorten the span in those ticks, or where the cloth is not
+  handed over. What is left of the soft bodies on the stepping thread is
+  drawing: in a presenting world about 0.4 ms a tick, of it about 0.19 the
+  normals (`RecalculateEditableMeshNormals`) and 0.14 the vertex writes.
 - `deform.cloth` leaves its last solve to `deform.softbody`, registered right
   after it in every host, and the two solve side by side. The soft bodies are
   then readied before the cloth's pushed parts move, so `ClothMayReach` lets it
@@ -172,6 +185,7 @@ Results that differ from the one by one solver:
 | A body's volumes read and written as 16 byte places | Same bits and no faster: every tetrahedron waits on the one before through the centre, about 100 cycles each, store forwarding or not |
 | Stretch limit batches passed over while none of their particles moved | 61% of the trampoline's batches pull on every pass and 86% of the idle ones have a moved neighbour, so it would save little |
 | Two icosahedra a drawn particle for its two looks | Twice the corners to send each step: in four client pairs `mesh-residency` went from 1.0 to 1.7 ms to 1.5 to 2.8 and `cloth finish` from 1.1 to 1.5 ms to 1.5 to 2.6. A recolour costs more than a move, but a move of twice the corners costs more again |
+| Drawing a presenting world's soft bodies inside the joint solve, on the stepping thread once their chains were done | Item 0 then waited for the cover and solved chains itself; with Studio's two worlds sharing the pool the caller took nearly every chain, and `deform.softbody` p50 went from 6.3 ms to 12.1 to 12.6 (three headless pairs) |
 
 ## Tools
 
