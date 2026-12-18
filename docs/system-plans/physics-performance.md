@@ -81,10 +81,54 @@ ticks.
 Making a settled heap sleep is the only change worth more than a few percent, and
 it changes behaviour, so it was not made here. The candidates: let a body that has
 rested half a second sleep inside an island whose other bodies still move, waking
-through `SleepGroups::Disturb` as now; or find why loaded columns on the floor keep
-sliding at 5 to 8 cm/s (the pile's own pressure against friction, or the solver
-not converging over 15 iterations on a heap 15 blocks deep). Either needs
-`just physics-rigid-quality` and `tests/SolverQuality.cpp` to stay green.
+through `SleepGroups::Disturb` as now; or stop what keeps the heap moving (below).
+Either needs `just physics-rigid-quality` and `tests/SolverQuality.cpp` to stay
+green.
+
+### Why the heap keeps moving
+
+Played from the start in the stress replay bench (30 Hz, 4 workers) to tick 1200
+with throwaway switches, counting each tick the bodies over 0.05 m/s:
+
+| run | asleep at 1200 | moving a tick, last 300 ticks |
+|---|---|---|
+| as shipped | 4 | 144 |
+| 40 iterations from tick 450, after the heap formed | 3 | 114 |
+| 6 settling sweeps instead of 2 | 0 | 174 |
+| friction halved / doubled / off | 11 / 72 / 0 | 113 / 515 / 4,774 |
+| no position recovery | all, by tick 700 | 0 |
+| 40 iterations from the start | all, by tick 200 | 0 |
+
+- It is not slow convergence of a heap that has formed: 40 iterations once the
+  heap is down barely change it. 40 iterations from the start keep the lattice
+  standing as columns, which sleep; that is another scene, not a fix.
+- Friction is not too weak: halving and doubling it leave the heap moving.
+- Position recovery is what keeps it going. Without it the heap sleeps, but the
+  landing's overlaps stay (p99 26 cm, worst 68 cm), so it cannot go. With it, the
+  overlaps unwind very slowly: p99 9 cm at tick 100, 1.6 cm at tick 800, and about
+  2,000 bodies still more than 5 mm into a neighbour at tick 1000. Six settling
+  sweeps unwind them faster (p90 0.9 mm by tick 1200) and still do not stop the
+  heap.
+- The movers are not the deeply overlapped bodies (their share of movers matches
+  their share of the heap), and they come in bursts of 45 to 290 a tick, spread
+  over every height. Blocks slide at 0.1 to 0.6 m/s, some near the walls fall
+  at 2 m/s at 30 s. It looks like small avalanches set off by recovery reshaping
+  the pile, but that is a guess, not shown.
+
+No change was made. The next test is whether recovery that never moves a body
+across its contacts' normals (or only out of overlap gained this step) lets the
+heap settle with the landing overlaps still unwound.
+
+### The static set in small demos
+
+`physics.sync-statics` in StressScripts, ServerDefault and Rings is not a
+resync of an unchanged set. Counted on the bench server: every anchored part
+those scripts move is a real move (StressScripts 5,000 rewrites a tick,
+ServerDefault and Rings 512, none of them the same entry as before), and the
+sync is already driven by the store's change list. A flat profile of
+StressScripts over 300 ticks puts the whole static sync near 3.5% of user
+cycles (`WriteEntry` 1.5%, `ById` sorting 0.7%, the sync 0.6%), against 11% in
+the Luau interpreter alone. About 0.23 µs a moved part. Nothing was changed.
 
 ## Third round
 
