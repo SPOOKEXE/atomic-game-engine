@@ -4,6 +4,7 @@
 #include "fixtures/ConstraintWorld.hpp"
 
 #include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/Solver.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -265,4 +266,66 @@ TEST_CASE("sleeping sets keep their bodies and contacts through joins and renumb
 	CHECK(sleep.Live == sets.size());
 	// Slots are used again, so the table is the size of its busiest moment.
 	CHECK(sleep.Bodies.size() < next / 4);
+}
+
+TEST_CASE("with sleep in moving islands, a still column sleeps beside a sliding box", "[physics][sleep]") {
+	// A heavy plank with a column at one end and a box sliding along the other:
+	// one island, part of it still. Off, the column waits for the box. On, it
+	// sleeps while the plank, which the box touches, stays awake between them;
+	// the box ends where it would have; and a blow on the column or a shove of
+	// the plank under it wakes it.
+	enum class Then { Settle, Strike, Shove };
+	struct Run {
+		bool PartSlept = false;
+		bool Woke = false;
+		core::Vector3 SliderEnd;
+	};
+	const auto play = [](float rate, bool on, Then then) {
+		Yard yard(rate);
+		physics::SetSleepInMovingIslands(yard.Store, on);
+		const ecs::Entity plank = yard.Box({0, 0.25f, 0}, {3, 0.25f, 1}, 50.0f);
+		std::vector<ecs::Entity> column;
+		for (int at = 0; at < 3; at++)
+			column.push_back(yard.Box({2.4f, 1.0f + static_cast<float>(at), 0}, HALF, 1.0f));
+		const ecs::Entity slider = yard.Box({-2.4f, 1.0f, 0}, HALF, 1.0f);
+		yard.Store.Set(slider, scene::Motion{{5, 0, 0}, {}});
+		Run run;
+		for (float spent = 0.0f; spent < 1.5f && !run.PartSlept; spent += yard.Delta) {
+			yard.Step(10.0f);
+			run.PartSlept = yard.Awake(column) == 0 && !yard.Physics().Sleeping(plank) &&
+							yard.Velocity(slider).Magnitude() > 0.5f;
+		}
+		if (then == Then::Shove) {
+			if (!run.PartSlept) return run;
+			REQUIRE(physics::ApplyImpulse(yard.Store, plank, {0, 0, 25}));
+			for (int step = 0; step < 3 && !run.Woke; step++) {
+				yard.Step(10.0f);
+				run.Woke = yard.Awake(column) == column.size();
+			}
+			return run;
+		}
+		yard.Settle();
+		run.SliderEnd = yard.Frame(slider).Position;
+		if (then == Then::Strike) {
+			const ecs::Entity ball = yard.Box({5, 3.0f, 0}, {0.25f, 0.25f, 0.25f}, 1.0f);
+			yard.Store.Set(ball, scene::Motion{{-8, 0, 0}, {}});
+			for (float spent = 0.0f; spent < 1.0f && !run.Woke; spent += yard.Delta) {
+				yard.Step(10.0f);
+				run.Woke = yard.Awake(column) == column.size();
+			}
+		}
+		return run;
+	};
+	for (const float rate : RATES) {
+		INFO("rate " << rate);
+		const Run off = play(rate, false, Then::Settle);
+		const Run on = play(rate, true, Then::Strike);
+		const Run shoved = play(rate, true, Then::Shove);
+		CHECK_FALSE(off.PartSlept);
+		CHECK(on.PartSlept);
+		CHECK((on.SliderEnd - off.SliderEnd).Magnitude() < 0.05f);
+		CHECK(on.Woke);
+		CHECK(shoved.PartSlept);
+		CHECK(shoved.Woke);
+	}
 }

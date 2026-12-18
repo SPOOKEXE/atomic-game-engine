@@ -397,6 +397,116 @@ namespace engine::physics {
 		}
 	}
 
+	void SettlePartsOfIslands(
+		PhysicsWorld &world,
+		RigidSolverState &state,
+		std::span<const float> rest,
+		std::span<const float> islands,
+		std::span<const uint32_t> sleeping,
+		float delta,
+		std::vector<uint32_t> &groups
+	) {
+		groups.assign(rest.size(), 0);
+		const RigidBlocks &blocks = state.Blocks;
+		const BlockOrder &order = state.Order;
+		const uint32_t movable = order.MovableSlots;
+		const std::vector<SolverBody> &bodies = PipelineInternals::Bodies(world);
+		const std::vector<ContactManifold> &touching = PipelineInternals::Manifolds(world);
+		const std::vector<SolverManifoldIndex> &solved = PipelineInternals::SolverManifoldOrder(world);
+		const std::vector<ContactResponse> &responses = PipelineInternals::SurfaceState(world).Responses;
+		std::vector<uint32_t> &root = state.PartRoot;
+		std::vector<uint8_t> &edge = state.PartEdge;
+		root.resize(movable);
+		edge.resize(movable);
+		const auto rested = [&](uint32_t slot) {
+			return slot < movable && rest[order.Body[slot]] >= SLEEP_SETTLE_SECONDS;
+		};
+		// A rested body touching a mover stays awake as the part's edge: a mover
+		// touching a sleeper wakes its whole set, so a part that bordered the
+		// moving bodies would be woken the step after it lay down.
+		const auto still = [&](uint32_t slot) { return rested(slot) && edge[slot] == 0; };
+		const auto find = [&root](uint32_t slot) {
+			while (root[slot] != slot) {
+				root[slot] = root[root[slot]];
+				slot = root[slot];
+			}
+			return slot;
+		};
+		for (size_t island = 0; island < islands.size(); island++) {
+			// A whole island at rest is `SettleIslands`'. Joints keep their
+			// bodies solved together.
+			if (islands[island] >= SLEEP_SETTLE_SECONDS) continue;
+			const BlockIsland &range = blocks.Islands[island];
+			if (range.JointCount != 0 || range.ClusterWaveCount != 0) continue;
+			const uint32_t first = range.FirstBody, last = range.FirstBody + range.BodyCount;
+			bool any = false;
+			for (uint32_t slot = first; slot < last; slot++) {
+				root[slot] = slot;
+				edge[slot] = 0;
+				any = any || rested(slot);
+			}
+			if (!any) continue;
+			const uint32_t contactsEnd = range.FirstContact + range.ContactCount;
+			for (uint32_t at = range.FirstContact; at < contactsEnd; at++) {
+				const ContactBlock &contact = blocks.Contacts[at];
+				const bool a = rested(contact.A), b = rested(contact.B);
+				if (a && !b && contact.B < movable) edge[contact.A] = 1;
+				if (b && !a && contact.A < movable) edge[contact.B] = 1;
+			}
+			for (uint32_t at = range.FirstContact; at < contactsEnd; at++) {
+				const ContactBlock &contact = blocks.Contacts[at];
+				if (!still(contact.A) || !still(contact.B)) continue;
+				const uint32_t a = find(contact.A), b = find(contact.B);
+				if (a != b) root[std::max(a, b)] = std::min(a, b);
+			}
+			// Each part's set, kept at its lowest slot.
+			const auto groupOf = [&](uint32_t slot) -> uint32_t & {
+				return state.PartGroup[order.Body[find(slot)]];
+			};
+			state.PartGroup.resize(rest.size());
+			for (uint32_t slot = first; slot < last; slot++)
+				if (still(slot)) state.PartGroup[order.Body[slot]] = 0;
+			for (uint32_t slot = first; slot < last; slot++)
+				if (still(slot) && find(slot) == slot) groupOf(slot) = state.Sleep.Open(delta);
+			for (uint32_t at = range.FirstContact; at < contactsEnd; at++) {
+				const ContactBlock &contact = blocks.Contacts[at];
+				const bool a = still(contact.A), b = still(contact.B);
+				// Two still bodies are one part; a still one and one that cannot
+				// move keep the contact with the part; a still one and an edge
+				// leave it to the edge, which wakes the part by moving.
+				if (a != b && contact.A < movable && contact.B < movable) {
+					const uint32_t sleeper = a ? contact.A : contact.B, neighbour = a ? contact.B : contact.A;
+					state.PartWatches.push_back(
+						PartWatch{bodies[order.Body[sleeper]].Owner, bodies[order.Body[neighbour]].Owner}
+					);
+				}
+				if (!(a && b) && !(a && contact.B >= movable) && !(b && contact.A >= movable)) continue;
+				const size_t source = state.Solid[contact.Source];
+				if (!solved.empty() && solved[source].Speculative) continue;
+				const size_t index = solved.empty() ? source : solved[source].Index;
+				const ContactManifold &manifold = touching[index];
+				uint32_t &group = groupOf(a ? contact.A : contact.B);
+				for (const uint32_t side :
+					 {state.ContactEdges[contact.Source].A, state.ContactEdges[contact.Source].B})
+					if (sleeping[side] != 0) group = state.Sleep.Join(group, sleeping[side]);
+				const std::span<DormantPoint> kept = state.Sleep.Keep(
+					group,
+					manifold,
+					static_cast<uint32_t>(contact.Points),
+					responses.size() == touching.size() ? responses[index] : ContactResponse{}
+				);
+				for (uint32_t point = 0; point < contact.Points; point++)
+					kept[point] = DormantPoint{
+						manifold.Points[point],
+						contact.NormalImpulse[point],
+						{contact.TangentImpulse[0][point], contact.TangentImpulse[1][point]}
+					};
+			}
+			for (uint32_t slot = first; slot < last; slot++)
+				if (still(slot)) groups[order.Body[slot]] = groupOf(slot);
+		}
+	}
+
 	void CompactIslands(RigidSolverState &state) {
 		SleepGroups &sleep = state.Sleep;
 		if (sleep.Merged.size() < islands::SPARE_GROUPS + 2 * sleep.Live) return;

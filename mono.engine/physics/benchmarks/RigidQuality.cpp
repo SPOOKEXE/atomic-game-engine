@@ -35,13 +35,22 @@ namespace {
 		return value ? static_cast<size_t>(std::strtoull(value, nullptr, 10)) : fallback;
 	}
 
+	// `MONO_RIGID_QUALITY_PARTIAL_SLEEP=1` lets still parts of a moving island
+	// sleep (`SetSleepInMovingIslands`).
+	RigidScene Build(RigidLayout layout, size_t count) {
+		RigidScene scene = BuildRigidScene(layout, count);
+		if (Option("MONO_RIGID_QUALITY_PARTIAL_SLEEP", 0) != 0)
+			engine::physics::SetSleepInMovingIslands(*scene.Store, true);
+		return scene;
+	}
+
 	void RunFixture(RigidLayout layout, size_t count, size_t ticks, size_t replay) {
 		using Clock = std::chrono::steady_clock;
 		constexpr size_t TRIALS = 3;
 		const size_t warmups = layout == RigidLayout::Impact ? 8 : 30;
 		std::vector<double> samples;
 		for (size_t trial = 0; trial < TRIALS; ++trial) {
-			RigidScene scene = BuildRigidScene(layout, count);
+			RigidScene scene = Build(layout, count);
 			for (size_t tick = 0; tick < warmups; ++tick) {
 				TickRigidScene(*scene.Store);
 			}
@@ -56,7 +65,7 @@ namespace {
 			return samples[(samples.size() * percent + 99) / 100 - 1];
 		};
 
-		RigidScene scene = BuildRigidScene(layout, count);
+		RigidScene scene = Build(layout, count);
 		const RigidQuality q = InspectRigidScene(scene, layout, replay);
 		std::cout << "rigid-quality layout=" << RigidLayoutName(layout) << " bodies=" << count
 				  << " p50_ms=" << percentile(50) << " p95_ms=" << percentile(95)
