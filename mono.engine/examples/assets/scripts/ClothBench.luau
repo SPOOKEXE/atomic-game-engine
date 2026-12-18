@@ -172,9 +172,43 @@ end
 
 local FLAT = CFrame.Angles(-math.pi / 2, 0, 0)
 
+-- The stations whose cloth this run steps and judges, named in Workspace's
+-- ClothBenchStations attribute ("tablecloth, flag field"); every one when it
+-- is unset. The e2e case runs each in a world of its own, side by side.
+local ONLY: { [string]: boolean }? = nil
+do
+	local listed = workspace:GetAttribute("ClothBenchStations")
+	if type(listed) == "string" and listed ~= "" then
+		local only: { [string]: boolean } = {}
+		for name in string.gmatch(listed, "[^,]+") do
+			only[(string.gsub(name, "^%s*(.-)%s*$", "%1"))] = true
+		end
+		ONLY = only
+	end
+end
+
 -- Prints a station's verdict. The e2e case reads these lines.
 local function Verdict(station: string, ok: boolean, numbers: string)
+	if ONLY and not ONLY[station] then
+		return
+	end
 	print(`{if ok then "PASS" else "FAIL"} {station}: {numbers}`)
+end
+
+-- Which station built each cloth, strand and soft body: the one building
+-- when it was made. `BuildStation` closes the last station and opens the
+-- next (none at the end).
+local stationOf: { [Instance]: string } = {}
+local building: string? = nil
+local function BuildStation(name: string?)
+	if building ~= nil then
+		for _, item in workspace:GetDescendants() do
+			if stationOf[item] == nil and (item:IsA("ClothGroup") or item:IsA("MeshCloth") or item:IsA("MeshSoftBody") or item:IsA("SoftTissue") or item:IsA("ClothStrand")) then
+				stationOf[item] = building
+			end
+		end
+	end
+	building = name
 end
 
 local function Fixed3(x: number): string
@@ -211,6 +245,8 @@ end
 
 Block("Floor", Vector3.new(0, -0.5, 0), Vector3.new(96, 1, 40), GREY)
 
+BuildStation("lengths")
+
 -- Lengths: three bars along X, a sheet 4 wide across each.
 local LENGTHS = Vector3.new(-30, 0, 0)
 local lengthsGroup = Group("Lengths")
@@ -239,6 +275,8 @@ for k, length in { 3, 6, 10 } do
 	sheet.Rigidity = 0.08
 	table.insert(sheets, sheet)
 end
+
+BuildStation("glide")
 
 -- Glide: a sheet whose corners carry it down onto a ball and round it.
 local GLIDE = Vector3.new(-8, 0, 0)
@@ -275,6 +313,8 @@ local function GlideCorner(c: number, t: number): Vector3
 	local rise = 1.25 - 1.25 * math.cos(after * 2 * math.pi / 8)
 	return GLIDE_BALL + spin:VectorToWorldSpace(Vector3.new(x, 0, z)) + Vector3.new(0, 5 - 6 * eased + rise, 0)
 end
+
+BuildStation("rubbing")
 
 -- Rubbing: a strip over a bar, its two ends held below either side.
 local RUB = Vector3.new(-8, 0, -14)
@@ -360,6 +400,8 @@ local function FreeBall(name: string, at: Vector3, color: Color3): Part
 	return ball
 end
 
+BuildStation("catch net")
+
 -- Catch net: a free ball thrown into the net's middle from 1.6 studs in
 -- front of it, every four seconds, at 15 and then 40 studs a second; the
 -- net pushes it (PushParts) and never tears. As the deform case `ball thrown
@@ -420,6 +462,8 @@ local function CatchNetStation(): (number) -> ()
 end
 local CatchNet = CatchNetStation()
 
+BuildStation("tear wall")
+
 -- Tear wall: a Fixed net that tears past 1.35 times its rest length, and a
 -- ball driven along -z through its middle at 80 studs a second every four
 -- seconds (at 15 it only slits it). Judged a second after the shot's first
@@ -462,6 +506,8 @@ local function TearWallStation(): (number) -> ()
 	end
 end
 local TearWall = TearWallStation()
+
+BuildStation("shared ball")
 
 -- Shared ball: two flat nets 4 studs square side by side, half a stud
 -- apart, each in its own group and held on its three outer sides, and a
@@ -543,6 +589,8 @@ local function SharedBallStation(): (number) -> ()
 end
 local SharedBall = SharedBallStation()
 
+BuildStation("metal")
+
 -- Metal and silk: the same sheet, heavy and stiff to stretch, then light.
 local METAL = Vector3.new(32, 0, 0)
 local function Drape(name: string, at: Vector3, color: Color3, mass: number, rigidity: number, material: Enum.Material): (MeshCloth, MeshPart)
@@ -576,6 +624,8 @@ local function Drape(name: string, at: Vector3, color: Color3, mass: number, rig
 end
 local metalCloth, metalBall = Drape("Metal", METAL + Vector3.new(-4.5, 0, 0), Color3.fromRGB(200, 200, 205), 6, 0.04, Enum.Material.Metal)
 local silkCloth, silkBall = Drape("Silk", METAL + Vector3.new(4.5, 0, 0), Color3.fromRGB(230, 90, 150), 0.3, 0.02, Enum.Material.SmoothPlastic)
+
+BuildStation("soft ball")
 
 -- Soft ball: a ball that is soft and loose (it falls and bounces), in a
 -- cover a little larger than it, sewn to it at its poles.
@@ -626,6 +676,8 @@ local THROW_PERIOD = 10
 -- The second row, on a floor of its own behind the first.
 Block("BackFloor", Vector3.new(0, -0.5, 40), Vector3.new(96, 1, 36), GREY)
 
+BuildStation("trampoline")
+
 -- Trampoline: a sheet held along all four sides on a frame, pushing back on
 -- the bricks it meets.
 local TRAMPOLINE = Vector3.new(-30, 0, 40)
@@ -663,6 +715,8 @@ local function FireBrick(k: number)
 	brick:SetLinearVelocity((aim - from).Unit * speed)
 	table.insert(bricks, brick)
 end
+
+BuildStation("tablecloth")
 
 -- Tablecloth: a cloth on a table, four cups resting on it; one edge pulled.
 local TABLE = Vector3.new(-8, 0, 40)
@@ -725,6 +779,8 @@ end
 local cupStart: { Vector3 } = {}
 local tablePhase = ""
 
+BuildStation("layers")
+
 -- Layers: a shirt and a coat of the same mesh dropped over one ball.
 local LAYERS = Vector3.new(12, 0, 40)
 local layerBall = Ball("LayerBall", LAYERS + Vector3.new(0, 2.5, 0), 4, Color3.fromRGB(200, 150, 120))
@@ -755,6 +811,8 @@ for k, spec in LAYER_SPECS do
 	cloth.Parent = plane
 	table.insert(layerCloths, cloth)
 end
+
+BuildStation("pinch")
 
 -- Pinch: one body of two spheres, labelled 1 and 2 in attribute 0's fourth
 -- component, closing until they overlap 0.2, a sheet between them.
@@ -837,6 +895,8 @@ for _, y in { -1.9, 1.9 } do
 	pin.Parent = pinchCloth
 end
 
+BuildStation("spinner")
+
 -- Spinner: a ball on a post, eight strips round its middle with weights.
 local SPIN = Vector3.new(-20, 0, 13)
 local SPIN_CENTRE = SPIN + Vector3.new(0, 8, 0)
@@ -884,6 +944,8 @@ local function SpinRate(t: number): number
 	return SPIN_TOP * (15 - c) / 3
 end
 local spinAngle = 0
+
+BuildStation("wring")
 
 -- Wring: two towels one over the other between two handles that turn
 -- opposite ways about the towels' length.
@@ -972,6 +1034,8 @@ local function WringCrossings(a: { Vector3 }, b: { Vector3 }, tag: string, band:
 	return crossed
 end
 
+BuildStation("flag storm")
+
 -- Flag storm: a flag on a pole and a sheet hung from a line, in wind that
 -- gusts and turns.
 local FLAG = Vector3.new(44, 0, 14)
@@ -1004,6 +1068,8 @@ local function StormWind(t: number): Vector3
 end
 local stormLast: { [ClothLattice]: { Vector3 } } = {}
 local stormEnergy, stormFarthest, stormBroken = 0, 0, false
+
+BuildStation("turntable")
 
 -- Turntable: a post spun at two turns a second, reversing every two
 -- seconds, a skirt round its top and a fringe of strands on a ring below.
@@ -1224,6 +1290,8 @@ local function Turntable(t: number, dt: number)
 	fringeRing.CFrame = spin * CFrame.new(0, FRINGE_HEIGHT, 0)
 end
 
+BuildStation("fringe")
+
 -- Fringe: twenty strands from a hem round a capsule leg that swings from the
 -- hip. The leg is a DeformCollider in the strands' model and ColliderGroup.
 local FRINGE = Vector3.new(20, 0, 14)
@@ -1306,6 +1374,8 @@ local function FringeVerdict()
 	fringeDeepest = -math.huge
 end
 fringeDeepest = -math.huge
+
+BuildStation("flag field")
 
 -- Flag field: 8 x 8 poles, each flying a flag of 32 x 32 particles, 6 by 4
 -- studs, by its left edge in gusts of its own phase. Nothing but the picture
@@ -1425,6 +1495,8 @@ local function Top(points: { Vector3 }): number
 	end
 	return top
 end
+
+BuildStation("stretchy")
 
 -- Stretchy ------------------------------------------------------------------
 -- Lattices that change size, textured with a seamless galaxy, on their own
@@ -1687,6 +1759,7 @@ local function StretchyStation(): (number) -> ()
 	return StepStretchy
 end
 local StepStretchy = StretchyStation()
+BuildStation(nil)
 
 local function Measure(now: number, dt: number)
 	-- Trampoline: bricks under the sheet (below the sheet particle nearest
@@ -2078,10 +2151,21 @@ if FOCUS and VIEWS[VIEW] then
 	end
 end
 
--- The stations whose verdicts the e2e case waits for: every one on a
+-- Only the chosen stations' cloth steps.
+if ONLY then
+	for item, station in stationOf do
+		if not ONLY[station] then
+			(item :: any).Enabled = false
+		end
+	end
+end
+
+-- The stations whose verdicts the e2e case waits for: every one chosen on a
 -- server, all but the flag field where the cloth is drawn.
-local STATIONS = { "lengths", "glide", "rubbing", "catch net", "tear wall", "shared ball", "metal", "soft ball", "trampoline", "tablecloth", "layers", "pinch", "spinner", "wring", "flag storm", "turntable", "fringe", "stretchy" }
-if not presenting then
-	table.insert(STATIONS, "flag field")
+local STATIONS: { string } = {}
+for _, station in { "lengths", "glide", "rubbing", "catch net", "tear wall", "shared ball", "metal", "soft ball", "trampoline", "tablecloth", "layers", "pinch", "spinner", "wring", "flag storm", "turntable", "fringe", "stretchy", "flag field" } do
+	if (station ~= "flag field" or not presenting) and (ONLY == nil or ONLY[station]) then
+		table.insert(STATIONS, station)
+	end
 end
 print(`ClothBench stations: {table.concat(STATIONS, ", ")}`)

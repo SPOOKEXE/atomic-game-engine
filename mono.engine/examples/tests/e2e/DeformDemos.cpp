@@ -11,6 +11,7 @@
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/examples/Scene.hpp>
@@ -42,6 +43,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -465,70 +467,121 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	// promise it checks, and the script names its stations as it loads. Run
 	// with physics and gravity at the client's 60 ticks a second, the rate
 	// the deform cases its thresholds come from were measured at, and cloth
-	// not presented, so nothing is on a device. It stops once every station
-	// has given a verdict (11.5 seconds in, about 4 minutes on `dev` with
-	// three workers; a full 30 costs 10) and must by 30: none may fail, and
-	// each must pass.
+	// not presented, so nothing is on a device. Each station steps in a world
+	// of its own (the script's ClothBenchStations attribute), the worlds side
+	// by side, and a world stops once its station has given a verdict, which
+	// must come within 30 seconds: none may fail, and each must pass.
 	const StagedAssets assets;
 	const ScopedJobs jobs;
 	ScriptPrints printed;
-	ecs::Store store("clothbench.demo");
-	ecs::Scheduler systems;
-	// The world has physics before the script runs, which sets the cups'
-	// speeds as it builds them.
-	physics::PreparePhysicsWorld(store);
-	physics::SetPhysicsTickRate(store, 60.0);
-	scene::PrepareGravity(store);
-	std::shared_ptr<script::Runtime> runtime;
-	std::string error;
-	const bool loaded =
-		examples::LoadScene(store, systems, examples::ExamplePath("ClothBench.luau"), error, &runtime);
-	INFO(error);
-	REQUIRE(loaded);
-	REQUIRE(runtime != nullptr);
-	physics::RegisterPhysicsSystems(systems);
-	scene::RegisterGravitySystem(systems);
-	deform::RegisterClothSystem(systems, false);
-	deform::RegisterSoftBodySystem(systems, false);
-	deform::RegisterStrandSystem(systems, false);
-
-	constexpr std::string_view STATIONS = "ClothBench stations: ";
-	std::vector<std::string> stations;
-	std::map<std::string, int> passes, fails;
-	std::vector<std::string> failed;
-	size_t read = 0;
-	// Reads the lines printed since the last call; true once every station
-	// has given a verdict.
-	auto heard = [&] {
+	const std::vector<std::string> STATIONS{
+		"lengths",	  "glide",		"rubbing", "catch net", "tear wall", "shared ball", "metal",
+		"soft ball",  "trampoline", "tablecloth", "layers",	"pinch",	 "spinner",		"wring",
+		"flag storm", "turntable",	"fringe",  "stretchy",	"flag field"
+	};
+	struct World {
+		std::string Station;
+		ecs::Store Store{"clothbench.demo"};
+		ecs::Scheduler Systems;
+		std::shared_ptr<script::Runtime> Runtime;
+		std::string Error;
+		bool Loaded = false;
+		int Ticks = 0;
+	};
+	// Whether `station` has printed a verdict yet.
+	auto heard = [&](const std::string &station) {
 		const std::lock_guard guard(printed.Lock);
-		for (; read < printed.Lines.size(); ++read) {
-			const std::string &line = printed.Lines[read];
-			if (line.starts_with(STATIONS)) stations = Listed(line, STATIONS);
-			const bool pass = line.starts_with("PASS "), fail = line.starts_with("FAIL ");
-			const size_t colon = line.find(':');
-			if (!(pass || fail) || colon == std::string::npos) continue;
-			++(pass ? passes : fails)[line.substr(5, colon - 5)];
-			if (fail) failed.push_back(line);
-		}
-		return !stations.empty() && std::ranges::all_of(stations, [&](const std::string &station) {
-			return passes.contains(station) || fails.contains(station);
+		return std::ranges::any_of(printed.Lines, [&](const std::string &line) {
+			return (line.starts_with("PASS ") || line.starts_with("FAIL ")) &&
+				   line.compare(5, station.size() + 1, station + ":") == 0;
 		});
 	};
-	int tick = 0;
-	for (; tick < 30 * 60 && !heard(); ++tick) {
-		systems.Tick(store, 1.0f / 60.0f);
-		store.FlushSignals();
-		INFO("tick " << tick << ": " << runtime->LastError());
-		REQUIRE(runtime->LastError().empty());
+	// Builds the bench in `world` with only its station's cloth stepping;
+	// the world has physics before the script runs, which sets the cups'
+	// speeds as it builds them.
+	auto load = [&](World &world) {
+		physics::PreparePhysicsWorld(world.Store);
+		physics::SetPhysicsTickRate(world.Store, 60.0);
+		scene::PrepareGravity(world.Store);
+		ecs::AttributeValue only;
+		only.Type = ecs::PropertyType::String;
+		only.String = world.Station;
+		if (!ecs::SetAttribute(
+				world.Store, scene::InstallServices(world.Store), core::Name("ClothBenchStations"), only
+			)) {
+			world.Error = "Workspace refused the ClothBenchStations attribute";
+			return;
+		}
+		world.Loaded = examples::LoadScene(
+			world.Store,
+			world.Systems,
+			examples::ExamplePath("ClothBench.luau"),
+			world.Error,
+			&world.Runtime
+		);
+		if (!world.Loaded) return;
+		physics::RegisterPhysicsSystems(world.Systems);
+		scene::RegisterGravitySystem(world.Systems);
+		deform::RegisterClothSystem(world.Systems, false);
+		deform::RegisterSoftBodySystem(world.Systems, false);
+		deform::RegisterStrandSystem(world.Systems, false);
+	};
+	// No assertions inside a world's thread: Catch2 takes results from one.
+	auto run = [&](World &world) {
+		for (; world.Ticks < 30 * 60 && !heard(world.Station); ++world.Ticks) {
+			world.Systems.Tick(world.Store, 1.0f / 60.0f);
+			world.Store.FlushSignals();
+			if (!world.Runtime->LastError().empty()) {
+				world.Error = "tick " + std::to_string(world.Ticks) + ": " + world.Runtime->LastError();
+				return;
+			}
+		}
+	};
+	std::vector<std::unique_ptr<World>> worlds;
+	for (const std::string &station : STATIONS) {
+		worlds.push_back(std::make_unique<World>());
+		worlds.back()->Station = station;
 	}
-	UNSCOPED_INFO("stopped at " << tick / 60.0f << " seconds");
-	for (const std::string &line : failed)
-		FAIL_CHECK(line);
-	// The catch net, tear wall, shared ball and flag field, and the fifteen
-	// stations it kept.
-	CHECK(stations.size() >= 19);
-	for (const std::string &station : stations) {
-		INFO(station << " printed no PASS");
-		CHECK(passes[station] > 0);
+	// The first loads alone, so the class trees and services every world
+	// shares are registered before the others load side by side.
+	load(*worlds.front());
+	{
+		std::vector<std::jthread> threads;
+		for (size_t k = 0; k < worlds.size(); ++k)
+			threads.emplace_back([&, k] {
+				World &world = *worlds[k];
+				world.Store.BindToCallingThread();
+				if (k > 0) load(world);
+				if (world.Loaded && world.Error.empty()) run(world);
+			});
 	}
+
+	std::vector<std::string> listed;
+	std::map<std::string, int> passes;
+	{
+		constexpr std::string_view LISTED = "ClothBench stations: ";
+		const std::lock_guard guard(printed.Lock);
+		for (const std::string &line : printed.Lines) {
+			if (line.starts_with(LISTED))
+				for (std::string &name : Listed(line, LISTED))
+					listed.push_back(std::move(name));
+			if (line.starts_with("FAIL ")) FAIL_CHECK(line);
+			if (const size_t colon = line.find(':'); line.starts_with("PASS ") && colon != std::string::npos)
+				++passes[line.substr(5, colon - 5)];
+		}
+	}
+	for (const auto &world : worlds) {
+		world->Store.BindToCallingThread();
+		INFO(world->Station << " stopped at " << world->Ticks / 60.0f << " seconds: " << world->Error);
+		CHECK(world->Loaded);
+		CHECK(world->Error.empty());
+		CHECK(passes[world->Station] > 0);
+	}
+	// Each world names only its own station, and every one is named: the
+	// catch net, tear wall, shared ball and flag field, and the fifteen
+	// stations the bench kept.
+	std::ranges::sort(listed);
+	std::vector<std::string> expected = STATIONS;
+	std::ranges::sort(expected);
+	CHECK(listed == expected);
 }
