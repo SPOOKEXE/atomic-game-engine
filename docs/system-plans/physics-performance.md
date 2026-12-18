@@ -73,15 +73,55 @@ run.
 - **Skipping the second axis test of a box pair that does not touch.** The
   speculative test exits at the first axis with a gap over 2 mm, so it is
   already cheap: `SeparatedBetween` is 0.7% of cycles. Not built.
+- **Each wave's bodies in Morton order of their place** instead of entity
+  order, so a share's neighbours stay on one core. Every hash of both scenes
+  stayed equal (23 workers), as expected: bodies of a wave share no contact.
+  Cube heap, same binary with and without: cycles +1.1%, cache misses +5.8%,
+  descent within noise, `solve-order` +43% (8 of 8). Churn: no change, order
+  +41%. Entity order already keeps a heap's neighbours close. Reverted.
+- **Fewer participants in the descent** (12 or 16 of 24). Cube heap: cycles
+  -7.9% and -9.0% (8 of 8, 10 of 10), cache misses -3%, descent p50 -12 to
+  -19% but minimum +4.8%. Churn: descent minimum +17.5% (10 of 10 worse). It
+  trades the quiet machine's best case for the loaded one's, so no count was
+  fixed. Reverted.
+
+### Sleep inside a moving island (switch, off)
+
+`SetSleepInMovingIslands` (`Solver.hpp`), off by default. On, a body that has
+rested `SLEEP_SETTLE_SECONDS` sleeps while others of its island move, joined in
+one set with the still bodies it touches. A rested body touching a mover stays
+awake as the part's edge (without that rule each part was woken the step after
+it lay down, and Cube played 10.8% slower). The edge wakes the part by moving
+faster than `WAKE_SPEED`, through `RigidSolverState::PartWatches`: the two may
+rest a speculative gap apart, which the broad phase does not pair a moving body
+with a still one across, so no manifold would show it. The benches turn it on
+with `MONO_STRESS_REPLAY_PARTIAL_SLEEP=1` and `MONO_RIGID_QUALITY_PARTIAL_SLEEP=1`.
+A moment saved without it holds no sleep, so the replay was warmed 60 ticks.
+
+| | off | on |
+|---|---|---|
+| Cube play, 440 ticks: asleep at the end | 0 | about 1,250 of 10,000 |
+| Cube play: instructions, cycles, cache misses | | -6.6%, -1.2% (4 of 5), +14% (5 of 5) |
+| Cube play: wall | 7.40 s | 8.89 s (5 of 5 slower) |
+| `cube-late` warmed: tick minimum | 14.6 to 15.6 ms | 16.8 to 19.7 ms (3 of 3) |
+| `cube-late` warmed: contacts minimum | 10.6 to 11.6 ms | 12.3 to 14.6 ms (3 of 3) |
+| `cube-late` warmed: descent minimum | 4.7 to 5.4 ms | 4.2 to 5.0 ms (2 of 3 lower) |
+| `cube-late` warmed: `solve-wake`, `solve-rest` p50 | 0.12, 0.09 ms | 1.3, 0.5 ms |
+| StressPhysics play: asleep at the end, cycles | 310 | 398, +0.1% and +1.9% |
+
+The descent gains what the sleepers no longer cost, and the parts lying down
+and being woken again cost more on the owner thread than that. Quality, rigid
+quality bench: xyz, stacks, mass ratio and the joint rows unchanged; impact
+penetration maximum 5.6 to 10.3 mm and one sleeper left more than 1 cm in
+another body (none off). Off, every hash and rigid-quality number is as
+before. Not turned on.
 
 ### What is left
 
 The descent is still the largest cost: 15 iterations and two settling sweeps
-over every contact, three responses per contact per iteration, SSE only. The
-shares above help only as far as entity order keeps neighbours together. Bodies
-of one wave share no contact, so ordering each wave by place instead of by
-entity should change no number and keep a share's neighbours on one core; it
-was not tried.
+over every contact, three responses per contact per iteration, SSE only.
+Neither place order nor fewer threads paid. What would change Cube is still
+what keeps its heap moving (below).
 
 ## Fourth round: why `Cube` costs what it does
 

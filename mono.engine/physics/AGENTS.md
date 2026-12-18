@@ -138,6 +138,10 @@ knows that:
   shows a stage that breaks this.
 - Wake only through `SleepGroups::Disturb`. Bodies that slept together wake
   together, or half a set rests on bodies the solver cannot move.
+- An island sleeps whole unless `SetSleepInMovingIslands` (off, slower on
+  Cube; see `docs/system-plans/physics-performance.md`). A part asleep beside
+  an awake body is woken through `PartWatches`, not a manifold: the broad phase
+  pairs a moving body with a still one only when their boxes overlap.
 - A body asleep on static ground makes no pair, and its contact has not ended.
   A new way to end a resting contact must name a body in
   `RestingTouches::Released`.
