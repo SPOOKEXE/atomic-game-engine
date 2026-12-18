@@ -2266,6 +2266,39 @@ TEST_CASE("a caster beyond the near sun cascade still shadows a large world", "[
 	CHECK(shaded + 40 < open);
 }
 
+TEST_CASE("a caster sunward of the near sun cascade still shadows inside it", "[render][gpu][shadow]") {
+	// The near map culls casters by its side planes only. One far towards the sun,
+	// before the map's near plane, is clamped onto it and must still shadow a
+	// receiver inside the map.
+	PlaneScene plane(core::Name("fixture.white"));
+	scene::WorldLighting sun;
+	sun.Direction = core::Vector3{0.0f, 0.0f, -1.0f};
+	sun.Direct = {1, 1, 1};
+	sun.Ambient = sun.OutdoorAmbient = {0.05f, 0.05f, 0.05f};
+	plane.Fixture.Render.SetLighting(sun);
+	plane.View.Lighting = sun;
+	plane.View.Camera.FarPlane = 400;
+	plane.Surface = DrawPlanes(std::array{Plane{0, 0, 40, 60, 60, 0xFFFFFFFFu}}).front();
+	plane.Surface.Texture = core::Name("fixture.white");
+
+	// Far behind the eye, only so the world is large. It casts nothing.
+	auto distant = DrawPlanes(std::array{Plane{0, 0, -2000, 1, 1, 0xFFFFFFFFu}}).front();
+	distant.Source = 78;
+	// Two hundred studs sunward of the eye, out of every view but the sun's.
+	auto caster = DrawPlanes(std::array{Plane{0, 0, -200, 20, 20, 0xFFFFFFFFu}}).front();
+	caster.Source = 77;
+	caster.CastShadow = true;
+	caster.Frame = core::CFrame(caster.Frame.Position, glm::angleAxis(3.14159265f, glm::vec3(0, 1, 0)));
+
+	const uint32_t x = plane.Target.Width / 2, y = plane.Target.Height / 2;
+	plane.Others = {distant};
+	const auto open = plane.At(plane.Capture(), x, y)[0];
+	plane.Others = {distant, caster};
+	const auto shaded = plane.At(plane.Capture(), x, y)[0];
+	INFO("open " << open << " shaded " << shaded);
+	CHECK(shaded + 40 < open);
+}
+
 TEST_CASE("a texture array reads each layer it was given", "[render][gpu][material][.]") {
 	PlaneScene plane(core::Name("fixture.white"));
 	scene::WorldLighting bright;

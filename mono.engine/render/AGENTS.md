@@ -87,7 +87,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `DrawSlots` splits runs and never sorts them. The blended order is back to front
   from the eye, and one rule holds for every pass.
 - Shadow and surface passes draw the whole scene. Screen passes draw the culled
-  set. Cull a caster to the eye and its shadow vanishes at the screen edge.
+  set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
+  near sun cascade skips casters outside its own side planes, never its near or
+  far plane: shadow depth is clamped, so a caster sunward of the map still casts.
 - Screen passes hand `DrawSlots` a zero tag filter. Only a surface camera filters.
 
 ## Textures and meshes
