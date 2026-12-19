@@ -30,6 +30,9 @@ namespace engine::deform::detail {
 		Free,
 		Pinned,
 		Touching,
+		// Dropped from its cloth (cloth-pieces.md PS7): both spheres shrunk
+		// to the centre, so it shows nothing.
+		Gone,
 	};
 
 	// Adds two small spheres of `radius` at each position to `geometry`: one

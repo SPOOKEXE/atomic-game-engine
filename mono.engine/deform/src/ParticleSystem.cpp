@@ -496,6 +496,12 @@ namespace engine::deform {
 				}
 			}
 		}
+		// A cloth's speck freezes before the meter reads what tore, in case
+		// the links its drop tears held anything.
+		if (torn > 0 && !Pieces.empty()) {
+			const PhaseTimer timer(Profile, StepPhase::Pieces);
+			torn += DropLoneParticles();
+		}
 		if (torn > 0 && Energy != nullptr) [[unlikely]] {
 			// The links that tore take what they held with them.
 			const auto began = std::chrono::steady_clock::now();
@@ -527,10 +533,59 @@ namespace engine::deform {
 			if (!Links[l].Torn) detail::JoinLower(Pieces, Links[l].A, Links[l].B);
 		}
 		detail::Flatten(Pieces);
+		// Every link to a dropped particle is torn, so each is its own root.
+		if (!Dropped.empty()) [[unlikely]]
+			for (uint32_t i = 0; i < count; ++i)
+				if (Dropped[i]) Pieces[i] = NO_PIECE;
 		PieceCount = 0;
 		for (uint32_t i = 0; i < count; ++i)
 			PieceCount += Pieces[i] == i ? 1 : 0;
 		++PieceFinds;
+	}
+
+	size_t ParticleSystem::Drop(std::span<const uint32_t> particles) {
+		const size_t torn = Freeze(particles);
+		if (!Pieces.empty()) FindPieces();
+		if (Energy != nullptr) Energy->Fresh = true;
+		return torn;
+	}
+
+	size_t ParticleSystem::Freeze(std::span<const uint32_t> particles) {
+		const size_t n = Positions.size();
+		const bool any = std::any_of(particles.begin(), particles.end(), [&](uint32_t p) {
+			return p < n && (Dropped.empty() || !Dropped[p]);
+		});
+		if (!any) return 0;
+		if (Dropped.empty()) Dropped.assign(n, 0);
+		if (Collides.empty()) Collides.assign(n, 1);
+		for (const uint32_t p : particles) {
+			if (p >= n) continue;
+			Dropped[p] = 1;
+			Collides[p] = 0;
+			InverseMasses[p] = 0.0f;
+			Previous[p] = Positions[p];
+		}
+		size_t torn = 0;
+		for (Link &link : Links) {
+			if (link.Torn || !(Dropped[link.A] || Dropped[link.B])) continue;
+			link.Torn = true;
+			++torn;
+		}
+		return torn;
+	}
+
+	size_t ParticleSystem::DropLoneParticles() {
+		const size_t n = Positions.size();
+		std::vector<uint8_t> holds(n, 0);
+		for (const Link &link : Links)
+			if (!link.Torn && (link.Kind == LinkKind::Stretch || link.Kind == LinkKind::Seam))
+				holds[link.A] = holds[link.B] = 1;
+		for (const Anchor &anchor : Anchors)
+			if (anchor.Particle < n && anchor.Strength > 0.0f) holds[anchor.Particle] = 1;
+		std::vector<uint32_t> lone;
+		for (uint32_t i = 0; i < uint32_t(n); ++i)
+			if (!holds[i] && InverseMasses[i] != 0.0f) lone.push_back(i);
+		return Freeze(lone);
 	}
 
 	float
@@ -1786,9 +1841,15 @@ namespace engine::deform {
 		const float mu = std::max(0.0f, friction);
 		// Past this squared distance a pair is surely at least `minimum` apart.
 		const float reject = minimum * minimum * 1.001f;
+		// A dropped particle is out of the cloth, not an immovable obstacle.
+		const bool dropped = !Dropped.empty();
 		for (uint32_t i = 0; i < n; ++i) {
+			if (dropped && Dropped[i]) [[unlikely]]
+				continue;
 			Grid->Each(i, Positions, reject, [&](uint32_t j) {
 				const Vector3 d = Positions[j] - Positions[i];
+				if (dropped && Dropped[j]) [[unlikely]]
+					return false;
 				if (Grid->Linked(i, j)) return false;
 				// Pairs built close together are a surface's own neighbours.
 				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) return false;

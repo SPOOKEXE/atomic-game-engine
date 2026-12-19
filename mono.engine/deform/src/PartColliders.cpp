@@ -91,12 +91,13 @@ namespace engine::deform::detail {
 		}
 
 		// One box round all of `positions`, or with `pieces` one a piece in
-		// the order of its lowest particle, each `margin` out. A piece's
-		// label is its lowest particle, so its box is made at that particle
-		// and every later one finds it already made. A lattice's particles
-		// come in runs of one piece, so the box being grown stays in locals
-		// until the label changes: with each particle's box looked up, the
-		// gather ran 8 to 14% more instructions on ClothBench than one box.
+		// the order of its lowest particle, each `margin` out, and none round
+		// a dropped particle (`NO_PIECE`). A piece's label is its lowest
+		// particle, so its box is made at that particle and every later one
+		// finds it already made. A lattice's particles come in runs of one
+		// piece, so the box being grown stays in locals until the label
+		// changes: with each particle's box looked up, the gather ran 8 to 14%
+		// more instructions on ClothBench than one box.
 		void BoxesOf(
 			std::span<const Vector3> positions,
 			std::span<const uint32_t> pieces,
@@ -118,12 +119,13 @@ namespace engine::deform::detail {
 			}
 			static thread_local std::vector<uint32_t> slots;
 			slots.resize(positions.size());
-			slots[0] = 0;
-			boxes.push_back(Box{low, high});
-			uint32_t label = 0, open = 0;
+			// No box is open until the first particle in a piece.
+			uint32_t label = NO_PIECE, open = 0;
 			for (uint32_t i = 0; i < positions.size(); ++i) {
+				if (pieces[i] == NO_PIECE) [[unlikely]]
+					continue;
 				if (pieces[i] != label) [[unlikely]] {
-					boxes[open] = Box{low, high};
+					if (label != NO_PIECE) boxes[open] = Box{low, high};
 					label = pieces[i];
 					if (label == i) {
 						slots[i] = uint32_t(boxes.size());
@@ -135,7 +137,7 @@ namespace engine::deform::detail {
 				}
 				grow(positions[i]);
 			}
-			boxes[open] = Box{low, high};
+			if (label != NO_PIECE) boxes[open] = Box{low, high};
 			for (Box &box : boxes) {
 				box.Low = box.Low - out;
 				box.High = box.High + out;

@@ -55,6 +55,7 @@ namespace engine::deform {
 		// Each particle's piece, named by the lowest particle in it counted
 		// over the whole group, since a piece may run on through a seam: two
 		// particles share one while whole Stretch and Seam links join them.
+		// `NO_PIECE` for a particle a drop took out of the cloth.
 		std::span<const uint32_t> Pieces;
 	};
 
@@ -91,7 +92,8 @@ namespace engine::deform {
 
 	// Holds one particle still (true) or lets it go (false) until the group
 	// rebuilds; with `Place`, a pinned particle is a grab handle. An anchored
-	// particle still follows its anchor.
+	// particle still follows its anchor. `Place` and `Pin` refuse a dropped
+	// particle (`DropPiece`).
 	bool Pin(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, bool pinned);
 
 	// How many of the cell sides (Stretch and Seam links) inside `lattice`
@@ -102,13 +104,15 @@ namespace engine::deform {
 	// with their ends counted from its first particle as in `ParticlesOf`.
 	std::vector<Link> LinksOf(const ecs::Store &store, ecs::Entity lattice);
 
-	// Rejoins every torn link inside `lattice`; each pulls its ends back to
-	// its rest length over the next steps. Returns how many cell sides, as
-	// `TornLinks` counts them.
+	// Rejoins every torn link inside `lattice` but those to a dropped
+	// particle; each pulls its ends back to its rest length over the next
+	// steps. Returns how many cell sides, as `TornLinks` counts them.
 	size_t Mend(ecs::Store &store, ecs::Entity lattice);
 
 	// One piece of a group's cloth (cloth-pieces.md): particles still held
-	// together by whole Stretch and Seam links.
+	// together by whole Stretch and Seam links. A step that tears drops each
+	// free particle it leaves in a piece alone, as `DropPiece` would, so no
+	// torn-off speck flies off (D7).
 	struct ClothPiece {
 		// Its lowest particle, counted over the whole group as
 		// `LatticeParticles::Pieces` names it. Valid until the next step that
@@ -122,8 +126,17 @@ namespace engine::deform {
 	};
 
 	// The pieces of `group` (a ClothGroup) by ascending Id, as the last step
-	// left them. Empty until the group has stepped once.
+	// left them, dropped particles in none. Empty until the group has
+	// stepped once.
 	std::vector<ClothPiece> PiecesOf(const ecs::Store &store, ecs::Entity group);
+
+	// Takes the free piece `id` of `group` (a ClothGroup) out of its cloth
+	// (cloth-pieces.md D4): its particles stay frozen where they are, draw
+	// nothing, meet no part and no other particle, hold no energy and are in
+	// no piece until the group is rebuilt. False, with nothing done, for an
+	// id that names no piece as `PiecesOf` lists them (one already dropped
+	// included) and for a held piece.
+	bool DropPiece(ecs::Store &store, ecs::Entity group, uint32_t id);
 
 	// Each particle of `lattice`'s most stretched whole link, Tethers left
 	// out: its length over Rest times the TearStretch its group tears by

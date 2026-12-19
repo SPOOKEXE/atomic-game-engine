@@ -93,15 +93,18 @@ namespace {
 #endif
 
 	// The distinct pieces the particles of a group's only lattice name,
-	// each checked to be the lowest particle of its own piece.
+	// each checked to be the lowest particle of its own piece. A dropped
+	// particle is in none.
 	std::vector<uint32_t> PieceIds(std::span<const uint32_t> pieces) {
-		std::vector<uint32_t> ids(pieces.begin(), pieces.end());
-		std::sort(ids.begin(), ids.end());
-		ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+		std::vector<uint32_t> ids;
 		for (uint32_t p = 0; p < pieces.size(); ++p) {
+			if (pieces[p] == deform::NO_PIECE) continue;
+			ids.push_back(pieces[p]);
 			CHECK(pieces[p] <= p);
 			CHECK(pieces[pieces[p]] == pieces[p]);
 		}
+		std::sort(ids.begin(), ids.end());
+		ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
 		return ids;
 	}
 }
@@ -370,6 +373,130 @@ TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[defo
 	// The Mend's find, counted with the step after it.
 	CHECK(finds(world.Store) == 1);
 #endif
+}
+
+TEST_CASE(
+	"a dropped piece stays where it was, draws and meets nothing and leaves the meter judged", "[deform]"
+) {
+	// cloth-pieces.md PS7 and P8. The case's sheet hangs from a pole (a
+	// trigger, so it gathers nothing) beside a 4 x 4 lattice lying loose on a
+	// slab 8 studs off: two pieces, the loose one free. Dropped, its
+	// particles stay put, its sheet draws no triangle and its spheres shrink
+	// to points, it gathers no part, it is in no piece, and the meter judges
+	// every step, the first after the drop too.
+	Scene world;
+	ecs::Store &store = world.Store;
+	auto *group = store.GetMutable<scene::ClothGroup>(world.Group);
+	group->CollideWithParts = true;
+	group->ShowParticles = true;
+	group->Solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	store.GetMutable<scene::Collider>(world.Pole)->Trigger = true;
+	const ecs::Entity loose = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(loose, world.Group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(loose);
+	lattice->Columns = lattice->Rows = 4;
+	lattice->Width = lattice->Height = 1.5f;
+	lattice->Origin = core::CFrame(core::Vector3(8, 8.8f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+	const ecs::Entity slab = store.CreateInstance(scene::PartClass());
+	store.GetMutable<scene::Transform>(slab)->Frame = core::CFrame(core::Vector3(8, 8, 0));
+	store.GetMutable<scene::Bounds>(slab)->HalfExtent = core::Vector3(2, 0.5f, 2);
+	store.GetMutable<scene::Collider>(slab)->Extent = core::Vector3(2, 0.5f, 2);
+#if ENGINE_TEST_HOOKS
+	Watch islands;
+	deform::WatchClothEnergy();
+	struct Unwatch {
+		~Unwatch() {
+			deform::UnwatchClothEnergy();
+		}
+	} unwatch;
+	auto judged = [&] {
+		const auto record = deform::ClothEnergyOf(store);
+		REQUIRE(record);
+		REQUIRE(record->Islands.size() == 1);
+		return record->Islands[0].Judged();
+	};
+#endif
+	// Each step in a frame of its own, read back by its counter.
+	core::FrameGraph::SetEnabled(true);
+	auto step = [&] {
+		core::FrameGraph::BeginFrame();
+		deform::StepCloth(store, 1.0f / 60.0f, true);
+		core::FrameGraph::EndFrame();
+		for (const core::FrameCount &count : core::FrameGraph::Counts())
+			if (count.Name == "cloth colliders gathered") return size_t(count.Value);
+		return size_t(0);
+	};
+	size_t gathered = 0;
+	for (int i = 0; i < 20; ++i)
+		gathered = step();
+	// The slab, which the loose lattice lies on.
+	CHECK(gathered == 1);
+#if ENGINE_TEST_HOOKS
+	CHECK(judged());
+#endif
+	std::vector<deform::ClothPiece> pieces = deform::PiecesOf(store, world.Group);
+	REQUIRE(pieces.size() == 2);
+	CHECK((pieces[0].Id == 0 && pieces[0].Held && pieces[0].Particles == 36));
+	CHECK((pieces[1].Id == 36 && !pieces[1].Held && pieces[1].Particles == 16));
+
+	// A held piece is refused, a pin holding it too; a name that is no piece's
+	// as well.
+	CHECK_FALSE(deform::DropPiece(store, world.Group, 0));
+	REQUIRE(deform::Pin(store, loose, 1, 1, true));
+	CHECK_FALSE(deform::DropPiece(store, world.Group, 36));
+	REQUIRE(deform::Pin(store, loose, 1, 1, false));
+	// A pin is a script's write the meter cannot count: the step after it
+	// is not judged, and the one after that is again.
+	step();
+#if ENGINE_TEST_HOOKS
+	CHECK_FALSE(judged());
+	step();
+	CHECK(judged());
+#endif
+	CHECK_FALSE(deform::DropPiece(store, world.Group, 37));
+	CHECK_FALSE(deform::DropPiece(store, world.Group, 52));
+	CHECK_FALSE(deform::DropPiece(store, loose, 36));
+	const std::vector<core::Vector3> where = [&] {
+		const auto particles = deform::ParticlesOf(store, loose);
+		return std::vector<core::Vector3>(particles->Positions.begin(), particles->Positions.end());
+	}();
+	CHECK(deform::DropPiece(store, world.Group, 36));
+	// Once only, and a script can no longer hold, place, push or mend it.
+	CHECK_FALSE(deform::DropPiece(store, world.Group, 36));
+	CHECK_FALSE(deform::Pin(store, loose, 1, 1, true));
+	CHECK_FALSE(deform::Place(store, loose, 1, 1, core::Vector3()));
+	CHECK_FALSE(deform::Push(store, loose, 1, 1, core::Vector3(0, 10, 0)));
+	CHECK(deform::Mend(store, loose) == 0);
+	CHECK(deform::TornLinks(store, loose) == 24);
+	pieces = deform::PiecesOf(store, world.Group);
+	REQUIRE(pieces.size() == 1);
+	CHECK(pieces[0].Id == 0);
+	// The slab moved into where the loose lattice was meets nothing there.
+	store.GetMutable<scene::Transform>(slab)->Frame = core::CFrame(core::Vector3(8, 8.8f, 0));
+	for (int i = 0; i < 10; ++i) {
+		CHECK(step() == 0);
+#if ENGINE_TEST_HOOKS
+		CHECK(judged());
+#endif
+	}
+	core::FrameGraph::SetEnabled(false);
+	const auto particles = deform::ParticlesOf(store, loose);
+	CHECK(std::vector<core::Vector3>(particles->Positions.begin(), particles->Positions.end()) == where);
+	CHECK(std::all_of(particles->Pieces.begin(), particles->Pieces.end(), [](uint32_t piece) {
+		return piece == deform::NO_PIECE;
+	}));
+	CHECK(deform::ParticleVelocity(store, loose, 2, 2)->MagnitudeSquared() == 0.0f);
+	// Its mesh is its two sheets' vertices and each particle's two spheres,
+	// with no sheet triangle and every sphere a point on its particle.
+	const scene::EditableMesh *mesh = store.Get<scene::EditableMesh>(loose);
+	CHECK(mesh->Indices.size() == 16 * 2 * 8 * 3);
+	for (size_t p = 0; p < 16; ++p)
+		for (size_t corner = 0; corner < 12; ++corner)
+			CHECK(mesh->Positions[16 * 2 + p * 12 + corner] == particles->Positions[p]);
+	// The held sheet draws whole.
+	CHECK(
+		store.Get<scene::EditableMesh>(world.Lattice)->Indices.size() == 5 * 5 * 2 * 3 * 2 + 36 * 2 * 8 * 3
+	);
 }
 
 namespace {
@@ -962,20 +1089,20 @@ namespace {
 	// over points a long way off.
 	struct TearWall {
 		ecs::Store Store{"net"};
-		ecs::Entity Net, Ball;
+		ecs::Entity Group, Net, Ball;
 		static constexpr float TEAR = 1.35f;
 
 		explicit TearWall(scene::ClothSolver solver) {
 			scene::EnsureClassTree();
-			const ecs::Entity group = Store.CreateInstance(scene::ClothGroupClass());
-			auto *settings = Store.GetMutable<scene::ClothGroup>(group);
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			auto *settings = Store.GetMutable<scene::ClothGroup>(Group);
 			settings->CollisionMode = scene::ClothCollisionMode::Edge;
 			settings->Substeps = 12;
 			settings->Iterations = 4;
 			settings->Thickness = 0.05f;
 			settings->Solver = solver;
 			Net = Store.CreateInstance(scene::ClothLatticeClass());
-			Store.SetParent(Net, group);
+			Store.SetParent(Net, Group);
 			auto *lattice = Store.GetMutable<scene::ClothLattice>(Net);
 			lattice->Columns = 32;
 			lattice->Rows = 24;
@@ -1090,24 +1217,32 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 			const uint32_t a = root(link.A), b = root(link.B);
 			if (a != b) piece[std::max(a, b)] = std::min(a, b);
 		}
-	size_t scrap = 0;
+	size_t scrap = 0, dropped = 0;
 	float nearest = std::numeric_limits<float>::max(), highest = -std::numeric_limits<float>::max();
+	// A particle left alone was dropped where it tore (D7), and is no scrap.
 	for (uint32_t p = 0; p < particles->Positions.size(); ++p) {
 		if (root(p) == root(held)) continue;
+		if (particles->Pieces[p] == deform::NO_PIECE) {
+			++dropped;
+			continue;
+		}
 		++scrap;
 		nearest = std::min(nearest, std::sqrt((particles->Positions[p] - last).MagnitudeSquared()) - 0.8f);
 		highest = std::max(highest, particles->Positions[p].Y);
 	}
-	INFO(scrap << " torn off, nearest " << nearest << " from the ball, highest at " << highest);
-	// At 15 studs a second the ball may only slit the net; at 80 it punches a
-	// scrap out.
-	if (speed > 50.0f) CHECK(scrap > 0);
+	INFO(
+		scrap << " torn off and " << dropped << " dropped, nearest " << nearest
+			  << " from the ball, highest at " << highest
+	);
+	// At 15 studs a second the ball may only slit the net; at 80 it tears
+	// particles loose, each alone, which the tear drops where they are.
+	if (speed > 50.0f) CHECK(dropped > 0);
 	CHECK(nearest > 0.5f);
 	CHECK(highest < -4.0f);
 
 	// The engine's pieces: each particle's is the lowest particle it reaches
 	// over whole cell sides (a lattice alone has no seams), walked here from
-	// each particle in turn. A scrap punched out is a piece of its own.
+	// each particle in turn. A dropped particle is in none.
 	const uint32_t count = uint32_t(particles->Positions.size());
 	std::vector<std::vector<uint32_t>> sides(count);
 	for (const deform::Link &link : deform::LinksOf(store, net))
@@ -1130,20 +1265,35 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 				}
 		}
 	}
+	// A dropped particle is in no piece: one no whole side holds.
+	for (uint32_t p = 0; p < count; ++p)
+		if (particles->Pieces[p] == deform::NO_PIECE) {
+			CHECK(sides[p].empty());
+			lowest[p] = deform::NO_PIECE;
+		}
 	CHECK(std::vector<uint32_t>(particles->Pieces.begin(), particles->Pieces.end()) == lowest);
-	if (speed > 50.0f) CHECK(PieceIds(particles->Pieces).size() > 1);
+	CHECK_FALSE(PieceIds(particles->Pieces).empty());
 }
 
-TEST_CASE("a scrap torn from a net gathers only the parts near it", "[deform][slow]") {
+TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[deform][slow]") {
 	// cloth-pieces.md P5: each piece of a torn group gathers the parts round
 	// itself, so a scrap falling away does not stretch the rim's reach down
-	// to everything it passes.
+	// to everything it passes. What the ball tears off is particles alone,
+	// which the tear drops (D7) and which gather nothing, so the scrap here
+	// is a loose 4 x 4 lattice of the net's group, a piece of its own,
+	// falling from behind the net as the ball goes through.
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
 	const float dt = 1.0f / float(rate);
 	TearWall wall(solver);
 	ecs::Store &store = wall.Store;
+	const ecs::Entity scrap = store.CreateInstance(scene::ClothLatticeClass());
+	store.SetParent(scrap, wall.Group);
+	auto *lattice = store.GetMutable<scene::ClothLattice>(scrap);
+	lattice->Columns = lattice->Rows = 4;
+	lattice->Width = lattice->Height = 1.0f;
+	lattice->Origin = core::CFrame(core::Vector3(0, -5, -3));
 	// Shelves under the net 5 studs either side of the ball's path and 3 behind
 	// the net: inside one box round the rim and a scrap fallen past them, and
 	// over the group's reach from the rim.
@@ -1175,15 +1325,14 @@ TEST_CASE("a scrap torn from a net gathers only the parts near it", "[deform][sl
 	}
 	REQUIRE(tore > 0);
 	// The shelves within the group's reach (2 studs and its thickness) of the
-	// box round a piece apart from the rim, as the step left them.
+	// box round a piece apart from the rim, as the step left them: one torn
+	// from the net, or the loose lattice.
 	auto nearScrap = [&] {
 		const auto particles = deform::ParticlesOf(store, wall.Net);
 		const uint32_t held = particles->Pieces[particles->Positions.size() - 1];
 		std::map<uint32_t, std::pair<core::Vector3, core::Vector3>> boxes;
-		for (size_t p = 0; p < particles->Positions.size(); ++p) {
-			if (particles->Pieces[p] == held) continue;
-			const core::Vector3 &at = particles->Positions[p];
-			auto [box, made] = boxes.try_emplace(particles->Pieces[p], at, at);
+		auto add = [&](uint32_t piece, const core::Vector3 &at) {
+			auto [box, made] = boxes.try_emplace(piece, at, at);
 			box->second.first = core::Vector3(
 				std::min(box->second.first.X, at.X),
 				std::min(box->second.first.Y, at.Y),
@@ -1194,7 +1343,12 @@ TEST_CASE("a scrap torn from a net gathers only the parts near it", "[deform][sl
 				std::max(box->second.second.Y, at.Y),
 				std::max(box->second.second.Z, at.Z)
 			);
-		}
+		};
+		for (size_t p = 0; p < particles->Positions.size(); ++p)
+			if (particles->Pieces[p] != held && particles->Pieces[p] != deform::NO_PIECE)
+				add(particles->Pieces[p], particles->Positions[p]);
+		for (const core::Vector3 &at : deform::ParticlesOf(store, scrap)->Positions)
+			add(deform::NO_PIECE, at);
 		size_t near = 0;
 		for (const ecs::Entity shelf : shelves) {
 			const core::Vector3 c = store.Get<scene::Transform>(shelf)->Frame.Position;
@@ -1218,9 +1372,9 @@ TEST_CASE("a scrap torn from a net gathers only the parts near it", "[deform][sl
 		if (gathered > untorn + 1 + near) ++over;
 		near = nearScrap();
 		mostNear = std::max(mostNear, near);
-		const auto particles = deform::ParticlesOf(store, wall.Net);
-		for (const core::Vector3 &at : particles->Positions)
-			lowest = std::min(lowest, at.Y);
+		for (const ecs::Entity sheet : {wall.Net, scrap})
+			for (const core::Vector3 &at : deform::ParticlesOf(store, sheet)->Positions)
+				lowest = std::min(lowest, at.Y);
 	}
 	core::FrameGraph::SetEnabled(false);
 	INFO(
@@ -1229,6 +1383,74 @@ TEST_CASE("a scrap torn from a net gathers only the parts near it", "[deform][sl
 	CHECK(over == 0);
 	// The scrap fell past every shelf.
 	CHECK(lowest < -60.0f);
+}
+
+TEST_CASE("a particle a tear leaves alone is dropped where it is, not flung", "[deform][slow]") {
+	// cloth-pieces.md D7: a tear that leaves a free particle no whole cell
+	// side or seam drops it as the step ends, frozen where it was, so no speck
+	// flies off; a scrap of more than one is a script's to drop.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
+	const float dt = 1.0f / float(rate);
+	TearWall wall(solver);
+	ecs::Store &store = wall.Store;
+	for (int i = 0; i < rate / 6; ++i)
+		deform::StepCloth(store, dt, false);
+	// Over every step from the ball's shot to a second after the first tear:
+	// the most lone free particles a step left, the fastest of them, the
+	// furthest any lone or dropped particle got from the net's centre, and
+	// the most particles in no piece (dropped). A dropped one must stay
+	// where it was dropped.
+	size_t singles = 0, dropped = 0;
+	float fastest = 0.0f, furthest = 0.0f;
+	bool still = true;
+	std::map<uint32_t, core::Vector3> frozen;
+	auto read = [&] {
+		const auto particles = deform::ParticlesOf(store, wall.Net);
+		REQUIRE(particles);
+		const uint32_t columns = particles->Columns;
+		size_t lone = 0, held = 0;
+		for (const deform::ClothPiece &piece : deform::PiecesOf(store, wall.Group)) {
+			held += piece.Particles;
+			if (piece.Particles != 1 || piece.Held) continue;
+			++lone;
+			const auto velocity =
+				deform::ParticleVelocity(store, wall.Net, piece.Id % columns, piece.Id / columns);
+			fastest = std::max(fastest, velocity->Magnitude());
+			furthest = std::max(furthest, particles->Positions[piece.Id].Magnitude());
+		}
+		singles = std::max(singles, lone);
+		dropped = std::max(dropped, particles->Positions.size() - held);
+		for (uint32_t p = 0; p < particles->Pieces.size(); ++p) {
+			if (particles->Pieces[p] != deform::NO_PIECE) continue;
+			furthest = std::max(furthest, particles->Positions[p].Magnitude());
+			const auto [at, first] = frozen.try_emplace(p, particles->Positions[p]);
+			still = still && at->second == particles->Positions[p];
+		}
+	};
+	int ticks = 0, tore = -1;
+	for (float z = 4.0f; z > -6.0f; z -= 80.0f * dt) {
+		store.GetMutable<scene::Transform>(wall.Ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
+		deform::StepCloth(store, dt, false);
+		++ticks;
+		if (tore < 0 && deform::TornLinks(store, wall.Net) > 0) tore = ticks;
+		read();
+	}
+	REQUIRE(tore > 0);
+	for (; ticks < tore + rate; ++ticks) {
+		deform::StepCloth(store, dt, false);
+		read();
+	}
+	INFO(
+		"at most " << singles << " lone particles, the fastest at " << fastest << " studs/s; " << dropped
+				   << " dropped; furthest " << furthest << " from the centre"
+	);
+	CHECK(singles == 0);
+	CHECK(dropped > 0);
+	CHECK(fastest == 0.0f);
+	CHECK(still);
+	CHECK(furthest < 10.0f);
 }
 
 namespace {

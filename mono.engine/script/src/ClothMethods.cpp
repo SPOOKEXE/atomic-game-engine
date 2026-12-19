@@ -361,8 +361,20 @@ namespace engine::script {
 		ScriptValue out(ValueTag::Array);
 		if (const auto particles = deform::ParticlesOf(call.World(), call.Subject()))
 			for (const uint32_t piece : particles->Pieces)
-				out.Items.push_back(Number(piece));
+				out.Items.push_back(Number(piece == deform::NO_PIECE ? -1.0 : double(piece)));
 		call.ReturnValue(out);
+	}
+
+	void ClothDropPiece(ScriptCall &call) {
+		if (call.World().Get<scene::ClothGroup>(call.Subject()) == nullptr)
+			call.Raise("DropPiece needs a ClothGroup");
+		const double id = call.AsNumber(0);
+		// Not a whole number a particle could be named by: no piece's id.
+		if (!(id >= 0.0) || id >= double(deform::NO_PIECE) || std::floor(id) != id) {
+			call.ReturnBoolean(false);
+			return;
+		}
+		call.ReturnBoolean(deform::DropPiece(call.World(), call.Subject(), uint32_t(id)));
 	}
 
 	void ClothGetStretch(ScriptCall &call) {

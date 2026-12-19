@@ -147,6 +147,7 @@ namespace engine::deform {
 		to.Accelerations = from.Accelerations;
 		to.Collides = from.Collides;
 		to.LinkDampings = from.LinkDampings;
+		to.Dropped = from.Dropped;
 		to.Pieces = from.Pieces;
 		to.PieceCount = from.PieceCount;
 		to.PieceLinks = from.PieceLinks;
@@ -164,8 +165,10 @@ namespace engine::deform {
 			input.Name = path.stem().string();
 			StepReader read(path);
 			read(input.Delta, input.Solve, input.Colliders, input.System);
-			// Last and only when set, so a step without them keeps its bytes.
+			// Last and only when set, so a step without them keeps its bytes:
+			// the dampings, then the dropped particles after them.
 			if (read.More()) read(input.System.LinkDampings);
+			if (read.More()) read(input.System.Dropped);
 			// Pieces are not archived: a cloth's are found again from its
 			// links, so a replayed tear finds them as the step did.
 			if (input.Solve.TearLattice) input.System.FindPieces();
@@ -211,7 +214,8 @@ namespace engine::deform::detail {
 			CaptureDirectory() / (name + "." + std::to_string(owner.Id) + "." + place + ".step")
 		);
 		write(dt, settings, std::vector<Collider>(colliders.begin(), colliders.end()), system);
-		if (!system.LinkDampings.empty()) write(system.LinkDampings);
+		if (!system.LinkDampings.empty() || !system.Dropped.empty()) write(system.LinkDampings);
+		if (!system.Dropped.empty()) write(system.Dropped);
 	}
 #else
 	void WriteStep(

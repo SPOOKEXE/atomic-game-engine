@@ -47,7 +47,8 @@ namespace engine::deform::detail {
 	// where it was. With `pieces` (each particle's lowest particle, as
 	// `ParticleSystem::Pieces` names them), there is one box a piece, so a
 	// scrap fallen away meets what is near it and the rest what is near
-	// them (cloth-pieces.md PS5); empty, one box round them all.
+	// them (cloth-pieces.md PS5), and a dropped particle (`NO_PIECE`) meets
+	// nothing; empty, one box round them all.
 	void CollectPartColliders(
 		ecs::Store &store,
 		std::span<const Vector3> positions,

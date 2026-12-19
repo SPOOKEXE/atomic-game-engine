@@ -366,3 +366,148 @@ TEST_CASE("both languages read a torn cloth's pieces as the engine finds them", 
 	CHECK(javascript.PieceList == luau.PieceList);
 	CHECK(javascript.StretchAgrees);
 }
+
+namespace {
+	// What a script read in each phase of `RunDrop`, and what C++ saw.
+	struct DropRun {
+		std::array<std::string, 2> Reads;
+		// The Loose lattice's particles stood still between the two reads.
+		bool Frozen = false;
+		size_t Pieces = 0;
+	};
+
+	// Two steps, the first read (which drops), two more steps, the second
+	// read; C++ reads the Calm group's Loose lattice after each read.
+	DropRun RunDrop(
+		Language language, const std::string &build, const std::string &first, const std::string &second
+	) {
+		engine::scene::EnsureClassTree();
+		engine::scene::RegisterSceneComponents();
+		Store store("drop");
+		const auto runtime = MakeRuntime(store, language);
+		REQUIRE(runtime != nullptr);
+		const auto workspace = engine::scene::WorkspaceOf(store);
+		DropRun run;
+		if (!runtime->Run(build.c_str())) FAIL(runtime->LastError());
+		for (int i = 0; i < 2; ++i)
+			engine::deform::StepCloth(store, 1.0f / 60.0f, true);
+		if (!runtime->Run(first.c_str())) FAIL(runtime->LastError());
+		run.Reads[0] = std::string(store.InstanceNameOf(workspace).Text());
+		const auto calm = store.FindFirstChild(workspace, "Calm");
+		const auto loose = store.FindFirstChild(calm, "Loose");
+		auto positions = [&] {
+			const auto particles = engine::deform::ParticlesOf(store, loose);
+			REQUIRE(particles.has_value());
+			return std::vector<engine::core::Vector3>(
+				particles->Positions.begin(), particles->Positions.end()
+			);
+		};
+		const std::vector<engine::core::Vector3> dropped = positions();
+		for (int i = 0; i < 2; ++i)
+			engine::deform::StepCloth(store, 1.0f / 60.0f, true);
+		if (!runtime->Run(second.c_str())) FAIL(runtime->LastError());
+		run.Reads[1] = std::string(store.InstanceNameOf(workspace).Text());
+		run.Frozen = positions() == dropped;
+		run.Pieces = engine::deform::PiecesOf(store, calm).size();
+		return run;
+	}
+}
+
+TEST_CASE("both languages drop a free piece of cloth and nothing else", "[scripting][cloth]") {
+	// Calm holds two unsewn lattices: Held, anchored, is piece 0, and Loose,
+	// falling free, is piece 36. Refused: the held piece, an id that names no
+	// piece (37, -1, 1.5, 1e12) and a second drop; a method on the wrong class
+	// raises. The dropped lattice's particles are in no piece (-1) and stand
+	// still from then on.
+	const DropRun luau = RunDrop(
+		Language::Luau,
+		R"(
+		local calm = Instance.new("ClothGroup")
+		calm.CollideWithParts = false
+		calm.Name = "Calm"
+		calm.Parent = workspace
+		local held = Instance.new("ClothLattice")
+		held.Columns = 6
+		held.Rows = 6
+		held.CFrame = CFrame.new(0, 10, 0)
+		held.Name = "Held"
+		held.Parent = calm
+		Instance.new("ClothAnchor").Parent = held
+		local loose = Instance.new("ClothLattice")
+		loose.Columns = 4
+		loose.Rows = 4
+		loose.CFrame = CFrame.new(8, 10, 0)
+		loose.Name = "Loose"
+		loose.Parent = calm
+	)",
+		R"(
+		local calm = workspace.Calm
+		local before = #calm:GetPieces()
+		local refused = not calm:DropPiece(0) and not calm:DropPiece(37) and not calm:DropPiece(-1)
+			and not calm:DropPiece(1.5) and not calm:DropPiece(1e12)
+		local dropped = calm:DropPiece(36)
+		local again = calm:DropPiece(36)
+		local raised = not pcall(function() return workspace:DropPiece(36) end)
+			and not pcall(function() return calm.Loose:DropPiece(36) end)
+		local labels = calm.Loose:GetParticlePieces()
+		local gone = #labels == 16
+		for _, label in labels do gone = gone and label == -1 end
+		workspace.Name = `{before} {refused} {dropped} {again} {raised} {#calm:GetPieces()} {gone}`
+	)",
+		R"(
+		local pieces = workspace.Calm:GetPieces()
+		local gone = true
+		for _, label in workspace.Calm.Loose:GetParticlePieces() do gone = gone and label == -1 end
+		workspace.Name = `{#pieces} {pieces[1].Id} {pieces[1].Particles} {gone}`
+	)"
+	);
+	const DropRun javascript = RunDrop(
+		Language::JavaScript,
+		R"(
+		const calm = Instance.new("ClothGroup");
+		calm.CollideWithParts = false;
+		calm.Name = "Calm";
+		calm.Parent = workspace;
+		const held = Instance.new("ClothLattice");
+		held.Columns = 6;
+		held.Rows = 6;
+		held.CFrame = CFrame.new(0, 10, 0);
+		held.Name = "Held";
+		held.Parent = calm;
+		Instance.new("ClothAnchor").Parent = held;
+		const loose = Instance.new("ClothLattice");
+		loose.Columns = 4;
+		loose.Rows = 4;
+		loose.CFrame = CFrame.new(8, 10, 0);
+		loose.Name = "Loose";
+		loose.Parent = calm;
+	)",
+		R"({
+		const calm = workspace.FindFirstChild("Calm");
+		const loose = calm.FindFirstChild("Loose");
+		const before = calm.GetPieces().length;
+		const refused = !calm.DropPiece(0) && !calm.DropPiece(37) && !calm.DropPiece(-1)
+			&& !calm.DropPiece(1.5) && !calm.DropPiece(1e12);
+		const dropped = calm.DropPiece(36);
+		const again = calm.DropPiece(36);
+		const throws = (f) => { try { f(); return false; } catch (error) { return true; } };
+		const raised = throws(() => workspace.DropPiece(36)) && throws(() => loose.DropPiece(36));
+		const labels = loose.GetParticlePieces();
+		const gone = labels.length == 16 && labels.every((label) => label == -1);
+		workspace.Name = `${before} ${refused} ${dropped} ${again} ${raised} ${calm.GetPieces().length} ${gone}`;
+	})",
+		R"({
+		const calm = workspace.FindFirstChild("Calm");
+		const pieces = calm.GetPieces();
+		const gone = calm.FindFirstChild("Loose").GetParticlePieces().every((label) => label == -1);
+		workspace.Name = `${pieces.length} ${pieces[0].Id} ${pieces[0].Particles} ${gone}`;
+	})"
+	);
+	CHECK(luau.Reads[0] == "2 true true false true 1 true");
+	CHECK(luau.Reads[1] == "1 0 36 true");
+	CHECK(luau.Frozen);
+	CHECK(luau.Pieces == 1);
+	CHECK(javascript.Reads == luau.Reads);
+	CHECK(javascript.Frozen);
+	CHECK(javascript.Pieces == 1);
+}

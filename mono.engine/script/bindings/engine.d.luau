@@ -2914,6 +2914,7 @@ declare extern type Instance with
 	function Reset(self): boolean
 	function GetPieces(self): { { Id: number, Held: boolean, Particles: number, Stretch: number } }
 	function GetParticlePieces(self): { number }
+	function DropPiece(self, id: number): boolean
 	function GetStretch(self): { number }
 	function Solve(self): boolean
 	function GetChain(self): { Instance }

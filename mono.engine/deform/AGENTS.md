@@ -46,11 +46,24 @@ from the same inputs.
 - A find of cloth pieces (`ParticleSystem::FindPieces`, cloth-pieces.md) on a
   step where no link changed, or a solve that reads `Pieces` (only the gather
   before it does, below). Pieces are found as a group is built, at the end of
-  a step that tore, and after a `Mend`, never otherwise (the
+  a step that tore, after a `Mend` and after a drop, never otherwise (the
   `cloth piece finds` count, and the Mend case through `test.cloth-islands`).
   Its `PieceHash` holds them equal on no pool, 1, 3 and every worker. The
   union-find is `UnionFind.hpp`'s, shared with the islands; keep no third
   copy.
+- A dropped particle (`ParticleSystem::Dropped`, cloth-pieces.md PS7) that
+  anything moves, meets or draws. `Drop` freezes it (inverse mass 0, Previous
+  at Positions), tears every link to it and labels it `NO_PIECE`; colliders
+  skip it through `Collides` (which `MaskCollisions` rebuilds from `Dropped`
+  each step), self contact in `CollideSelf` and `FindSelfContacts`, the
+  gather through its label, the spheres as `ParticleLook::Gone`, and `Mend`,
+  `Pin` and `Place` refuse it. A drop sets the meter's `Fresh` and bumps no
+  `Edits`: what the particles held leaves between steps and the next start is
+  read without them, so that step is judged (the case `a dropped piece stays
+  where it was, draws and meets nothing and leaves the meter judged`). A step
+  that tears drops each free particle it leaves with no whole Stretch or Seam
+  link (`DropLoneParticles`, D7); the `[slow]` case `a particle a tear leaves
+  alone is dropped where it is, not flung` holds it.
 - A wait inside that joint solve for an item not yet taken. Item 0 readies the
   soft bodies on the stepping thread and the body chains wait only for it;
   under a busy pool the caller is one of few threads, so it must not wait on
@@ -62,8 +75,9 @@ from the same inputs.
   group is what it replaced; it runs only in a world with no physics index.
   A cloth group of two or more pieces gathers round each piece's box
   (`GatherPieces`), so a scrap fallen away does not widen the rim's; one of a
-  single piece keeps its one box and its bits. The `[slow]` case `a scrap torn
-  from a net gathers only the parts near it` holds the count.
+  single piece keeps its one box and its bits, and a dropped particle
+  gathers none. The `[slow]` case `a piece falling from a torn net gathers
+  only the parts near it` holds the count.
 - A meter that writes what a step reads. `ParticleSystem::Profile` and
   `ParticleSystem::Energy` (`StepProfile.hpp`, `StepEnergy.hpp`) and the island
   energy `test.cloth-energy` keeps (`ClothEnergy.hpp`) only read; the case `the

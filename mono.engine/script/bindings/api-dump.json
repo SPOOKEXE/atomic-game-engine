@@ -48,6 +48,7 @@
 				{"kind":"method","name":"DrawCircle","parameters":[{"name":"centre","type":"Vector2"},{"name":"radius","type":"number"},{"name":"colour","type":"Color3"},{"name":"transparency","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"DrawLine","parameters":[{"name":"from","type":"Vector2"},{"name":"to","type":"Vector2"},{"name":"colour","type":"Color3"},{"name":"transparency","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"DrawRectangle","parameters":[{"name":"position","type":"Vector2"},{"name":"size","type":"Vector2"},{"name":"colour","type":"Color3"},{"name":"transparency","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"DropPiece","parameters":[{"name":"id","type":"number"}],"returns":"boolean"},
 				{"kind":"method","name":"Emit","parameters":[{"name":"count","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"Equals","parameters":[{"name":"other","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"FindFirstAncestor","parameters":[{"name":"name","type":"string"}],"returns":"Instance?"},

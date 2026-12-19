@@ -54,6 +54,7 @@ namespace engine::deform::detail {
 			case ParticleLook::Touching:
 				return core::Color3(1.0f, 0.85f, 0.1f);
 			case ParticleLook::Free:
+			case ParticleLook::Gone:
 				break;
 			}
 			return core::Color3(1, 1, 1);
@@ -71,15 +72,15 @@ namespace engine::deform::detail {
 
 		// The corners of a particle's two spheres from `first`: the one its
 		// look shows at `centre`, the other shrunk to the centre point, where
-		// its triangles cover nothing.
+		// its triangles cover nothing; both shrunk when it is gone.
 		void PlaceSpheres(
 			std::span<Vector3> out, const Vector3 &centre, ParticleLook look, float r, const Octahedron &shape
 		) {
-			const bool touching = look == ParticleLook::Touching;
+			const bool touching = look == ParticleLook::Touching, gone = look == ParticleLook::Gone;
 			for (size_t corner = 0; corner < CORNERS; ++corner) {
 				const Vector3 at = centre + shape.Corners[corner] * r;
-				out[corner] = touching ? centre : at;
-				out[CORNERS + corner] = touching ? at : centre;
+				out[corner] = touching || gone ? centre : at;
+				out[CORNERS + corner] = touching && !gone ? at : centre;
 			}
 		}
 	}

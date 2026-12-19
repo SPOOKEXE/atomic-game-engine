@@ -2687,6 +2687,7 @@ declare interface Instance {
 	Reset(): boolean;
 	GetPieces(): { Id: number; Held: boolean; Particles: number; Stretch: number }[];
 	GetParticlePieces(): number[];
+	DropPiece(id: number): boolean;
 	GetStretch(): number[];
 	Solve(): boolean;
 	GetChain(): Instance[];

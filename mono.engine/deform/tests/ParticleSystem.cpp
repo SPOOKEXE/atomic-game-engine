@@ -11,6 +11,7 @@
 #include "../src/ShapeCodes.hpp"
 #include "../src/StepEnergy.hpp"
 
+#include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -20,6 +21,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numeric>
 #include <random>
@@ -156,6 +158,68 @@ TEST_CASE("a link past its tear stretch tears and stops holding", "[deform]") {
 	settings.Gravity = Vector3();
 	CHECK(chain.Step(1.0f / 60.0f, settings, {}) == 1);
 	CHECK(chain.Links[0].Torn);
+}
+
+TEST_CASE("a dropped particle stays where it was and nothing meets it", "[deform]") {
+	// cloth-pieces.md PS7: a 3 x 3 sheet at rest with no gravity, and one
+	// more particle 0.1 in front of its middle, linked to a corner and
+	// touched by a pushable ball. Dropped, it tears its link, freezes, and
+	// pushes neither the sheet (self contact, particle or face) nor the ball.
+	// Only pinned, it pushes them: what the drop must stop.
+	const SolverKind solver = EachSolver();
+	auto run = [&](bool drop) {
+		ParticleSystem system;
+		LatticeShape shape;
+		shape.Columns = shape.Rows = 3;
+		shape.Width = shape.Height = 2.0f;
+		BuildLattice(system, shape);
+		const uint32_t speck = system.AddParticle(Vector3(0, 0, 0.1f), 1.0f);
+		// Built far away, so self contact does not take it for a neighbour.
+		system.RestPositions[speck] = Vector3(0, 0, 100);
+		system.Connect(0, speck, 0.0f, LinkKind::Stretch);
+		system.FindPieces();
+		detail::StepEnergy energy;
+		energy.Fresh = false;
+		system.Energy = &energy;
+		const std::vector<Vector3> sheet(system.Positions.begin(), system.Positions.begin() + 9);
+		if (drop) {
+			CHECK(system.Drop(std::span(&speck, 1)) == 1);
+			CHECK(energy.Fresh);
+			CHECK(system.Pieces[speck] == NO_PIECE);
+			CHECK(system.PieceCount == 1);
+			// Dropping it again changes nothing.
+			CHECK(system.Drop(std::span(&speck, 1)) == 0);
+		} else {
+			system.InverseMasses[speck] = 0.0f;
+			system.Links.back().Torn = true;
+		}
+		CHECK(system.Links.back().Torn);
+		system.Energy = nullptr;
+		Collider ball;
+		ball.Shape = ColliderShape::Sphere;
+		ball.Frame = CFrame(Vector3(0, 0, 0.3f));
+		ball.Size = Vector3(0.15f, 0, 0);
+		ball.Mass = 1.0f;
+		Settings settings;
+		settings.Solver = solver;
+		settings.Gravity = Vector3();
+		settings.Thickness = 0.1f;
+		settings.SelfCollision = true;
+		system.Step(1.0f / 60.0f, settings, std::span(&ball, 1));
+		const bool sheetStill = std::equal(
+			sheet.begin(), sheet.end(), system.Positions.begin(), [](const Vector3 &a, const Vector3 &b) {
+				return Length(a - b) < 1e-6f;
+			}
+		);
+		const bool speckStill = system.Positions[speck] == Vector3(0, 0, 0.1f) &&
+								system.Previous[speck] == system.Positions[speck];
+		const bool ballStill =
+			system.ColliderImpulses[0] == Vector3() && system.ColliderShoves[0] == Vector3();
+		return std::array{sheetStill, speckStill, ballStill};
+	};
+	CHECK(run(true) == std::array{true, true, true});
+	const std::array pinned = run(false);
+	CHECK_FALSE((pinned[0] && pinned[2]));
 }
 
 TEST_CASE("self collision keeps distant parts of a surface apart and two runs agree", "[deform]") {

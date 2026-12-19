@@ -374,10 +374,15 @@ namespace engine::deform::detail {
 		grid.Cell = query + faceReach;
 		grid.Fill(faceCentres, faceBoxes, state.FaceAlive, query, query);
 		auto holds = [&](uint32_t p) { return weights[p] > 0.0f; };
+		// A dropped particle is out of the cloth, not an immovable obstacle;
+		// its faces and edges, all torn, are none.
+		const std::vector<uint8_t> &dropped = system.Dropped;
 		inShares(
 			n,
 			state.NearestFace,
 			[&](uint32_t v, Share &share, SeenMarks &seen, std::vector<OffsetCandidate> &candidates) {
+				if (!dropped.empty() && dropped[v]) [[unlikely]]
+					return;
 				const Vector3 &x = positions[v];
 				candidates.clear();
 				grid.EachMeeting({x, x}, x, query + faceReach, [&](uint32_t f) {

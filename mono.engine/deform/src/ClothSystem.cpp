@@ -463,7 +463,7 @@ namespace engine::deform {
 		}
 
 		// Which particles colliders push: empty (all of them) unless a lattice
-		// has CollideParticles off.
+		// has CollideParticles off or a particle was dropped.
 		void MaskCollisions(const ecs::Store &store, GroupState &state) {
 			std::vector<uint8_t> &collides = state.System.Collides;
 			collides.clear();
@@ -475,6 +475,11 @@ namespace engine::deform {
 					collides.begin() + slot.Grid.First, size_t(slot.Grid.Columns) * slot.Grid.Rows, 0
 				);
 			}
+			const std::vector<uint8_t> &dropped = state.System.Dropped;
+			if (dropped.empty()) return;
+			if (collides.empty()) collides.assign(state.System.Count(), 1);
+			for (size_t p = 0; p < dropped.size(); ++p)
+				if (dropped[p]) collides[p] = 0;
 		}
 
 		using detail::SpringDamper;
@@ -577,7 +582,10 @@ namespace engine::deform {
 				const ParticleSystem &system = state.System;
 				looks.assign(system.Count(), detail::ParticleLook::Free);
 				for (size_t p = 0; p < system.Count(); ++p) {
-					if (system.InverseMasses[p] == 0.0f)
+					// A dropped particle's inverse mass is 0 too, but it is no pin.
+					if (!system.Dropped.empty() && system.Dropped[p])
+						looks[p] = detail::ParticleLook::Gone;
+					else if (system.InverseMasses[p] == 0.0f)
 						looks[p] = detail::ParticleLook::Pinned;
 					else if (p < system.Touching.size() && system.Touching[p])
 						looks[p] = detail::ParticleLook::Touching;
@@ -884,6 +892,8 @@ namespace engine::deform {
 				return false;
 			// The device has no dashpot on links (a Spring lattice's Bounciness).
 			if (!state.System.LinkDampings.empty()) return false;
+			// The device draws every particle's sphere; a dropped one shows none.
+			if (!state.System.Dropped.empty()) return false;
 			// Unrolled UVs follow the particles each draw; the device writes positions only.
 			for (const LatticeSlot &slot : state.Lattices)
 				if (const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
@@ -1292,10 +1302,11 @@ namespace engine::deform {
 			return reach;
 		}
 
-		// A group's pieces for its gather, so each gathers round itself; none
-		// for a group of one piece, which keeps the one box it always had.
+		// A group's pieces for its gather, so each gathers round itself and a
+		// dropped particle nowhere; none for a group of one piece and no
+		// dropped particle, which keeps the one box it always had.
 		std::span<const uint32_t> GatherPieces(const ParticleSystem &system) {
-			if (system.PieceCount < 2) return {};
+			if (system.PieceCount < 2 && system.Dropped.empty()) return {};
 			return system.Pieces;
 		}
 
@@ -1849,6 +1860,10 @@ namespace engine::deform {
 	}
 
 	namespace {
+		bool IsDropped(const ParticleSystem &system, uint32_t particle) {
+			return !system.Dropped.empty() && system.Dropped[particle];
+		}
+
 		// The particle at column, row of `lattice`, in its group's system.
 		GroupState *
 		Particle(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, uint32_t &index) {
@@ -1877,7 +1892,7 @@ namespace engine::deform {
 	Place(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, const Vector3 &position) {
 		uint32_t index = 0;
 		GroupState *group = Particle(store, lattice, column, row, index);
-		if (group == nullptr) return false;
+		if (group == nullptr || IsDropped(group->System, index)) return false;
 		group->System.Positions[index] = group->System.Previous[index] = position;
 		++group->Edits;
 		return true;
@@ -1940,7 +1955,7 @@ namespace engine::deform {
 	bool Pin(ecs::Store &store, ecs::Entity lattice, uint32_t column, uint32_t row, bool pinned) {
 		uint32_t index = 0;
 		GroupState *group = Particle(store, lattice, column, row, index);
-		if (group == nullptr) return false;
+		if (group == nullptr || IsDropped(group->System, index)) return false;
 		auto &masses = group->System.InverseMasses;
 		const auto held = group->Pinned.find(index);
 		if (pinned && held == group->Pinned.end()) {
@@ -1987,6 +2002,8 @@ namespace engine::deform {
 		bool any = false;
 		for (Link &link : group->System.Links) {
 			if (!link.Torn || !Inside(slot->Grid, link)) continue;
+			// A dropped particle stays out of the cloth.
+			if (IsDropped(group->System, link.A) || IsDropped(group->System, link.B)) continue;
 			mended += TornSide(link) ? 1 : 0;
 			link.Torn = false;
 			any = true;
@@ -2018,21 +2035,38 @@ namespace engine::deform {
 		}
 	}
 
+	namespace {
+		// The group of a ClothGroup entity, or null before it has stepped.
+		GroupState *GroupOf(const ecs::Store &store, ecs::Entity group) {
+			WorldState *world = WorldOf(store, false);
+			if (world == nullptr || store.Get<scene::ClothGroup>(group) == nullptr) return nullptr;
+			const auto found = world->Groups.find(group.Id);
+			if (found == world->Groups.end()) return nullptr;
+			found->second.Asked = true;
+			return &found->second;
+		}
+
+		// One byte a particle, set where an anchor of any strength or a zero
+		// inverse mass (a script's Pin) holds it; a dropped particle is not
+		// held.
+		std::vector<uint8_t> HeldParticles(const ParticleSystem &system) {
+			std::vector<uint8_t> held(system.Count(), 0);
+			for (const Anchor &anchor : system.Anchors)
+				if (anchor.Particle < held.size() && anchor.Strength > 0.0f) held[anchor.Particle] = 1;
+			for (size_t p = 0; p < held.size(); ++p)
+				if (system.InverseMasses[p] == 0.0f && !IsDropped(system, uint32_t(p))) held[p] = 1;
+			return held;
+		}
+	}
+
 	std::vector<ClothPiece> PiecesOf(const ecs::Store &store, ecs::Entity group) {
-		WorldState *world = WorldOf(store, false);
-		if (world == nullptr || store.Get<scene::ClothGroup>(group) == nullptr) return {};
-		const auto found = world->Groups.find(group.Id);
-		if (found == world->Groups.end()) return {};
-		GroupState &state = found->second;
-		state.Asked = true;
+		GroupState *found = GroupOf(store, group);
+		if (found == nullptr) return {};
+		GroupState &state = *found;
 		const ParticleSystem &system = state.System;
 		const std::vector<uint32_t> &labels = system.Pieces;
 		if (labels.size() != system.Positions.size()) return {};
-		std::vector<uint8_t> held(labels.size(), 0);
-		for (const Anchor &anchor : system.Anchors)
-			if (anchor.Particle < held.size() && anchor.Strength > 0.0f) held[anchor.Particle] = 1;
-		for (size_t p = 0; p < held.size(); ++p)
-			if (system.InverseMasses[p] == 0.0f) held[p] = 1;
+		const std::vector<uint8_t> held = HeldParticles(system);
 		const std::vector<float> stretch = ParticleStretches(store, state);
 		// A piece's id is its lowest particle, so walking up meets it first
 		// and the list comes out by ascending Id.
@@ -2041,6 +2075,7 @@ namespace engine::deform {
 		std::vector<uint32_t> slotOf(labels.size(), UINT32_MAX);
 		for (uint32_t p = 0; p < uint32_t(labels.size()); ++p) {
 			const uint32_t id = labels[p];
+			if (id == NO_PIECE) continue;
 			if (slotOf[id] == UINT32_MAX) {
 				slotOf[id] = uint32_t(pieces.size());
 				pieces.push_back(ClothPiece{id});
@@ -2051,6 +2086,27 @@ namespace engine::deform {
 			piece.Stretch = std::max(piece.Stretch, stretch[p]);
 		}
 		return pieces;
+	}
+
+	bool DropPiece(ecs::Store &store, ecs::Entity group, uint32_t id) {
+		GroupState *found = GroupOf(store, group);
+		if (found == nullptr) return false;
+		ParticleSystem &system = found->System;
+		const std::vector<uint32_t> &labels = system.Pieces;
+		if (labels.size() != system.Positions.size() || id >= labels.size() || labels[id] != id) return false;
+		const std::vector<uint8_t> held = HeldParticles(system);
+		std::vector<uint32_t> particles;
+		for (uint32_t p = id; p < uint32_t(labels.size()); ++p) {
+			if (labels[p] != id) continue;
+			if (held[p]) return false;
+			particles.push_back(p);
+		}
+		(void)system.Drop(particles);
+		// Its links tore without a step, so `Torn` did not move: each lattice
+		// counts its drawn triangles again.
+		for (LatticeSlot &slot : found->Lattices)
+			slot.TornSeen = SIZE_MAX;
+		return true;
 	}
 
 	std::vector<float> StretchOf(const ecs::Store &store, ecs::Entity lattice) {

@@ -80,6 +80,9 @@ namespace engine::deform {
 		Tether,
 	};
 
+	// The piece `ParticleSystem::Pieces` names a dropped particle by: none.
+	constexpr uint32_t NO_PIECE = UINT32_MAX;
+
 	// A distance constraint holding particles A and B at `Rest`.
 	struct Link {
 		uint32_t A = 0;
@@ -355,12 +358,13 @@ namespace engine::deform {
 		// Rayleigh damping.
 		std::vector<float> LinkDampings;
 		// Per particle, its piece: the lowest particle joined to it through
-		// whole Stretch and Seam links (cloth-pieces.md). Empty until
-		// `FindPieces` first runs; once it has, a step that tears finds them
-		// again, and nothing in a step reads them. Cloth finds them as built
-		// and after a Mend; soft bodies keep none.
+		// whole Stretch and Seam links (cloth-pieces.md), or `NO_PIECE` once
+		// dropped. Empty until `FindPieces` first runs; once it has, a step
+		// that tears finds them again, and nothing in a step reads them. Cloth
+		// finds them as built, after a Mend and after a `Drop`; soft bodies
+		// keep none.
 		std::vector<uint32_t> Pieces;
-		// How many pieces `Pieces` names.
+		// How many pieces `Pieces` names, dropped particles not counted.
 		size_t PieceCount = 0;
 		// Times `FindPieces` ran since the caller last zeroed it.
 		size_t PieceFinds = 0;
@@ -370,6 +374,10 @@ namespace engine::deform {
 		// Made by a find that finds it empty; whoever adds, removes or
 		// reorders links after a find empties it.
 		std::vector<uint32_t> PieceLinks;
+		// Per particle, whether `Drop` took it out of the cloth: frozen where
+		// it was with inverse mass 0, every link to it torn, in no piece, out
+		// of `Collides` and met by no self contact. Empty for none.
+		std::vector<uint8_t> Dropped;
 		// When set, each step adds where its time went and what it looked at
 		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.
 		detail::StepProfile *Profile = nullptr;
@@ -399,6 +407,13 @@ namespace engine::deform {
 		// whole. Shear links add nothing: a tear leaves one whole only with a
 		// whole way round it (cloth-pieces.md U1).
 		void FindPieces();
+
+		// Takes `particles` out of the cloth for good (cloth-pieces.md PS7):
+		// each is frozen where it is (inverse mass 0, Previous at Positions),
+		// every link with an end among them torn, and `Dropped` and
+		// `Collides` marked. Finds the pieces again when they were found
+		// before, and sets the meter's `Fresh`. Returns how many links tore.
+		size_t Drop(std::span<const uint32_t> particles);
 
 		// Called after each substep with its length and how far through the
 		// step it began and ended (0 to 1), for contact the solver does not
@@ -470,6 +485,13 @@ namespace engine::deform {
 		// shares nothing joins, or false where there is but one.
 		bool PullApart(const Settings &settings);
 		void Retether();
+		// `Drop` without the find or the meter's mark.
+		size_t Freeze(std::span<const uint32_t> particles);
+		// After a step that tore a cloth's links: drops each particle no
+		// whole Stretch or Seam link holds that no anchor or zero inverse
+		// mass holds either, so a torn-off speck freezes instead of flying
+		// (cloth-pieces.md D7). Returns how many links that tore.
+		size_t DropLoneParticles();
 		// Ends a substep with no link past `StretchLimit` and every pushable
 		// shape clear of the cloth, which stays where the limit left it.
 		void HoldLimits(const Settings &settings, std::span<const Collider> colliders, float from, float to);
