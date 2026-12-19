@@ -46,7 +46,10 @@ meter energy as an island) onto plain `Body` structs. Each change is marked
 - No assemblies, so every pushed body turns on its own.
 - `ApplyImpulse` becomes a plain change of velocity and spin.
 - `Release(index)` frees one anchor in place. The engine rebuilds the group when
-  anchors change.
+  anchors change. The meter reads the next step's start again (the freed
+  particles now hold energy) and judges it unless tethers moved. A Spring sheet
+  still goes unjudged on that step when its pins change its tuning
+  (`PinnedStretch`), as the slingshot's does.
 - One lattice per cloth, no seams.
 - Left out: islands, the device path, the inertia block, DeformColliders, script
   pins and drawing.
@@ -77,11 +80,20 @@ gravity is 196.2. The mismatch is the engine's own.
 |---|---|
 | catch | the engine's catch net (ThrowIntoNet): a ball of mass 1 thrown at 15 (or `--speed`) into a Fixed net |
 | fling | P14's sheet: Spring, strength 1, mass 1, SpringDamping 0, held on four sides, closed, weightless, no floor |
-| trampoline | a 10 x 10 Spring sheet at y = 5, ball thrown down at 40 from y = 8 |
-| slingshot | a Spring band; a handle pulls the pouch `--pull` x (default 3) back, then the pouch anchors let go |
+| trampoline | a 10 x 10 Spring sheet at y = 15, ball thrown down at 40 from y = 18, ground at 0 |
+| slingshot | a Spring band 4 x 1.6 (mass 1) held at both ends; a handle pulls the pouch until each side is `--pull` x (default 3) its rest, a 1 stud ball (mass 1) is seated in the V at rest, a quarter second later the pouch lets go |
 | tear | the engine's tear test: TearStretch 1.35, an anchored ball driven at 80 |
-| free | an unanchored Fixed 4 x 4 sheet (mass 2.89), weightless, a ball of mass 5 at 10, 8 substeps |
+| free | an unanchored Fixed 4 x 4 sheet (mass 2.89), weightless, a ball of mass 5 at 10, 8 substeps; also prints the engine's bare-particle free sheet probe |
 | swing | a held sheet swinging with no ball, closed, for 600 ticks |
+
+Every scenario has an energy window and a scale for its split:
+
+| name | window from | scale |
+|---|---|---|
+| catch, fling, trampoline, free | the throw | the ball's kinetic energy as thrown |
+| slingshot | the release | the band's elastic energy at the start of the release step |
+| tear | the drive | what the driven ball put in: the remainders of the steps the meter cannot judge, by difference |
+| swing | tick 0 | the sheet's mass x 196.2 x the 2 studs its centre can fall (392.4) |
 
 ## Build and run
 
@@ -107,14 +119,31 @@ nice -n 19 ionice -c3 cmake --build .cache/build/complexsims -j 4
   `--tear`, `--thickness`.
 - Stage toggles: `--no-limit` (no stretch limit), `--no-tethers`, `--closed`,
   `--weightless`, `--floor`, `--held-below`, `--unmetered`.
-- Ball: `--speed`, `--spawn D` (how far in front of the net it is made).
-- Output: `--every N` (a row every N ticks), `--csv FILE` (every tick),
-  `--table` (all the tables below, about 50 s).
+- Ball: `--speed`, `--spawn D` (how far in front of the net it is made),
+  `--pull P` (slingshot), `--ghost-ball` (the ball passes through the cloth).
+- Output: `--every N` (a row every N ticks, marked "not judged" where the meter
+  could not judge it), `--csv FILE` (every tick), `--table` (all the tables
+  below, about a minute), `--sling-table` (only the slingshot's, about 5 s).
 
-The default output gives the ball's speed in and out and the rebound ratio,
-the depth, the most stretched link, anchor drift, links torn, the hit's energy
-split (R, contact and free R, between, damping, air, springs, place), the
-meter's worst remainder, and momentum at the end.
+The default output gives:
+
+- the ball's speed in and out and the rebound ratio, and the depth;
+- the most stretched link, anchor drift, links torn, and the stretch limit the
+  cloth ran with ("no stretch limit" on Spring sheets and on sheets that tear or
+  do not push: the engine sets one only on a Fixed sheet that pushes and cannot
+  tear, and `--no-limit` only takes it away);
+- for a thrown ball, the engine's hit split (R, contact and free R, between,
+  damping, air, springs, place);
+- for every scenario, a split over its window as shares of its scale: R over
+  the judged steps, the unjudged steps' remainder and why they were unjudged,
+  between (the rigid world's own steps), damping, air, springs, max speed,
+  torn (what links held as they tore) and place;
+- for the slingshot, the launch: energy stored at release, the ball's exit
+  speed and kinetic energy (its fastest after release), efficiency (exit over
+  stored), where the stored energy was at exit (ball, ball rise, band kinetic,
+  band elastic, band rise) and the split up to exit;
+- the meter's worst running remainder as a share of the scale, momentum at the
+  end, and for `free` the engine's free sheet probe.
 
 ### Viewer
 
@@ -123,7 +152,8 @@ sliders, play, pause, step and reset. Links are drawn grey to amber by stretch,
 anchors in cyan.
 
 `--shots DIR` renders the viewer offscreen into PNGs, one per scene, at the tick
-of most stretch after the throw. It opens no window:
+of most stretch after the throw, and for the slingshot also at its exit tick. It
+opens no window:
 
 ```
 SDL_VIDEODRIVER=offscreen .cache/build/complexsims/complexsims_lab \
@@ -141,8 +171,9 @@ been checked.
   within 0.01 of the engine's 2.33 (15) and 2.38 (40).
 - The closed catch: R and back each within 0.002 of the engine's -0.969 and
   0.125 (XPBD) and -0.919 and 0.263 (VBD).
-- The closed swing: every step judged after the first, and no step makes more
-  than 2e-4 of the scale, both solvers, both rates.
+- The closed swing: every step judged after the first, and the judged steps'
+  running remainder never above 2e-4 of the scale, both solvers, both rates. It
+  does not hold that energy is kept: the swing loses almost all of it (below).
 - The meter only reads: a metered and an unmetered run are byte-equal.
 - The fling (ball made 3.2 out): today makes energy (R > 5 for XPBD); carried
   makes none (R at most 0.01), comes back at least 0.7, stretches, holds the
@@ -150,11 +181,19 @@ been checked.
 - The free sheet probe: today within 0.06 of the engine's 51.9, 69.0, 74.7 and
   78.5; carried within 0.5 of the 50 thrown, except at 1 substep where carried
   and today are the same step.
-- Every scenario runs finite; the tear tears; the slingshot launches.
+- The slingshot at 2, 3 and 4 x pull, both solvers, both rates, today and
+  carried: it stores energy, the ball leaves after release, efficiency is
+  between 0 and 1, the band stretches at least the pull, and the ball, band and
+  split account for the stored energy to within 0.02. Carried launches better
+  than today, and XPBD carried at 0.3 or more.
+- Every scenario runs finite and has a split with steps, a scale above 0 and a
+  scale name; the tear tears, with torn energy as its own term and its judged R
+  within 0.2 of its scale; the slingshot launches; the trampoline's between
+  stays above -0.01 (the ball is caught before the ground).
 
 ## Measured
 
-All numbers here are measured with this lab at commit `3a29f4b93` (Release with
+All numbers here are measured with this lab at commit `b3b649242` (Release with
 debug info). "Engine" columns are quoted from
 `docs/system-plans/cloth-remake.md` at `e5eed33a9`, not run here. Back is the
 ball's speed out over its speed in. R and the other shares are of the ball's
@@ -305,16 +344,157 @@ today's coupling makes energy again; carried does not.
 Carried XPBD keeps momentum to within 0.2. VBD gains momentum under all three,
 so VBD's error is not only the coupling.
 
-### Other scenarios (defaults, XPBD, 60 ticks, today unless said)
+### Slingshot
+
+Shares are of the energy stored at release, read at the ball's exit (its
+fastest after release). Band rise and ball rise are their gains in potential
+since release. Each row's columns account for the stored energy to within 0.02
+(a test holds this).
+
+| pull | solver | ticks | coupling | stored | out studs/s | efficiency | most stretch | band kinetic | band elastic | band rise | ball rise | R | unjudged | damping | springs | air | between |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2 | XPBD | 60 | today | 1493.5 | 8.99 | 0.027 | 2.52 | 0.009 | 0.060 | +0.122 | +0.010 | -0.607 | -0.144 | 0.000 | 0.012 | -0.011 | -0.000 |
+| 2 | XPBD | 60 | carried | 1486.3 | 35.66 | 0.428 | 2.17 | 0.090 | 0.044 | +0.135 | +0.012 | -0.101 | -0.162 | 0.000 | 0.013 | -0.017 | -0.000 |
+| 2 | XPBD | 60 | subticks | 1485.7 | 35.45 | 0.423 | 2.19 | 0.091 | 0.045 | +0.134 | +0.012 | -0.250 | -0.016 | 0.000 | 0.013 | -0.016 | -0.000 |
+| 2 | XPBD | 30 | today | 1491.9 | 5.15 | 0.009 | 2.42 | 0.002 | 0.107 | +0.106 | +0.009 | -0.554 | -0.194 | 0.000 | 0.012 | -0.010 | -0.000 |
+| 2 | XPBD | 30 | carried | 1486.3 | 35.63 | 0.427 | 2.14 | 0.087 | 0.009 | +0.165 | +0.016 | -0.053 | -0.213 | 0.000 | 0.013 | -0.020 | -0.000 |
+| 2 | XPBD | 30 | subticks | 1487.5 | 35.53 | 0.424 | 2.31 | 0.087 | 0.010 | +0.164 | +0.016 | -0.251 | -0.016 | 0.000 | 0.013 | -0.019 | -0.000 |
+| 2 | VBD | 60 | today | 1493.9 | 12.50 | 0.052 | 2.18 | 0.015 | 0.160 | +0.089 | +0.007 | -0.478 | -0.192 | 0.000 | 0.004 | -0.005 | -0.000 |
+| 2 | VBD | 60 | carried | 1492.9 | 17.46 | 0.102 | 2.18 | 0.022 | 0.279 | +0.064 | +0.005 | -0.329 | -0.193 | 0.000 | 0.004 | -0.004 | -0.000 |
+| 2 | VBD | 60 | subticks | 1491.9 | 16.50 | 0.091 | 2.21 | 0.021 | 0.311 | +0.059 | +0.005 | -0.482 | -0.024 | 0.000 | 0.004 | -0.004 | -0.000 |
+| 2 | VBD | 30 | today | 1493.8 | 11.75 | 0.046 | 2.17 | 0.014 | 0.157 | +0.090 | +0.007 | -0.371 | -0.310 | 0.000 | 0.004 | -0.005 | -0.000 |
+| 2 | VBD | 30 | carried | 1493.3 | 16.99 | 0.097 | 2.17 | 0.026 | 0.189 | +0.081 | +0.007 | -0.294 | -0.299 | 0.000 | 0.004 | -0.005 | -0.000 |
+| 2 | VBD | 30 | subticks | 1491.4 | 16.63 | 0.093 | 2.31 | 0.028 | 0.196 | +0.080 | +0.007 | -0.566 | -0.024 | 0.000 | 0.004 | -0.005 | -0.000 |
+| 3 | XPBD | 60 | today | 6205.9 | 19.89 | 0.032 | 5.12 | 0.011 | 0.029 | +0.057 | +0.005 | -0.632 | -0.196 | 0.000 | 0.022 | -0.017 | -0.000 |
+| 3 | XPBD | 60 | carried | 6202.5 | 77.40 | 0.484 | 3.51 | 0.068 | 0.044 | +0.057 | +0.004 | -0.109 | -0.202 | 0.000 | 0.017 | -0.016 | -0.000 |
+| 3 | XPBD | 60 | subticks | 6201.4 | 77.50 | 0.485 | 3.55 | 0.069 | 0.043 | +0.057 | +0.004 | -0.286 | -0.022 | 0.000 | 0.018 | -0.016 | -0.000 |
+| 3 | XPBD | 30 | today | 6203.0 | 12.34 | 0.012 | 4.98 | 0.004 | 0.020 | +0.060 | +0.005 | -0.595 | -0.265 | 0.000 | 0.023 | -0.017 | -0.000 |
+| 3 | XPBD | 30 | carried | 6200.7 | 77.83 | 0.490 | 3.48 | 0.071 | 0.043 | +0.057 | +0.004 | -0.049 | -0.256 | 0.000 | 0.017 | -0.016 | -0.000 |
+| 3 | XPBD | 30 | subticks | 6204.2 | 77.70 | 0.487 | 3.53 | 0.068 | 0.044 | +0.056 | +0.004 | -0.286 | -0.021 | 0.000 | 0.018 | -0.016 | -0.000 |
+| 3 | VBD | 60 | today | 6208.0 | 25.36 | 0.052 | 3.34 | 0.014 | 0.070 | +0.049 | +0.004 | -0.537 | -0.264 | 0.000 | 0.006 | -0.006 | -0.000 |
+| 3 | VBD | 60 | carried | 6207.5 | 37.72 | 0.115 | 3.25 | 0.018 | 0.162 | +0.037 | +0.003 | -0.389 | -0.266 | 0.000 | 0.006 | -0.005 | -0.000 |
+| 3 | VBD | 60 | subticks | 6206.7 | 35.99 | 0.104 | 3.29 | 0.019 | 0.180 | +0.035 | +0.003 | -0.616 | -0.033 | 0.000 | 0.006 | -0.005 | -0.000 |
+| 3 | VBD | 30 | today | 6204.5 | 24.10 | 0.047 | 3.21 | 0.012 | 0.063 | +0.050 | +0.004 | -0.394 | -0.419 | 0.000 | 0.006 | -0.006 | -0.000 |
+| 3 | VBD | 30 | carried | 6204.3 | 38.12 | 0.117 | 3.21 | 0.018 | 0.093 | +0.045 | +0.004 | -0.314 | -0.399 | 0.000 | 0.006 | -0.006 | -0.000 |
+| 3 | VBD | 30 | subticks | 6206.2 | 36.45 | 0.107 | 3.48 | 0.013 | 0.264 | +0.030 | +0.002 | -0.542 | -0.033 | 0.000 | 0.006 | -0.005 | -0.000 |
+| 4 | XPBD | 60 | today | 14287.8 | 30.11 | 0.032 | 7.44 | 0.019 | 0.016 | +0.039 | +0.003 | -0.637 | -0.208 | 0.000 | 0.026 | -0.020 | -0.000 |
+| 4 | XPBD | 60 | carried | 14286.2 | 118.78 | 0.494 | 5.19 | 0.068 | 0.034 | +0.037 | +0.003 | -0.121 | -0.204 | 0.000 | 0.021 | -0.017 | -0.000 |
+| 4 | XPBD | 60 | subticks | 14284.4 | 118.87 | 0.495 | 4.84 | 0.072 | 0.032 | +0.037 | +0.003 | -0.300 | -0.024 | 0.000 | 0.021 | -0.016 | -0.000 |
+| 4 | XPBD | 30 | today | 14285.2 | 19.30 | 0.013 | 6.75 | 0.008 | 0.012 | +0.040 | +0.003 | -0.604 | -0.276 | 0.000 | 0.025 | -0.019 | -0.000 |
+| 4 | XPBD | 30 | carried | 14284.0 | 119.82 | 0.503 | 5.53 | 0.067 | 0.032 | +0.038 | +0.003 | -0.076 | -0.245 | 0.000 | 0.021 | -0.017 | -0.000 |
+| 4 | XPBD | 30 | subticks | 14289.1 | 119.42 | 0.500 | 5.01 | 0.073 | 0.033 | +0.037 | +0.003 | -0.293 | -0.023 | 0.000 | 0.021 | -0.017 | -0.000 |
+| 4 | VBD | 60 | today | 14288.5 | 39.18 | 0.054 | 4.31 | 0.012 | 0.036 | +0.034 | +0.003 | -0.559 | -0.289 | 0.000 | 0.007 | -0.007 | -0.000 |
+| 4 | VBD | 60 | carried | 14288.2 | 60.01 | 0.126 | 4.31 | 0.013 | 0.209 | +0.021 | +0.001 | -0.330 | -0.289 | 0.000 | 0.007 | -0.005 | -0.000 |
+| 4 | VBD | 60 | subticks | 14287.2 | 57.29 | 0.115 | 4.36 | 0.012 | 0.226 | +0.020 | +0.001 | -0.578 | -0.036 | 0.000 | 0.007 | -0.005 | -0.000 |
+| 4 | VBD | 30 | today | 14285.9 | 37.43 | 0.049 | 4.25 | 0.011 | 0.034 | +0.034 | +0.003 | -0.398 | -0.458 | 0.000 | 0.008 | -0.007 | -0.000 |
+| 4 | VBD | 30 | carried | 14285.7 | 61.49 | 0.132 | 4.25 | 0.012 | 0.207 | +0.021 | +0.001 | -0.179 | -0.436 | 0.000 | 0.007 | -0.005 | -0.000 |
+| 4 | VBD | 30 | subticks | 14288.7 | 56.19 | 0.110 | 4.65 | 0.009 | 0.239 | +0.020 | +0.001 | -0.572 | -0.036 | 0.000 | 0.007 | -0.005 | -0.000 |
+
+- The ball leaves with 1 to 3 % of the stored energy under today's coupling
+  (XPBD; VBD 5 %) and with 42 to 50 % carried or in subticks (XPBD). VBD
+  carried gets 10 to 13 %. The band is as heavy as the ball (mass 1 each), so
+  some of the energy stays in the band (band kinetic, elastic and rise above)
+  whatever the coupling.
+- Today, the ball waits out each step's substeps while the snapping band runs
+  into it, and contact stops the band's particles every substep, so the ball
+  gets little and leaves late (tick 58 at pull 3, XPBD 60), while the band
+  loses energy on its own as in the ghost-ball runs below. Carried, the ball
+  moves with the pouch and leaves at tick 48, three ticks after release. How
+  much of today's R is the contact and how much the band's own loss is not
+  split out.
+- The stretch limit does nothing on this band. The engine sets one only on a
+  Fixed sheet that pushes bodies and cannot tear; a Spring sheet never gets
+  one, and the lab's toggle can only take a limit away. The summary now says
+  "no stretch limit". The most stretch is above the pull because the links
+  next to the pouch stretch more than the band does on average, and more today,
+  when the band wraps round a ball that is not moving.
+- The band also loses energy with no ball in it. With `--ghost-ball --damping 1
+  --winddrag 0 --spring-damping 0`, nothing counted takes energy, yet over the
+  1.5 s after release the judged R is -0.768 of the stored and the release step
+  -0.122 (12 substeps, XPBD). At 64 substeps: -0.816 and -0.035. With strength 1
+  instead of 10: -0.261 and -0.018. VBD: -0.644 and -0.282. `--iterations` 4,
+  16 and 32 give the same digits, which is odd in itself. A guess: the solvers' own
+  damping of the fast modes of a stiff band snapping back, which an implicit
+  step takes out. It gets less with stiffness and the release step's share
+  gets less with substeps, which fits. It does not explain why, at the same
+  1/3840 s substep, 960 ticks of 4 substeps lose -0.480 where 60 ticks of 64
+  lose -0.816. That is open.
+- The release step goes unjudged ("written between steps") because the Spring
+  band's tuning follows its pins, and letting go of the pouch pins retunes it.
+
+#### Why the old slingshot read "R this tick" -550 at tick 48
+
+The ball used to be laid 0.57 studs over the V's point. The V's arms rise 2.83
+studs a stud at a pull of 3, so a ball of radius 0.5 needs 1.65 to touch them
+from inside. Laid lower, it overlapped them and was pushed out at about 4
+studs/s. It floated over the pouch, and after release (tick 45) the band hit it
+from below at ticks 46 to 48, while today's coupling held it still through each
+step's 12 substeps. The steps after release read -620, -550 and -529: the band
+running into a ball that did not move, plus the band's own loss above. The
+ball is now seated at `pull x (0.5 + thickness) + 0.05` over the point and lies
+still until release.
+
+### Tear
+
+The tick that read "R this tick +4814" (tick 14, XPBD) is a step the meter does
+not judge: the driven ball is an anchored shape that moves, so its work on the
+cloth is an input the meter cannot count (`MovingShape`). The torn links were
+already their own term: `StepEnergy::Torn`, 3758 on tick 14 and 211 on tick 15.
+The +4814 is that step's remainder, which holds the driven ball's work. Rows
+now say "(not judged)", and the split takes those remainders as its scale:
+
+| solver | driven ball put in | torn | judged R | air | damping | links torn |
+|---|---|---|---|---|---|---|
+| XPBD | 4485 | 0.885 | -0.075 | -0.035 | 0.0007 | 166, first at tick 14 |
+| VBD | 3137 | 0.857 | -0.108 | -0.031 | 0.0006 | 154, first at tick 14 |
+
+### Trampoline
+
+At 5 studs up, a ball at 40 studs/s went 4.19 under the sheet, which put its
+bottom on the toy ground (radius 0.8, ground at 0). The toy ground takes a
+body's speed into it, so "between" read -0.985: the ground took it, not the
+cloth. That was the scenario, not a solver bug. The sheet is now held at 15:
+
+| solver | coupling | back | depth | most stretch | hit R | between |
+|---|---|---|---|---|---|---|
+| XPBD | today | 0.932 | 12.41 | 8.46 | -0.057 | -0.004 |
+| XPBD | carried | 0.921 | 4.97 | 2.14 | | |
+| XPBD | subticks | 0.918 | 4.96 | | | |
+| VBD | today | 0.598 | 6.93 | 3.40 | -0.652 | -0.001 |
+| VBD | carried | 0.624 | 5.59 | | | |
+| VBD | subticks | 0.625 | 5.59 | | | |
+
+Today's XPBD row comes back well, but only after today's coupling made energy
+and lost it again: the judged remainders summed from the throw peak at +9285
+(11.6 x the 800 thrown) as the ball stops at the bottom, with the sheet's
+elastic energy at 10621, and come back to -71 by the end. Carried, the running
+sum never goes above 0 and the elastic energy peaks at 996.
+
+### Free sheet
+
+The `free` scenario is ClothSystem's view of a free Fixed sheet: a lattice that
+pushes the ball, so the engine sets a stretch limit on it. The engine's 74.7 is
+its bare-particle probe (deform/tests/ParticleSystem.cpp), with no lattice and
+no limit. `free` now prints both:
+
+| run | momentum of 50 at the end |
+|---|---|
+| `free`, XPBD today, lattice with the limit | 11.9 |
+| `free --coupling carried` | 3.48 |
+| `free --no-limit` | 76.5 |
+| `free --no-limit --coupling carried` | 50.08 |
+| the probe line of `free` (8 substeps, 1 iteration, XPBD today) | 74.70, engine 74.7 |
+
+`--substeps` and `--iterations` set the probe's counts too, so `free --substeps
+4` prints the probe's 69.04 beside the engine's 69.0.
+
+### Swing and the others (defaults, XPBD, 60 ticks, today unless said)
 
 | scenario | measured |
 |---|---|
-| trampoline | back 5.27 of 40 (0.132), stretch 1.93, R +0.016; VBD back 0.260; XPBD carried back 0.689, R -0.064 |
-| slingshot, pull 3 | launch 17.17 (stretch 4.87); VBD 23.72 (4.27); XPBD carried 31.28 (3.46). 103 of 135 steps judged: anchor work and the release are not metered |
-| tear at 80 | 166 links torn, first at tick 14, most stretch 1.334; VBD 154 torn |
-| free, defaults (stretch limit on) | 11.9 of 50 momentum at the end; carried 3.48 |
-| free, `--no-limit` | 76.5 at the end; carried 50.08 (R -0.33) |
-| swing | 599 of 600 steps judged, worst summed remainder -3.98e-3 of 392.4, worst step +1.49e-3; VBD -4.16e-3 and +3.5e-2 |
+| swing | judged R -0.986 of 392.4 over 600 ticks; VBD -0.982. The running remainder never goes above -3.98e-3 (VBD -4.16e-3), so it makes none, but it loses nearly all its drop in 10 s with Damping 1 and WindDrag 0 |
+| catch split | from the throw: R -0.941, between -0.304, air -0.035, damping 0.0007, place +0.002 of 112.5 |
+| fling split | from the throw: R +1.072 over the run (the hit's +10.42 made, then mostly lost) |
 
 The free sheet rows show that the stretch limit's stops lose momentum on an
 unanchored sheet, with or without the carried coupling.
@@ -323,6 +503,11 @@ unanchored sheet, with or without the carried coupling.
 
 - VBD's momentum and energy errors are not fixed by carrying the ball (U20).
 - The stretch limit loses momentum on unanchored sheets.
+- A stiff Spring band snapping back loses most of its energy with no counted
+  term, and less in longer runs of shorter steps at the same substep. Not
+  isolated.
+- The closed swing keeps no energy: it loses 98 % of its drop in 10 s under
+  both solvers. The engine's closed test only holds that none is made.
 - The 30 tick, 40 studs/s fling rows in the engine likely include the spawn
   effect above.
 - The between share and the depth once through depend on the toy rigid world.
