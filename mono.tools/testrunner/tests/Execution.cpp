@@ -209,6 +209,30 @@ TEST_CASE("a successful child without a Mono report fails its suite", "[executio
 	REQUIRE(report.CaseCount() == 0);
 }
 
+TEST_CASE("a suite whose one case may fail and does is green", "[execution]") {
+	const fs::path self = "/proc/self/exe";
+	if (!fs::exists(self)) {
+		SUCCEED("no /proc/self/exe on this platform");
+		return;
+	}
+
+	testrunner::ReportScratchDirectory scratch(fs::temp_directory_path());
+	REQUIRE_FALSE(scratch.Path().empty());
+	testrunner::Suite suite;
+	suite.Source = "ExpectedFailure.cpp";
+	suite.Binary = self;
+	testrunner::SuiteReport report;
+	std::string output;
+	const bool passed = testrunner::RunSuite(
+		suite, scratch.Path() / "worker-0.tsv", false, testrunner::SlowCases::Include, output, report
+	);
+	INFO(output);
+	CHECK(passed);
+	CHECK(report.CaseCount() == 1);
+	CHECK(report.CasesPassed == 1);
+	CHECK(report.CasesFailed == 0);
+}
+
 TEST_CASE("an empty Catch2 selection still writes a valid Mono report", "[execution]") {
 	const fs::path self = "/proc/self/exe";
 	if (!fs::exists(self)) {

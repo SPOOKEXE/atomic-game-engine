@@ -153,9 +153,13 @@ namespace {
 				Catch::StreamingReporterBase::testRunEnded(stats);
 				return;
 			}
-			m_stream << "total\t" << stats.totals.testCases.passed << '\t' << stats.totals.testCases.failed
-					 << '\t' << stats.totals.testCases.skipped << '\t' << stats.totals.assertions.passed
-					 << '\t' << stats.totals.assertions.failed << '\n';
+			// A `[!mayfail]` case that failed is Catch's failedButOk: its case
+			// line says pass, so the total counts it passed too, or the runner
+			// would find the two disagree and refuse the report.
+			const auto &cases = stats.totals.testCases;
+			m_stream << "total\t" << cases.passed + cases.failedButOk << '\t' << cases.failed << '\t'
+					 << cases.skipped << '\t' << stats.totals.assertions.passed << '\t'
+					 << stats.totals.assertions.failed << '\n';
 			m_stream.flush();
 
 			Catch::StreamingReporterBase::testRunEnded(stats);
