@@ -9,7 +9,10 @@ the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 meter, a `Bounciness` property, and an energy projection behind a gate) are
 planned against `e957ec0fc` on 2026-12-19. S9 is built (`58ade7335`) and opens
 S11's gate. S10 is built (`db26c883f`): `Bounciness` reaches 0.033 to 0.172 under
-XPBD and 0.083 to 0.269 under VBD, all `Damping` gives; S11 is not built. [M] measured, [C]
+XPBD and 0.083 to 0.269 under VBD, all `Damping` gives. S11 was tried twice and
+rejected: projecting an island's energy back brings the catch ball out at 0.28 to
+0.61 of its speed from 15 studs/s, not P12's 0.7, so no code is kept and
+`Bounciness` stays held to S10's band. [M] measured, [C]
 read in code, [D] deduced, [W] from a paper, [U] the user said it, [G] a guess
 with a probe.
 
@@ -32,7 +35,7 @@ Every ClothBench station proves one numbered promise and says PASS or FAIL.
 | energy meter cost (S9) | off: the same bits and no time over noise; on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | catch case; bench server, 300 ticks unpaced, 5 interleaved runs, Ryzen 9 9900X | does not exist | off: every captured step and island hash the same at 30 and 60 ticks; `deform.cloth` +0.8% (-7.9 to +5.9, 3 of 6 pairs) against a bench server built before S9 [M]. On, ClothBench at 60 ticks: `deform.cloth` +1.0% (-1.7 to +2.8, 3 of 5), whole tick +0.5%, worker time (`jobs.helpers`) +3.3% (5 of 5) [M]. On, catch case (`release-tests`), the meter's own clock against the island's solve: XPBD 2.8% at 60 ticks and 1.9 to 2.0% at 30 at the default material, 1.7% and 0.8 to 0.9% closed; VBD 0.5 to 0.6% and 0.2 to 0.4% [M] | ClothBench yes; the catch case under XPBD at 60 ticks at the default material no, 0.8 points over, else yes |
 | energy growth (S9) | no cloth step adds more than 1e-3 x E_scale to its island past what was fed in (P9) | S9's closed scenes, XPBD and VBD, 60 and 30 ticks | not measured | a closed run's remainders summed from its start never rise past 2e-4 x E_scale on the swinging sheet (most: XPBD -0.0040 at 60, -0.0150 at 30; VBD -0.0042 and -0.0229) or 0.016 of the drop on the dropped ball (XPBD 0.0039, VBD 3.6e-4, the net's own reading without the ball) [M]. One step's remainder while the sheet swings: XPBD up to 0.0018, VBD up to 0.065 [M] | as a running sum yes; a step at a time no (S9 status) |
 | bounce map (S10) | catch rebound at 15 studs/s within 0.03 of `Bounciness` over the band the knob reaches (P11) | catch case, 15 (40 reported) studs/s, XPBD and VBD, 60 and 30 ticks | knob is group `Damping`: 12.7% at 0.01, 16.7% at 0.98 in the bench (S4) [M] | 60 ticks, 15 studs/s: XPBD's band 0.033 to 0.172, its ends and middle within 0.003 of `Bounciness` and the sweep's other `Bounciness` rows within 0.005; VBD's 0.083 to 0.269, within 0.005 and 0.007, and 0.017 in its gap (0.1 gives 0.083). At 40 never lower for a higher `Bounciness`. 30 ticks, same tables: up to 0.034 off under XPBD and 0.049 under VBD [M] (S10 status) | at 60 ticks yes; at 30 no |
-| energy projection (S11, if its gate opens) | 10% of its island's solve | catch case and ClothBench's bounce station | does not exist | | |
+| energy projection (S11, if its gate opens) | 10% of its island's solve | catch case and ClothBench's bounce station | does not exist | rejected, not kept. Catch case, `release-tests`, the projection's clock over the island's solve: speeds only XPBD 6.2% and 5.1% at 60 ticks (15, 40 studs/s), 3.6% and 2.8% at 30, VBD 1.0 to 1.9%; places too XPBD 9.5 to 32%, VBD 3.7 to 7.5% [M]. No bounce station (S10) | speeds only yes; places too no under XPBD |
 
 Real uses:
 1. A goal net or a cargo net that catches a thrown ball or crate and holds it.
@@ -162,11 +165,11 @@ For S9 to S11, as of `e957ec0fc`, all [C]:
 | join | island bodies | energy meter (S9) | mass, speed, spin of a turning body, height under `scene::Gravity` | cloth reads physics rows | before the island's first group readies, after its last finishes | no `Gravity` resource: body heights unmeasured, said in the record's mask |
 | join | energy meter | tests, server log | `ClothEnergyRecord` (new) a tick per island | cloth writes, test copies after the tick | step end | hook off: none kept |
 | map | `Bounciness` (S10) | `Settings::Damping` | one float through the measured table | cloth, at readying | each step | unset (below 0): the group's `Damping` as typed; the device gets `Damping` as before, so `DeviceMaySolve` needs no new line |
-| join | energy projection (S11) | `physics::ApplyImpulse` | each island body's speed change times its mass, added to what Finish gives it | cloth | the island's last finish | projection off: nothing added |
+| join | energy projection (S11, rejected: not built) | `physics::ApplyImpulse` | each island body's speed change times its mass, added to what Finish gives it | cloth | the island's last finish | projection off: nothing added |
 | join | origin shift | energy meter | every height moves | world | on shift | the step after a shift is flagged and not judged across ticks |
 | join | Finish's `BulkMoveTo` place (K11) | energy meter | each pushed body's shove | cloth | the island's finishes | counted as P_place, never in `R` |
 | link | pushed body's mass | energy meter | the mass `ApplyImpulse` divides by (U15) | physics | island finish | a welded assembly: flagged, not judged |
-| join | energy projection (S11) | step capture, `cloth-replay-bench` | nothing: the capture is the solve's input | cloth | | S11 is judged on the end-of-step `test.cloth-islands` hash |
+| join | energy projection (S11, rejected: not built) | step capture, `cloth-replay-bench` | nothing: the capture is the solve's input | cloth | | S11 is judged on the end-of-step `test.cloth-islands` hash |
 
 Not touched: save format (no new properties beyond the D2 material, and S10's `Bounciness`, U14), wire format (cloth is not sent), Studio tools, audio, input, strands (they only read colliders, `PartColliders.cpp:23-103`), soft body solver. S9 to S11 leave soft bodies, MeshCloth and strands alone: their own `Damping` rows (`deform/src/SoftBodySystem.cpp:1443-1523`) are not metered or mapped.
 
@@ -279,7 +282,7 @@ from a solver that loses the energy, which is the question.
 | impulses | `Motion` rows | cloth at finish | 0 | decides |
 | a group's energy sums (S9) | `detail::StepEnergy` (new) in `GroupState`, only while the hook is armed | solver, each step | 0 | only shown |
 | an island's energy record (S9) | `WorldState`, as `Record` (K34) | island finish | 0 | only shown |
-| projected speeds (S11) | particles in `ParticleSystem`; bodies as one more impulse | island's last finish | 0 | decides |
+| projected speeds (S11, rejected: not built) | particles in `ParticleSystem`; bodies as one more impulse | island's last finish | 0 | decides |
 
 | stage | thread or queue | may wait for | grain |
 |---|---|---|---|
@@ -288,7 +291,7 @@ from a solver that loses the energy, which is the question.
 | particle energy sums (S9) | inside its group's solve | nothing | group, 2 passes a step plus 1 over particles a substep for the counted losses |
 | finish | world's thread, island order | all solves | island |
 | island energy and bodies (S9) | world's thread, island order | its island's finish | island |
-| energy projection (S11) | the island's job when it is one group, else the world's thread at the island's last finish | its island's solves | island |
+| energy projection (S11, rejected: not built) | the island's job when it is one group, else the world's thread at the island's last finish | its island's solves | island |
 | GPU field | graphics queue, client | nothing, readback polled | all sheets |
 
 Determinism: a whole-tick state hash (S6) equal at 1, 3 and all workers. `just cloth-replay-bench` hashes one group's captured steps only, so it cannot show island order.
@@ -305,7 +308,7 @@ Determinism: a whole-tick state hash (S6) equal at 1, 3 and all workers. `just c
 | `cloth anchor error` | anchor step | studs, max | not built: P1 is held by the catch case |
 | `test.cloth-energy` (new) record per island | island finish (S9) | energy by term, momentum, hard `|C|` max, flags, mask | P9, P10, U11 to U13, S11's gate |
 | `cloth energy` span (new), only while armed | around the meter's reads on the stepping thread; its passes inside the solves are summed into `ClothEnergyRecord::MeterNanoseconds` and the `--test-cloth-energy` log | us | S9's cost budget |
-| `cloth energy projection` span (new) and iterations a step | S11's projection | us, count | S11's cost budget |
+| `cloth energy projection` span (new) and iterations a step | S11's projection | us, count | not kept: S11 rejected; its probe timed the projection against the island's solve through `test.cloth-islands` |
 
 The built counters are on the frame graph as the existing deform spans are (`91a3531ba`).
 A hook `test.cloth-islands` (new, `test.` family, `docs/hooks.toml:106-108`) lets tests
@@ -329,8 +332,8 @@ measured. Shipped presets compile the test family out, so the meter costs them n
 | tether-only Fixed net | modernise (material) | P2 | S1 | the catch net is the coupling's and `Damping`'s (S2, S4) |
 | `cloth-performance.md` numbers | modernise | rebaselined | S8 | rebaselined |
 | catch net's `group.Damping = 0.01` (`ClothBench.luau:422`) | replace by `Bounciness` if S10's band holds the rebound it gives, else keep | the catch net verdict passes with the same numbers | S10 | replaced by `Bounciness` 0.136, the case's rebound at `Damping` 0.01, which steps as 0.01 to the bit under XPBD: 588 captured steps and 145 verdict lines the same |
-| catch case's `[!mayfail]` (K36) | keep, or drop the tag | P3 at the default material, or P12 | S11 | |
-| S11's projection, if its keep rule fails | delete in the slice, record in Tried and rejected | the tree as before S11, bits equal | S11 | |
+| catch case's `[!mayfail]` (K36) | keep, or drop the tag | P3 at the default material, or P12 | S11 | kept: neither holds |
+| S11's projection, if its keep rule fails | delete in the slice, record in Tried and rejected | the tree as before S11, bits equal | S11 | deleted before any commit: the deform tree is the one S10 left |
 
 ## Slices
 
@@ -377,7 +380,7 @@ within 0.03 of it, and at 15 and 40 never lower for a higher `Bounciness`. P12 (
 | S8 | done | `6d44f917b`, `d4416fffc`, `875f9f42d`, `6625a0d14` | D7; the tablecloth passes at 30 ticks; one optimisation round kept, the second under 3%; `cloth-performance.md` rebaselined |
 | S9 | done | `58ade7335` | meter, P9 as a running sum, P10; U11 over (hard fallback), U12 the solver's remainder, U13 yes, U15 equal; S11's gate open; the catch case's meter 0.8 points over its budget under XPBD at 60 ticks |
 | S10 | done, P11 at 60 ticks only | `db26c883f` | `Bounciness` maps onto `Damping` by the sweep's table; XPBD 0.033 to 0.172, VBD 0.083 to 0.269 at 15 studs/s; under 0.5, so no bounce station; the catch net set by it at the same bits |
-| S11 | planned, after S9 and S10, behind its gate | | |
+| S11 | rejected by its two strikes | none (no code kept) | gate open (S9); speeds only, then places too, both projected the catch island back to its energy and both missed P12 at 15 studs/s; places too also made energy at 30 ticks. Both in Tried and rejected; `Bounciness` stays held to S10's band |
 
 S9 to S11 order: S9 first, since S10's sweep prints S9's split and S11's gate is S9's number. S10 before S11, since S11's restored share starts where S10's band ends. Guess [G], to be shown by S9 and S10: `Damping` spans about 4 points of rebound (U10's known numbers), and `WindDrag` at its default 1 takes more speed a second than `Damping` 0.98 does (K27), so S10's band is likely narrow and S11's gate likely open.
 
@@ -447,6 +450,21 @@ At 40 studs/s and 60 ticks it runs from 0.015 to 0.058 under XPBD and 0.049 to 0
 
 The cases: `a ClothGroup's Bounciness below 0 leaves its Damping as typed` (`[deform]`, both solvers: unset by default, -1 or -0.25 the same hash every tick as `Damping` typed, 0.2 not; the 0.01 cell's rebound, 0.136 under XPBD and 0.235 under VBD, the hash of `Damping` 0.01; writes held to -1 to 1, a NaN refused) and `a ClothGroup's Bounciness is how fast a ball thrown into its net comes back` (`[deform][slow]`, 60 ticks: XPBD 0, 0.1025 and 1 back at 0.0335, 0.100 and 0.172 from 15 and 0.015, 0.032 and 0.058 from 40; VBD 0, 0.176 and 1 at 0.083, 0.172 and 0.269 and 0.049, 0.067 and 0.104; never past the plane) [M]. P11 unset: ClothBench's 510 and Cloth's 78 captured steps over 600 ticks are the same bytes on a bench server built before S10 and one after, with ClothBench's catch net on `Bounciness` 0.136, and its 145 verdict lines the same, no FAIL [M]; `cloth-replay-bench` was not run, its inputs being those same files. The band does not reach 0.5, so no bounce station. Cost: unset, one compare a group step; set, a walk of at most 11 cells and a log and exp a group step [C], not timed. Changed from the plan: the sweep adds `Damping` 1.2e-38, 1e-30, 1e-20, 1e-10 and 1e-4 at `WindDrag` 1, since the plan's cells left 10 to 15 points between 0 and 0.01 for the table to read across blind. Changed from the plan: the stop rule is judged on all `Damping` reaches, 0 included. Its plan cells 0.01 to 1 alone span under 5 points (3.6 and 3.4) and would have stopped S10; the knob is real but lives below 0.01, and a low `Bounciness` is a net that keeps almost none of its speed a second, slowing every motion of it, as its doc row says. Changed from the plan: a table, not a fit. Curves in log10 `Damping` fit the positive cells within 0.02 (least squares then minimax: XPBD 0.008 to 0.009, VBD 0.001 to 0.003 [M]), but none holds `Damping` 0 (VBD's exponential bottoms at 0.125, not 0.083), and only the table gives a cell's own `Damping` back exactly, which put the catch net on `Bounciness` at the same bits. A cell no higher than one at a lower `Damping` is left out as noise: XPBD 1e-30 (0.052 under 0.055) and 0.98 (0.156 under 0.171), VBD 0.98 (equal to 0.9). Between `Damping` 0 and the smallest cell nothing is reachable (XPBD 0.033 to 0.055, VBD 0.083 to 0.123), and a `Bounciness` there takes the nearer; the smallest cell is 1.2e-38, a normal float, as 1.4e-45 (XPBD 0.047, VBD 0.119 [M]) reads as 0 where denormals are flushed. Changed from the plan: P11 holds at 60 ticks only. The tables are the 60 tick column, and at 30 ticks the same `Damping` comes back lower, so the `Bounciness` rows at 30 are up to 0.034 off under XPBD (0.15 back at 0.116) and 0.049 under VBD (1 at 0.220) [M]; a table per tick rate was not built. Changed from the plan: the map's case is `[slow]` (12 throws, 1 m 42 s on `dev` [M]), and a fast `[deform]` case holds the unset bits. Not done: the walk (windowed client, command bar), not run.
 
+S11 status: rejected by its stop rule; no code kept. The gate was open (S9: the solver's remainder takes 0.919 to 0.969 of a caught ball's entry, closed, at 15 studs/s). A probe built `ProjectEnergy` as planned: after an island's last finish, its free particles' speeds and the speeds of the bodies a step told or placed, in the mass metric, onto D10's target (the step's end less `Share` x `R`, `Share` = `Bounciness^2` above S10's band, so a step that made energy gives `Share` of it back too and the free sheet's gain is not locked in), with FEPR's `s, t` momentum lines (eq. 1, solved by eq. 8, 13 and 14: a 7 x 7 Schur complement an iteration, at most 16, stopping at 1e-7 of the energy and momenta; `eps` = 1e-3 x the island's mass x its reach squared, the paper's c m r^2); pins, places and spins fixed; each particle's `Previous` moved, and under VBD its kept `Moved`, so the next first guess starts from the projected speed; a body's change one more impulse; a step with an input the meter cannot count, a welded body or a group the device took not projected; `DeviceMaySolve` refusing such a group. Measured on the catch case at `Bounciness` 1 (every loss the solver alone made given back), its other settings the case's (`WindDrag` 1, `Friction` 0.3, `Damping` at the band's top, 1), rebound as a share of the throw [M]:
+
+| try | solver | ticks | 15: rebound | 40: rebound | `R` over the hit, of the entry | ball, net at its end (15) | cost |
+|---|---|---|---|---|---|---|---|
+| speeds only | XPBD | 60 | 0.414 (0.420) | 0.156 (0.162) | 7.2e-7, 1.4e-7 | 0.103, 0.250 | 6.2%, 5.1% |
+| speeds only | XPBD | 30 | 0.280 (0.368) | 0.339 (0.339) | -1.2e-7, 1.6e-7 | 0.192, 0.149 | 3.6%, 2.8% |
+| speeds only | VBD | 60 | 0.553 (0.534) | 0.693 (0.672) | 4.0e-7, 9.1e-8 | 0.172, 0.248 | 1.9%, 1.7% |
+| speeds only | VBD | 30 | 0.606 (0.599) | 0.801 (0.750) | -2.3e-7, 5.4e-8 | 0.224, 0.243 | 1.0%, 1.0% |
+| places too | XPBD | 60 | 0.326 | 0.254 | 4.1e-7, 1.3e-8 | 0.057, 0.441 | 32%, 17% |
+| places too | XPBD | 30 | 0.275 | 0.091 | -1.9e-7, +0.414 | 0.053, 0.488 | 17%, 9.5% |
+| places too | VBD | 60 | 0.324 | 0.369 | 9.5e-7, 4.3e-7 | 0.047, 0.786 | 7.5%, 7.0% |
+| places too | VBD | 30 | 0.490 | 0.455 | +1.010, +2.475 | 0.107, 1.107 | 4.3%, 3.7% |
+
+The bracketed readings are the speeds-only probe's first build, the same arithmetic summed in another order: the 30 tick XPBD throw moved 0.088 on rounding alone. Cost is the projection's clock over the island's solve on `release-tests`, which printed the same readings as `dev`. Every throw stayed in front of the net's plane with its anchors within 2.4e-7. At `Bounciness` 0.5 (`Share` 0.25) speeds only brought the ball back at 0.188 (XPBD) and 0.272 (VBD) at 60 ticks [M]. Speeds only kept the catch island's summed `R` within 7.2e-7 of the entry over the hit, so it made no energy there; P9's own closed cases were not run with it on. Yet a second after first contact the ball holds 0.10 to 0.22 of the entry and the net 0.15 to 0.25 [M]. The rest went outside the cloth steps the meter sums [C: `R` counts only the cloth step], most likely in the physics steps between them as the ball meets the floor 4 studs down [G: not probed]. Why the ball gets so little [D]: the projection gives the energy back to every moving point in proportion to its speed, and the solver loses it where the ball meets the taut net, so most of it goes to the net's particles moving beside the ball, which the next solve takes it from again. Places too moves free particles along the gradient of their heights and the soft links' store, which at `Elasticity` 0.15 is only bend links (stretch and shear held hard, U11), so it lifts and bends the net, the next solve undoes it, and at 30 ticks the island made energy (summed `R` up to +2.48 of the entry, the net ending with 2.58) [M]; why it made energy was not probed. Each try failed P12; the second also failed P9; the rest cases were not run under either, since P12 stopped both first. The code was deleted before any commit, so the deform tree, every captured step and `test.cloth-islands` hash are S10's; `Bounciness` stays held to S10's band, its doc row unchanged; the catch case keeps `[!mayfail]`. D9's guess that `Bounciness` 1 gives at least 0.7 is not met by any knob or projection built.
+
 Per visible slice (S4, S7):
 - Actors: server script, headless client, windowed client, free camera.
 - Settings with ranges: shot speed 0 to 200 studs/s (0: ball drops into the net; junk clamps), `TearStretch` 0 to 100, `SpringDamping` 0 to 1000, flag count 0 to 256.
@@ -481,3 +499,5 @@ Per visible slice (S4, S7):
 | Sleep for settled cloth | 3.3 of 30 ms (`cloth-performance.md`) | little to gain | more than half of cloths still |
 | Moving parts' reach cut to their swept speed (S8) | not built: the catch ball lies inside the torn wall's particle box, and the joined island is 6.5% of the solve [M] | parting it cannot shorten the tick; a part a script speeds up could be missed | an island over half the solve is joined by a far part |
 | Stretch limit batches passed over while none of their places moved (S8 round 2) | same bits; the trampoline's limit 2.59 ms a step for 2.53 [M] | 60% of batch visits do work | |
+| S11 first strike: FEPR energy projection of speeds only at each island's last finish, onto D10's target, `s, t` momentum lines, a body's change an impulse | catch at `Bounciness` 1, 15 studs/s: XPBD 0.414 (60 ticks) and 0.280 (30), VBD 0.553 and 0.606, against P12's 0.7; 40 studs/s 0.156, 0.339, 0.693, 0.801; energy over the hit held to 1e-6 of the entry; cost 1.0 to 6.2% of the island's solve [M] (S11 status) | the energy given back goes to the net's moving particles as much as to the ball, and the solver takes it again [D] | the cloth stores what the ball puts in (soft stretch links the meter counts), or the share given back is weighted to the pushed body, or restitution acts on the contact between ball and net instead of the island (the S2c and S2d rivals, which broke the cups) |
+| S11 second strike: the same with free particles' places too (FEPR's full metric, particle heights and soft links' store in the energy) | catch at `Bounciness` 1, 15 studs/s: XPBD 0.326 and 0.275, VBD 0.324 and 0.490; at 30 ticks the island made up to +2.48 of the entry over the hit (P9 fails); cost up to 32% under XPBD [M] (S11 status) | at the net's material only bend links store energy, so moving places lifts and bends the net and the next solve undoes it [D]; why it made energy at 30 ticks was not probed | as the first strike, and a projection that keeps every hard link and contact as it moves places (FEPR's collision potential, section 3.2, needs contacts and hard links in its energy) |
