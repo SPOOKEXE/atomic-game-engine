@@ -1100,11 +1100,11 @@ namespace {
 			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = scene::ClothEdge::Bottom;
 			store.GetMutable<scene::ClothAnchor>(anchor)->Target = under;
 		}
-		// Where the posts and bar hold each edge particle: where it was built.
+		// Where the posts and bars hold each edge particle: where it was built.
 		std::vector<std::pair<size_t, core::Vector3>> held;
 		for (int r = 0; r < 24; ++r)
 			for (int c = 0; c < 32; ++c)
-				if (c == 0 || c == 31 || r == 23)
+				if (c == 0 || c == 31 || r == 23 || (how.HeldBelow && r == 0))
 					held.emplace_back(
 						size_t(r * 32 + c),
 						core::Vector3((float(c) - 15.5f) * 8.0f / 31.0f, (float(r) - 11.5f) * 6.0f / 23.0f, 0)
@@ -2415,6 +2415,76 @@ TEST_CASE("a ball dropped into a closed net makes no energy", "[deform][slow]") 
 	CHECK(world.Store.Get<scene::Transform>(ball)->Frame.Position.Y > -3.0f);
 	CHECK(tally.Judged == size_t(ticks));
 	CHECK(tally.MostMade <= NET_GROWTH);
+}
+
+namespace {
+	// cloth-remake.md P14's sheet: a Spring lattice of `ThrowIntoNet`'s size
+	// held on all four sides, StretchStrength 1, as heavy as the ball, nothing
+	// to slow it, no weight and no floor, metered.
+	NetThrow FlingSheet(scene::ClothSolver solver, int rate) {
+		NetThrow how;
+		how.Solver = solver;
+		how.Rate = rate;
+		how.Closed = true;
+		how.Metered = true;
+		how.Weightless = true;
+		how.Floor = false;
+		how.HeldBelow = true;
+		how.Mode = scene::ClothStretchMode::Spring;
+		how.StretchStrength = 1.0f;
+		how.SpringDamping = 0.0f;
+		how.NetMass = 1.0f;
+		return how;
+	}
+
+	// P14 and P13 on one solver at 60 and 30 ticks: a ball thrown at P14's
+	// sheet at 15 and 40 studs/s comes back at 0.7 of its speed or more,
+	// stretching it to twice its rest or more at 15, never past its furthest
+	// particle, its edges held within 0.001; and no hit makes energy, on that
+	// sheet or on the catch net at its default material.
+	void CheckFling(scene::ClothSolver solver) {
+		for (const int rate : {60, 30})
+			for (const float speed : {15.0f, 40.0f}) {
+				const NetCatch flung = ThrowIntoNet(speed, FlingSheet(solver, rate));
+				NetThrow net;
+				net.Solver = solver;
+				net.Rate = rate;
+				net.Metered = true;
+				const NetCatch caught = ThrowIntoNet(speed, net);
+				INFO(
+					"solver " << int(solver) << " at " << rate << " ticks, " << speed << " studs/s: back at "
+							  << flung.Rebound / speed << ", stretch " << flung.Stretch << ", depth "
+							  << flung.Depth << (flung.Through ? ", through" : "") << ", anchors "
+							  << flung.AnchorError << ", made " << flung.Remainder / flung.Entry
+							  << " of the entry; the catch net made " << caught.Remainder / caught.Entry
+				);
+				CHECK(flung.Rebound >= 0.7f * speed);
+				if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
+				CHECK_FALSE(flung.Through);
+				CHECK(flung.AnchorError < 0.001f);
+				CHECK(flung.Judged);
+				CHECK(flung.Remainder <= 0.01 * flung.Entry);
+				CHECK(caught.Judged);
+				CHECK(caught.Remainder <= 0.01 * caught.Entry);
+			}
+	}
+}
+
+// Expected to fail until S12's carry (cloth-remake.md): told about
+// 1/substeps of what its contacts give the sheet, the ball makes 10.4 of its
+// entry at 60 ticks and 16.2 at 30, and comes back at 0.50 at 30.
+TEST_CASE("a ball thrown into an elastic sheet comes back as its material says", "[deform][slow][!mayfail]") {
+	CheckFling(scene::ClothSolver::XPBD);
+}
+
+// Expected to fail until S13 (cloth-remake.md): VBD's backward Euler step
+// damps an elastic sheet, bringing the ball back at 0.59 at 12 substeps, and
+// makes energy on a soft one.
+TEST_CASE(
+	"a ball thrown into an elastic sheet comes back as its material says under VBD",
+	"[deform][slow][!mayfail]"
+) {
+	CheckFling(scene::ClothSolver::VBD);
 }
 
 // U11's probe (docs/system-plans/cloth-remake.md): the held sheet released
