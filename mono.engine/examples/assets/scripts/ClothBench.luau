@@ -672,6 +672,13 @@ for k, pole in { 1, -1 } do
 	pin.Parent = coverCloth
 end
 local THROW_PERIOD = 10
+-- The spins the ball is thrown with, in turn, so every run throws alike. A
+-- spin about a level axis rolls the ball away as it lands, 3 studs a radian
+-- a second, and with random spins it rolled off the floor's edge, 6 studs
+-- from the station, on the third or fourth throw; spun about the vertical it
+-- comes down where it went up.
+local SOFT_SPINS = { 1, -2, 8, -5, 4, -8 }
+local softThrows = 0
 
 -- The second row, on a floor of its own behind the first.
 Block("BackFloor", Vector3.new(0, -0.5, 40), Vector3.new(96, 1, 36), GREY)
@@ -1888,9 +1895,10 @@ local function SpinnerVerdict(now: number)
 	Verdict("spinner", reach >= 0.9 * rest and reach <= 1.05 * rest, `{string.format("%.2f", SpinRate(now))} turns a second, mean tip reach {string.format("%.2f", reach)} (rest {rest}), largest strip stretch {string.format("%.1f", worst * 100)}%`)
 end
 
--- Soft ball, just before each throw: back on the floor (its centre within
--- 0.3 of resting height) with its cover round it, no cover point deeper
--- inside the ball than the cover's Thickness (0.000 measured at rest).
+-- Soft ball, just before each throw but the first: back on the floor (its
+-- centre within 0.3 of resting height) with its cover round it, no cover
+-- point deeper inside the ball than the cover's Thickness (0.000 measured at
+-- rest).
 local softHighest = 0
 local function SoftVerdict()
 	local deepest = Deepest(coverCloth:GetDeformedVertices(), soft.Position, SOFT_SIZE / 2)
@@ -2009,17 +2017,22 @@ RunService.Heartbeat:Connect(function(dt: number)
 	Turntable(elapsed, dt)
 	Fringe(elapsed)
 
-	-- The cover rides the ball (its pins hold it at the poles); every ten
-	-- seconds the ball is thrown up with a spin, 15 studs a second: about
-	-- 11 studs high under the world's 9.8 studs a second squared, and down
-	-- again in three seconds.
+	-- The cover rides the ball (its pins hold it at the poles); half a second
+	-- in and then every ten seconds the ball is thrown up with a spin, 15
+	-- studs a second: about 11 studs high under the world's 9.8 studs a
+	-- second squared, and down again in three seconds. Each throw is judged
+	-- as the next begins, so the e2e case's first soft ball verdict, at 10.5
+	-- seconds, is of a throw.
 	cover.CFrame = soft.CFrame
 	softHighest = math.max(softHighest, soft.Position.Y)
-	if elapsed - thrown > THROW_PERIOD then
+	if elapsed - thrown > (if softThrows == 0 then 0.5 else THROW_PERIOD) then
 		thrown = elapsed
-		SoftVerdict()
+		if softThrows > 0 then
+			SoftVerdict()
+		end
 		soft:SetLinearVelocity(Vector3.new(0, 15, 0))
-		soft:SetAngularVelocity(Vector3.new(math.random(-2, 2), math.random(-8, 8), math.random(-2, 2)))
+		soft:SetAngularVelocity(Vector3.new(0, SOFT_SPINS[softThrows % #SOFT_SPINS + 1], 0))
+		softThrows += 1
 	end
 
 	CatchNet(dt)
