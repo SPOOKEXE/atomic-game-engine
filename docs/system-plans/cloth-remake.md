@@ -1,6 +1,6 @@
 # Cloth remake plan
 
-**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 and S18 planned; S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
+**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
 the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 (`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
 `a ball thrown at a free sheet gives it what it loses` in
@@ -42,7 +42,7 @@ a wall with a `TearStretch` still tears past it; the catch net still catches.
 | ClothBench cloth time | `deform.cloth` + `deform.softbody` no more than 1.1 x the baseline on the kept stations | bench server, 300 ticks unpaced, 5 runs, Ryzen 9 9900X | 11.9 ms [M] `cloth-performance.md`, load 29 | the 15 kept stations alone (`ClothBenchStations`), load 1 to 4: 5.41 ms at 60 ticks, the substeps a tick the baseline took (0.45 x); 12.64 at 30 ticks with twice them (1.06 x) [M] | yes |
 | island build | 50 us a tick | ClothBench, 31 cloths, 120 bricks | does not exist | 43 to 44 us a `dev` tick (S6) [M] | yes |
 | GPU field | 0.6 ms CPU host, 2 ms GPU a frame | 64 flags of 32 x 32 (65,536 particles), release client | 0.5 ms host per GPU solve [C] `ClothSystem.cpp:118-122` | host 0.46 to 0.61 ms over 12 runs, device 0.40 to 0.64 (S7) [M] | yes |
-| energy meter cost (S9) | off: the same bits and no time over noise; on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | catch case; bench server, 300 ticks unpaced, 5 interleaved runs, Ryzen 9 9900X | does not exist | off: every captured step and island hash the same at 30 and 60 ticks; `deform.cloth` +0.8% (-7.9 to +5.9, 3 of 6 pairs) against a bench server built before S9 [M]. On, ClothBench at 60 ticks: `deform.cloth` +1.0% (-1.7 to +2.8, 3 of 5), whole tick +0.5%, worker time (`jobs.helpers`) +3.3% (5 of 5) [M]. On, catch case (`release-tests`), the meter's own clock against the island's solve: XPBD 2.8% at 60 ticks and 1.9 to 2.0% at 30 at the default material, 1.7% and 0.8 to 0.9% closed; VBD 0.5 to 0.6% and 0.2 to 0.4% [M] | ClothBench yes; the catch case under XPBD at 60 ticks at the default material no, 0.8 points over, else yes |
+| energy meter cost (S9, S18) | off: the same bits and no time over noise; on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | catch case; bench server, 300 ticks unpaced, 5 interleaved runs, Ryzen 9 9900X | does not exist | off: every captured step and island hash the same at 30 and 60 ticks; `deform.cloth` +0.8% (-7.9 to +5.9, 3 of 6 pairs) against a bench server built before S9 [M]. On, ClothBench at 60 ticks: `deform.cloth` +1.0% (-1.7 to +2.8, 3 of 5), whole tick +0.5%, worker time (`jobs.helpers`) +3.3% (5 of 5) [M]. On, catch case (`release-tests`), the meter's own clock against the island's solve: XPBD 2.8% at 60 ticks and 1.9 to 2.0% at 30 at the default material, 1.7% and 0.8 to 0.9% closed; VBD 0.5 to 0.6% and 0.2 to 0.4% [M]. S18, the same clock, medians of 5 interleaved runs a build: XPBD at the default material at 60 ticks 1.91 and 1.85% (15, 40 studs/s) for 2.81 and 2.73 at loads 7 to 12, 1.92 and 1.86 for 2.82 and 2.74 at 3 to 6, 2.11 and 2.07 for 2.74 and 2.68 at 15 to 20; at 30 ticks 1.43 and 1.37 for 1.95 and 1.85 at 3 to 6; VBD at the default material 0.31 to 0.43% at up to 12; off, every captured step and island hash the same [M] | ClothBench yes; the catch case yes at loads up to 12 (S18), 0.11 points over at 15 to 20 |
 | energy growth (S9) | no cloth step adds more than 1e-3 x E_scale to its island past what was fed in (P9) | S9's closed scenes, XPBD and VBD, 60 and 30 ticks | not measured | a closed run's remainders summed from its start never rise past 2e-4 x E_scale on the swinging sheet (most: XPBD -0.0040 at 60, -0.0150 at 30; VBD -0.0042 and -0.0229) or 0.016 of the drop on the dropped ball (XPBD 0.0039, VBD 3.6e-4, the net's own reading without the ball) [M]. One step's remainder while the sheet swings: XPBD up to 0.0018, VBD up to 0.065 [M] | as a running sum yes; a step at a time no (S9 status) |
 | bounce map (S10) | catch rebound at 15 studs/s within 0.03 of `Bounciness` over the band the knob reaches (P11) | catch case, 15 (40 reported) studs/s, XPBD and VBD, 60 and 30 ticks | knob is group `Damping`: 12.7% at 0.01, 16.7% at 0.98 in the bench (S4) [M] | 60 ticks, 15 studs/s: XPBD's band 0.033 to 0.172, its ends and middle within 0.003 of `Bounciness` and the sweep's other `Bounciness` rows within 0.005; VBD's 0.083 to 0.269, within 0.005 and 0.007, and 0.017 in its gap (0.1 gives 0.083). At 40 never lower for a higher `Bounciness`. 30 ticks, same tables: up to 0.034 off under XPBD and 0.049 under VBD [M] (S10 status). S15, a table a tick rate: at 30 ticks XPBD's band 0.026 to 0.149, the sweep's rows within 0.003; VBD's 0.075 to 0.220, within 0.002 and 0.025 in its gap (0.1 gives 0.075); at 60 as S10; at 40 every column rises over the sweep's rows [M] (S15 status) | yes at 60 and 30 ticks |
 | energy made by contact (S12, S13) | over a ball's hit, an island's summed `R` +0.01 of the entry or less; a free sheet's ball and sheet carry 50 within 1% (P13) | fling case, free sheet, XPBD and VBD, 60 and 30 ticks | XPBD, sheet of `StretchStrength` 1 and mass 1: +10.4 of the entry at 60 ticks, +16.2 at 30; free sheet 74.7 [M] (S12 diagnosis) | XPBD carried (S12): fling -0.173 to -0.187, catch net -0.936 to -0.984; free sheet 49.90 [M]. VBD carried (S13): fling -0.471 at 15 studs/s and -0.522 at 40, both rates, catch net -0.893 to -0.978; free sheet 49.82 [M] (before S13 +0.451 and +0.554 at 15, 64.12) | yes |
@@ -484,7 +484,7 @@ ticks at the default material.
 | S15 | done | `a5098c2a1` | a `Damping` table a tick rate, the step's length choosing; P11 at 30 ticks within 0.003 (XPBD) and 0.002 (VBD, 0.025 in its gap); the catch case at `Bounciness` 0 holds P1 to P3 under both solvers at 60 and 30 ticks and drops `[!mayfail]`; ClothBench's catch net on 0.111; unset steps as before |
 | S16 | planned | | |
 | S17 | done | `ded6eab1d` | P met: 47.75 to 50.00 s for 57.05 to 58.27; the tablecloth's yank in a world of its own, the soft ball judged at 8.75 s; the slowest world is the soft ball's |
-| S18 | planned | | |
+| S18 | done | `ae38398ba` | P18 at loads up to 12: XPBD at 60 ticks 1.91 and 1.85% of the solve for 2.81 and 2.73, 2.11 at loads 15 to 20; P10 against a server built on its parent; every reading the same to its printed digit; ClothBench's meter within 5% |
 | S19 | planned, after S13 | | |
 | S20 | planned, after S19 and cloth-pieces.md PS2 | | |
 | S21 | planned | | |
@@ -748,6 +748,73 @@ passed in 49.2 s at a load of 6.9, 61 assertions, and
 from a load of 1.8, 15 PASS lines and no FAIL [M].
 
 S17 status: done (`ded6eab1d`). The case's time is its slowest world's, and each world's is its ticks times its station's cost: the soft ball 80 to 93 ms a `dev` tick wherever the ball is, the tablecloth 82 to 99 until its yank and 35 to 46 after it, once the cloth is off the table [M]; the other seventeen worlds end within 16 s. Three changes, every threshold the same. The tablecloth's cycle is 10 s, not 12: its cups are still to 0.001 studs 0.6 s after the yank ends [M], so the yank is judged at 10 s and reads as at 12 (in the whole bench for a minute at 60 ticks 0.15, 0.13, 0.79 and 0.35, at 30 ticks 0.10, 0.10, 0.24 and 0.15, S8's numbers [M]). The e2e case runs the tablecloth in two worlds, one stopping at the slow pull (8 s, 480 ticks, its numbers as before) and one started at the cycle's put-back by the Workspace attribute `ClothBenchTableclothYank`, stopping at its yank (2 s); each world waits for its own verdict line (`tablecloth: slow`, `tablecloth: yank`). A yank on a table that never saw a pull moves the cups 0.17, 0.14, 0.83 and 0.35 (0.37 on average) where one after a slow pull moves them 0.15, 0.14, 0.79 and 0.35 (0.36) [M]; with no bricks fired in either both read the same, so the bricks are not why; a guess [G]: the cups put back from their pulled places, and the handle from 2.4 studs out, leave the rigid or cloth state of the put-back step unlike a fresh build. The bound, 1.5, is the same. The soft ball is thrown at 0.25 s (it rests at 0.13 s), not 0.5, and every 8.5 s, not 10: at 60 ticks it is at its resting height to the hundredth 8.03 s after a throw [M], so the first verdict comes at 8.75 s, not 10.5, and reads as before (height 1.50, highest 13.1, deepest 0.000). At 30 ticks the first throws' verdicts read heights 1.51 to 1.56 and depths to 0.019, inside 1.8 and the cover's 0.05 [M]. Measured: `ClothBench stations pass` on `dev` (`/usr/bin/time`, `nice -n 19`), three runs each, each begun at a one minute load of 1.38 to 1.49 with another agent's single-thread test running (fifteen minute loads 2.7 to 3.2): before, at `fda955046`, 58.12, 58.27 and 57.05 s; after 47.75, 50.00 and 49.01 s [M]. Per world, on deform before S12: the soft ball 46.73 s (525 ticks), the tablecloth's slow pull 46.03 (480), its yank 10.41 (120) [M]. First try, one tablecloth world with a 9.5 s cycle (put back 0.5 s, yank at 8.5) and the soft ball change: 51.26, 52.33 and 51.51 s [M], and cup 3's yank read 0.80 for 0.79; second try, the split: 47 to 50 s. On a `dev` server (`--unpaced --wall-clock 0`, deform at `fda955046`) for a minute of simulated time at 60 ticks and at 30, every verdict is PASS, 443 lines at each, no FAIL and no error [M]. `scripts/demos/check-demos.py --only ClothBench` passed in 44.5 s at load 2.3 and 44.3 s at load 2.5, and timed out at 45 s twice while other work loaded the machine to 4 to 20; the client alone, 120 frames, read 44.6 and 55.2 s with the scripts before S17 and 46.4 and 47.6 after, interleaved at loads 10 to 23 [M], so S17 does not slow it; the check sits at its 45 s limit as in S8 (41.8 to 42.0 s idle). `just typecheck` passes; `luau-lsp analyze` reports nothing on `ClothBench.luau`. Changed from the plan: the yank is judged in a world of its own, not only earlier in one world's cycle, since that alone left the case at 51 to 52 s.
+
+S18 status: done (`ae38398ba`). Where the meter's time went, before: a `perf`
+profile of the hidden bounce sweep's XPBD 60 tick throws (`release-tests`, all
+metered at `Damping` under 1) put `MeasureEnergy` at 1.42 to 1.60% of the run,
+`CountPrediction` at 0.97 to 1.07% and the clock at 0.14 to 0.16% [M]. The end's
+link pass waited on three divisions a link (two in `HeldHard`, one for the
+stored energy) and on each kind's sum stored through memory, and each substep's
+pass on a division a particle [M, annotate]. The first try built the row's idea:
+the end's particle pass also sums m |d|^2 and m d (`EnergySums::Squares`,
+`Moving`), the first substep's counted losses read the start's (the last end's,
+or a fresh start's) instead of a pass of their own, with each particle's mass
+weighed once a step and each kind summed in a register. It read 2.70% for 2.82
+(median of 5, loads 11 to 18) and raised closed nets from 1.66 to 1.79%, since
+the weighing pass cost what the row saved and the link divisions stayed
+(`MeasureEnergy` 1.51% of the run) [M]. Kept: the same, with each particle's
+1 / InverseMasses and each link's 1 / (2 Compliance), 0 where hard, kept from
+step to step and read again only when `Fresh` is set, the substep changes or a
+count does (`Weigh`); a checked build reads a reused start again with nothing
+kept, so a write that set no `Fresh` stops it. After, the profile reads
+`MeasureEnergy` 0.87%, `CountPrediction` 0.81%, the clock 0.20%, `Weigh` 0.13%
+[M]. Cost, the catch probe (`energy probe: where a caught ball's energy goes`,
+`release-tests`), the meter's clock over the island's solve, test binaries
+built from `bde675773`'s deform with and without the change and linked with the
+same archives, 5 interleaved runs a round, medians [M]:
+
+| solver, net | ticks | load 15 to 20: before, after | 7 to 12 | 3 to 6 |
+|---|---|---|---|---|
+| XPBD, default, 15 studs/s | 60 | 2.74, 2.11 | 2.81, 1.91 | 2.82, 1.92 |
+| XPBD, default, 40 | 60 | 2.68, 2.07 | 2.73, 1.85 | 2.74, 1.86 |
+| XPBD, default, 15 | 30 | 1.95, 1.60 | 1.95, 1.43 | 1.95, 1.43 |
+| XPBD, closed, 15 | 60 | 1.71, 1.24 | 1.74, 1.03 | 1.73, 1.05 |
+| XPBD, closed, 15 | 30 | 0.88, 0.68 | 0.89, 0.53 | 0.88, 0.54 |
+| VBD, default, 15 | 60 | 0.64, 0.56 | 0.61, 0.42 | 0.62, 0.42 |
+| VBD, default, 15 | 30 | 0.45, 0.40 | 0.43, 0.34 | 0.43, 0.32 |
+| VBD, closed, 15 | 60 | 0.41, 0.38 | 0.38, 0.23 | 0.38, 0.25 |
+
+At loads up to 12 the ten XPBD default 60 tick readings at 15 studs/s lie at
+1.88 to 2.04, nine of them at 1.92 or less; at 15 to 20 they lie at 2.04 to
+2.16 while the build before reads 2.64 to 2.77 [M], so P18 holds at the
+median on a machine not loaded past 12 and by 0.08 points. Readings: Kinetic
+and Momentum are worked out from the new sums and the stored energy is the
+stretch squared times the kept reciprocal, so a double's last digits move: the
+VBD fling case's summed remainders differ at the 16th significant digit
+(-53.01589004429273 against -53.01589004429270) [M]. Every reading the
+`[energy-probe]` cases print (the catch probe's 16 rows but for the meter's
+share, the free sheet's 2, the released sheet's and rest probe's 16), and every
+message of `a closed cloth step makes no energy`, `a ball dropped into a closed
+net makes no energy`, `a ball thrown into an elastic sheet makes no energy under
+VBD` and `the cloth energy meter changes no bit`, is the same before and after
+[M]. P10: bench servers built from the deform of `956fd32e9` and of `ae38398ba`
+(S15's snapshot build) ran ClothBench, a copy with the catch net unset at
+`Damping` 0.01, and Cloth for 600 ticks at 60 and at 30, a capture every 100
+ticks and island hashes every 50: the 2196 step files the same bytes, the 72
+island hashes and 438 verdict lines the same, no FAIL, with the meter off and on
+(`--test-cloth-energy 50`); with it on, the 3854 energy log lines the same as
+the parent's with it on [M]. ClothBench at 60 ticks, `scripts/ab-bench.py`, 5
+pairs, 300 ticks unpaced, loads 9 to 12: with S18, meter on against off,
+`deform.cloth` -4.0% (-11.2 to +19.3, noise), the tick +0.2%, `jobs.helpers`
++4.0% (3 of 5), instructions +4.4% (5 of 5); meter on, S18 against the deform before it,
+instructions -1.2% (5 of 5), the tick -0.4% (3 of 5) [M]. The meter's clock
+against the island solves at the logged ticks reads 5.6% at 60 ticks and 3.3%
+at 30 (medians of 12) for 7.1 and 4.4 before, one run each at a load near 15
+[M]. Gates on `dev`, the shared tree with PS5's edits then uncommitted (now
+`f566c89dc`): deform `~[slow]~[gpu]` 112 of 112 pass in 3 m 38 s; the three
+`[slow]` energy cases above and `a ball thrown into an elastic sheet comes back as its
+material says` pass, 14038 assertions, 5 m 29 s; `just typecheck` and `just
+hooks-check` pass [M].
 
 Per visible slice (S16):
 - Actors: server script, headless client, windowed client, free camera.
