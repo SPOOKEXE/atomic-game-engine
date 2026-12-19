@@ -1,0 +1,393 @@
+// The lab's viewer: SDL's 2D renderer, a hand-made perspective projection,
+// and a Dear ImGui panel. Cloth links are lines coloured by stretch, particles
+// dots, anchored particles cyan, bodies circles and boxes. With shots, it
+// renders offscreen and saves PNGs instead of opening a window.
+
+#include "Scenarios.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <imgui.h>
+#include <imgui_impl_sdl3.h>
+#include <imgui_impl_sdlrenderer3.h>
+#include <string>
+#include <vector>
+
+namespace complexsims {
+
+	namespace {
+		constexpr float PI = 3.14159265f;
+
+		// Orbits `Target` at `Distance`, `Yaw` round Y and `Pitch` up from it.
+		struct Camera {
+			Vector3 Target;
+			float Yaw = 0.6f;
+			float Pitch = 0.35f;
+			float Distance = 18.0f;
+			float Fov = 0.9f;
+		};
+
+		// A camera's basis, and a world point to pixels.
+		struct Projector {
+			Vector3 Eye, Right, Up, Forward;
+			float Focal = 1.0f, Cx = 0.0f, Cy = 0.0f;
+
+			Projector(const Camera &camera, float width, float height) {
+				const Vector3 offset(
+					std::cos(camera.Pitch) * std::sin(camera.Yaw),
+					std::sin(camera.Pitch),
+					std::cos(camera.Pitch) * std::cos(camera.Yaw)
+				);
+				Eye = camera.Target + offset * camera.Distance;
+				Forward = (camera.Target - Eye).Unit();
+				Right = Forward.Cross(Vector3(0, 1, 0)).Unit();
+				Up = Right.Cross(Forward);
+				Focal = 0.5f * height / std::tan(0.5f * camera.Fov);
+				Cx = 0.5f * width;
+				Cy = 0.5f * height;
+			}
+
+			// False for a point behind the eye.
+			bool Project(const Vector3 &p, SDL_FPoint &out, float *depth = nullptr) const {
+				const Vector3 d = p - Eye;
+				const float z = d.Dot(Forward);
+				if (z < 0.05f) return false;
+				out.x = Cx + Focal * d.Dot(Right) / z;
+				out.y = Cy - Focal * d.Dot(Up) / z;
+				if (depth != nullptr) *depth = z;
+				return true;
+			}
+		};
+
+		void Line(SDL_Renderer *renderer, const Projector &view, const Vector3 &a, const Vector3 &b) {
+			SDL_FPoint pa, pb;
+			if (view.Project(a, pa) && view.Project(b, pb)) SDL_RenderLine(renderer, pa.x, pa.y, pb.x, pb.y);
+		}
+
+		// Neutral grey at rest, toward amber at 1.5 x its rest and past.
+		void StretchColour(SDL_Renderer *renderer, float stretch) {
+			const float t = std::clamp((stretch - 1.0f) / 0.5f, 0.0f, 1.0f);
+			auto mix = [t](float a, float b) { return Uint8(a + (b - a) * t); };
+			SDL_SetRenderDrawColor(renderer, mix(161, 255), mix(161, 150), mix(170, 40), 255);
+		}
+
+		void DrawBody(SDL_Renderer *renderer, const Projector &view, const Body &body, bool ball) {
+			const Uint8 shade = body.Collides ? 228 : 82;
+			SDL_SetRenderDrawColor(renderer, shade, shade, shade, 255);
+			if (ball) SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+			const CFrame frame = body.Frame();
+			if (body.Shape == BodyShape::Sphere) {
+				// A circle facing the camera, its radius at the centre's depth.
+				SDL_FPoint centre;
+				float depth = 0.0f;
+				if (!view.Project(body.Position, centre, &depth)) return;
+				const float r = view.Focal * body.Half.X / depth;
+				SDL_FPoint ring[33];
+				for (int k = 0; k <= 32; ++k) {
+					const float a = 2.0f * PI * float(k) / 32.0f;
+					ring[k] = {centre.x + r * std::cos(a), centre.y + r * std::sin(a)};
+				}
+				SDL_RenderLines(renderer, ring, 33);
+				return;
+			}
+			Vector3 corners[8];
+			for (int c = 0; c < 8; ++c)
+				corners[c] = frame.PointToWorldSpace(Vector3(
+					c & 1 ? body.Half.X : -body.Half.X,
+					c & 2 ? body.Half.Y : -body.Half.Y,
+					c & 4 ? body.Half.Z : -body.Half.Z
+				));
+			for (int a = 0; a < 8; ++a)
+				for (int bit = 1; bit < 8; bit <<= 1)
+					if (!(a & bit)) Line(renderer, view, corners[a], corners[a | bit]);
+		}
+
+		// The scene in 3D: ground grid, bodies, cloth links and particles.
+		void
+		DrawScene(SDL_Renderer *renderer, const Scene &scene, const Camera &camera, int width, int height) {
+			SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+			SDL_RenderClear(renderer);
+			const Projector view(camera, float(width), float(height));
+			if (scene.World.Ground) {
+				const float y = *scene.World.Ground;
+				SDL_SetRenderDrawColor(renderer, 31, 31, 35, 255);
+				for (int k = -12; k <= 12; ++k) {
+					Line(renderer, view, Vector3(float(k), y, -12), Vector3(float(k), y, 12));
+					Line(renderer, view, Vector3(-12, y, float(k)), Vector3(12, y, float(k)));
+				}
+			}
+			for (size_t b = 0; b < scene.World.Bodies.size(); ++b)
+				DrawBody(renderer, view, scene.World.Bodies[b], int(b) == scene.Ball);
+			const deform::ParticleSystem &system = scene.Net.System();
+			for (const deform::Link &link : system.Links) {
+				if (link.Torn || link.Kind != deform::LinkKind::Stretch || !(link.Rest > 0.0f)) continue;
+				const Vector3 &a = system.Positions[link.A], &b = system.Positions[link.B];
+				StretchColour(renderer, (b - a).Magnitude() / link.Rest);
+				Line(renderer, view, a, b);
+			}
+			std::vector<uint8_t> held(system.Count(), 0);
+			for (const auto &[particle, target] : scene.Net.HeldTargets())
+				held[particle] = 1;
+			for (size_t i = 0; i < system.Count(); ++i) {
+				SDL_FPoint p;
+				if (!view.Project(system.Positions[i], p)) continue;
+				if (held[i])
+					SDL_SetRenderDrawColor(renderer, 34, 211, 238, 255);
+				else
+					SDL_SetRenderDrawColor(renderer, 113, 113, 122, 255);
+				const float size = held[i] ? 3.0f : 2.0f;
+				const SDL_FRect dot{p.x - size * 0.5f, p.y - size * 0.5f, size, size};
+				SDL_RenderFillRect(renderer, &dot);
+			}
+		}
+
+		// Where each scenario is best seen from.
+		Camera CameraFor(const std::string &name) {
+			Camera camera;
+			if (name == "trampoline") {
+				camera.Target = Vector3(0, 4, 0);
+				camera.Pitch = 0.45f;
+				camera.Distance = 20.0f;
+			} else if (name == "slingshot") {
+				camera.Target = Vector3(0, 2.5f, 0);
+				camera.Yaw = 0.25f;
+				camera.Pitch = 0.15f;
+				camera.Distance = 14.0f;
+			} else if (name == "swing") {
+				camera.Target = Vector3(0, 8, 0);
+				camera.Yaw = 1.2f;
+				camera.Distance = 14.0f;
+			} else if (name == "free") {
+				camera.Target = Vector3(0, 0, 0);
+				camera.Pitch = 0.3f;
+				camera.Distance = 9.0f;
+			} else {
+				camera.Target = Vector3(0, -0.5f, 0);
+				camera.Distance = 16.0f;
+			}
+			return camera;
+		}
+
+		// The viewer's whole state.
+		struct Viewer {
+			Options Opt;
+			Scene Current;
+			Camera Eye;
+			bool Playing = false;
+			int TicksPerFrame = 1;
+
+			void Reset() {
+				Current = MakeScene(Opt);
+				Eye = CameraFor(Current.Name);
+			}
+
+			// The panel. Live settings go onto the cloth at once; the rest
+			// rebuild the scene.
+			void Panel() {
+				ImGui::SetNextWindowPos(ImVec2(8, 8), ImGuiCond_Always);
+				ImGui::SetNextWindowSize(ImVec2(300, 0), ImGuiCond_Always);
+				ImGui::Begin("complexsims", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
+				bool rebuild = false;
+				const std::vector<std::string> &names = ScenarioNames();
+				if (ImGui::BeginCombo("scenario", Opt.Scenario.c_str())) {
+					for (const std::string &name : names)
+						if (ImGui::Selectable(name.c_str(), name == Opt.Scenario)) {
+							Opt.Scenario = name;
+							rebuild = true;
+						}
+					ImGui::EndCombo();
+				}
+				int solver = Opt.Solver == deform::SolverKind::VBD ? 1 : 0;
+				bool changed = ImGui::RadioButton("XPBD", &solver, 0);
+				ImGui::SameLine();
+				changed = ImGui::RadioButton("VBD", &solver, 1) || changed;
+				if (changed) {
+					Opt.Solver = solver ? deform::SolverKind::VBD : deform::SolverKind::XPBD;
+					Current.Net.Settings.Solver = Opt.Solver;
+				}
+				int rate = Opt.Rate;
+				changed = ImGui::RadioButton("60 ticks", &rate, 60);
+				ImGui::SameLine();
+				changed = ImGui::RadioButton("30 ticks", &rate, 30) || changed;
+				if (changed) {
+					Opt.Rate = rate;
+					rebuild = true;
+				}
+				int coupling = int(Opt.Coupling);
+				if (ImGui::Combo("coupling", &coupling, "today\0carried\0subticks\0")) {
+					Opt.Coupling = complexsims::Coupling(coupling);
+					rebuild = true;
+				}
+				ClothSettings &live = Current.Net.Settings;
+				if (ImGui::SliderFloat("Damping", &live.Damping, 0.0f, 1.0f, "%.4f"))
+					Opt.Damping = live.Damping;
+				if (ImGui::SliderFloat("Bounciness", &live.Bounciness, -1.0f, 1.0f, "%.3f"))
+					Opt.Bounciness = live.Bounciness;
+				float speed = Opt.Speed.value_or(Current.Result.Speed);
+				if (ImGui::SliderFloat("speed", &speed, 0.0f, 120.0f, "%.1f")) Opt.Speed = speed;
+				if (ImGui::IsItemDeactivatedAfterEdit()) rebuild = true;
+				if (ImGui::Checkbox("stretch limit", &Opt.StretchLimit)) live.StretchLimit = Opt.StretchLimit;
+				ImGui::SameLine();
+				if (ImGui::Checkbox("tethers", &Opt.Tethers)) rebuild = true;
+				if (ImGui::Button(Playing ? "pause" : "play")) Playing = !Playing;
+				ImGui::SameLine();
+				if (ImGui::Button("step")) {
+					Playing = false;
+					if (!Current.Done()) Current.Advance();
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("reset")) rebuild = true;
+				ImGui::SameLine();
+				ImGui::SetNextItemWidth(60);
+				ImGui::SliderInt("x", &TicksPerFrame, 1, 8);
+				ImGui::Separator();
+				const Summary &r = Current.Result;
+				ImGui::Text("tick %d / %d", Current.Tick, Current.Ticks);
+				if (!Current.Samples.empty()) {
+					const Sample &s = Current.Samples.back();
+					if (s.HasBall) ImGui::Text("ball speed %8.3f", double(s.BallVelocity.Magnitude()));
+					ImGui::Text("stretch    %8.3f  (most %.3f)", double(s.MaxStretch), double(r.MaxStretch));
+					ImGui::Text("drift      %8.1e  torn %zu", double(s.AnchorDrift), s.Torn);
+					ImGui::Text("R this tick %+.3e", s.R);
+				}
+				if (r.Speed > 0.0f)
+					ImGui::Text(
+						"back %.3f of %.1f%s",
+						double(r.Rebound / r.Speed),
+						double(r.Speed),
+						r.Through ? ", through" : ""
+					);
+				if (r.Speed > 0.0f && r.Hit && r.Entry > 0.0)
+					ImGui::Text("hit R %+.3f of entry", r.R / r.Entry);
+				ImGui::End();
+				if (rebuild) Reset();
+			}
+		};
+
+		bool SavePng(SDL_Renderer *renderer, const std::string &path) {
+			SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
+			if (surface == nullptr) return false;
+			const bool saved = SDL_SavePNG(surface, path.c_str());
+			SDL_DestroySurface(surface);
+			return saved;
+		}
+
+		void Frame(SDL_Renderer *renderer, Viewer &viewer, int width, int height) {
+			ImGui_ImplSDLRenderer3_NewFrame();
+			ImGui_ImplSDL3_NewFrame();
+			ImGui::NewFrame();
+			viewer.Panel();
+			ImGui::Render();
+			DrawScene(renderer, viewer.Current, viewer.Eye, width, height);
+			ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+		}
+	}
+
+	int
+	RunViewer(const Options &options, const std::vector<std::string> &shots, const std::string &directory) {
+		const bool offscreen = !shots.empty();
+		// Offscreen: SDL's offscreen video driver and its software renderer, so
+		// nothing opens on the desktop.
+		if (offscreen) SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+		if (!SDL_Init(SDL_INIT_VIDEO)) {
+			std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+			return 1;
+		}
+		const int width = 1280, height = 800;
+		SDL_Window *window = SDL_CreateWindow(
+			"complexsims", width, height, offscreen ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE
+		);
+		SDL_Renderer *renderer =
+			window ? SDL_CreateRenderer(window, offscreen ? "software" : nullptr) : nullptr;
+		if (renderer == nullptr) {
+			std::fprintf(stderr, "window or renderer: %s\n", SDL_GetError());
+			SDL_Quit();
+			return 1;
+		}
+		if (!offscreen) SDL_SetRenderVSync(renderer, 1);
+		IMGUI_CHECKVERSION();
+		ImGui::CreateContext();
+		ImGui::GetIO().IniFilename = nullptr;
+		ImGui::StyleColorsDark();
+		ImGuiStyle &style = ImGui::GetStyle();
+		style.WindowRounding = style.FrameRounding = style.GrabRounding = 2.0f;
+		style.Colors[ImGuiCol_WindowBg] = ImVec4(0.04f, 0.04f, 0.04f, 0.94f);
+		ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+		ImGui_ImplSDLRenderer3_Init(renderer);
+
+		Viewer viewer;
+		viewer.Opt = options;
+		int status = 0;
+		if (offscreen) {
+			for (const std::string &name : shots) {
+				viewer.Opt.Scenario = name;
+				// The tick the most stretched link peaked after the throw,
+				// found by a first run, then the same run stopped there.
+				Scene probe = MakeScene(viewer.Opt);
+				int at = 0;
+				float most = 0.0f;
+				while (!probe.Done()) {
+					const Sample &s = probe.Advance();
+					if (s.HasBall && s.MaxStretch > most) {
+						most = s.MaxStretch;
+						at = s.Tick;
+					}
+				}
+				viewer.Reset();
+				while (viewer.Current.Tick <= at && !viewer.Current.Done())
+					viewer.Current.Advance();
+				// Two frames for the panel to size itself, the third saved.
+				for (int frame = 0; frame < 3; ++frame)
+					Frame(renderer, viewer, width, height);
+				const std::string path = directory + "/" + name + ".png";
+				if (SavePng(renderer, path))
+					std::printf("%s at tick %d (most stretch %.3f)\n", path.c_str(), at, double(most));
+				else {
+					std::fprintf(stderr, "%s: %s\n", path.c_str(), SDL_GetError());
+					status = 1;
+				}
+				SDL_RenderPresent(renderer);
+			}
+		} else {
+			viewer.Reset();
+			bool running = true, dragging = false;
+			while (running) {
+				SDL_Event event;
+				while (SDL_PollEvent(&event)) {
+					ImGui_ImplSDL3_ProcessEvent(&event);
+					const bool mine = !ImGui::GetIO().WantCaptureMouse;
+					if (event.type == SDL_EVENT_QUIT) running = false;
+					if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_SPACE)
+						viewer.Playing = !viewer.Playing;
+					if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && mine) dragging = true;
+					if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) dragging = false;
+					if (event.type == SDL_EVENT_MOUSE_MOTION && dragging) {
+						viewer.Eye.Yaw -= event.motion.xrel * 0.008f;
+						viewer.Eye.Pitch =
+							std::clamp(viewer.Eye.Pitch + event.motion.yrel * 0.008f, -1.4f, 1.4f);
+					}
+					if (event.type == SDL_EVENT_MOUSE_WHEEL && mine)
+						viewer.Eye.Distance =
+							std::clamp(viewer.Eye.Distance * std::pow(0.9f, event.wheel.y), 2.0f, 80.0f);
+				}
+				if (viewer.Playing)
+					for (int k = 0; k < viewer.TicksPerFrame && !viewer.Current.Done(); ++k)
+						viewer.Current.Advance();
+				int w = width, h = height;
+				SDL_GetRenderOutputSize(renderer, &w, &h);
+				Frame(renderer, viewer, w, h);
+				SDL_RenderPresent(renderer);
+			}
+		}
+		ImGui_ImplSDLRenderer3_Shutdown();
+		ImGui_ImplSDL3_Shutdown();
+		ImGui::DestroyContext();
+		SDL_DestroyRenderer(renderer);
+		SDL_DestroyWindow(window);
+		SDL_Quit();
+		return status;
+	}
+}

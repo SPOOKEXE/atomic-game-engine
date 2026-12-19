@@ -252,6 +252,12 @@ namespace engine::deform {
 		// solves an anchor with everything else.
 		bool PullFirst = false;
 		SolverKind Solver = SolverKind::XPBD;
+		// Lab only, not in the engine (cloth-remake.md S12's idea, tried here
+		// first): a pushed shape goes through the step's substeps at the speed
+		// its contacts leave it, under XPBD as VBD already does, the stretch
+		// limit's stops taken out of that speed, and `ColliderImpulses` is its
+		// end speed less its start speed. Off, every bit is the engine's.
+		bool CarryPushed = false;
 	};
 
 	// The most substeps an authored row may ask for each 1/60 s.

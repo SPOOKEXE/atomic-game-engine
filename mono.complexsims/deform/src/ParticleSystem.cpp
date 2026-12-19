@@ -358,6 +358,7 @@ namespace engine::deform {
 		const bool pushable =
 			std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) { return c.Mass > 0.0f; });
 		const bool vbd = settings.Solver == SolverKind::VBD;
+		const bool carry = settings.CarryPushed;
 		std::vector<Vector3> carried(colliders.size()), carriedTurns(colliders.size()), held;
 		std::vector<glm::quat> turnsHeld;
 		std::vector<float> overlaps(colliders.size());
@@ -370,12 +371,25 @@ namespace engine::deform {
 				// Only VBD carries a pushed shape's speed through a step. Its
 				// contacts give, so a particle a few thousandths inside as a
 				// later substep begins is their press, not an overlap.
-				if (vbd) {
+				if (vbd || carry) {
 					carried = ShoveDrift;
 					carriedTurns = TurnDrift;
 				}
+				// Lab: XPBD carries by moving the shape on by last substep's
+				// drift before it solves, where VBD's descent aims for it.
+				if (carry && !vbd)
+					for (size_t c = 0; c < moving.size(); ++c) {
+						if (moving[c].Mass <= 0.0f) continue;
+						ColliderShoves[c] = ColliderShoves[c] + ShoveDrift[c];
+						if (moving[c].Turns) {
+							const Vector3 &by = TurnDrift[c];
+							const glm::quat turn =
+								glm::normalize(glm::quat(1.0f, by.X * 0.5f, by.Y * 0.5f, by.Z * 0.5f));
+							ColliderTurns[c] = glm::normalize(turn * ColliderTurns[c]);
+						}
+					}
 				for (size_t c = 0; c < moving.size(); ++c)
-					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !vbd)
+					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !(vbd || carry))
 									  ? Overlap(settings, moving[c], c, from)
 									  : 0.0f;
 			}
@@ -396,7 +410,17 @@ namespace engine::deform {
 					Solved = Positions;
 				}
 				HoldLimits(settings, moving, from, to);
-				if (pushable) KeepStopping(settings, moving, from, to, held, turnsHeld);
+				if (pushable && carry) {
+					// Lab: what the limit stopped is speed the shape no longer has.
+					const std::vector<Vector3> told = Told, toldTurns = ToldTurns;
+					KeepStopping(settings, moving, from, to, held, turnsHeld);
+					for (size_t c = 0; c < moving.size(); ++c) {
+						ShoveDrift[c] = ShoveDrift[c] + (Told[c] - told[c]);
+						TurnDrift[c] = TurnDrift[c] + (ToldTurns[c] - toldTurns[c]);
+					}
+				} else if (pushable) {
+					KeepStopping(settings, moving, from, to, held, turnsHeld);
+				}
 			}
 			if (after) {
 				const PhaseTimer timer(Profile, StepPhase::After);
@@ -413,11 +437,13 @@ namespace engine::deform {
 		for (size_t c = 0; c < colliders.size(); ++c) {
 			ColliderSpins[c] = Vector3();
 			if (colliders[c].Mass <= 0.0f) continue;
-			ColliderImpulses[c] = Told[c] * (colliders[c].Mass / dt);
+			// Lab: carried, the shape leaves at its last substep's speed.
+			ColliderImpulses[c] =
+				carry ? ShoveDrift[c] * (colliders[c].Mass / h) : Told[c] * (colliders[c].Mass / dt);
 			if (!moving[c].Turns) continue;
 			const FrameMath frame = Standing(moving[c], ColliderTurns, c, 1.0f);
 			const Vector3 inverse = detail::InverseInertia(moving[c]),
-						  own = frame.VectorToObjectSpace(ToldTurns[c] / dt);
+						  own = frame.VectorToObjectSpace(carry ? TurnDrift[c] / h : ToldTurns[c] / dt);
 			ColliderSpins[c] =
 				frame.VectorToWorldSpace(Vector3(own.X / inverse.X, own.Y / inverse.Y, own.Z / inverse.Z));
 		}
