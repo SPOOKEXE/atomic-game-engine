@@ -1,6 +1,6 @@
 # Cloth pieces plan
 
-**Status: proposed.** Branch: new (hooks into cloth tearing and islands). Checked
+**Status: PS1 done in the lab (U1 equal); PS2 next; PS3 to PS9 wait for S14.** Branch: new (hooks into cloth tearing and islands). Checked
 against `f5de8912f` on 2026-12-19; line numbers are that commit's (the working
 tree holds another agent's uncommitted S14 edits in deform). Tags: [M] measured
 here, [C] read in code, [D] deduced from code, [U] the user said it, [W] from a
@@ -91,7 +91,7 @@ Assumed, say if wrong:
 
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
-| U1 | Do labels over whole Stretch and Seam links equal labels over `Holds` (adds Shear) on every tear step? | half the links to scan | PS1: both finders on every tear tick of `tear` and `trampoline --tear 1.5`, XPBD and VBD | equal: scan Stretch and Seam only; not equal: use `Holds` | [D] equal, since a Shear link survives only with a whole way round it (K5) |
+| U1 | Do labels over whole Stretch and Seam links equal labels over `Holds` (adds Shear) on every tear step? | half the links to scan | PS1: both finders on every tear tick of `tear` and `trampoline --tear 1.5`, XPBD and VBD | equal: scan Stretch and Seam only; not equal: use `Holds` | Equal on every tear tick of `tear` and `trampoline --coupling carried --tear 1.5 --speed 30`, XPBD and VBD, 60 and 30 ticks, 1 to 3 tear ticks a run [M] (PS1). Scan Stretch and Seam |
 | U2 | Is peak stretch monotone in ball mass at one drop, and is there a gap of 3% or more between masses 8 and 16? | the ladder needs one `TearStretch` between them | PS2: lab `ladder` with `--ball-mass` 1 to 16, both solvers, 60 and 30 ticks | a gap: pick TearStretch in it; no gap: change StretchStrength, then fall back to a speed ladder | open; in speed it is monotone (K23) |
 | U3 | What a free scrap costs a group that keeps it: its share of the solve, and how far it widens the gather | decides D3 and PS5's value | PS5 and PS10: `cloth colliders gathered` and a per-piece particle share, before and 2 s after the scrap leaves, ladder and a shredder scene | see PS10's rule | open |
 | U4 | Mend on a scrap far away: what speed does the yank give particles in the step before the link tears again? | a far Mend may throw cloth | lab: tear, wait 1 s, Mend, read the fastest particle next step | over 50 studs/s: PS9 skips links longer than Rest x TearStretch | open |
@@ -220,6 +220,10 @@ case under `just test`.
 | PS10 | Split decision, measured: free pieces' share of the group's solve and of gathered colliders on the ladder, the tear wall and a shredder (a 64 x 64 sheet cut into 16 scraps) | Split is built only if free still pieces take over 25% of `deform.cloth` on one of the three, or a split prototype cuts the largest island's time by 20%; else closed with the numbers | `just cloth-replay-bench`; bench server per `cloth-performance.md` | 1 day to measure | under both bars: closed, in Tried and rejected |
 | PS11 | After S19: the ladder under Face mode | P7 in Face mode; torn cells are no face | `just test --slow only` | as S19 | Face mode not kept by S19: dropped |
 | PS12 | Stress tint (D5): `ShowStress` paints each vertex by its largest link's share, white to the accent at 1 | P10: off writes no Colour stream; on, the tear wall's torn edge shows the accent the tick before the tear | `just components-check`; `just test` | 0.1 ms a frame at 30 x 30 | over budget: write colours every fourth frame |
+
+| id | status | commits | result |
+|---|---|---|---|
+| PS1 | done | `ef7952fd0` | P1. `lab/Pieces.cpp` with `FindPieces`, `ListPieces` and `PieceWatch`, which runs the finder after each tick whose torn count moved, because the lab cannot hook the step. The two rules gave the same labels on every tear tick of 8 runs (U1), two runs gave the same labels, and the finder ran once as built plus once for each tear tick. Pieces at the end [M]: `tear` XPBD 11 (758 held, 10 free single particles) at 60 ticks and 12 at 30; VBD 3 and 4; the trampoline at tear 1.5 and 30 studs/s, XPBD 4 (887 held, an 11 particle scrap, 2 singles) and 7 at 30; VBD 3 and 5. Cost on a ring sheet, best of 50, Stretch and Seam [M]: 3.3 to 3.5, 13.1 to 15.5, 52.4 to 56.6 and 208 to 214 us at 32, 64, 128 and 256 squared, 1.2 to 1.5 x the scratch numbers; `Holds` 5.0 to 5.3, 21.2 to 21.4, 84.8 to 88.4 and 338 to 341. Scanning the 6 links a particle (20 bytes each) alone takes 1.34, 6.15, 23.05 and 85.66 us [M], which is the gap to the scratch's 2 links a particle [D]. 128 x 128 is over P2's 50 us in the lab's -O2 build: PS3 must either scan fewer links or measure `release` first. One find in a run took 4 to 28 us [M]. The viewer gives each piece but the largest its own colour. Shots are in `.cache/complexsims-shots/pieces/` |
 
 Promises: P1 finder agrees and repeats; P2 finder cost; P3 determinism and old
 bits; P4 queries; P5 gather; P6 self contact; P7 the ladder; P8 drop; P9 mend;
