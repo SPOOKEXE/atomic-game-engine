@@ -1,6 +1,6 @@
 # Cloth remake plan
 
-**Status: record.** Done but for two of S2's promises, the catch's rebound at
+**Status: S12 to S18 planned; S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
 the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 (`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
 `a ball thrown at a free sheet gives it what it loses` in
@@ -12,7 +12,10 @@ S11's gate. S10 is built (`db26c883f`): `Bounciness` reaches 0.033 to 0.172 unde
 XPBD and 0.083 to 0.269 under VBD, all `Damping` gives. S11 was tried twice and
 rejected: projecting an island's energy back brings the catch ball out at 0.28 to
 0.61 of its speed from 15 studs/s, not P12's 0.7, so no code is kept and
-`Bounciness` stays held to S10's band. [M] measured, [C]
+`Bounciness` stays held to S10's band. S12 to S18 (an elastic sheet that
+flings a ball back, the coupling it needs, and the items left open) are planned
+against `b080ed5f5` on 2026-12-19 from the fling diagnosis (U16 to U22, S12
+diagnosis). [M] measured, [C]
 read in code, [D] deduced, [W] from a paper, [U] the user said it, [G] a guess
 with a probe.
 
@@ -22,6 +25,12 @@ A ball thrown into a cloth net is caught: the anchored edges stay on their posts
 the middle stretches round the ball and takes its speed, and the ball stays in
 the net or drops out under it, instead of being rammed through or thrown back.
 Every ClothBench station proves one numbered promise and says PASS or FAIL.
+
+Second goal (S12 to S18) [U]: a ball thrown into an elastic sheet held on its
+edges (a trampoline, a slingshot's pouch) stretches it 2 to 4 times its rest at
+the contact without tearing (`TearStretch` 0) and comes back with most of its
+speed when its material says so (`Bounciness` 1), or stays in it when it says 0;
+a wall with a `TearStretch` still tears past it; the catch net still catches.
 
 | budget | limit | scene, size, machine, build | at the start | at the end | met |
 |---|---|---|---|---|---|
@@ -35,6 +44,9 @@ Every ClothBench station proves one numbered promise and says PASS or FAIL.
 | energy meter cost (S9) | off: the same bits and no time over noise; on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | catch case; bench server, 300 ticks unpaced, 5 interleaved runs, Ryzen 9 9900X | does not exist | off: every captured step and island hash the same at 30 and 60 ticks; `deform.cloth` +0.8% (-7.9 to +5.9, 3 of 6 pairs) against a bench server built before S9 [M]. On, ClothBench at 60 ticks: `deform.cloth` +1.0% (-1.7 to +2.8, 3 of 5), whole tick +0.5%, worker time (`jobs.helpers`) +3.3% (5 of 5) [M]. On, catch case (`release-tests`), the meter's own clock against the island's solve: XPBD 2.8% at 60 ticks and 1.9 to 2.0% at 30 at the default material, 1.7% and 0.8 to 0.9% closed; VBD 0.5 to 0.6% and 0.2 to 0.4% [M] | ClothBench yes; the catch case under XPBD at 60 ticks at the default material no, 0.8 points over, else yes |
 | energy growth (S9) | no cloth step adds more than 1e-3 x E_scale to its island past what was fed in (P9) | S9's closed scenes, XPBD and VBD, 60 and 30 ticks | not measured | a closed run's remainders summed from its start never rise past 2e-4 x E_scale on the swinging sheet (most: XPBD -0.0040 at 60, -0.0150 at 30; VBD -0.0042 and -0.0229) or 0.016 of the drop on the dropped ball (XPBD 0.0039, VBD 3.6e-4, the net's own reading without the ball) [M]. One step's remainder while the sheet swings: XPBD up to 0.0018, VBD up to 0.065 [M] | as a running sum yes; a step at a time no (S9 status) |
 | bounce map (S10) | catch rebound at 15 studs/s within 0.03 of `Bounciness` over the band the knob reaches (P11) | catch case, 15 (40 reported) studs/s, XPBD and VBD, 60 and 30 ticks | knob is group `Damping`: 12.7% at 0.01, 16.7% at 0.98 in the bench (S4) [M] | 60 ticks, 15 studs/s: XPBD's band 0.033 to 0.172, its ends and middle within 0.003 of `Bounciness` and the sweep's other `Bounciness` rows within 0.005; VBD's 0.083 to 0.269, within 0.005 and 0.007, and 0.017 in its gap (0.1 gives 0.083). At 40 never lower for a higher `Bounciness`. 30 ticks, same tables: up to 0.034 off under XPBD and 0.049 under VBD [M] (S10 status) | at 60 ticks yes; at 30 no |
+| energy made by contact (S12, S13) | over a ball's hit, an island's summed `R` +0.01 of the entry or less; a free sheet's ball and sheet carry 50 within 1% (P13) | fling case, free sheet, XPBD and VBD, 60 and 30 ticks | XPBD, sheet of `StretchStrength` 1 and mass 1: +10.4 of the entry at 60 ticks, +16.2 at 30; free sheet 74.7 [M] (S12 diagnosis) | | |
+| fling rebound (S12, S14) | P14's sheet: unset or `Bounciness` 1, 0.7 or more at 15 and 40 studs/s with the most stretched link 2 x its rest or more at 15; `Bounciness` 0, 0.05 or less | fling case, XPBD, 60 and 30 ticks | XPBD at 60 ticks 0.93 and 0.95, all of it made energy above; one substep a tick at 720 ticks 0.84 and 0.84, stretch 2.37 and 6.89, never through [M]. Lowest any knob gives: 0.12 (`Damping` 0) [M] | | |
+| ClothBench e2e (S17) | `ClothBench stations pass` 50 s or less | `dev`, load under 2 | 57.85 s at load 1.2 [M] | | |
 | energy projection (S11, if its gate opens) | 10% of its island's solve | catch case and ClothBench's bounce station | does not exist | rejected, not kept. Catch case, `release-tests`, the projection's clock over the island's solve: speeds only XPBD 6.2% and 5.1% at 60 ticks (15, 40 studs/s), 3.6% and 2.8% at 30, VBD 1.0 to 1.9%; places too XPBD 9.5 to 32%, VBD 3.7 to 7.5% [M]. No bounce station (S10) | speeds only yes; places too no under XPBD |
 
 Real uses:
@@ -51,7 +63,7 @@ position corrections turned into velocities; we leave its rigid integrator.
 
 ## Decisions for you
 
-Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommended on 2026-12-19 (D8 and D9 built in S10; D10 is S11's).
+Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommended on 2026-12-19 (D8 and D9 built in S10; D10 is S11's). D11 to D14 open (S12 to S18).
 
 | # | question | recommended | if not |
 |---|---|---|---|
@@ -64,6 +76,10 @@ Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommende
 | D7 | Does a 30 tick server step cloth as a 60 tick one does? | Yes: cloth, soft body and strand `Substeps` count each 1/60 s (`SubstepsForStep`), so a tick takes as many as keep each substep within 1/(60 x Substeps) s | 10 substeps a 30 tick let a cup squeeze the tablecloth onto the table with a whole tick's weight; its cups slip 1.2 studs on the slow pull |
 | D8 | Where does `Bounciness` live, and what is it when nobody set it? | A stored float on the ClothGroup row beside `Damping` (K35), default -1, clamped to -1 to 1: below 0 is unset and the group's `Damping` is used as typed, so every existing world steps to the same bits. Set to 0 to 1 it replaces `Damping` in the step by the measured map (S10). A group, because `Damping` is one per `ParticleSystem` (K26) | A computed property over `Damping` with no storage: no format change, but it is a second spelling of `Damping`, which `scene/AGENTS.md` refuses. A per-lattice value: lattices of one group share one `Settings`, so they would have to be merged |
 | D9 | What does `Bounciness` promise? | The rebound speed ratio of a ball thrown at the catch net at 15 studs/s: 0.4 means it comes back at 40% of its speed (16% of its energy). Bounciness 1 should give at least 0.7 [G: a target, not a measurement]; S11's gate is set from it | A promise in energy share: the numbers below change to their squares |
+| D11 | Which lattices fling? | A Spring lattice: no tethers and no stretch limit, so its springs store what a ball puts in (U17). A Fixed lattice stays a stopping net: its stretch limit is an inelastic stop by design and takes about 0.64 of the entry (U16), so its `Bounciness` stays S10's band and P12 moves to the Spring sheet (P15). S12's fallback carries a pushed part only in groups whose lattices are all Spring | Fixed nets fling too: a high `Bounciness` turns their limit off, and at 40 studs/s the ball then goes through on today's coupling (depth 18.97 [M]); P12 judged on the catch net as written |
+| D12 | Which solver promises the fling? | XPBD. VBD promises no energy made (P13) and reports its rebound: as one substep a tick it keeps 0.59 (12 substeps' length) and 0.74 at 48, its backward Euler damping what the step is long [M] | VBD promises P14 too: its elastic groups take 4 x the substeps (the cost 4 x on those groups), or a new integrator |
+| D13 | At what material is the catch case judged (P3)? | At `Bounciness` 0, the band's bottom (XPBD 0.033, VBD 0.083 at 60 ticks [M]), which is how a catch net is set; the case then drops `[!mayfail]` | At the group defaults (`Damping` 0.98): catching within 15% there means a new default for every cloth, which D8 forbids for an unset `Bounciness` |
+| D14 | Must `Bounciness` 0 catch dead on an elastic sheet? | Yes, by a material term set only by `Bounciness` (S14): no knob today gets under 0.12 on it [M] (U19) | No: `Bounciness` on a Spring sheet has that floor, said in its doc row, and a dead catch is the Fixed net's |
 | D10 | How does a restitution target enter the energy projection (S11)? | Restore `Bounciness^2` of what the solver alone lost this step: target = energy at the step's start + counted inputs - counted knob losses - (1 - b^2) x the solver's own loss. Unset or 0: no projection, today's bits. The user's form, energy before x restitution [U], taken each step would drain a swinging sheet by (1 - e) sixty times a second, and restitution scales speed, so energy scales by its square | Apply the user's form only on the step a contact with a pushable part begins: a ball resting in the net would then be judged a new hit each time its contacts flicker |
 
 Assumed, say if wrong:
@@ -122,6 +138,18 @@ For S9 to S11, as of `e957ec0fc`, all [C]:
 | K35 | Property path | `engine/scene/deform/Cloth.hpp:107-135` (`Reserved[1]` last); `scene/src/deform/Cloth.cpp:127-160`, docs `:162-189` (the `Solver` row is there twice); generated by `just bindings` (`script/bindings/manifest.json`, `engine.d.luau`, `api-dump.json`) and `just components` (`docs/engine/ECS_COMPONENTS.md`); checked by `.githooks/pre-commit:109-123`; worlds saved as XML by property (`TornadoSim.aworld`, `<World format="3">`) | Where a ClothGroup property is declared, documented, typed for Luau and checked | S10 adds `Bounciness` there |
 | K36 | The two `[!mayfail]` cases | `deform/tests/ClothSystem.cpp:952-1077`; `deform/tests/ParticleSystem.cpp:357-396` | Catch: default `Damping` 0.98, `WindDrag` 1, `Friction` 0.3, 12 substeps, 4 iterations, Edge, `PushParts`, `Elasticity` 0.15, net mass 1, rebound the most +z speed in 2 s. Free sheet: no gravity, `Damping` 1, `WindDrag` 0, 8 substeps, ball mass 5, 289 particles of 0.01 | S9 reads both through the meter |
 
+For S12 to S18, as of `b080ed5f5`, all [C]:
+
+| # | part | where | gives | must change |
+|---|---|---|---|---|
+| K37 | A pushed part inside a step | `deform/src/ParticleSystem.cpp:364-401` (substep loop; only VBD sets `carried`, `:370-375`); `PushShape` `:821-839`; `CarryShapes` `:480-504`; told `:416` | Under XPBD the part goes through the substeps on its physics path (`From` to `Frame`) plus its shoves, at the speed it began the step with. A contact moves a particle and the part by their weights; the particle keeps its move as speed (`d / h`), the part's moves add to `Told`, handed over as `Told x m / dt` for the whole step | S12: carried through the substeps, as VBD's is |
+| K38 | Stretch limit | `HoldLimits` `ParticleSystem.cpp:841-860`, `KeepStopping` `:506-552`; set at `deform/src/ClothSystem.cpp:1517-1525` | Only with `PushParts`, no `TearStretch`, and no Spring lattice (or lattice row missing) in the group; puts cloth back to `StretchLimit(Elasticity)` and places the part by what it stopped | Stays a place (S12); the catch net's sink (U16) |
+| K39 | Spring lattice | `ClothStretchMode::Spring` `engine/scene/deform/Cloth.hpp:83-94`; `UntetherSprings` `deform/src/ClothSystem.cpp:357`; `SpringCompliance`, `SpringMaterial` `deform/src/Lattice.cpp:77-104`; `Tune` resizes cells to the pins (`PinnedStretch`) | No tethers, no stretch limit, compliant row, column, shear and bend springs from `StretchStrength`, `ShearStrength`, `BendStrength`; `SpringDamping` (K28) | The fling material (D11) |
+| K40 | VBD's carry | `deform/src/VertexBlockDescent.cpp:489`; Rayleigh `RAYLEIGH_SECONDS` `:105` | A part aims for its start plus last substep's `ShoveDrift`; every link damped by 1e-4 s of its stiffness | S13 probes both |
+| K41 | Fling probe kit | `ThrowIntoNet`, `NetThrow`, `NetCatch` in `deform/tests/ClothSystem.cpp`; hidden cases `fling probe: a ball thrown into the catch net and into elastic sheets` and `fling probe: a ball thrown at a free sheet at each substep count` (`deform/tests/ParticleSystem.cpp`), run as `test_deform "[fling-probe]"` with `MONO_FLING="XPBD 60"` | A Spring or Fixed sheet's mode, strengths, mass, tear stretch, substeps, iterations, a fourth held edge (`HeldBelow`), no weight; per throw the rebound, the most stretched row or column link, through or held, and S9's split with `R` of contact steps and the ball's change between cloth steps (`Between`) | S12's case reuses it |
+| K42 | ClothBench e2e | `examples/tests/e2e/DeformDemos.cpp:465` | One world a station on threads of their own; the tablecloth's (yank at 12 s) ends last | S17 |
+| K43 | Other callers of the coupling | MeshCloth's `PushParts`: `SoftBodySystem.cpp:1077, 1164` step a `ParticleSystem` with colliders and apply `ColliderImpulses` (`:1008-1013`), unmetered; replay hashes `ColliderImpulses` (`deform/benchmarks/ClothReplay.cpp:66`); `DeviceMaySolve` refuses `PushParts` (`ClothSystem.cpp:831-858`); ClothBench's Spring sheets (stretchy group, `ClothBench.luau:1581-1625`) | S12's carry reaches MeshCloth and every pushed group's replay hash; the device never carries | S12 names each |
+
 ## Unknown
 
 | # | question | matters because | probe | settles | answer |
@@ -141,6 +169,13 @@ For S9 to S11, as of `e957ec0fc`, all [C]:
 | U13 | Does the free sheet's extra momentum (74.7 and 64.1 of 50) show as energy made? | P9 on a ball in a net fails if the coupling makes energy | S9 meter on `a ball thrown at a free sheet gives it what it loses` (no gravity, `Damping` 1, no anchors) | Remainder above 1e-3 x E_scale on contact steps: the coupling makes energy, the ball-in-net case of P9 stays `[!mayfail]` with S2's two | Yes. A ball thrown at the free sheet with 250: XPBD steps make up to 0.075 of it a step and 0.439 summed over its 30 contact steps, VBD 0.027 and 0.140; the ball ends with 0.865 (VBD 0.646) and the sheet 0.573 (0.447), momentum -74.70 and -64.12 as S2 recorded [M]. The ball dropped into the held net made nothing past the net's own floor (S9 status), so that case is judged, not `[!mayfail]`. Why it makes energy (the guess) was not probed |
 | U14 | Does a world saved before `Bounciness` load after the ClothGroup row grows 4 bytes? | D8 stores a field; a refused load loses worlds | Save an `.aworld` and a `Store` snapshot with a ClothGroup at `e957ec0fc`; add the field; load both | XML loads with `Bounciness` -1: keep D8. Refused: a new component registered at the end, as `ClothLatticeTuning` was (`engine/scene/deform/Cloth.hpp:283-285`) | Loads, D8 kept. The case `a ClothGroup saved before Bounciness loads it unset` (`game/tests/Roundtrip.cpp`) reads a group written without the property as -1 with the `Damping`, `WindDrag` and `PushParts` it was written with, and writes and reads back a set 0.15 [M]. A `Store` snapshot written before the row grew from 56 to 60 bytes is not read across it [C]: `Column::Read` (`ecs/src/Column.cpp`) reads rows at this build's size, with no layout check for a native component (`ecs/src/Snapshot.cpp` checks only described ones), as for every native row that has grown; not probed |
 | U15 | Which mass turns a pushed body's speed into energy? | The solver pushes with the part's `MassOf`; `ApplyImpulse` divides by the body's physical mass (K33) | Read `ApplyImpulse`'s mass source in `physics`; a case with one part and one two-part weld in a net | Equal for a lone part: the meter uses it. A weld: the assembly's mass, or the step is flagged | Equal for a lone part [C]: the gather and the impulse's body both take `scene::MassOf` of the part. A body that is a welded assembly (`RigidAssemblyRoot`) is flagged `Welded` and its step not judged [C]; no weld case was run |
+| U16 | In which stage of a cloth step does a caught ball's energy go? | S12 to S15 fix the stage that loses it, not the knob that hides it | Fling probe (K41): the catch closed, then without its stretch limit (`TearStretch` 50), then as one substep a tick at 720 ticks, against an elastic sheet held on four sides | One stage over half the loss: it is S12's target | The stretch limit. XPBD, 60 ticks, 15 studs/s, closed: `R` -0.969 of the entry, -0.962 of it in steps that told the ball; without the limit -0.334 and the ball back at 0.791, so the limit takes about 0.64 [M]; VBD -0.919 to -0.750 [M]. Hard links and tethers about 0.11 more than an all-soft sheet (Fixed 0.15 without its limit -0.367, Spring 10 -0.253, both held on four sides, one substep at 720; a probe row not kept) [M]. The rest is the stage table in S12 diagnosis |
+| U17 | What does an all-soft sheet give: Spring, no tethers, no limit, `SpringDamping` 0? | Says whether a trampoline needs a projection | Fling probe: Spring sheets 8 x 6 held on four sides, `StretchStrength` 10 and 1, mass 1 and 0.1, closed, no weight, as stepped and as one substep at 720 ticks | One substep a tick reaching 0.7: no projection; S12 is the coupling | Reachable without one. As one substep at 720 ticks XPBD brings the ball back at 0.82 to 0.98 over the four sheets (strength 1, mass 1: 0.84 and 0.84, stretch 2.37 at 15 and 6.89 at 40), `R` -0.27 to -0.00, never through; VBD 0.54 to 0.76 [M]. As the tick steps them today XPBD makes up to +11.1 of the entry at 60 ticks and +17.2 at 30 (strength 10, mass 1 alone none, -0.007), and the light sheets let the ball through at 40 [M] |
+| U18 | Why does the free sheet gain momentum (U13's untested why) and an elastic sheet make energy? | P13; the fling cannot be judged while contact makes energy | Free sheet at 1, 2, 4, 8, 16, 32 substeps, 1 and 4 iterations | Grows with substeps: the step tells the part a share of what its contacts give | It grows with substeps under XPBD: 51.9 and 50.2 of 50 at one substep, 69.0 at 4, 74.7 at 8, 78.5 at 32; the ball keeps 31.2 at one and 49.1 at 32 while the sheet takes 20.7 and 29.4; iterations change nothing [M]. The part goes on at its old speed through the step and loses about 1/substeps of what it hands over (K37) [D]. VBD 59.2 to 83.8 with no trend [M] |
+| U19 | Does any knob catch dead on an elastic sheet? | D14 | Fling probe, Spring 10, mass 1, one substep at 720: `Damping` 0, `SpringDamping` 1000 | Under 0.05: map `Bounciness` onto it | No. `Damping` 0 gives 0.124 at 15 and 0.229 at 40 (VBD 0.088, 0.179); `SpringDamping` 1000 gives 0.695 and 0.636 [M]: with the particles' speed killed each substep the springs still push the ball out [D] |
+| U20 | Why does VBD lose on an elastic sheet and make energy on a soft one? | D12, S13 | Fling probe at 4, 12, 48 substeps; S13's probe with its carry, first guess and Rayleigh damping off one at a time | One term: S13 fixes it | Loses: 0.509, 0.587 and 0.741 back at 4, 12 and 48 substeps (strength 10, mass 1, 60 ticks) [M], the backward Euler damping of its step [D]. Makes: +0.41 (strength 10, mass 0.1) to +1.50 at 60 ticks, +0.57 and +0.65 as one substep at 720 [M]; which term, open |
+| U21 | Does carrying a pushed part through the substeps keep every rest case (S12)? | S2b's carry broke rest and friction while it carried the limit's stops | S12's probe: the carry with the limit's stops placed, then the deform cases and ClothBench | All pass: one coupling. Any fails: carry only in all-Spring groups (D11) | open: S2b carried without the limit's stops once and the flights ended, but the catch came back at 19% and which rest cases failed under that variant was not written [M, S2b] |
+| U22 | What material term catches dead on an elastic sheet (D14)? | P15's low end | S14's probe: damping on a shortening spring only, then a creeping rest | 0.05 or less with the other cases' bits unchanged unset | open |
 
 ## Joins
 
@@ -170,6 +205,9 @@ For S9 to S11, as of `e957ec0fc`, all [C]:
 | join | Finish's `BulkMoveTo` place (K11) | energy meter | each pushed body's shove | cloth | the island's finishes | counted as P_place, never in `R` |
 | link | pushed body's mass | energy meter | the mass `ApplyImpulse` divides by (U15) | physics | island finish | a welded assembly: flagged, not judged |
 | join | energy projection (S11, rejected: not built) | step capture, `cloth-replay-bench` | nothing: the capture is the solve's input | cloth | | S11 is judged on the end-of-step `test.cloth-islands` hash |
+| join | a pushed part inside a step (S12) | particle solve | the part's carried speed a substep, the scene's speed spread over the substeps, the limit's places | cloth (`ParticleSystem::Step`) | each substep | no part with mass: unchanged bits |
+| map | `Bounciness` on a Spring lattice (S14) | the term S14 keeps, by a table per tick rate | one float | cloth, at readying | each step | unset: no term, the same bits |
+| join | ClothBench fling station (S16) | e2e test | PASS and FAIL lines | script | each throw | no line in time: FAIL |
 
 Not touched: save format (no new properties beyond the D2 material, and S10's `Bounciness`, U14), wire format (cloth is not sent), Studio tools, audio, input, strands (they only read colliders, `PartColliders.cpp:23-103`), soft body solver. S9 to S11 leave soft bodies, MeshCloth and strands alone: their own `Damping` rows (`deform/src/SoftBodySystem.cpp:1443-1523`) are not metered or mapped.
 
@@ -259,6 +297,26 @@ and S2d): rejected twice in Tried and rejected for the cups. A `Bounciness`
 that only rescales `Damping` with no meter: cannot tell a knob with no range
 from a solver that loses the energy, which is the question.
 
+### Fling (S12 to S18)
+
+**Rule:** a pushed part goes through a cloth step's substeps at the speed its
+contacts leave it, as it would between ticks, so what a contact gives the cloth
+it takes from the part; only the stretch limit's stops place it.
+
+Elastic is a Spring lattice's (D11): its springs store what the ball puts in and
+give it back (U17). A Fixed lattice is a stopping net: its limit is an inelastic
+stop by design (U16). The one-substep runs at 720 ticks stand in for the rule:
+physics moves the ball between substeps, so no contact is told at a step's
+length; they are a probe, not a design, since every body in the world would
+step 12 times a tick.
+
+Rivals: FEPR's projection (S11, rejected: the energy went to the net). A
+velocity pass with restitution on each contact (S2c, S2d: rejected for the
+cups). The pushed part as a particle of the solve (D6's AVBD rival: a rigid body
+in the cloth's descent). Telling the part `Told x m / h` a substep without
+carrying it: the part still rams on at its old speed within the step, so its
+contacts recur and are told again [D].
+
 ### Use and avoid
 
 | use | pays when | avoid | because |
@@ -283,6 +341,7 @@ from a solver that loses the energy, which is the question.
 | a group's energy sums (S9) | `detail::StepEnergy` (new) in `GroupState`, only while the hook is armed | solver, each step | 0 | only shown |
 | an island's energy record (S9) | `WorldState`, as `Record` (K34) | island finish | 0 | only shown |
 | projected speeds (S11, rejected: not built) | particles in `ParticleSystem`; bodies as one more impulse | island's last finish | 0 | decides |
+| a pushed part's carried speed (S12) | `ShoveDrift` in `ParticleSystem`, per step | solver, each substep | 0 | decides |
 
 | stage | thread or queue | may wait for | grain |
 |---|---|---|---|
@@ -319,6 +378,7 @@ S9 adds `test.cloth-energy` the same way (K34): `ENGINE_TEST_HOOK(EnergyHook, ..
 `--test-cloth-energy TICKS` (logs one line per island every TICKS), and a `docs/hooks.toml`
 entry. The record says which terms it measured (the availability rule): 0 never means not
 measured. Shipped presets compile the test family out, so the meter costs them nothing.
+S12 to S18 add no counter: the fling case and probes read `test.cloth-energy`.
 
 ## Goes away
 
@@ -334,6 +394,10 @@ measured. Shipped presets compile the test family out, so the meter costs them n
 | catch net's `group.Damping = 0.01` (`ClothBench.luau:422`) | replace by `Bounciness` if S10's band holds the rebound it gives, else keep | the catch net verdict passes with the same numbers | S10 | replaced by `Bounciness` 0.136, the case's rebound at `Damping` 0.01, which steps as 0.01 to the bit under XPBD: 588 captured steps and 145 verdict lines the same |
 | catch case's `[!mayfail]` (K36) | keep, or drop the tag | P3 at the default material, or P12 | S11 | kept: neither holds |
 | S11's projection, if its keep rule fails | delete in the slice, record in Tried and rejected | the tree as before S11, bits equal | S11 | deleted before any commit: the deform tree is the one S10 left |
+| XPBD's pushed part met at its old speed through a step (K37) | replace by the carry | P13, P16 | S12 | |
+| the free sheet case's `[!mayfail]` | delete | P13 under XPBD, then VBD | S12, S13 | |
+| the catch case's `[!mayfail]` | delete | judged at `Bounciness` 0 (D13) | S15 | |
+| `Bounciness.hpp`'s one 60 tick table a solver | replace by a table per tick rate | P11 at 30 ticks | S15 | |
 
 ## Slices
 
@@ -354,6 +418,25 @@ within 0.03 of it, and at 15 and 40 never lower for a higher `Bounciness`. P12 (
 `Bounciness` 1 brings the catch ball back at 0.7 of its speed or more at 15 studs/s
 (40 reported), P2 and P9 still held.
 
+P13 (S12, S13) no energy made by contact: over each hit of the fling case and
+the catch case, the island's summed `R` is +0.01 of the entry or less, and the
+free sheet's ball and sheet carry 50 within 1% after 30 steps. P14 (S12) the
+fling sheet (a Spring lattice 8 x 6 studs, 32 x 24, held on four sides,
+`StretchStrength` 1, mass 1 as the ball's, `TearStretch` 0, `SpringDamping` 0,
+group `Damping` 1, `WindDrag` 0, `Friction` 0, 12 substeps, 4 iterations, Edge,
+no weight) brings a 1.6 stud ball thrown at 15 and 40 studs/s back at 0.7 of its
+speed or more under XPBD at 60 and 30 ticks, its most stretched row or column
+link 2 x its rest or more at 15, the ball's centre never past its furthest
+particle, its anchors within 0.001 studs. P15 (S14) on that sheet `Bounciness`
+1 gives 0.7 or more and 0 gives 0.05 or less at 15 and 40, 60 and 30 ticks, and
+0, 0.25, 0.5, 0.75, 1 never come back lower for a higher one. P16 (S12 to S16)
+every deform case not `[!mayfail]` passes at its tick rates, the net case tears at
+80 studs/s, and every ClothBench verdict is PASS at 60 and 30 ticks for a minute
+of simulated time. P17 (S16, S17) ClothBench's fling station prints PASS for P14
+and P15, and `ClothBench stations pass` judges it in 50 s or less on `dev`. P18
+(S18) the meter costs 2% or less of the catch case's solve under XPBD at 60
+ticks at the default material.
+
 | id | what | done when | command | cost limit | stop when |
 |---|---|---|---|---|---|
 | S1 | Catch probe: new case in `deform/tests/ClothSystem.cpp`, the net's sizes, dynamic ball, `PushParts`; sweep `Elasticity` (tether slack), `SpringDamping` and a link damping (new) on a Spring lattice; answers U1 | P1, P2, P3 at 15 and 40 studs/s, XPBD | `just test` (case `ball thrown into an anchored net is caught`) | those 3 knobs, 1 day | rebound over 30% with every setting: do S2 first |
@@ -367,6 +450,13 @@ within 0.03 of it, and at 15 and 40 never lower for a higher `Bounciness`. P12 (
 | S9 | Energy meter (Model, Energy): `detail::StepEnergy` (new) behind `ParticleSystem::Energy` (new), filled by `Step` at its start and end, the counted losses in a pass of their own each substep that writes nothing the solver reads, `DampSprings` adding its loss; `ClothSystem` sums an island's groups and bodies and keeps `ClothEnergyRecord` (new) per island while `test.cloth-energy` is armed (Instruments). New case in `deform/tests/ClothSystem.cpp` through the hook: a 16 x 16 sheet held by its top edge, released from flat, and a 1.6 stud ball dropped into the catch net, both closed (P9), XPBD and VBD, 60 and 30 ticks, 600 ticks each; the free-sheet case reads the meter by setting `Energy` itself. Answers U11, U12, U13, U15 | P9 on the swinging sheet; the dropped ball judged too, or `[!mayfail]` by U13 with numbers; P10; the catch case at its default material and the free sheet written in the status: entry energy, ball and net shares, `R` per hit | `just test`; `just hooks-check`; `just ab-bench` meter on against off | off: 0 (P10); on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | U11's noise over P9's bound with the hard fallback: set the bound from the measured floor x 4 and say so. Cost over budget: reuse a group's end sums as its next start when nothing touched it between steps; still over: meter only the islands a test names |
 | S10 | Bounce sweep and `Bounciness`. Sweep: a hidden case on `ThrowIntoNet` run by `just cloth-bounce-sweep` (new), table beside the build: rebound ratio and S9's split for `Damping` 0, 0.01, 0.1, 0.5, 0.9, 0.98, 1 by `WindDrag` 0 and 1, at 15 and 40 studs/s, XPBD and VBD, 60 and 30 ticks (U10). Then `ClothGroup::Bounciness` (new) per D8 and D9: below 0 unset, 0 to 1 replaces `Settings::Damping` with `BouncinessDamping` (new) of it, the measured table at 15 studs/s and 60 ticks read backwards (an analytic fit if one is within 0.02 of every cell), one table per solver where XPBD's and VBD's differ by more than 0.03, clamped to the band's ends; a `[deform]` case checks the map at the band's ends and middle under both solvers. Property and doc row in `scene/src/deform/Cloth.cpp`, regenerated by `just bindings` and `just components`; a line in `deform/AGENTS.md`. ClothBench: the catch net sets `Bounciness` in place of `Damping` 0.01 if the band holds 0.127; a bounce station only if the band reaches 0.5, its verdict a ball thrown at a held sheet at `Bounciness` 0.5 coming back at 0.45 to 0.55 of its speed | U10 and U14 answered in the status with the table; P11; `just bindings-check`, `just components-check`, `just typecheck` and `just hooks-check` pass; with `Bounciness` unset every captured step's hash is the one before S10 | `just cloth-bounce-sweep`; `just test`; `just test --slow only`; `just cloth-capture` then `just cloth-replay-bench` | unset: 0; set: one table read a group step; the sweep under 15 min on `dev` | the band at 15 studs/s is under 5 points (U10): no property from S10, which would promise what no knob does; the table goes in the status and S11's gate decides |
 | S11 | Energy projection experiment, only if its gate opens. Gate: on the catch case at 15 studs/s with `Damping` 1, `WindDrag` 0, `Friction` 0 and the Fixed net, S9's `R` over the hit (first contact to 1 s after) is a loss of more than 50% of the ball's entry kinetic energy under XPBD or VBD, so no knob can reach P12's 0.7 (49% of the energy). Closed: written as not needed, with the numbers. Open: `ProjectEnergy` (new) in `deform/src/EnergyProjection.cpp` (new) after each island's last solve, onto D10's target with FEPR's `s, t` momentum terms, velocities only (Model, Energy), moving `Previous` and, under VBD, its kept `Moved` speeds (`VertexBlockDescent.cpp:421-446`) so the next first guess starts from the projected speed; pinned and `Pin`ned particles and non-turning spins fixed; a body's change an impulse added in Finish; an island with `Bounciness` above S10's band refused by `DeviceMaySolve` with a line for it; then `Bounciness` above the band sets the restored share | P12 at 60 and 30 ticks under both solvers; P9 with the projection on; `Bounciness` unset: every captured step and `test.cloth-islands` hash as before (the capture is taken before the solve, so only the end-of-step hash sees the projection); every deform case and ClothBench PASS | `just test`; `just test --slow only`; `just cloth-capture` then `just cloth-replay-bench`; `just ab-bench` | projection 10% of its island's solve [W: FEPR's usual overhead]; unset: 0 | two strikes: velocities only, then positions of free particles too; each fails P12, P9 or a rest case (heap, cups, tipped brick): revert the code in the slice, record both in Tried and rejected. Kept only if every gate holds |
+| S12 | Fling case, then the carried coupling. The case `a ball thrown into an elastic sheet comes back as its material says` (new) (`[deform][slow]`, on `ThrowIntoNet` (K41) with P14's sheet, XPBD and VBD, 60 and 30 ticks, 15 and 40 studs/s, metered), `[!mayfail]` until it holds. Then XPBD carries a pushed part's speed through a step's substeps as VBD does (K37, K40), the speed the scene gave it since the cloth last told it spread over the substeps (S2b), the stretch limit's stops a place and never carried (K38), and the part told its end speed less its start speed. One coupling, so MeshCloth's `PushParts` takes it too (K43). The free sheet case splits into one case a solver, so VBD alone keeps `[!mayfail]`. Captures are taken again after S12: every pushed group's replay hash changes, every other group's stays (K43). Answers U21 | P13 and P14 under XPBD; P16, MeshCloth's cases included; the free sheet's XPBD case passes; every captured step of a group with no pushed part the same bytes as before S12 | `just test`; `just test --slow only`; `test_deform "[fling-probe]"`; `just cloth-capture` then `just cloth-replay-bench`; `just ab-bench` | ClothBench's trampoline (Fixed, `Elasticity` 0.35, bricks) replayed step 1.1 x; ClothBench `deform.cloth` 1.05 x | two strikes on every group (a P16 case fails): once more carrying only in cloth groups whose lattices are all Spring, MeshCloth keeping today's coupling (D11); that fails P13 or P16: revert, record in Tried and rejected, stop S14 to S16 and ask |
+| S13 | VBD on elastic sheets: a probe of where VBD makes energy on the fling case and loses momentum on the free sheet (its carry, its `Moved` first guess, `RAYLEIGH_SECONDS` 0, one at a time); fix the term found (U20) | P13 under VBD; the free sheet case drops `[!mayfail]`; VBD's fling rebound at 12 and 48 substeps in the status (D12) | `test_deform "[fling-probe]"`; `just test`; ClothBench with `SOLVER` "VBD", `just cloth-capture` then `just cloth-replay-bench` | VBD trampoline replayed step 1.1 x | two strikes: the fling case's VBD energy check stays `[!mayfail]` with the numbers |
+| S14 | `Bounciness` on a Spring lattice (D14, U22): probe (a) `SpringDamping` on a shortening spring only, its rate from `Bounciness`, (b) rest lengths creeping toward the stretched length at a rate from `Bounciness` and back at rest; keep the one that reaches P15 with less code; a table a tick rate read as S10's (`Bounciness.hpp`); in a group with both kinds, Spring lattices take the term and Fixed ones S10's `Damping` map; `DeviceMaySolve` refuses a group with a Spring lattice and a set `Bounciness`, with a line for it; doc row and bindings | P15; P16; unset: every captured step and `test.cloth-islands` hash as before S14 | `just test --slow only`; `just cloth-capture` then `just cloth-replay-bench`; `just bindings-check`; `just components-check` | unset 0; set: the term's pass 5% of its group's solve | two strikes: `Bounciness` on a Spring lattice maps onto `Damping` with its floor (measured again after S12) in the doc row; the dead catch stays the Fixed net's |
+| S15 | The catch net after S12: `just cloth-bounce-sweep` again; a table a tick rate, the step's length choosing it; the catch case judged at `Bounciness` 0 (D13); P12 restated per D11 | P11 at 60 and 30 ticks; the catch case passes and drops `[!mayfail]`; ClothBench's catch net PASS | `just cloth-bounce-sweep`; `just test --slow only` | sweep 15 min on `dev` | the catch at `Bounciness` 0 over 0.15 at either rate: `[!mayfail]` kept with the numbers |
+| S16 | ClothBench fling station: three Spring sheets on frames side by side, P14's material with weight, `Bounciness` 1, 0.5 and 0 (or S14's floor), a ball thrown at each at 15 then 40 studs/s every 10 s; PASS lines with rebound, stretch, through and anchors; a view in `ClothBench.client.luau`; `ClothBench stations pass` judges its first verdicts | P17; P16; `just typecheck` and `just demo-check` pass | `just test --slow only`; `just demo-check` | inside P17's 50 s | a P14 or P15 promise met in the case but not in the bench: the verdict judges the bench's measured band and the gap is written |
+| S17 | e2e headroom: the tablecloth's world ends last (yank verdict at 12 s, about 73 ms a `dev` tick); move its yank and the soft ball's throw earlier, keeping each verdict's numbers | `ClothBench stations pass` 50 s or less on `dev`, three runs at load under 2; every verdict as before | `.cache/build/dev/tests/test_examples "ClothBench stations pass"` under `/usr/bin/time` (the runner caches passes) | | two tries gaining under 3 s: the measured time and slowest world go in S4's row |
+| S18 | Meter cost: the end's sums taken in the last substep's counted-loss pass (S9: the end sums and the substep pass about half each) | P18; P10 | `just test`; `test_deform "[energy-probe]"` on `release-tests` | | one try still over: the budget row becomes the measured cost, since the test family is compiled out of shipped presets (K34) |
 
 | id | status | commits | result |
 |---|---|---|---|
@@ -381,8 +471,19 @@ within 0.03 of it, and at 15 and 40 never lower for a higher `Bounciness`. P12 (
 | S9 | done | `58ade7335` | meter, P9 as a running sum, P10; U11 over (hard fallback), U12 the solver's remainder, U13 yes, U15 equal; S11's gate open; the catch case's meter 0.8 points over its budget under XPBD at 60 ticks |
 | S10 | done, P11 at 60 ticks only | `db26c883f` | `Bounciness` maps onto `Damping` by the sweep's table; XPBD 0.033 to 0.172, VBD 0.083 to 0.269 at 15 studs/s; under 0.5, so no bounce station; the catch net set by it at the same bits |
 | S11 | rejected by its two strikes | none (no code kept) | gate open (S9); speeds only, then places too, both projected the catch island back to its energy and both missed P12 at 15 studs/s; places too also made energy at 30 ticks. Both in Tried and rejected; `Bounciness` stays held to S10's band |
+| S12 | planned | probes `b080ed5f5` | |
+| S13 | planned | | |
+| S14 | planned | | |
+| S15 | planned | | |
+| S16 | planned | | |
+| S17 | planned | | |
+| S18 | planned | | |
 
 S9 to S11 order: S9 first, since S10's sweep prints S9's split and S11's gate is S9's number. S10 before S11, since S11's restored share starts where S10's band ends. Guess [G], to be shown by S9 and S10: `Damping` spans about 4 points of rebound (U10's known numbers), and `WindDrag` at its default 1 takes more speed a second than `Damping` 0.98 does (K27), so S10's band is likely narrow and S11's gate likely open.
+
+S12 to S18 order: S17 and S18 stand alone. S12, S13, S14, S15, S16 in turn: S13
+needs S12's case, S14 the coupling it maps over, S15 S12's catch numbers, S16
+S14's map.
 
 Per visible slice (S10):
 - Actors: server script, headless client, windowed client.
@@ -422,7 +523,7 @@ S9 status: done (`58ade7335`). `detail::StepEnergy` (`StepEnergy.hpp`) behind `P
 
 Closed is `Damping` 1, `WindDrag` 0, `Friction` 0 on the Fixed net; Damping's share is under 0.001 everywhere and P_place under 0.007. S11's gate: `R` over the hit is a loss of 0.919 to 0.969 of the entry at 15 studs/s closed, over 0.5 under both solvers, so it opens [M]. The free sheet is U13's row. Changed from the plan: P9's bound a step. While the sheet swings with nothing to slow it, a step's remainder reached 0.0015 to 0.0018 E_scale under XPBD and 0.035 to 0.065 under VBD, where it swings about 0.04 either side with the sheet [M]; the summed remainders never rose above their start (the energy growth row). A per-step bound would fail every VBD swing for error that the next steps give back, so P9 now judges the remainders summed from a closed run's start against 4 x the floor, which is the promise that a closed island's energy never grows. Changed from the plan: links VBD holds hard count as hard under both solvers (U11). Changed from the plan: the dropped ball's case lets the net settle for a second at `Damping` 0.01 first, since a net released flat sags with energy it did not get from the ball (before this, the 30 tick XPBD ball fell through it and VBD at 60 made 0.095), and runs 5 s, not 600 ticks. Changed from the plan: the `cloth energy` span covers only the meter's reads on the stepping thread. Its passes run inside the islands' jobs; filed as one reported span they put 7.6 ms under `cloth finish` a ClothBench tick against a wall change of about 0.5 ms [M], as a reported span counts in its parents, so they are in the record's `MeterNanoseconds` and the log line instead. Cost: the meter's first cut cost 5.5 to 5.7% of the XPBD catch solve at 60 ticks [M]. The start now reuses the last step's end unless `StepEnergy::Fresh` says something wrote the group since (set by a rebuild, retune, edit, the inertia block, a tear or an uncounted input; a checked build reads the start again and stops if the two differ), the substep pass is skipped where Damping, WindDrag and MaxSpeed take nothing, and without MaxSpeed it sums `m |d|^2` and `m d` once and works the losses out from them; every reading above is the same to the printed digits. That left 2.8% at the default material, 0.8 points over the budget, the end's sums and the substep pass about half each (reusing the start took 1.5 points) [D]; the plan's next remedy, metering only named islands, would not shorten a test's own island, so it stops there. On ClothBench the meter's own clock reads 3.7 to 7.0 ms a tick against 65 to 81 ms of island solves summed over workers [M], while the tick's spans grow 0.5 to 1% (the budget row).
 
-S10 status: done at 60 ticks (`db26c883f`). `just cloth-bounce-sweep` runs the hidden case `bounce sweep: a ball thrown into the net under each Damping and WindDrag` on `ThrowIntoNet`, its four solver and rate runs side by side, and writes `bounce-sweep.md` beside the build: the plan's cells, five small `Damping` cells at `WindDrag` 1, and seven `Bounciness` rows, each with S9's split over the hit; 6 m 22 s for the plan's 112 throws, 11 m 44 s for the final 208 with other runs beside it, on `dev` [M]. The rebound at 15 studs/s, `WindDrag` 1, the net's other settings its defaults (Friction 0.3) [M]:
+S10 status: done at 60 ticks (`db26c883f`). `just cloth-bounce-sweep` runs the hidden case `bounce sweep: a ball thrown into the net under each Damping and WindDrag` on `ThrowIntoNet`, its four solver and rate runs side by side, and writes `bounce-sweep.md` (new) beside the build: the plan's cells, five small `Damping` cells at `WindDrag` 1, and seven `Bounciness` rows, each with S9's split over the hit; 6 m 22 s for the plan's 112 throws, 11 m 44 s for the final 208 with other runs beside it, on `dev` [M]. The rebound at 15 studs/s, `WindDrag` 1, the net's other settings its defaults (Friction 0.3) [M]:
 
 | `Damping` | XPBD 60 | XPBD 30 | VBD 60 | VBD 30 |
 |---|---|---|---|---|
@@ -465,6 +566,35 @@ S11 status: rejected by its stop rule; no code kept. The gate was open (S9: the 
 
 The bracketed readings are the speeds-only probe's first build, the same arithmetic summed in another order: the 30 tick XPBD throw moved 0.088 on rounding alone. Cost is the projection's clock over the island's solve on `release-tests`, which printed the same readings as `dev`. Every throw stayed in front of the net's plane with its anchors within 2.4e-7. At `Bounciness` 0.5 (`Share` 0.25) speeds only brought the ball back at 0.188 (XPBD) and 0.272 (VBD) at 60 ticks [M]. Speeds only kept the catch island's summed `R` within 7.2e-7 of the entry over the hit, so it made no energy there; P9's own closed cases were not run with it on. Yet a second after first contact the ball holds 0.10 to 0.22 of the entry and the net 0.15 to 0.25 [M]. The rest went outside the cloth steps the meter sums [C: `R` counts only the cloth step], most likely in the physics steps between them as the ball meets the floor 4 studs down [G: not probed]. Why the ball gets so little [D]: the projection gives the energy back to every moving point in proportion to its speed, and the solver loses it where the ball meets the taut net, so most of it goes to the net's particles moving beside the ball, which the next solve takes it from again. Places too moves free particles along the gradient of their heights and the soft links' store, which at `Elasticity` 0.15 is only bend links (stretch and shear held hard, U11), so it lifts and bends the net, the next solve undoes it, and at 30 ticks the island made energy (summed `R` up to +2.48 of the entry, the net ending with 2.58) [M]; why it made energy was not probed. Each try failed P12; the second also failed P9; the rest cases were not run under either, since P12 stopped both first. The code was deleted before any commit, so the deform tree, every captured step and `test.cloth-islands` hash are S10's; `Bounciness` stays held to S10's band, its doc row unchanged; the catch case keeps `[!mayfail]`. D9's guess that `Bounciness` 1 gives at least 0.7 is not met by any knob or projection built.
 
+S12 diagnosis (`b080ed5f5`, `release-tests`, which prints `dev`'s readings for
+S9 to S11): the fling probes (K41) ask where a caught ball's energy goes, stage by
+stage, and whether an elastic sheet flings. Shares of the ball's entry over the
+hit, 15 studs/s; "one substep" is one substep a tick at 720 ticks; the hard
+links and gravity rows are probe rows not kept in the case [M]:
+
+| stage | how split | XPBD | VBD |
+|---|---|---|---|
+| the catch, closed | the case | `R` -0.969 (contact steps -0.962), back at 0.125 | -0.919, 0.263 |
+| stretch limit | catch with and without it (`TearStretch` 50) | about 0.64: `R` -0.334, back at 0.791; at 40 the ball goes through (depth 18.97) | about 0.17: -0.750, 0.486 |
+| hard links and tethers | Fixed 0.15 without limit against Spring 10, four sides, one substep | about 0.11 (-0.367 against -0.253) | not run |
+| contact against a heavy sheet | Spring 10, mass 1 against 0.1, one substep | `R` -0.253 against -0.045; back at 0.833 against 0.972 | -0.629 against -0.417 |
+| integrator | substeps on Spring 10, mass 1, 60 ticks | no own loss seen apart from contact (light sheet -0.045) | back at 0.509, 0.587, 0.741 at 4, 12, 48 substeps |
+| coupling as stepped | Spring 1, mass 1, 60 and 30 ticks | +10.4 and +16.2 made; free sheet 74.7 of 50 | +0.47 and +0.58 made; free sheet 59.2 to 64.1 |
+| `Damping`, `WindDrag` | S9's default rows | air -0.032 to -0.041, `Damping` under 0.001 | -0.039 to -0.041 |
+| rigid steps between cloth steps | `Between`, the ball's change between cloth steps | 0.000 to -0.001 while the ball stays in front (40 studs/s); -0.283 at 15, where it drops 4 studs to the floor after the catch | -0.001; -0.297 |
+| gravity mismatch (parts 9.81, cloth 196.2) | Spring 10 with weight and floor against without, one substep | back at 0.815 against 0.833 | 0.665 against 0.589 |
+
+So the catch net is dead because its stretch limit stops the ball inelastically,
+not because of the integrator or the knobs; an all-soft sheet flings once the
+ball is carried through the substeps (U17); and the coupling as it stands makes
+energy wherever nothing hard takes it away (U18). The 720 tick runs are a stand
+in for S12's carry, not the carry: S12 measures the real thing.
+
+Per visible slice (S16):
+- Actors: server script, headless client, windowed client, free camera.
+- Settings with ranges: `Bounciness` -1 to 1 (below 0 unset), `StretchStrength` above 0 (1e-4 the weakest), `TearStretch` 0 to 100 (0 never tears), shot speed 0 to 200 studs/s.
+- Walk: open ClothBench, look at the fling station: the left sheet bags 2 to 4 cells deep round the ball and throws it back past where it was thrown from, the right one keeps it; the console has only PASS lines.
+
 Per visible slice (S4, S7):
 - Actors: server script, headless client, windowed client, free camera.
 - Settings with ranges: shot speed 0 to 200 studs/s (0: ball drops into the net; junk clamps), `TearStretch` 0 to 100, `SpringDamping` 0 to 1000, flag count 0 to 256.
@@ -484,11 +614,14 @@ Per visible slice (S4, S7):
   material must tear by energy across stiffnesses (a stiff seam and a soft sheet giving
   at one energy); S9's per-kind sums are then the probe.
 - Metering or mapping soft bodies, MeshCloth and strands (S9 to S11 are cloth groups only).
+- A slingshot station. A pouch drawn back by a script and let go is the fling's stored energy given back with a moving anchor, which the meter flags (AnchorWork); the fling station's throw proves the same return.
+- An elastic Fixed lattice (D11): Fixed stays the stopping net.
 
 ## Tried and rejected
 
 | idea | number | why | reopen when |
 |---|---|---|---|
+| An elastic Spring sheet as the fling on the committed coupling (S12 diagnosis) | XPBD at 60 ticks makes up to +11.1 of the entry over a hit (+17.2 at 30) and light sheets let the ball through at 40; VBD +0.41 to +1.50 [M] | the part is told about 1/substeps of what its contacts give the sheet (U18) | S12's carry |
 | Kinematic ball through the net | 169 to 239 particles carried 18.8 studs; 13 stud snap [M] | infinite mass can only drag or tear | never for a catch |
 | A pushed part carried at its solved speed through each substep (XPBD), told the last substep's speed | catch 12.9% and 6.2%, free-sheet momentum exact, but a ball at rest rang at 0.9 to 1.4 studs/s, cups slid 1.58 to 3.55 studs on the yanked tablecloth against 1.5, and a VBD brick drawn sideways fell 26 studs [M] | rest and friction break before the catch is won | a velocity-level contact solve that rests parts without a carry |
 | S2b: the same carry under both solvers, the stretch limit's stops carried too, and the speed the scene gave the part since the cloth last told it spread over the substeps | catch 1.28 studs/s at 15 (8.5%) and 1.70 at 40 (4.3%); free-sheet momentum 49.9 (XPBD) and 56.9 (VBD, 1 iteration; 51.2 at 2); resting ball still (U3). But a brick let go touching a taut sheet (`StretchLimit` 0.02) lands at 1.85 studs/s and leaves the sheet at 2.15 with its energy kept to 0.1 J, where the committed coupling stops it dead in one tick, and it never settles in 480 ticks; turning off, `Damping` 0.01, it still flies from 0.24 to 1.30 studs, and with `StretchLimit` 0 it settles. Not carrying the limit's stops ends the flights but the catch at 15 comes back at 2.87 (19%). Bricks drawn sideways fell 21 to 70 studs, the tipped brick kept spinning at 1.4 rad/s, and the tablecloth cups passed or slid 5.5 to 16 studs as the variant changed [M] | the carried part keeps the energy the committed coupling throws away, and `KeepStopping`'s estimate of the limit's stop, carried as speed, adds energy | the stretch limit's push on a part is a velocity-level contact against cloth at its limit, and the rest cases' sheets have material damping |
