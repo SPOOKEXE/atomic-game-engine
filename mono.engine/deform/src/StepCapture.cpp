@@ -39,6 +39,9 @@ namespace engine::deform {
 				archive(
 					value.Shape, value.Frame, value.Size, value.From, value.Mass, value.Turns, value.Friction
 				);
+				// Read after `Mass`, so a shape nothing pushes keeps its bytes.
+				if (value.Mass > 0.0f) archive(value.Carried);
+				if (value.Carried) archive(value.Gained);
 			} else if constexpr (std::is_same_v<Plain, Settings>) {
 				archive(value.Gravity, value.Wind, value.WindDrag, value.Damping, value.Substeps);
 				archive(

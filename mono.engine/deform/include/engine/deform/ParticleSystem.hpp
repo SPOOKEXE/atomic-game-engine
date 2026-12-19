@@ -45,6 +45,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -203,6 +204,22 @@ namespace engine::deform {
 		bool Turns = false;
 		// The friction against this shape; below 0 takes Settings::Friction.
 		float Friction = -1.0f;
+		// For a shape with a Mass under XPBD: carried through the substeps at
+		// the speed its contacts leave it, as it would go between ticks, and
+		// told its speed at the step's end less its speed at the start, so
+		// what a contact gives the cloth it takes from the shape. Otherwise it
+		// keeps its path through the step and is told what its contacts moved
+		// it over the step's length, about 1/Substeps of what they gave the
+		// cloth: an elastic sheet hit by it makes energy. VBD carries every
+		// pushed shape its own way. `ClothSystem` carries the parts a group
+		// whose lattices are all Spring pushes (cloth-remake.md D11).
+		bool Carried = false;
+		// For a carried shape, the speed the scene gave it since the cloth
+		// last told it (its weight, a floor), in studs a second. A step meets
+		// it as gaining that a substep at a time rather than all at the
+		// step's start, as the scene would have, so a ball lying in a sheet
+		// does not land on it each tick with a whole tick's weight.
+		Vector3 Gained;
 	};
 
 	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
@@ -299,17 +316,22 @@ namespace engine::deform {
 		// outward pull); empty for none.
 		std::vector<Vector3> Accelerations;
 		// Per collider of the last step, for colliders with a Mass, the
-		// momentum the cloth gave it (mass times studs a second): how far its
-		// contacts moved it inside the solver, over the step, less what only
-		// put it in its place (`Told`). Cloth on a table under a cup holds the
-		// cup's weight and lifts it by no overlap; a sheet stretched by a brick
-		// throws it back as its links do, and not as its stretch limit does.
+		// momentum the cloth gave it (mass times studs a second). A carried
+		// one (`Collider::Carried`) is told its speed at the step's end less
+		// its speed at the start, and what a stretch limit stopped of its way
+		// in; any other how far its contacts moved it over the step, less
+		// what only put it in its place (`Told`). Cloth on a table under a
+		// cup holds the cup's weight and lifts it by no overlap; a sheet
+		// stretched by a brick throws it back as its links do, and not as its
+		// stretch limit does.
 		std::vector<Vector3> ColliderImpulses;
-		// Per collider of the last step, how far its contacts moved it inside
-		// the solver (world space). The caller places the shape there, which
-		// gives it no speed, and meets it next step from there (its last frame
-		// moved by this), so the overlap the solver already resolved is not
-		// resolved again.
+		// Per collider of the last step, how far its contacts (and for a
+		// carried one, the speed they left it and `Collider::Gained`'s
+		// spread) moved it inside the solver from its path (world space);
+		// nothing for a carried shape no contact met. The caller places the
+		// shape there, which gives it no speed, and meets it next step from
+		// there (its last frame moved by this), so the overlap the solver
+		// already resolved is not resolved again.
 		std::vector<Vector3> ColliderShoves;
 		// Per collider of the last step, how far its contacts turned it inside
 		// the solver about its centre (applied after its frame's own rotation,
@@ -465,41 +487,66 @@ namespace engine::deform {
 		std::vector<Vector3> SubstepShoves;
 		std::vector<glm::quat> SubstepTurns;
 		// Per pushable collider, how far the last substep's solve moved it and
-		// turned it (an axis times radians, world space), less any overlap it
-		// cleared: under VBD the speed it goes on with through the next
-		// substep. A stretch limit's moves stay out of it.
+		// turned it (an axis times radians, world space) past its path, less
+		// any overlap it cleared: the speed it goes on with through the next
+		// substep. A stretch limit's moves and `Collider::Gained`'s spread
+		// stay out of it.
 		std::vector<Vector3> ShoveDrift;
 		std::vector<Vector3> TurnDrift;
 		// Per pushable collider, the part of this step's moves and turns that
-		// is speed, which Step tells it over the step. The rest, an overlap
-		// cleared or cloth put back to its stretch limit, is a place: the
-		// caller moves the shape there and gives it no speed for it.
+		// Step tells it over the step as speed: its contacts' moves, or for a
+		// carried one only what a stretch limit stopped and what cloth
+		// pressed into a fixed shape gave it (the rest is its `ShoveDrift` at
+		// the end). The rest, an overlap cleared or cloth put back to its
+		// stretch limit, is a place: the caller moves the shape there and
+		// gives it no speed for it.
 		std::vector<Vector3> Told;
 		std::vector<Vector3> ToldTurns;
+		// While a step carries a shape, per collider, what this substep's
+		// contacts through cloth pressed into a fixed shape (`Grounds`) moved
+		// and turned it: told over the step, never carried, or cloth yanked
+		// from under a cup rams it along at the cloth's speed.
+		std::vector<Vector3> GroundShoves;
+		std::vector<Vector3> GroundTurns;
+		// Adds to `GroundShoves` and `GroundTurns` how far a contact moved and
+		// turned collider `c` from `before` and `turnedBefore`, when one of
+		// its `particles` is pressed into a fixed shape.
+		void NoteGrounded(
+			size_t c,
+			const Vector3 &before,
+			const glm::quat &turnedBefore,
+			std::initializer_list<uint32_t> particles
+		);
 		// Sets `ShoveDrift` and `TurnDrift` from a substep's solve, `carried`
-		// and `carriedTurns` being what it began with, and adds them to
-		// `Told`. Of what the contacts added, as much as `overlaps` says the
-		// shape was inside the cloth as the substep began only cleared that.
+		// and `carriedTurns` being what it began with and `path` how far
+		// `Collider::Gained`'s spread moved it, and adds them to `Told` for a
+		// shape `carries` leaves out (a carried one adds its `GroundShoves`).
+		// Of what the contacts added, as much as `overlaps` says the shape was
+		// inside the cloth as the substep began only cleared that.
 		void CarryShapes(
 			std::span<const Collider> colliders,
 			std::span<const Vector3> carried,
 			std::span<const Vector3> carriedTurns,
-			std::span<const float> overlaps
+			std::span<const Vector3> path,
+			std::span<const float> overlaps,
+			std::span<const uint8_t> carries
 		);
 		// After a stretch limit's pass, which moved the pushable shapes from
 		// `before` and turned them from `turnsBefore`, and the particles from
 		// `Solved`: as much of each move as stopped what was left of the
-		// shape's own way in, or of its way into cloth the solve moved toward
-		// it, is speed taken out, added to `Told`. The rest put back cloth the
-		// solve let stretch past its limit (the net coming back that threw a
-		// caught ball out at a quarter of its speed).
+		// shape's own way in (its path, `path` included, and its drift), or
+		// of its way into cloth the solve moved toward it, is speed taken
+		// out, added to `Told`. The rest put back cloth the solve let stretch
+		// past its limit (the net coming back that threw a caught ball out at
+		// a quarter of its speed).
 		void KeepStopping(
 			const Settings &settings,
 			std::span<const Collider> colliders,
 			float from,
 			float to,
 			std::span<const Vector3> before,
-			std::span<const glm::quat> turnsBefore
+			std::span<const glm::quat> turnsBefore,
+			std::span<const Vector3> path
 		);
 		// The particles as the solve left them, before a stretch limit's pass.
 		std::vector<Vector3> Solved;

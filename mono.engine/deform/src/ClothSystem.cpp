@@ -141,6 +141,10 @@ namespace engine::deform {
 			bool UsesDevice = false;
 			// The last step's islands, whose lists the next step rebuilds.
 			detail::Islands Islands;
+			// Each part a group could push at the last step, by entity: its
+			// speed as the cloth finished with it, so the next step knows what
+			// the scene gave it since (`Collider::Gained`).
+			std::map<uint64_t, Vector3> LeftSpeeds;
 #if ENGINE_TEST_HOOKS
 			// The last step's islands, kept while `test.cloth-islands` is armed.
 			std::optional<ClothIslandRecord> Record;
@@ -732,11 +736,13 @@ namespace engine::deform {
 		// Gives a solved group's results to the scene: the parts it pushed are
 		// pushed back, and with `present` its lattices are drawn. Each frame
 		// list of `later` (the groups after it, gathered before it finished)
-		// remembers those parts where they are now.
+		// remembers those parts where they are now, and `left` each pushable
+		// part's speed as it leaves them.
 		void Finish(
 			ecs::Store &store,
 			PendingStep &pending,
 			std::span<std::map<uint64_t, CFrame> *const> later,
+			std::map<uint64_t, Vector3> &left,
 			bool present
 		) {
 			GroupState &state = *pending.State;
@@ -781,6 +787,9 @@ namespace engine::deform {
 				if (const auto last = state.LastFrames.find(part.Id); last != state.LastFrames.end())
 					shift(last->second);
 			}
+			for (size_t c = 0; c < pending.Parts.size() && c < colliders.size(); ++c)
+				if (colliders[c].Mass > 0.0f)
+					left[pending.Parts[c].Id] = physics::LinearVelocity(store, pending.Parts[c]);
 			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness);
 		}
 
@@ -986,6 +995,8 @@ namespace engine::deform {
 			// go back to the world at the end.
 			std::vector<ActiveGroup> Active;
 			detail::Islands Islands;
+			// `WorldState::LeftSpeeds` of this step's finishes so far.
+			std::map<uint64_t, Vector3> Left;
 #if ENGINE_TEST_HOOKS
 			// With `test.cloth-energy` armed as the step began, one meter an
 			// island, and its time on this thread.
@@ -1006,7 +1017,7 @@ namespace engine::deform {
 				ActiveGroup &after = run.Active[k];
 				later.push_back(after.Readied ? &after.State->LastFrames : &after.Seen);
 			}
-			Finish(store, step, later, present);
+			Finish(store, step, later, run.Left, present);
 		}
 
 #if ENGINE_TEST_HOOKS
@@ -1164,6 +1175,7 @@ namespace engine::deform {
 		// The step's end: the device's groups handed on, and its counts.
 		void EndCloth(ecs::Store &store, WorldState &world, ClothRun &run) {
 			world.Solvable = run.Solvable;
+			world.LeftSpeeds = std::move(run.Left);
 			scene::SetDeviceCloth(store, std::move(run.DeviceParts));
 			size_t particles = 0, links = 0;
 			for (const PendingStep &step : run.Pending) {
@@ -1544,6 +1556,25 @@ namespace engine::deform {
 					colliderParts = std::move(entry.Parts);
 				}
 				run->Gathered += colliders.size();
+			}
+			// A group whose lattices are all Spring carries what it pushes
+			// through its substeps, so its springs give back what a ball puts
+			// in (cloth-remake.md D11); a Fixed lattice is a stopping net, its
+			// coupling as it was. A carried part is told what the scene gave
+			// it since a cloth last finished with it, this step or the last.
+			const bool springs =
+				!state.Lattices.empty() &&
+				std::all_of(state.Lattices.begin(), state.Lattices.end(), [](const LatticeSlot &slot) {
+					return slot.Mode == scene::ClothStretchMode::Spring;
+				});
+			for (size_t c = 0; c < colliderParts.size() && c < colliders.size() && springs; ++c) {
+				if (colliders[c].Mass <= 0.0f) continue;
+				colliders[c].Carried = true;
+				const uint64_t id = colliderParts[c].Id;
+				auto found = run->Left.find(id);
+				if (found == run->Left.end() && (found = world.LeftSpeeds.find(id)) == world.LeftSpeeds.end())
+					continue;
+				colliders[c].Gained = physics::LinearVelocity(store, colliderParts[c]) - found->second;
 			}
 			detail::AppendDeformColliders(
 				store, group, entry.ColliderGroup, state.LastColliderFrames, colliders

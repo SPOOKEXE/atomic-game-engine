@@ -67,6 +67,15 @@ from the same inputs.
   and rewrite them. The `[slow]` case `a ClothGroup's Bounciness is how fast a
   ball thrown into its net comes back` holds them within 0.03. Below 0 it is
   unset and the row's `Damping` steps as typed, to the bit.
+- A pushed part carried through the substeps (`Collider::Carried`) by anything
+  but a group whose lattices are all Spring, without the catch, tablecloth and
+  heap cases and `just cloth-bounce-sweep` run again. Carried, a part goes on
+  at the speed its contacts leave it and is told its end speed less its start
+  speed, so an elastic sheet gives back what it took instead of making energy
+  (cloth-remake.md S12). A Fixed lattice is a stopping net: carried, its catch
+  comes back faster than `Bounciness.hpp`'s tables say. What cloth pressed into
+  a fixed shape gives a carried part is told over the step, never carried, or
+  a yanked tablecloth rams its cups along. MeshCloth keeps the old coupling.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

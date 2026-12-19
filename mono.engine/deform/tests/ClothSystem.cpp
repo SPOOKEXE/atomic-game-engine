@@ -977,6 +977,10 @@ namespace {
 		// placed in (contact) and of the others, and the ball's change of
 		// energy between cloth steps (the rigid step's, gravity and floor).
 		double ContactRemainder = 0.0, FreeRemainder = 0.0, Between = 0.0, Springs = 0.0;
+		// The remainders summed over the steps before the hit with the ball
+		// in the net's island: what a step that met the ball and told it
+		// nothing made.
+		double Before = 0.0;
 		// The longest a row or column link got against its rest, and whether
 		// the ball's centre ever went past the net's furthest particle.
 		float Stretch = 1.0f;
@@ -1009,13 +1013,15 @@ namespace {
 		bool HeldBelow = false;
 		// Print a row a step over the hit.
 		bool Trace = false;
+		// How far in front of the net's plane the ball's centre starts.
+		float From = 1.6f;
 	};
 
 	// ClothBench's net station (`ClothBench.luau`, the Net group) with its
 	// centre at the origin: 8 by 6 studs of 32 by 24 particles, held by its
 	// left and right edges on two posts and its top on a bar, over a floor at
 	// the posts' feet, pushing the parts it meets. A free ball of 1.6 studs is
-	// thrown at it along -z from 1.6 studs in front of its middle at `speed`,
+	// thrown at it along -z from `NetThrow::From` in front of its middle at `speed`,
 	// and the world is stepped with physics and cloth for 2 seconds.
 	NetCatch ThrowIntoNet(float speed, const NetThrow &how = {}) {
 		ecs::Store store{"catch"};
@@ -1143,6 +1149,7 @@ namespace {
 				const double bodyStart = island.Start.BodyKinetic + island.Start.BodyPotential,
 							 bodyEnd = island.End.BodyKinetic + island.End.BodyPotential;
 				const bool told = island.End.BodyKinetic != island.Start.BodyKinetic || island.Place != 0.0;
+				if (hitLeft < 0) result.Before += island.Remainder();
 				if (hitLeft > 0) {
 					if (hitLeft <= how.Rate) result.Between += bodyStart - lastBodyEnd;
 					(told ? result.ContactRemainder : result.FreeRemainder) += island.Remainder();
@@ -1185,7 +1192,7 @@ namespace {
 		REQUIRE(store.SetParent(ball, scene::WorkspaceOf(store)));
 		write(ball, "Shape", core::Name("Ball"));
 		write(ball, "Size", core::Vector3(1.6f, 1.6f, 1.6f));
-		write(ball, "CFrame", core::CFrame(core::Vector3(0, 0, 1.6f)));
+		write(ball, "CFrame", core::CFrame(core::Vector3(0, 0, how.From)));
 		write(ball, "Anchored", false);
 		REQUIRE(physics::SetLinearVelocity(store, ball, core::Vector3(0, 0, -speed)));
 		for (int k = 0; k < 2 * how.Rate; ++k) {
@@ -2434,6 +2441,10 @@ namespace {
 		how.StretchStrength = 1.0f;
 		how.SpringDamping = 0.0f;
 		how.NetMass = 1.0f;
+		// Far enough that its first tick, before the cloth sweeps it, ends
+		// clear of the sheet at 40 studs/s and 30 ticks: a ball made inside
+		// the cloth is placed out of it and the cloth pushed away for nothing.
+		how.From = 3.2f;
 		return how;
 	}
 
@@ -2450,36 +2461,36 @@ namespace {
 				net.Solver = solver;
 				net.Rate = rate;
 				net.Metered = true;
+				net.From = 3.2f;
 				const NetCatch caught = ThrowIntoNet(speed, net);
 				INFO(
 					"solver " << int(solver) << " at " << rate << " ticks, " << speed << " studs/s: back at "
 							  << flung.Rebound / speed << ", stretch " << flung.Stretch << ", depth "
 							  << flung.Depth << (flung.Through ? ", through" : "") << ", anchors "
 							  << flung.AnchorError << ", made " << flung.Remainder / flung.Entry
-							  << " of the entry; the catch net made " << caught.Remainder / caught.Entry
+							  << " (before the hit " << flung.Before / flung.Entry
+							  << ") of the entry; the catch net made " << caught.Remainder / caught.Entry
+							  << " (" << caught.Before / caught.Entry << ")"
 				);
 				CHECK(flung.Rebound >= 0.7f * speed);
 				if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
 				CHECK_FALSE(flung.Through);
 				CHECK(flung.AnchorError < 0.001f);
 				CHECK(flung.Judged);
-				CHECK(flung.Remainder <= 0.01 * flung.Entry);
+				CHECK(flung.Remainder + flung.Before <= 0.01 * flung.Entry);
 				CHECK(caught.Judged);
-				CHECK(caught.Remainder <= 0.01 * caught.Entry);
+				CHECK(caught.Remainder + caught.Before <= 0.01 * caught.Entry);
 			}
 	}
 }
 
-// Expected to fail until S12's carry (cloth-remake.md): told about
-// 1/substeps of what its contacts give the sheet, the ball makes 10.4 of its
-// entry at 60 ticks and 16.2 at 30, and comes back at 0.50 at 30.
-TEST_CASE("a ball thrown into an elastic sheet comes back as its material says", "[deform][slow][!mayfail]") {
+TEST_CASE("a ball thrown into an elastic sheet comes back as its material says", "[deform][slow]") {
 	CheckFling(scene::ClothSolver::XPBD);
 }
 
-// Expected to fail until S13 (cloth-remake.md): VBD's backward Euler step
-// damps an elastic sheet, bringing the ball back at 0.59 at 12 substeps, and
-// makes energy on a soft one.
+// Expected to fail until S13 (cloth-remake.md): VBD brings the ball back at
+// 0.70 to 0.72 of its speed but makes energy on the sheet at 15 studs/s,
+// 0.45 of the entry at 60 ticks and 0.55 at 30.
 TEST_CASE(
 	"a ball thrown into an elastic sheet comes back as its material says under VBD",
 	"[deform][slow][!mayfail]"

@@ -355,10 +355,18 @@ namespace engine::deform {
 		TurnDrift.assign(colliders.size(), Vector3());
 		Told.assign(colliders.size(), Vector3());
 		ToldTurns.assign(colliders.size(), Vector3());
+		GroundShoves.clear();
+		GroundTurns.clear();
 		const bool pushable =
 			std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) { return c.Mass > 0.0f; });
 		const bool vbd = settings.Solver == SolverKind::VBD;
+		// The pushed shapes XPBD carries through the substeps.
+		std::vector<uint8_t> carries(colliders.size());
+		for (size_t c = 0; c < colliders.size(); ++c)
+			carries[c] = !vbd && colliders[c].Mass > 0.0f && colliders[c].Carried;
+		const bool carrying = std::find(carries.begin(), carries.end(), uint8_t(1)) != carries.end();
 		std::vector<Vector3> carried(colliders.size()), carriedTurns(colliders.size()), held;
+		std::vector<Vector3> path(colliders.size()), lag(colliders.size());
 		std::vector<glm::quat> turnsHeld;
 		std::vector<float> overlaps(colliders.size());
 		for (int s = 0; s < substeps; ++s) {
@@ -367,13 +375,35 @@ namespace engine::deform {
 			SubstepTurns = ColliderTurns;
 			const float from = float(s) / float(substeps), to = float(s + 1) / float(substeps);
 			if (pushable) {
-				// Only VBD carries a pushed shape's speed through a step. Its
-				// contacts give, so a particle a few thousandths inside as a
-				// later substep begins is their press, not an overlap.
-				if (vbd) {
-					carried = ShoveDrift;
-					carriedTurns = TurnDrift;
+				// A carried shape goes on at the speed the last substep's
+				// solve left it. VBD's descent aims every pushed one there
+				// itself.
+				carried = ShoveDrift;
+				carriedTurns = TurnDrift;
+				if (!vbd)
+					for (size_t c = 0; c < moving.size(); ++c)
+						if (!carries[c]) carried[c] = carriedTurns[c] = Vector3();
+				if (carrying) {
+					GroundShoves.assign(colliders.size(), Vector3());
+					GroundTurns.assign(colliders.size(), Vector3());
 				}
+				for (size_t c = 0; c < moving.size(); ++c) {
+					if (!carries[c]) continue;
+					// What the scene gave it since the cloth last told it, a
+					// substep's share more each substep: its path is at the
+					// end's speed, so this one lags it by the shares still to
+					// come.
+					path[c] = moving[c].Gained * (-h * float(substeps - 1 - s) / float(substeps));
+					lag[c] = lag[c] + path[c];
+					ColliderShoves[c] = ColliderShoves[c] + carried[c] + path[c];
+					if (moving[c].Turns && carriedTurns[c].MagnitudeSquared() > 0.0f) {
+						const Vector3 by = carriedTurns[c] * 0.5f;
+						ColliderTurns[c] =
+							glm::normalize(glm::quat(1.0f, by.X, by.Y, by.Z) * ColliderTurns[c]);
+					}
+				}
+				// VBD's contacts give, so a particle a few thousandths inside
+				// as a later substep begins is their press, not an overlap.
 				for (size_t c = 0; c < moving.size(); ++c)
 					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !vbd)
 									  ? Overlap(settings, moving[c], c, from)
@@ -388,7 +418,7 @@ namespace engine::deform {
 				SubstepDescent(h, settings, moving, from, to, planes);
 			else
 				Substep(h, settings, moving, from, to);
-			if (pushable) CarryShapes(moving, carried, carriedTurns, overlaps);
+			if (pushable) CarryShapes(moving, carried, carriedTurns, path, overlaps, carries);
 			if (settings.StretchLimit > 0.0f) {
 				if (pushable) {
 					held = ColliderShoves;
@@ -396,7 +426,7 @@ namespace engine::deform {
 					Solved = Positions;
 				}
 				HoldLimits(settings, moving, from, to);
-				if (pushable) KeepStopping(settings, moving, from, to, held, turnsHeld);
+				if (pushable) KeepStopping(settings, moving, from, to, held, turnsHeld, path);
 			}
 			if (after) {
 				const PhaseTimer timer(Profile, StepPhase::After);
@@ -409,15 +439,25 @@ namespace engine::deform {
 		}
 
 		// What each pushable shape was told over the step, as momentum, and
-		// its spin on its inertia as it stands at the end.
+		// its spin on its inertia as it stands at the end. A carried one is
+		// told the speed it ends the step with past its path, and what a
+		// stretch limit stopped or cloth pressed into a fixed shape gave it;
+		// one nothing moved but its gain's spread is left where the scene put
+		// it.
 		for (size_t c = 0; c < colliders.size(); ++c) {
 			ColliderSpins[c] = Vector3();
 			if (colliders[c].Mass <= 0.0f) continue;
-			ColliderImpulses[c] = Told[c] * (colliders[c].Mass / dt);
+			Vector3 spin = ToldTurns[c] / dt;
+			if (!carries[c]) {
+				ColliderImpulses[c] = Told[c] * (colliders[c].Mass / dt);
+			} else {
+				ColliderImpulses[c] = (Told[c] / dt + ShoveDrift[c] / h) * colliders[c].Mass;
+				spin = spin + TurnDrift[c] / h;
+				if (ColliderShoves[c] == lag[c]) ColliderShoves[c] = Vector3();
+			}
 			if (!moving[c].Turns) continue;
 			const FrameMath frame = Standing(moving[c], ColliderTurns, c, 1.0f);
-			const Vector3 inverse = detail::InverseInertia(moving[c]),
-						  own = frame.VectorToObjectSpace(ToldTurns[c] / dt);
+			const Vector3 inverse = detail::InverseInertia(moving[c]), own = frame.VectorToObjectSpace(spin);
 			ColliderSpins[c] =
 				frame.VectorToWorldSpace(Vector3(own.X / inverse.X, own.Y / inverse.Y, own.Z / inverse.Z));
 		}
@@ -481,13 +521,23 @@ namespace engine::deform {
 		std::span<const Collider> colliders,
 		std::span<const Vector3> carried,
 		std::span<const Vector3> carriedTurns,
-		std::span<const float> overlaps
+		std::span<const Vector3> path,
+		std::span<const float> overlaps,
+		std::span<const uint8_t> carries
 	) {
 		for (size_t c = 0; c < colliders.size(); ++c) {
 			const Collider &collider = colliders[c];
 			if (collider.Mass <= 0.0f) continue;
-			Vector3 moved = ColliderShoves[c] - SubstepShoves[c];
+			Vector3 moved = ColliderShoves[c] - SubstepShoves[c] - path[c];
 			Vector3 turned = collider.Turns ? TurnBetween(SubstepTurns[c], ColliderTurns[c]) : Vector3();
+			// What cloth pressed into a fixed shape gave it is told over the
+			// step, never carried.
+			if (carries[c] && c < GroundShoves.size()) {
+				moved = moved - GroundShoves[c];
+				turned = turned - GroundTurns[c];
+				Told[c] = Told[c] + GroundShoves[c];
+				ToldTurns[c] = ToldTurns[c] + GroundTurns[c];
+			}
 			const Vector3 pushed = moved - carried[c];
 			const float length = ParticleLength(pushed);
 			if (length > 1e-9f && overlaps[c] > 0.0f) {
@@ -498,6 +548,7 @@ namespace engine::deform {
 			}
 			ShoveDrift[c] = moved;
 			TurnDrift[c] = turned;
+			if (carries[c]) continue;
 			Told[c] = Told[c] + moved;
 			ToldTurns[c] = ToldTurns[c] + turned;
 		}
@@ -509,7 +560,8 @@ namespace engine::deform {
 		float from,
 		float to,
 		std::span<const Vector3> before,
-		std::span<const glm::quat> turnsBefore
+		std::span<const glm::quat> turnsBefore,
+		std::span<const Vector3> path
 	) {
 		const float grow = settings.Thickness;
 		for (size_t c = 0; c < colliders.size(); ++c) {
@@ -542,7 +594,7 @@ namespace engine::deform {
 			const Vector3 own = collider.From ? Between(*collider.From, collider.Frame, to).Position -
 													Between(*collider.From, collider.Frame, from).Position
 											  : Vector3();
-			const float going = (own + ShoveDrift[c]).Dot(out);
+			const float going = (own + path[c] + ShoveDrift[c]).Dot(out);
 			const float stopped = std::min(length, std::max({0.0f, -going, cloth - going}));
 			Told[c] = Told[c] + out * stopped;
 			if (collider.Turns)
@@ -838,6 +890,21 @@ namespace engine::deform {
 		);
 	}
 
+	void ParticleSystem::NoteGrounded(
+		size_t c,
+		const Vector3 &before,
+		const glm::quat &turnedBefore,
+		std::initializer_list<uint32_t> particles
+	) {
+		if (c >= GroundShoves.size()) return;
+		if (std::none_of(particles.begin(), particles.end(), [&](uint32_t p) {
+				return Grounds[p].MagnitudeSquared() > 0.0f;
+			}))
+			return;
+		GroundShoves[c] = GroundShoves[c] + (ColliderShoves[c] - before);
+		GroundTurns[c] = GroundTurns[c] + TurnBetween(turnedBefore, ColliderTurns[c]);
+	}
+
 	void ParticleSystem::HoldLimits(
 		const Settings &settings, std::span<const Collider> colliders, float from, float to
 	) {
@@ -1038,6 +1105,7 @@ namespace engine::deform {
 				// unless this pass rubs what the substep pushed.
 				if ((*Codes)[uint32_t(i)] != 0 && (!last || Pushes[ci * n + i] == 0.0f)) continue;
 				const Vector3 shove = ColliderShoves[ci];
+				const glm::quat turned = ColliderTurns[ci];
 				const Vector3 a = start.PointToObjectSpace(Previous[i] - SubstepShoves[ci]);
 				const Vector3 b = end.PointToObjectSpace(Positions[i] - shove);
 				Vector3 surface, normal;
@@ -1171,6 +1239,7 @@ namespace engine::deform {
 						correction = Rub(correction, slide - carried, pushes * Weights[i], friction);
 				}
 				Positions[i] = met.PointToWorldSpace(b + correction) + shove;
+				if (shoveWeight > 0.0f) NoteGrounded(ci, shove, turned, {uint32_t(i)});
 				if (shoveWeight == 0.0f && push > 0.0f) Grounds[i] = met.VectorToWorldSpace(pushed / push);
 				Touching[i] = 1;
 				Near->Moved(uint32_t(i), Positions[i]);
@@ -1296,7 +1365,9 @@ namespace engine::deform {
 				if (shoveWeight > 0.0f) pass = NextLocalPass();
 				Pushes[ci * Positions.size() + link.A] += gap * split.Pushes[0];
 				Pushes[ci * Positions.size() + link.B] += gap * split.Pushes[1];
+				const Vector3 before = ColliderShoves[ci];
 				ColliderShoves[ci] = ColliderShoves[ci] - end.VectorToWorldSpace(push) * split.Shape;
+				NoteGrounded(ci, before, ColliderTurns[ci], {link.A, link.B});
 				Touching[link.A] = Touching[link.B] = 1;
 				Codes->Moved(link.A);
 				Codes->Moved(link.B);
@@ -1423,11 +1494,14 @@ namespace engine::deform {
 				if (shoveWeight > 0.0f) pass = NextLocalPass();
 				Pushes[index * Positions.size() + link.A] += gap * split.Pushes[0];
 				Pushes[index * Positions.size() + link.B] += gap * split.Pushes[1];
+				const Vector3 before = ColliderShoves[index];
+				const glm::quat turnedBefore = ColliderTurns[index];
 				if (collider.Turns)
 					PushShape(index, collider, end, arm, out * (-gap * split.Shape));
 				else
 					ColliderShoves[index] =
 						ColliderShoves[index] - end.VectorToWorldSpace(push) * split.Shape;
+				NoteGrounded(index, before, turnedBefore, {link.A, link.B});
 				Touching[link.A] = Touching[link.B] = 1;
 				Codes->Moved(link.A);
 				Codes->Moved(link.B);
@@ -1626,11 +1700,14 @@ namespace engine::deform {
 						Pushes[ci * Positions.size() + ids[c]] += gap * split.Pushes[c];
 						Touching[ids[c]] = 1;
 					}
+					const Vector3 before = ColliderShoves[ci];
+					const glm::quat turnedBefore = ColliderTurns[ci];
 					if (collider.Turns)
 						PushShape(ci, collider, end, point, out * (-gap * split.Shape));
 					else
 						ColliderShoves[ci] =
 							ColliderShoves[ci] + end.VectorToWorldSpace(normal) * (sign * gap * split.Shape);
+					NoteGrounded(ci, before, turnedBefore, {i, j, k});
 					if (!cache) localPass = NextLocalPass();
 					const uint64_t builds = Near->Builds;
 					lists = &Near->Of(ci, collider, place, reach, {});
