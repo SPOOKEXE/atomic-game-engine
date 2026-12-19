@@ -933,6 +933,17 @@ namespace engine::deform {
 			}
 			return nullptr;
 		}
+
+		// The stretch a group's links tear past: the smallest TearStretch over
+		// 1 among its lattices, or 0 when none tears.
+		float TearStretchOf(const ecs::Store &store, const GroupState &state) {
+			float tear = 0.0f;
+			for (const LatticeSlot &slot : state.Lattices)
+				if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity);
+					row && row->TearStretch > 1.0f)
+					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
+			return tear;
+		}
 	}
 
 	namespace {
@@ -1594,11 +1605,7 @@ namespace engine::deform {
 			settings.SelfCollision = settingsRow.SelfCollision;
 			settings.Solver = detail::SolverOf(settingsRow.Solver);
 			settings.EdgeCollision = settingsRow.CollisionMode == scene::ClothCollisionMode::Edge;
-			float tear = 0.0f;
-			for (const LatticeSlot &slot : state.Lattices)
-				if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity);
-					row && row->TearStretch > 1.0f)
-					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
+			const float tear = TearStretchOf(store, state);
 			settings.TearStretch = tear;
 			settings.TearLattice = true;
 			// A sheet that pushes parts back has to stop them, however its
@@ -1981,6 +1988,69 @@ namespace engine::deform {
 			group->System.FindPieces();
 		}
 		return mended;
+	}
+
+	namespace {
+		// Each particle's most stretched whole link in `state`, as `StretchOf`
+		// reads one.
+		std::vector<float> ParticleStretches(const ecs::Store &store, const GroupState &state) {
+			const ParticleSystem &system = state.System;
+			const float tear = TearStretchOf(store, state);
+			const float limit = tear > 0.0f ? tear : 1.0f;
+			std::vector<float> most(system.Positions.size(), 0.0f);
+			for (const Link &link : system.Links) {
+				if (link.Torn || link.Kind == LinkKind::Tether || !(link.Rest > 0.0f)) continue;
+				const float share =
+					(system.Positions[link.B] - system.Positions[link.A]).Magnitude() / (link.Rest * limit);
+				most[link.A] = std::max(most[link.A], share);
+				most[link.B] = std::max(most[link.B], share);
+			}
+			return most;
+		}
+	}
+
+	std::vector<ClothPiece> PiecesOf(const ecs::Store &store, ecs::Entity group) {
+		WorldState *world = WorldOf(store, false);
+		if (world == nullptr || store.Get<scene::ClothGroup>(group) == nullptr) return {};
+		const auto found = world->Groups.find(group.Id);
+		if (found == world->Groups.end()) return {};
+		GroupState &state = found->second;
+		state.Asked = true;
+		const ParticleSystem &system = state.System;
+		const std::vector<uint32_t> &labels = system.Pieces;
+		if (labels.size() != system.Positions.size()) return {};
+		std::vector<uint8_t> held(labels.size(), 0);
+		for (const Anchor &anchor : system.Anchors)
+			if (anchor.Particle < held.size() && anchor.Strength > 0.0f) held[anchor.Particle] = 1;
+		for (size_t p = 0; p < held.size(); ++p)
+			if (system.InverseMasses[p] == 0.0f) held[p] = 1;
+		const std::vector<float> stretch = ParticleStretches(store, state);
+		// A piece's id is its lowest particle, so walking up meets it first
+		// and the list comes out by ascending Id.
+		std::vector<ClothPiece> pieces;
+		pieces.reserve(system.PieceCount);
+		std::vector<uint32_t> slotOf(labels.size(), UINT32_MAX);
+		for (uint32_t p = 0; p < uint32_t(labels.size()); ++p) {
+			const uint32_t id = labels[p];
+			if (slotOf[id] == UINT32_MAX) {
+				slotOf[id] = uint32_t(pieces.size());
+				pieces.push_back(ClothPiece{id});
+			}
+			ClothPiece &piece = pieces[slotOf[id]];
+			piece.Held = piece.Held || held[p] != 0;
+			++piece.Particles;
+			piece.Stretch = std::max(piece.Stretch, stretch[p]);
+		}
+		return pieces;
+	}
+
+	std::vector<float> StretchOf(const ecs::Store &store, ecs::Entity lattice) {
+		GroupState *group = nullptr;
+		const LatticeSlot *slot = MutableSlot(store, lattice, group);
+		if (slot == nullptr) return {};
+		const std::vector<float> most = ParticleStretches(store, *group);
+		const auto first = most.begin() + slot->Grid.First;
+		return std::vector<float>(first, first + size_t(slot->Grid.Columns) * slot->Grid.Rows);
 	}
 
 	bool ResetCloth(ecs::Store &store, ecs::Entity groupOrLattice) {

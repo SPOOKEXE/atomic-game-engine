@@ -107,6 +107,32 @@ namespace engine::deform {
 	// `TornLinks` counts them.
 	size_t Mend(ecs::Store &store, ecs::Entity lattice);
 
+	// One piece of a group's cloth (cloth-pieces.md): particles still held
+	// together by whole Stretch and Seam links.
+	struct ClothPiece {
+		// Its lowest particle, counted over the whole group as
+		// `LatticeParticles::Pieces` names it. Valid until the next step that
+		// tears or the next Mend.
+		uint32_t Id = 0;
+		// An anchor or a script's Pin holds one of its particles.
+		bool Held = false;
+		size_t Particles = 0;
+		// Its most stretched whole link, as `StretchOf` reads one.
+		float Stretch = 0.0f;
+	};
+
+	// The pieces of `group` (a ClothGroup) by ascending Id, as the last step
+	// left them. Empty until the group has stepped once.
+	std::vector<ClothPiece> PiecesOf(const ecs::Store &store, ecs::Entity group);
+
+	// Each particle of `lattice`'s most stretched whole link, Tethers left
+	// out: its length over Rest times the TearStretch its group tears by
+	// (the smallest over 1 among its lattices), so 1 tears as the step
+	// ends, or over Rest alone when none tears. 0 for a particle no whole
+	// link holds. In `ParticlesOf`'s order; empty until the group has
+	// stepped once.
+	std::vector<float> StretchOf(const ecs::Store &store, ecs::Entity lattice);
+
 	// Rebuilds a group (named by the group or any lattice in it) from its
 	// lattices as authored on its next step: every particle back where it was
 	// built, at rest, untorn and unpinned.

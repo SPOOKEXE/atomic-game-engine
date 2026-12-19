@@ -2685,6 +2685,9 @@ declare interface Instance {
 	GetTornCount(): number;
 	Mend(): number;
 	Reset(): boolean;
+	GetPieces(): { Id: number; Held: boolean; Particles: number; Stretch: number }[];
+	GetParticlePieces(): number[];
+	GetStretch(): number[];
 	Solve(): boolean;
 	GetChain(): Instance[];
 	SetChain(bones: Instance[]): boolean;

@@ -4084,6 +4084,12 @@ declare task: {
 				out << "\tfunction GetTornCount(self): number\n";
 				out << "\tfunction Mend(self): number\n";
 				out << "\tfunction Reset(self): boolean\n";
+				// Cloth pieces: GetPieces on a ClothGroup; GetParticlePieces and
+				// GetStretch on a ClothLattice, in GetParticles' order.
+				out << "\tfunction GetPieces(self): { { Id: number, Held: boolean, Particles: number, "
+					   "Stretch: number } }\n";
+				out << "\tfunction GetParticlePieces(self): { number }\n";
+				out << "\tfunction GetStretch(self): { number }\n";
 				// IK bone controllers. SetChain, AddBone and ClearChain are for the
 				// custom kind; interpolation rows name a bone by its GetChain index.
 				out << "\tfunction Solve(self): boolean\n";
@@ -7710,6 +7716,10 @@ declare const task: {
 				out << "\tGetTornCount(): number;\n";
 				out << "\tMend(): number;\n";
 				out << "\tReset(): boolean;\n";
+				out << "\tGetPieces(): { Id: number; Held: boolean; Particles: number; "
+					   "Stretch: number }[];\n";
+				out << "\tGetParticlePieces(): number[];\n";
+				out << "\tGetStretch(): number[];\n";
 				// IK bone controllers, matching the Luau half.
 				out << "\tSolve(): boolean;\n";
 				out << "\tGetChain(): Instance[];\n";

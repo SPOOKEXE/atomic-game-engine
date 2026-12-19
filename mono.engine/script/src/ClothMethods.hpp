@@ -86,6 +86,27 @@ namespace engine::script {
 	// `lattice:Mend()` or `body:Mend()` -> number rejoined
 	void DeformMend(ScriptCall &call);
 
+	// `group:GetPieces()` -> { { Id: number, Held: boolean, Particles:
+	// number, Stretch: number } } by ascending Id, or empty before the group
+	// has stepped. A piece is the particles whole Stretch and Seam links
+	// still join, across seams too; its Id is its lowest particle counted
+	// over the group, valid until the next step that tears or the next Mend.
+	// Held: an anchor or PinParticle holds one of them. Stretch: its largest
+	// particle's, as GetStretch reads it.
+	void ClothGetPieces(ScriptCall &call);
+
+	// `lattice:GetParticlePieces()` -> { number }, each particle's piece Id
+	// (as GetPieces names it) in GetParticles' order, or empty before its
+	// group has stepped.
+	void ClothGetParticlePieces(ScriptCall &call);
+
+	// `lattice:GetStretch()` -> { number }, in GetParticles' order, each
+	// particle's most stretched whole link over its rest length times the
+	// TearStretch the group tears by, so 1 tears as the step ends; over its
+	// rest length alone when the group does not tear. 0 for a particle no
+	// whole link holds; empty before its group has stepped.
+	void ClothGetStretch(ScriptCall &call);
+
 	// `group:Reset()`, `lattice:Reset()` (its whole group), `strand:Reset()`
 	// (every strand of its parent) or `body:Reset()` -> boolean: rebuilt from
 	// the authored shape on the next step.
