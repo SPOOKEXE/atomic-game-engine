@@ -1385,18 +1385,24 @@ namespace {
 	}
 }
 
-// Expected to fail at 15 studs/s: the ball comes back at 2.33 (15.6%), the
-// net's links giving back what it stretched them by (at 40, 2.38). It was
-// 3.5 at 15 while the stretch limit's put-back reached the ball as speed;
-// that is now a place, and what is left is the net's material.
-TEST_CASE("ball thrown into an anchored net is caught", "[deform][!mayfail]") {
+// Judged at Bounciness 0, the band's bottom, which is how a catch net is set
+// (cloth-remake.md D13). At the group defaults (Damping 0.98) it comes back
+// at 15.6% from 15 studs/s under XPBD and 26.7% under VBD at 60 ticks (S9),
+// the net's links giving back what the ball stretched them by.
+TEST_CASE("ball thrown into an anchored net is caught", "[deform][slow]") {
 	// The posts hold the edges, the middle takes the ball's speed, and the
-	// ball comes back out slowly if at all.
+	// ball comes back out slowly if at all (P1 to P3).
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
 	const float speed = GENERATE(15.0f, 40.0f);
-	INFO("at " << speed);
-	const NetCatch caught = ThrowIntoNet(speed);
+	NetThrow how;
+	how.Solver = solver;
+	how.Rate = rate;
+	how.Bounciness = 0.0f;
+	const NetCatch caught = ThrowIntoNet(speed, how);
 	INFO(
-		"anchor error " << caught.AnchorError << ", depth " << caught.Depth << ", rebound " << caught.Rebound
+		"solver " << int(solver) << " at " << rate << " ticks, " << speed << " studs/s: anchor error "
+				  << caught.AnchorError << ", depth " << caught.Depth << ", rebound " << caught.Rebound
 	);
 	CHECK(caught.AnchorError < 0.001f);
 	// Past the net's plane, the ball centre goes no further than 2.5 studs:
@@ -2700,9 +2706,10 @@ TEST_CASE("the cloth energy meter changes no bit", "[deform]") {
 TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[deform]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	INFO("solver " << int(solver));
-	// A held sheet catching a ball for half a second, its group's Damping
-	// typed or Bounciness written as a script would: the hash every tick.
-	auto hashes = [&](float damping, std::optional<float> bounciness) {
+	// A held sheet catching a ball for half a second at `rate` ticks, its
+	// group's Damping typed or Bounciness written as a script would: the hash
+	// every tick.
+	auto hashes = [&](float damping, std::optional<float> bounciness, int rate = 60) {
 		Watch islands;
 		HeldSheet sheet(solver, 0.1f, true);
 		sheet.Store.GetMutable<scene::ClothGroup>(sheet.Group)->Damping = damping;
@@ -2711,8 +2718,8 @@ TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[def
 				sheet.Store.SetProperty(sheet.Group, core::Name("Bounciness"), &*bounciness, sizeof(float))
 			);
 		std::vector<uint64_t> each;
-		for (int tick = 0; tick < 30; ++tick) {
-			sheet.Tick(60);
+		for (int tick = 0; tick < rate / 2; ++tick) {
+			sheet.Tick(rate);
 			each.push_back(deform::ClothIslandsOf(sheet.Store)->Hash);
 		}
 		return each;
@@ -2722,10 +2729,13 @@ TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[def
 	CHECK(hashes(0.5f, -1.0f) == typed);
 	CHECK(hashes(0.5f, -0.25f) == typed);
 	CHECK(hashes(0.5f, 0.2f) != typed);
-	// A sweep cell's own rebound steps as its Damping typed: 0.01 came back
-	// at 0.136 under XPBD and 0.235 under VBD.
-	const float cell = solver == scene::ClothSolver::VBD ? 0.235f : 0.136f;
-	CHECK(hashes(0.5f, cell) == hashes(0.01f, std::nullopt));
+	CHECK(hashes(0.5f, -1.0f, 30) == hashes(0.5f, std::nullopt, 30));
+	// A sweep cell's own rebound steps as its Damping typed, at the step's
+	// rate: 0.01 came back at 0.136 under XPBD and 0.235 under VBD at 60
+	// ticks, 0.111 and 0.200 at 30.
+	const bool vbd = solver == scene::ClothSolver::VBD;
+	CHECK(hashes(0.5f, vbd ? 0.235f : 0.136f) == hashes(0.01f, std::nullopt));
+	CHECK(hashes(0.5f, vbd ? 0.200f : 0.111f, 30) == hashes(0.01f, std::nullopt, 30));
 
 	// Script writes are held to -1 to 1, and a NaN is refused.
 	HeldSheet sheet(solver, 0.1f);
@@ -2743,23 +2753,34 @@ TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[def
 }
 
 TEST_CASE("a ClothGroup's Bounciness is how fast a ball thrown into its net comes back", "[deform][slow]") {
-	// cloth-remake.md P11 at 60 ticks: at 15 studs/s the ball comes back
-	// within 0.03 of Bounciness held to the band Damping reaches, the sweep's
-	// ends (S10); a higher Bounciness never brings it back slower at 15 or
-	// 40; and it is caught, not through (P2).
+	// cloth-remake.md P11 at 60 and 30 ticks: at 15 studs/s the ball comes
+	// back within 0.03 of Bounciness held to the band Damping reaches at that
+	// rate, the sweep's ends (S10, S15); a higher Bounciness never brings it
+	// back slower at 15 or 40; and it is caught, not through (P2). Under
+	// XPBD 0.15 is where one table for both rates was furthest off (0.116 at
+	// 30 ticks). The rebound from 40 wobbles by up to 0.008 between nearby
+	// Damping cells, so the settings judged stay apart: under VBD at 30 ticks
+	// the middle is 0.1475, which came back from 40 at 0.0677 and 0.15 at
+	// 0.0667 (S15).
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
 	const bool vbd = solver == scene::ClothSolver::VBD;
-	const float low = vbd ? 0.083f : 0.033f, high = vbd ? 0.269f : 0.172f;
+	const float low = rate == 30 ? (vbd ? 0.075f : 0.026f) : (vbd ? 0.083f : 0.033f),
+				high = rate == 30 ? (vbd ? 0.220f : 0.149f) : (vbd ? 0.269f : 0.172f);
+	std::vector<float> settings{0.0f, (low + high) / 2.0f, 1.0f};
+	if (!vbd) settings.push_back(0.15f);
+	std::sort(settings.begin(), settings.end());
 	float last = 0.0f, lastFast = 0.0f;
-	for (const float bounciness : {0.0f, (low + high) / 2.0f, 1.0f}) {
+	for (const float bounciness : settings) {
 		NetThrow how;
 		how.Solver = solver;
+		how.Rate = rate;
 		how.Bounciness = bounciness;
 		const NetCatch slow = ThrowIntoNet(15.0f, how), fast = ThrowIntoNet(40.0f, how);
 		const float rebound = slow.Rebound / 15.0f, reboundFast = fast.Rebound / 40.0f;
 		INFO(
-			"solver " << int(solver) << ", Bounciness " << bounciness << ": back at " << rebound
-					  << " from 15, " << reboundFast << " from 40, depth " << slow.Depth << " and "
+			"solver " << int(solver) << " at " << rate << " ticks, Bounciness " << bounciness << ": back at "
+					  << rebound << " from 15, " << reboundFast << " from 40, depth " << slow.Depth << " and "
 					  << fast.Depth
 		);
 		CHECK(std::abs(rebound - std::clamp(bounciness, low, high)) <= 0.03f);

@@ -10,11 +10,14 @@
 // to change it slows XPBD's links taking back their stretch, so bricks pass
 // through a stiff sheet and a heap walks on it (S14).
 //
-// The `Damping` tables are `just cloth-bounce-sweep`'s readings at 60 ticks, `WindDrag`
-// 1 and the net's other settings, one a solver since VBD comes back about
-// 0.1 higher, read backwards. A cell no higher than one at a lower `Damping`
-// is the sweep's noise and left out (XPBD at 1e-30 and 0.98, VBD at 0.98), so
-// each table rises. Between cells `Damping` is read on its logarithm, since
+// The `Damping` tables are `just cloth-bounce-sweep`'s readings at `WindDrag` 1
+// and the net's other settings, read backwards: one a solver, since VBD comes
+// back about 0.1 higher, and one a tick rate, since the same `Damping` comes
+// back lower at 30 ticks than at 60 (up to 0.034 under XPBD, S15). The step's
+// length picks the rate's table: one longer than 1/40 s reads the 30 tick
+// one. A cell no higher than one at a lower `Damping` is the sweep's noise
+// and left out (at 60 ticks XPBD at 1e-30 and 0.98, VBD at 0.98; at 30 VBD at
+// 0.98), so each table rises. Between cells `Damping` is read on its logarithm, since
 // the cells span 38 decades of it. Nothing lies between `Damping` 0, which
 // stops every particle each substep, and the smallest float the tables hold:
 // a bounciness there takes whichever is nearer.
@@ -35,7 +38,7 @@ namespace engine::deform::detail {
 		float Damping;
 	};
 
-	inline constexpr BounceCell XPBD_BOUNCE[] = {
+	inline constexpr BounceCell XPBD_BOUNCE_60[] = {
 		{0.033f, 0.0f},
 		{0.055f, 1.2e-38f},
 		{0.058f, 1e-20f},
@@ -48,7 +51,7 @@ namespace engine::deform::detail {
 		{0.172f, 1.0f},
 	};
 
-	inline constexpr BounceCell VBD_BOUNCE[] = {
+	inline constexpr BounceCell VBD_BOUNCE_60[] = {
 		{0.083f, 0.0f},
 		{0.123f, 1.2e-38f},
 		{0.129f, 1e-30f},
@@ -62,12 +65,48 @@ namespace engine::deform::detail {
 		{0.269f, 1.0f},
 	};
 
-	// The `Damping` that gives `bounciness` (0 to 1) under `solver`, held to
-	// the table's ends. A cell's own rebound gives its `Damping` exactly, so a
-	// group set to one steps as one typed with it.
-	inline float BouncinessDamping(float bounciness, scene::ClothSolver solver) {
-		const std::span<const BounceCell> table =
-			solver == scene::ClothSolver::VBD ? std::span<const BounceCell>(VBD_BOUNCE) : XPBD_BOUNCE;
+	inline constexpr BounceCell XPBD_BOUNCE_30[] = {
+		{0.026f, 0.0f},
+		{0.044f, 1.2e-38f},
+		{0.047f, 1e-30f},
+		{0.053f, 1e-20f},
+		{0.067f, 1e-10f},
+		{0.089f, 1e-4f},
+		{0.111f, 0.01f},
+		{0.119f, 0.1f},
+		{0.140f, 0.5f},
+		{0.145f, 0.9f},
+		{0.147f, 0.98f},
+		{0.149f, 1.0f},
+	};
+
+	inline constexpr BounceCell VBD_BOUNCE_30[] = {
+		{0.075f, 0.0f},
+		{0.128f, 1.2e-38f},
+		{0.132f, 1e-30f},
+		{0.142f, 1e-20f},
+		{0.157f, 1e-10f},
+		{0.186f, 1e-4f},
+		{0.200f, 0.01f},
+		{0.206f, 0.1f},
+		{0.216f, 0.5f},
+		{0.217f, 0.9f},
+		{0.220f, 1.0f},
+	};
+
+	// The table a step of `dt` seconds under `solver` reads: 60 ticks' up to
+	// halfway to 30 ticks' step, 30 ticks' past it.
+	inline std::span<const BounceCell> BounceTable(scene::ClothSolver solver, float dt) {
+		const bool vbd = solver == scene::ClothSolver::VBD;
+		if (dt > 1.0f / 40.0f) return vbd ? std::span<const BounceCell>(VBD_BOUNCE_30) : XPBD_BOUNCE_30;
+		return vbd ? std::span<const BounceCell>(VBD_BOUNCE_60) : XPBD_BOUNCE_60;
+	}
+
+	// The `Damping` that gives `bounciness` (0 to 1) under `solver` at a step
+	// of `dt` seconds, held to the table's ends. A cell's own rebound gives
+	// its `Damping` exactly, so a group set to one steps as one typed with it.
+	inline float BouncinessDamping(float bounciness, scene::ClothSolver solver, float dt) {
+		const std::span<const BounceCell> table = BounceTable(solver, dt);
 		if (!(bounciness > table.front().Rebound)) return table.front().Damping;
 		for (size_t k = 1; k < table.size(); ++k) {
 			const BounceCell &low = table[k - 1], &high = table[k];

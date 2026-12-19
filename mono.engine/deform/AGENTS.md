@@ -70,10 +70,11 @@ from the same inputs.
   and a checked build stops where the two differ.
 - A change that moves the catch net's rebound with `Bounciness.hpp`'s tables
   left as they were. A set ClothGroup `Bounciness` replaces `Settings::Damping`
-  by those tables, which are `just cloth-bounce-sweep`'s readings: run it again
-  and rewrite them. The `[slow]` case `a ClothGroup's Bounciness is how fast a
-  ball thrown into its net comes back` holds them within 0.03. Below 0 it is
-  unset and the row's `Damping` steps as typed, to the bit.
+  by those tables, one a solver and tick rate, the step's length choosing it,
+  which are `just cloth-bounce-sweep`'s readings: run it again and rewrite
+  them. The `[slow]` case `a ClothGroup's Bounciness is how fast a ball thrown
+  into its net comes back` holds them within 0.03 at 60 and 30 ticks. Below 0
+  it is unset and the row's `Damping` steps as typed, to the bit.
 - A change that moves P14's Spring sheet's rebound with `Bounciness.hpp`'s
   Spring table left as it was, or that lowers `SPRING_FLOOR` or damps an XPBD
   Spring lattice, without the Spring rest cases (tipped brick, heap,

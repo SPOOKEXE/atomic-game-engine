@@ -168,7 +168,8 @@ namespace engine::scene {
 			{"Bounciness",
 			 "Share of its speed a ball thrown into the cloth at 15 metres per second comes back with, 0 "
 			 "to 1, by measured tables. With a Fixed lattice it replaces Damping, which reaches about 0.03 "
-			 "to 0.17 under XPBD and 0.08 to 0.27 under VBD. On Spring lattices under VBD it damps each "
+			 "to 0.17 under XPBD and 0.08 to 0.27 under VBD at 60 ticks a second, 0.03 to 0.15 and 0.08 "
+			 "to 0.22 at 30. On Spring lattices under VBD it damps each "
 			 "link's stretching, reaching about 0.50 to 0.71, and VBD then takes 1.5 times the Substeps; "
 			 "it goes no lower, since a stronger damping throws cups off a stiff Spring cloth. Under XPBD "
 			 "a Spring lattice keeps its own rebound, since damping it lets bricks through a stiff sheet. "

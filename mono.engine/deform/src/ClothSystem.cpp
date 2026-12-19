@@ -1563,16 +1563,17 @@ namespace engine::deform {
 			const bool fixedLattice = anyLattice(scene::ClothStretchMode::Fixed),
 					   springLattice = anyLattice(scene::ClothStretchMode::Spring);
 			// Unset (below 0, or NaN written from C++), Bounciness changes
-			// nothing. Set, it replaces Damping where a Fixed lattice is
-			// (S10), and under VBD puts a dashpot on each Spring lattice's
-			// links (cloth-remake.md S14), the row's Damping then as typed.
+			// nothing. Set, it replaces Damping where a Fixed lattice is, by
+			// the table for the step's rate (S10, S15), and under VBD puts a
+			// dashpot on each Spring lattice's links (cloth-remake.md S14),
+			// the row's Damping then as typed.
 			const bool bouncy = settingsRow.Bounciness >= 0.0f;
 			Settings settings;
 			settings.Gravity = settingsRow.Gravity;
 			settings.Wind = settingsRow.Wind;
 			settings.WindDrag = settingsRow.WindDrag;
 			settings.Damping = bouncy && fixedLattice
-								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver)
+								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver, dt)
 								   : settingsRow.Damping;
 			// Under XPBD a Spring lattice keeps its own rebound (`Bounciness.hpp`).
 			const bool springDamped =
