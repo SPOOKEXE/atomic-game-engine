@@ -1,0 +1,253 @@
+# Cloth pieces plan
+
+**Status: proposed.** Branch: new (hooks into cloth tearing and islands). Checked
+against `f5de8912f` on 2026-12-19; line numbers are that commit's (the working
+tree holds another agent's uncommitted S14 edits in deform). Tags: [M] measured
+here, [C] read in code, [D] deduced from code, [U] the user said it, [W] from a
+video or page, [G] a guess with a probe.
+
+## Goal
+
+When cloth tears, the engine knows which particles still hang together: each
+connected **piece** has an id, a held or free flag, a particle count and a stress
+reading, so a script, the bench and the renderer can tell the ragged hole and the
+flaps on the rim from a scrap that fell away, and the solver can treat pieces
+apart where that pays.
+
+| budget | limit | scene, size, machine, build | today |
+|---|---|---|---|
+| piece find | 50 us a tearing step at 128 x 128 particles; 0 on a step with no tear or mend | one group, `release`, Ryzen 9 9900X | does not exist; a scratch union-find over a grid's row and column links: 2.5 us at 32 x 32, 10.3 at 64 x 64, 44 at 128 x 128, 175 at 256 x 256 [M] (a scratch uf.cpp outside the repo, g++ -O2, best of 50, one ring torn) |
+| untorn cloth | every captured step and `test.cloth-islands` hash the same bits as before | `just cloth-capture`, island case on 1, 3 and every worker | n/a |
+| memory | 4 bytes a particle, only in a group that has torn | any | 0 |
+| weight ladder | same drop, ball masses 1, 2, 4, 8, 16: only 16 tears, the ball falls through, the rim keeps the flaps | P7, XPBD and VBD, 60 and 30 ticks | lab speed ladder only (U2) |
+| stress tint | 0 bytes when off; on: one Colour stream write a drawn frame | 30 x 30 lattice: 2 x 900 x 16 B = 28.8 KB a frame [D] | does not exist |
+
+Real uses [U]:
+1. A trampoline that takes heavier and heavier balls, bounces them, and tears
+   under the heaviest; the ball falls through and the torn edge hangs from the rim.
+2. A sail or banner shot through: scripts learn a piece came free (score, sound,
+   despawn), the flaps stay on the mast.
+3. An assembly of lattices sewn by seams (a tent, a bag) that tears at a seam:
+   one piece becomes two, across lattice borders.
+
+Reference [U][W]: the user's video. Take: the ladder of masses at one drop, the
+stretch shown as a share of the tear limit, the ragged hole, the ball through,
+the edge hanging. Leave: the round rim (a lattice is a rectangular grid,
+`deform/include/engine/deform/Lattice.hpp:3-9`); the bench uses a square sheet held
+on four edges, which is what the lab and engine trampolines already are.
+
+## Decisions for you
+
+| # | question | recommended | if not |
+|---|---|---|---|
+| D1 | The word. `GroupPieces` and `PiecesOf` already name a group's authored rows inside `ClothSystem.cpp` (K9). | Public word "piece"; rename the internal pair and the field `ActiveGroup::Pieces` to `GroupRows` (new), `RowsOf` (new) and `Rows` in PS3 | Call them "scraps" or "fragments" in the API; nothing internal moves |
+| D2 | How a script learns of a tear | Polled methods in PS4 (`ClothGroup:GetPieces()` (new), `lattice:GetParticlePieces()` (new), `lattice:GetStretch()` (new)); an event later only if a game needs one | A `PieceTorn` (new) event on ClothGroup in PS4: a new `SignalKind` in both VMs (K15), about twice PS4's work |
+| D3 | Split a free piece into its own ParticleSystem (own island, parallel, sleep) | Labels only; split only if PS10's measurement says so | Split up front: index remap, captures, anchors, tethers and the per-lattice mesh (K11) all change before anyone knows it pays |
+| D4 | Who removes scraps | A script method `ClothGroup:DropPiece(id)` (new), no new property | Properties on ClothGroup such as `MaxScraps` (new) and `ScrapLifetime` (new): a schema change, and the engine picks which go |
+| D5 | Stress tint on screen | `ShowStress` (new) debug toggle on ClothGroup in the spare `Reserved` byte (K1), like `ShowParticles`; a component change, so `just components-check` | Bench text only (HUD lines from `lattice:GetStretch()`), no component change |
+| D6 | Where the ladder is judged | A `[slow]` deform case is the gate; the ClothBench station prints PASS or FAIL but stays out of `ClothBench stations pass`, which has no headroom left (K20) | Judged in the e2e too: S17's 50 s budget must be re-earned first |
+
+Assumed, say if wrong:
+- Pieces are runtime only. Nothing saves or replicates them; a server and a client
+  each tear their own cloth (K2), so a server script reads the server's pieces.
+- Piece ids are numbers that live only in the process (rule 4 is about what
+  crosses a wire); an id is the lowest particle index in the piece, so a piece
+  keeps its id when a scrap leaves it.
+- Soft bodies and strands get no pieces.
+- `Mend` stays per lattice and rejoins only links whose ends are near enough to
+  hold (PS9); far ones stay torn and are not counted.
+
+## Known
+
+| # | part | where | gives | must change |
+|---|---|---|---|---|
+| K1 | Authored rows: ClothGroup, ClothLattice, ClothSeam, ClothAnchor | `mono.engine/scene/include/engine/scene/deform/Cloth.hpp:6-22`, ClothGroup `:108-140` with `ShowParticles` `:133` and `Reserved[1]` `:139`, `TearStretch` `:157`, ClothSeam `:191-200` (no tear setting of its own) | the authored graph: lattices are nodes, seams are edges between two lattices' edges | only D5's toggle |
+| K2 | Particles are runtime only, rebuilt when rows change; nothing per tick replicates; server and client may drift | `Cloth.hpp:19-22`; `mono.engine/deform/include/engine/deform/ClothSystem.hpp:13-17` | pieces need no save or wire format | nothing |
+| K3 | One ParticleSystem per group; link kinds are Stretch, Shear, Bend, Seam, Tether. There is no Spring kind: Spring is a lattice's stretch mode | `mono.engine/deform/include/engine/deform/ParticleSystem.hpp:70-92`; `Cloth.hpp:84-95` | the live graph: particles are nodes, whole links are edges | add `Pieces` (new) labels |
+| K4 | What holds cloth together: `Holds` is whole Stretch, Shear or Seam; Bend and Tether do not | `mono.engine/deform/src/ParticleSystem.cpp:85-88` | the piece rule already exists, used by `Retether`'s Dijkstra `:208-260` | reuse the rule |
+| K5 | Tearing: `TearLattice` tears any non-tether link past `TearStretch`, then `TearAcrossCuts` tears each Shear and Bend link whose every way round crosses a torn side; once a step, at its end | `ParticleSystem.cpp:90-148`, called `:478-500`; per substep cost 12 x and was dropped (`:133-135`) | after a tear, Stretch and Seam alone decide connectivity [D] (U1) | call the piece find when `torn > 0` |
+| K6 | ClothSystem always sets `TearLattice`; a group's `TearStretch` is the smallest of its lattices'; tearing groups have no stretch limit | `mono.engine/deform/src/ClothSystem.cpp:1519-1537` | one tear setting a group | nothing |
+| K7 | `Mend` sets every torn link inside a lattice whole, bumps `Edits` and forces a triangle recount; it does not retether | `ClothSystem.cpp:1885-1902`; tethers rebuilt only on tear (`ParticleSystem.cpp:500`) and retune (`ClothSystem.cpp:460`) | rejoin exists | relabel, retether, skip far links (PS9) |
+| K8 | Script surface: `GetTornCount`, `Mend`, `GetParticles`, `LinksOf` | `mono.engine/script/src/ClothMethods.hpp:12-87`; `ClothSystem.hpp:93-104` | the pattern for new methods; bindings in `mono.engine/script/bindings/api-dump.json` | PS4 methods |
+| K9 | `GroupPieces` and `PiecesOf`: a group's lattices, seams and anchors by entity | `ClothSystem.cpp:915-930`, used `:943`, `:966` (field `ActiveGroup::Pieces`), `:1385`, `:1459` | name clash with this plan | rename (D1) |
+| K10 | Islands: union-find over groups per step, lowest index root, path halving; copied from `physics/src/SolveOrder.cpp` | `mono.engine/deform/src/ClothIslands.hpp:1-20`, `ClothIslands.cpp:11-27`; tied in `TieIslands` `ClothSystem.cpp:1275-1320` | grain is a whole group; islands built 43 to 44 us a `dev` tick on ClothBench (cloth-remake S6) | nothing unless PS10 splits |
+| K11 | Drawing: each lattice is one EditableMesh over its contiguous particle range `[First, First + count)`, two sheets; triangles with a torn edge are dropped on the next draw | `ClothSystem.cpp:551-680`, `TriangleLinks` built `:271-290`, recount `:575-590` | torn cells already vanish; a split would break the contiguous range | tint via the Colour stream (`mono.engine/scene/include/engine/scene/editable/EditableMesh.hpp:95-105`) |
+| K12 | Triangles are held today as indices: `Lattice::Triangles`, `ParticleSystem::Faces`, each slot's `Drawn` | `Lattice.hpp:51-67`; `mono.engine/deform/src/Lattice.cpp:166-168`; `ClothSystem.cpp:61-79` | the user's "not held in memory" is true of positions, not of index lists | nothing here; S19's Face mode builds quads from corners |
+| K13 | Edge mode already keeps shapes off stored triangles (`CollideFaces`); a torn triangle is a hole | `mono.engine/deform/src/ParticleSystem.cpp:1528-1545`, `MarkWholeFaces` `:794-809`; `ParticleSystem.hpp:304-308` | a cell with a torn side is no face, with no piece label needed | nothing |
+| K14 | Gather: one box round every particle of a group, plus margin | `mono.engine/deform/src/PartColliders.cpp:94-117` | a scrap 40 studs below widens the box to the rim and ties the group to whatever lies between [D] | per-piece boxes (PS5) |
+| K15 | Script signals: `SignalKind`, queued and fired in insertion order; contact signals as the pattern | `mono.engine/script/include/engine/script/Signals.hpp:52`; `mono.engine/script/src/ContactSignals.cpp:1-65` | how an event would be added | only if D2 says event |
+| K16 | Self contact skips any linked pair, torn links included, and pairs built close | `mono.engine/deform/src/SelfGrid.cpp:9-37`; `mono.engine/deform/src/ParticleSystem.cpp:1744-1749` | a flap never meets the rim particle it tore from [D] | skip only pairs in one piece (PS6, gated by U6) |
+| K17 | Device refuses any group that has torn or may tear | `ClothSystem.cpp:840-860` | labels never reach the GPU | nothing |
+| K18 | Step capture archives Links with `Torn` and Faces | `mono.engine/deform/src/StepCapture.cpp:19-55` | labels can be rebuilt from Links on load | rebuild on load, no format change |
+| K19 | Energy meter rule: a write between steps bumps `GroupState::Edits` | `mono.engine/deform/AGENTS.md` (meter bullets); `Mend` already bumps | dropping a piece must bump too | PS7 |
+| K20 | ClothBench tear wall station; `ClothBench stations pass` takes 47.75 to 50.00 s against a 50 s budget | `mono.engine/examples/assets/scripts/ClothBench.luau:466-509`; cloth-remake.md S17 row | the station shape and HUD print | new station outside the e2e (D6) |
+| K21 | Lab: a copy of deform at `e5eed33a9`, one lattice a cloth, no seams; scenarios `tear` and `trampoline`; the viewer colours links by stretch | `mono.complexsims/AGENTS.md`; `mono.complexsims/lab/Cloth.hpp:1-12`; `mono.complexsims/lab/Viewer.cpp:124-129`; `mono.complexsims/lab/Scenarios.cpp:160-200` | where the finder and the ladder are proved first | `lab/Pieces.cpp` (new), a `ladder` (new) scenario, `--ball-mass` (new) |
+| K22 | Stretch as a share of the tear limit is already measured in a test | `mono.engine/deform/tests/ClothSystem.cpp:898-990` (`overlong`) | the readout's formula: length / (Rest x TearStretch) | becomes `StretchShare` (new) |
+| K23 | The lab trampoline (Spring, 30 x 30, 10 studs, four edges held, ball 1.6 of mass 1, XPBD, carried) tears and lets the ball through | `complexsims_lab trampoline --coupling carried`: untorn peak link stretch 1.393, 1.524, 1.803 at 10, 20, 30 studs/s; `--tear 1.7` at 40 tears 85 links (first at tick 70) and the ball falls to the ground; `--tear 1.5` at 30: XPBD 89 torn, VBD 73 [M] | the ladder's physics works before any piece code | binary built 2026-12-19 23:00 from a tree with uncommitted lab edits, so PS2 measures again |
+
+## Unknown
+
+| # | question | matters because | probe | settles | answer |
+|---|---|---|---|---|---|
+| U1 | Do labels over whole Stretch and Seam links equal labels over `Holds` (adds Shear) on every tear step? | half the links to scan | PS1: both finders on every tear tick of `tear` and `trampoline --tear 1.5`, XPBD and VBD | equal: scan Stretch and Seam only; not equal: use `Holds` | [D] equal, since a Shear link survives only with a whole way round it (K5) |
+| U2 | Is peak stretch monotone in ball mass at one drop, and is there a gap of 3% or more between masses 8 and 16? | the ladder needs one `TearStretch` between them | PS2: lab `ladder` with `--ball-mass` 1 to 16, both solvers, 60 and 30 ticks | a gap: pick TearStretch in it; no gap: change StretchStrength, then fall back to a speed ladder | open; in speed it is monotone (K23) |
+| U3 | What a free scrap costs a group that keeps it: its share of the solve, and how far it widens the gather | decides D3 and PS5's value | PS5 and PS10: `cloth colliders gathered` and a per-piece particle share, before and 2 s after the scrap leaves, ladder and a shredder scene | see PS10's rule | open |
+| U4 | Mend on a scrap far away: what speed does the yank give particles in the step before the link tears again? | a far Mend may throw cloth | lab: tear, wait 1 s, Mend, read the fastest particle next step | over 50 studs/s: PS9 skips links longer than Rest x TearStretch | open |
+| U5 | Does a mended Fixed lattice stay untethered? | a mended flap would sag past its tether slack | engine case: tether count before tear, after tear, after Mend | fewer after Mend: PS9 retethers | [D] yes, from K7 |
+| U6 | With SelfCollision on, does a flap pass through the rim particle it tore from? | decides whether PS6 is built | engine case after PS3: tear a flap, fold it back with a pushed ball, count crossings | none: PS6 dropped and written in Tried and rejected | [G] yes, from K16 |
+
+## Joins
+
+| kind | from | to | what crosses | owner | when | if missing or stale |
+|---|---|---|---|---|---|---|
+| join | `ParticleSystem::Step` tear (K5) | `Pieces` (new) | labels and piece count | ParticleSystem | step end, after `TearLattice`, only when `torn > 0` | empty `Pieces` means one piece per seam-connected set, as built |
+| join | ClothSystem `Build` | `Pieces` | first labels: lattices joined by seams share a piece | ClothSystem | on rebuild | rebuild runs the finder once |
+| join | `Mend`, `DropPiece` (new), `Pin` | `Pieces`, tethers, `Edits` | relabel, retether, energy freshness (K19) | ClothSystem, under the caller's tick | between steps | a stale label after Mend: PS9's case fails |
+| join | gather (K14) | islands (K10) | boxes per piece, the bodies they reach | ClothSystem | before islands, each step | one piece: the box of today, same bits |
+| map | labels | StepCapture (K18) | nothing archived; rebuilt from Links on load | StepCapture | load | replay hash differs: PS3's gate |
+| join | labels | Publish (K11) | per-vertex Colour when `ShowStress`; a drop forces the triangle recount (`TornSeen = SIZE_MAX`, as Mend does at `ClothSystem.cpp:1898`), since it tears links without moving `state.Torn` | ClothSystem on the presenting side | each draw, after the finish | off: no stream written; no recount: a dropped piece keeps drawing |
+| join | `DropPiece` | `MaskCollisions` (`ClothSystem.cpp:465-477`, run each step `:1497`) | a per-particle `Dropped` (new) mask the step's mask rebuild reads, so the drop survives the rebuild | ClothSystem | each step | written into `System.Collides` alone it is lost next step |
+| join | Mend (PS9) | ClothSystem's `Retether(store, state)` (`:377-392`) | tethers rebuilt through `UntetherSprings`, never `ParticleSystem::Retether` alone, which would tether Spring lattices | ClothSystem | between steps | Spring lattices tethered after a Mend |
+| join | script `DeformMend` (`mono.engine/script/src/ClothMethods.cpp:332-340`) | cloth Mend | relabel and retether only in the ClothLattice branch; soft bodies share the method | script | call | soft bodies unchanged |
+| link | piece id | scripts | lowest particle index in the piece | ClothSystem | valid until the next step that tears or mends | a stale id: `DropPiece` returns false |
+| join | `test.cloth-islands` record | island case | per-island piece count and a hash of labels, `PieceHash` (new) | ClothSystem | while armed | not armed: nothing kept |
+| join | ClothBench ladder station | `ClothBench stations pass` | nothing (D6) | bench | | |
+
+Not touched: save files and old data (runtime only, K2), replication, input,
+audio, editor and undo (no authored row changes, but D5's byte), the GPU kernels
+(K17), soft bodies, strands, MeshCloth.
+
+## Model
+
+**Rule:** a piece is a connected set of particles over whole Stretch and Seam
+links, labelled by its lowest particle index; labels are recomputed only where
+links change (a tear, a mend, a build, a drop) and are only read, never steered,
+by anything that decides the tick, except the gather box and, if PS6 earns it,
+self contact.
+
+Two graphs, both already in the code:
+
+```
+authored:  ClothLattice --ClothSeam--> ClothLattice      (K1; built into Seam links)
+live:      particle --whole Stretch/Seam link--> particle (K3, K4)
+piece   =  connected component of the live graph; may span lattices through
+           seams, and one lattice may hold several pieces
+held    =  a piece with an anchored or pinned particle; free otherwise
+```
+
+The user's "assembly of lattices that connect at different parts" is the
+authored graph, and it exists (ClothGroup plus ClothSeam). What tearing needs is
+the live graph's components, which the engine never names today.
+
+Finder: union-find over the links in link order, the lower root kept (as
+`ClothIslands.cpp:19-24`), then one pass giving each particle its root. The
+result does not depend on order or workers: the root of a set is its lowest
+index. It runs inside the group's solve on its island's worker, which is
+parallel inside a tick only (rule 5).
+
+Rivals:
+- **Split pieces into their own ParticleSystems now.** Loses until measured:
+  every array, anchor, tether and capture is remapped, and a lattice's mesh reads
+  one contiguous range (K11). PS10 says when it pays.
+- **BFS per query.** Each script call would walk the group; a step with ten calls
+  does ten walks. Labels once a tear cost 2.5 us at 32 x 32 [M].
+- **Per-lattice pieces.** Wrong for sewn assemblies: a tent torn at a seam
+  splits across lattices.
+
+### Use and avoid
+
+| use | pays when | avoid | because |
+|---|---|---|---|
+| `Holds` and the lowest-root union (K4, K10) | always | a third union-find copy | a header `UnionFind.hpp` (new) in deform/src serves islands and pieces |
+| the Colour stream (K11) | `ShowStress` on | a new mesh each frame | only positions and colours change |
+| the lab (K21) | finder, ladder, Mend probe | lab numbers for the rigid side | the toy world is not AVBD |
+
+## Placement
+
+No per-tick hot path: the finder runs on tearing or mending steps only, inside
+the group's solve. The only per-frame work is the optional tint.
+
+| data | lives | who marks change | crosses, bytes a frame | decides or only shown |
+|---|---|---|---|---|
+| `Pieces` labels | ParticleSystem, CPU | Step on tear; ClothSystem on build, mend, drop | 0 | decides gather boxes and (PS6) self contact |
+| piece list (id, held, count, largest stretch share) | GroupState | recomputed with labels; stretch read on request | 0 | only shown |
+| stress colours | EditableMesh Colour stream | Publish | 28.8 KB at 30 x 30, only with `ShowStress` | only shown |
+
+| stage | thread or queue | may wait for | grain |
+|---|---|---|---|
+| finder | island worker, inside `Solve` | nothing | a group |
+| gather by piece | stepping thread, before islands | nothing | a group |
+| script queries | script thread after the step | the step | a call |
+
+## Instruments
+
+| counter or span | at which dispatch point | unit | proves |
+|---|---|---|---|
+| `cloth pieces` (new) `FrameGraph::Count` | after islands (`ClothSystem.cpp:1205`) | pieces in the world | P3, P7 |
+| `cloth piece finds` (new) | same | finds this tick | 0 on untorn steps (P2) |
+| `StepPhase::Pieces` (new) | `ParticleSystem::Step`'s profile | ns | P2's 50 us |
+| `cloth colliders gathered` (exists, `:1196`) | gather | colliders | PS5, U3 |
+| `PieceHash` in `test.cloth-islands` | `RecordIslands` | hash | P3 across workers |
+
+Off: one branch on `torn > 0`. Report: `just cloth-solver-bench`, and the island
+case under `just test`.
+
+## Goes away
+
+| old part | keep, modernise, replace, delete | proof | in slice |
+|---|---|---|---|
+| `GroupPieces`, `PiecesOf` | modernise: renamed `GroupRows`, `RowsOf` | build, no other callers (K9) | PS3 |
+| Find and Join in `ClothIslands.cpp` | replace by `UnionFind.hpp` | island case hash equal | PS3 |
+| one gather box a group | modernise: one a piece | untorn bits equal | PS5 |
+| Mend without relabel or retether | modernise | PS9 case | PS9 |
+| self contact skipping torn links | modernise, only if U6 | PS6 case | PS6 |
+
+## Slices
+
+| id | what | done when | command | cost limit | stop when |
+|---|---|---|---|---|---|
+| PS1 | Lab finder: `lab/Pieces.cpp` with `FindPieces` (new) over a ParticleSystem's links; `tear` and `trampoline` print piece count, held flags and sizes; viewer colours pieces; U1 answered | P1: on every tear tick both finders agree and two runs give identical labels; cost at 32, 64, 128, 256 squared within 2 x the scratch numbers | `.cache/build/complexsims/complexsims_tests`; `complexsims_lab tear --every 1` | 1 day | finders disagree twice: use `Holds` and write why |
+| PS2 | Lab ladder: `ladder` scenario, `--ball-mass`, drop from one height onto the trampoline, masses 1 to 16; U2; Mend probe U4 | P7 in the lab: peaks rise with mass, TearStretch set in the 8 to 16 gap, only 16 tears, ball 5 studs below the sheet plane within 2 s, every anchor in a held piece, both solvers, 60 and 30 ticks | `complexsims_lab ladder --ball-mass 16 --tear T` | 1 day | no gap after two StretchStrength tries: a speed ladder at mass 1, written in the row |
+| PS3 | Engine labels: `Pieces` in ParticleSystem, `UnionFind.hpp`, finder called on tear, build, mend; capture rebuilds on load; D1 rename; counters; `PieceHash` | P2: 0 finds on untorn steps, at most 50 us at 128 x 128 in `release`. P3: tear wall labels and `PieceHash` equal on no pool, 1, 3 and every worker; every untorn captured step and island hash as before | `just test`; `just cloth-capture` then `just cloth-replay-bench`; `just hooks-check` | finder 2% of the tear step's group solve | hash moves on an untorn scene: find the reader of labels |
+| PS4 | Script queries per D2: `ClothGroup:GetPieces()` -> `{ {Id, Held, Particles, Stretch} }`, `lattice:GetParticlePieces()`, `lattice:GetStretch()` (largest whole link length / (Rest x TearStretch), or / Rest when TearStretch is 0) | P4: on the tear wall, before the ball 1 piece held; after, the count equals the engine case's and every id names a particle of that piece; zero, junk and a foreign lattice return nil or empty | `just test`; `just bindings-check`; `just typecheck` | | a count differs from the engine case twice: the method returns what `PieceHash` hashes, and the gap is written |
+| PS5 | Gather by piece: one box per piece when there are 2 or more | P5: on the ladder, 2 s after a scrap leaves, colliders gathered at most the untorn count plus those near the scrap; untorn bits equal | `just test`; `just cloth-capture` | gather no slower on ClothBench | slower on ClothBench: boxes only for pieces farther than the margin |
+| PS6 | Self contact across pieces, only if U6 says a flap passes through | P6: 0 crossings in U6's case; untorn self-contact bits equal | `just test` | self phase 1.05 x | U6 says none: dropped |
+| PS7 | `ClothGroup:DropPiece(id)` (D4): a free piece's links torn; its particles marked in `Dropped`, given inverse mass 0 with `Previous` set to `Positions`, left out of held (so a dropped piece never reads as pinned), of `MaskCollisions` and of the particle spheres; triangle recount forced; `Edits` bumped | P8: dropped piece draws 0 triangles, gathers 0 colliders, meter stays judged; a held piece refuses | `just test` | | the meter goes unjudged twice: the drop becomes a rebuild of the group without the piece |
+| PS8 | Engine ladder: `[slow]` case `a trampoline takes heavier balls until one tears through` (new) and a ClothBench station `weight ladder` (new) printing PASS lines with stretch share per drop (D6) | P7 under XPBD and VBD, 60 and 30 ticks; HUD shows the share per drop; `just demo-check` passes | `just test --slow only`; `just demo-check` | station's world 10 s | engine peaks differ from PS2's by over 10%: TearStretch from the engine's numbers, gap written |
+| PS9 | Mend across pieces: relabel, retether a Fixed lattice, skip links longer than Rest x TearStretch | P9: tear then Mend gives 1 piece, the tether count before the tear; a far scrap's Mend moves no particle over U4's bound | `just test` | | U4's bound missed twice: Mend refuses across pieces and says so in its doc line |
+| PS10 | Split decision, measured: free pieces' share of the group's solve and of gathered colliders on the ladder, the tear wall and a shredder (a 64 x 64 sheet cut into 16 scraps) | Split is built only if free still pieces take over 25% of `deform.cloth` on one of the three, or a split prototype cuts the largest island's time by 20%; else closed with the numbers | `just cloth-replay-bench`; bench server per `cloth-performance.md` | 1 day to measure | under both bars: closed, in Tried and rejected |
+| PS11 | After S19: the ladder under Face mode | P7 in Face mode; torn cells are no face | `just test --slow only` | as S19 | Face mode not kept by S19: dropped |
+| PS12 | Stress tint (D5): `ShowStress` paints each vertex by its largest link's share, white to the accent at 1 | P10: off writes no Colour stream; on, the tear wall's torn edge shows the accent the tick before the tear | `just components-check`; `just test` | 0.1 ms a frame at 30 x 30 | over budget: write colours every fourth frame |
+
+Promises: P1 finder agrees and repeats; P2 finder cost; P3 determinism and old
+bits; P4 queries; P5 gather; P6 self contact; P7 the ladder; P8 drop; P9 mend;
+P10 tint.
+
+Visible slices (PS4, PS8, PS12). Actors: a server script, a client drawing its
+own cloth, the bench HUD. Settings: `TearStretch` 0 (never tears, one piece),
+1 or less (ignored as today), NaN (ignored); ball mass 0 or negative (refused by
+the bench). Walk: ClothBench ladder view, five drops, HUD reads the share each
+drop, the fifth tears, the ball falls, flaps hang.
+
+Order against `cloth-remake.md`: S14 is running and holds uncommitted edits in
+`ParticleSystem.cpp`, `ClothSystem.cpp` and the lab's `Cloth.cpp`. PS1 and PS2
+touch only lab files nobody holds (`lab/Pieces.cpp`, `Scenarios.cpp`,
+`main.cpp`, `Viewer.cpp`) and can run now. PS3 to PS9 wait for S14 to land and
+then go before S16, whose fling station shares ClothBench and its e2e clock.
+S15 and S18 do not touch what pieces touch. Only PS11 needs S19's Face mode;
+nothing else depends on it, since a cell with a torn side is no face without any
+label (K13).
+
+## Not doing
+
+- Pieces for soft bodies and strands.
+- Saving or replicating pieces or tears.
+- A round rim; it is a variant of anchors, not of pieces.
+- Sleep and GPU for scraps: both need a split (PS10) and the device never tears (K17).
+- A ClothSeam tear setting of its own.
+
+## Tried and rejected
+
+| idea | number | why | reopen when |
+|---|---|---|---|
+| Tear every substep (S3) | 12 x the cost, no better net (`ParticleSystem.cpp:133-135`) | once a step is enough | a piece finder needs per-substep labels |
