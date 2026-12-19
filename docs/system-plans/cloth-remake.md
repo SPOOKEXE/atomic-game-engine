@@ -1,7 +1,12 @@
 # Cloth remake plan
 
-**Status: proposed.** Branch: new (remake), with faster as second. Checked against
-`21d827ca6` on 2026-12-19.
+**Status: record.** Done but for two of S2's promises, the catch's rebound at
+the default net material and a free sheet's momentum, whose `[!mayfail]` cases
+(`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
+`a ball thrown at a free sheet gives it what it loses` in
+`deform/tests/ParticleSystem.cpp`) stay as its record. Planned against
+`21d827ca6` on 2026-12-19; last measured at `d4416fffc`. [M] measured, [C]
+read in code, [D] deduced, [W] from a paper.
 
 ## Goal
 
@@ -10,15 +15,15 @@ the middle stretches round the ball and takes its speed, and the ball stays in
 the net or drops out under it, instead of being rammed through or thrown back.
 Every ClothBench station proves one numbered promise and says PASS or FAIL.
 
-| budget | limit | scene, size, machine, build | today |
-|---|---|---|---|
-| anchored particle error | 0.001 studs, every step | any pinned edge, any variant | 0.0000 [M] probe A, B, C |
-| catch depth | ball stops 2.5 studs or less past the net plane | net 8 x 6, 32 x 24 particles, ball 1.6 at 15 and 40 studs/s | 15: -1.04, then thrown back; 40: breaks through [M] probe B15p, B40p |
-| rebound | 15% of entry speed or less | same | 70% [M] B15p |
-| hidden momentum | 0 position shoves a tick | any cloth with `PushParts` | every pushed part shoved [C] `ClothSystem.cpp:859-877` |
-| ClothBench cloth time | `deform.cloth` + `deform.softbody` no more than 1.1 x the baseline on the kept stations | bench server, 300 ticks unpaced, 5 runs, Ryzen 9 9900X | 11.9 ms [M] `cloth-performance.md:94`, load 29 |
-| island build | 50 us a tick | ClothBench, 31 cloths, 120 bricks | does not exist; after S6 43 to 44 us a `dev` tick [M] |
-| GPU field | 0.6 ms CPU host, 2 ms GPU a frame | 64 flags of 32 x 32 (65,536 particles), release client | 0.5 ms host per GPU solve [C] `ClothSystem.cpp:118-122` |
+| budget | limit | scene, size, machine, build | at the start | at the end | met |
+|---|---|---|---|---|---|
+| anchored particle error | 0.001 studs, every step | any pinned edge, any variant | 0.0000 [M] probe A, B, C | within 2.4e-7 in the catch case (S2) [M] | yes |
+| catch depth | ball stops 2.5 studs or less past the net plane | net 8 x 6, 32 x 24 particles, ball 1.6 at 15 and 40 studs/s | 15: -1.04, then thrown back; 40: breaks through [M] probe B15p, B40p | the ball's centre never past the plane at 15 or 40, in the case and in ClothBench's catch net (S2, S4) [M] | yes |
+| rebound | 15% of entry speed or less | same | 70% [M] B15p | ClothBench's catch net, group `Damping` 0.01: 12.7% at 15, 3.9% at 40 (S4) [M]; the case at the default material: 15.6% and 6% (S2), `[!mayfail]` [M] | in the bench; at the default material 0.6 points over |
+| hidden momentum | 0 position shoves a tick | any cloth with `PushParts` | every pushed part shoved [C] `ClothSystem.cpp:859-877` | no shove adds speed; the place the solver left a part is kept (U2). A ball and a free sheet carry 74.7 (XPBD) and 64.1 (VBD) of 50 after 30 steps, `[!mayfail]` [M] | no shove; momentum no |
+| ClothBench cloth time | `deform.cloth` + `deform.softbody` no more than 1.1 x the baseline on the kept stations | bench server, 300 ticks unpaced, 5 runs, Ryzen 9 9900X | 11.9 ms [M] `cloth-performance.md`, load 29 | the 15 kept stations alone (`ClothBenchStations`), load 1 to 4: 5.41 ms at 60 ticks, the substeps a tick the baseline took (0.45 x); 12.64 at 30 ticks with twice them (1.06 x) [M] | yes |
+| island build | 50 us a tick | ClothBench, 31 cloths, 120 bricks | does not exist | 43 to 44 us a `dev` tick (S6) [M] | yes |
+| GPU field | 0.6 ms CPU host, 2 ms GPU a frame | 64 flags of 32 x 32 (65,536 particles), release client | 0.5 ms host per GPU solve [C] `ClothSystem.cpp:118-122` | host 0.46 to 0.61 ms over 12 runs, device 0.40 to 0.64 (S7) [M] | yes |
 
 Real uses:
 1. A goal net or a cargo net that catches a thrown ball or crate and holds it.
@@ -34,6 +39,8 @@ position corrections turned into velocities; we leave its rigid integrator.
 
 ## Decisions for you
 
+Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8.
+
 | # | question | recommended | if not |
 |---|---|---|---|
 | D1 | Rewrite the particle solver from nothing, or remake what is broken? | Remake what is broken. The probe shows the pins hold to 0.0000 studs in six variants; the faults are the demo's kinematic ball, the coupling, the tear rule and the catch material. 13,378 lines of solver with bit-exact tests stay | A full rewrite adds about 10 slices and loses the measured speedups in `cloth-performance.md` (ClothBench tick 98.9 to 32.3 ms) until they are redone |
@@ -41,7 +48,8 @@ position corrections turned into velocities; we leave its rigid integrator.
 | D3 | GPU for cloth that pushes parts? | No. Cloth that touches a movable body decides the tick, and a server has no GPU (`placement` rule, `deform/AGENTS.md` last rule). The GPU gets every island with no movable body, and more settings than today | A client-only GPU cloth that pushes parts: client and server disagree on where the ball is |
 | D4 | Keep ClothBench's other stations? | Keep all 15, replace the net, add catch net, tear wall, shared ball and flag field. Baseline once, then compare | A new bench from nothing: `cloth-performance.md` and `just cloth-capture` lose every comparison |
 | D5 | Should ClothBench fail a run? | Yes: each station prints PASS or FAIL; a new `[slow]` e2e case loads it and fails on any FAIL | It stays a show piece, and nothing catches the next break |
-| D6 | One solver for cloth and rigid bodies (cloth particles as AVBD blocks)? | Not now: VBD cloth costs 7 times XPBD on the CPU (64 x 64: 12.5 ms against 1.8 ms, `cloth-performance.md:67-71`) | Islands with a ball would run in the rigid solve; the 7 x lands on every caught ball |
+| D6 | One solver for cloth and rigid bodies (cloth particles as AVBD blocks)? | Not now: VBD cloth costs 7 times XPBD on the CPU (64 x 64: 12.5 ms against 1.8 ms, `cloth-performance.md`) | Islands with a ball would run in the rigid solve; the 7 x lands on every caught ball |
+| D7 | Does a 30 tick server step cloth as a 60 tick one does? | Yes: cloth, soft body and strand `Substeps` count each 1/60 s (`SubstepsForStep`), so a tick takes as many as keep each substep within 1/(60 x Substeps) s | 10 substeps a 30 tick let a cup squeeze the tablecloth onto the table with a whole tick's weight; its cups slip 1.2 studs on the slow pull |
 
 Assumed, say if wrong:
 - "The cloth wall" is the net station (`ClothBench.luau:281-302`). No station is named wall.
@@ -49,7 +57,9 @@ Assumed, say if wrong:
 - Cloth stays simulated on both server and client from the same rows and is never sent (`cloth-performance.md:13-16`).
 - Units are world units (studs); physics comments say metres for the same numbers.
 
-## Known
+## Known at the start
+
+As of `21d827ca6`; line numbers are of that commit.
 
 | # | part | where | gives | must change |
 |---|---|---|---|---|
@@ -91,23 +101,23 @@ Counts: `wc -l mono.engine/deform/src/*` gives 13,378 lines in 43 files; `GetPar
 | U4 | How many islands and how big in ClothBench? | Sizes the job split | Count in S6 with the new counter | Any island over 50% of cloth time: split it inside (K16) | None over 50%. On ClothBench (`dev`, 300 ticks, read every 30) 73 to 75 islands; the largest 1,536 particles in 2 groups with 2 bodies (2,048 in 2 groups with 1 body at ticks 180 and 300, 1,648 in 4 groups at tick 120); the busiest island takes 13 to 31% of the summed solve time [M]. Nothing split |
 | U5 | Does `physics::OverlapBox` see a part the script moved this tick? | `SyncBroadphase` runs before `script-heartbeat` (K12): handles and posts may be a tick stale | S5 test: move a part in the heartbeat, query in `deform.cloth` | Stale: add the script-moved set from `Transform` change marks to the query | Stale. Case `a part a script moves, frees or makes in the heartbeat is met by cloth that tick`: with the index alone 16 particles stay inside each of the moved, freed and made parts [M]; with the parts written since the index was synced (`ChangedEntitiesOf`) added, none [M] |
 | U6 | What does `ClosestPointOn` cost a particle on a hull? | 2,376 particles against hulls a substep | Time 10,000 calls on one hull in a test | Over 0.2 us: hull tests only on the near list (`NearLists`) | Over. 2,281 to 2,358 ns a call on a 6 point wedge hull, 10,000 points, 5 rounds, `dev` (Debug) [M]; release not timed. Hulls, meshes and compounds still meet particles as their box |
-| U7 | What does the GPU cost at 64 x 32 x 32? | GPU field budget | `just device-cloth-bench`, rows 32x32 and 128x32 | Over 2 ms: fewer substeps on the device | open |
+| U7 | What does the GPU cost at 64 x 32 x 32? | GPU field budget | `just device-cloth-bench`, rows 32x32 and 128x32 | Over 2 ms: fewer substeps on the device | Under. The device 0.40 to 0.64 ms, the host 0.46 to 0.61 (S7) [M] |
 | U8 | Does a ball held in a net ever sleep? | Cloth never sleeps (`cloth-performance.md:150`), so a held ball keeps its island awake | S2 test: ball `Motion` after 5 s held | Awake costs only that island; accept and record | No: asleep on 0 of ticks 300 to 600, `Motion` kept, before and after S2 [M]. It rolls (U3) [M], and an impulse each tick wakes it [D]. Accepted |
-| U9 | Does a client push a replicated ball it does not own? | Client and server would disagree | Read `Simulated` on a replicated body in `mono.client/src/Replicated.cpp`; a host test with one ball | Client pushes: cloth treats parts not simulated here as kinematic | open |
+| U9 | Does a client push a replicated ball it does not own? | Client and server would disagree | Read `Simulated` on a replicated body in `mono.client/src/Replicated.cpp`; a host test with one ball | Client pushes: cloth treats parts not simulated here as kinematic | open: no slice probed it. The gather already takes mass only from a part that is dynamic and `Simulated` [C] |
 
 ## Joins
 
 | kind | from | to | what crosses | owner | when | if missing or stale |
 |---|---|---|---|---|---|---|
-| join | physics index | cloth gather (new, one path) | colliders overlapping an island's swept box | physics writes, cloth reads | `deform.cloth`, after `script-heartbeat` | U5: script-moved parts added from change marks |
+| join | physics index | cloth gather (`CollectPartColliders`, one path) | still colliders in a group's box, moving ones within 20 studs of it swept from their last frame | physics writes, cloth reads | `deform.cloth`, after `script-heartbeat` | U5: parts written since the index was synced added from change marks |
 | join | cloth | `physics::ApplyImpulse` | linear and angular impulse a body a tick | cloth writes `Motion` | end of each island, in island order | body gone or Anchored: refused, counted |
-| link | `ClothAnchor.Target` | Transform | entity handle | scene | each step | target gone: anchor dropped (`ClothSystem.cpp:1134-1138`), now counted and warned once |
-| link | anchor or collider on another cloth (K24) | that cloth's particles | lattice, tracked vertex or triangle | cloth | each step | both cloths in one island, the followed one first |
+| link | `ClothAnchor.Target` | Transform | entity handle | scene | each step | target gone: anchor dropped |
+| link | anchor or collider on another cloth (K24) | that cloth's particles | lattice, tracked vertex or triangle | cloth | each step | both cloths in one island, in entity order |
 | join | `DeformColliderGroup` | island | authored shapes (`DeformColliders.cpp:15-50`) | scene | each step | groups sharing one are one island |
 | join | MeshCloth (K23) | `physics::ApplyImpulse` | as cloth | soft body step | its finish | same rules as cloth |
 | map | GPU sheet | CPU `System` | `scene::TakeDeviceClothReturns`, `Device.Accept` (`ClothSystem.cpp:1081-1083`) | cloth | when an island gains a body | the CPU resumes from the last return; frames old, counted |
 | join | world origin | particles | `world::RegisterOriginShift("deform.cloth")` (`ClothSystem.cpp:1304`) | world | on shift | unchanged |
-| join | step capture | tests, replay bench | `test.cloth-step-capture` (`StepCapture.hpp:21`), per group | cloth | each step | captures per island after S6; replay reads both |
+| join | step capture | tests, replay bench | `test.cloth-step-capture` (`StepCapture.hpp`), per group | cloth | each step | captures stay per group |
 | join | script | lattice | `GetTornCount`, `Reset`, `GetParticles` | script | heartbeat | the PASS checks read these |
 | join | island | `ClothMayReach` | parts an island pushes | cloth | last solve | unchanged rule, island list as input |
 | map | island without movable body | GPU sheet rows (K18) | positions, links, anchors, colliders | cloth | each frame on a client | GPU gone: CPU path; result only drawn |
@@ -125,12 +135,14 @@ Shape:
 
 ```
 physics.simulation -> script-heartbeat -> deform.cloth
-  gather: swept box per cloth -> physics::OverlapBox -> colliders (+ script-moved)
-  islands: union(cloth, body) when boxes meet; union(cloth, cloth) through a shared body
-           canonical id = lowest entity; static and anchored parts join nothing
-  solve: Jobs::For over islands in id order; inside, LinkOrder shares as today
-  finish: in island id order, ApplyImpulse, no Transform writes
--> deform.softbody (ClothHandoff) -> physics.contacts
+  gather: box per group -> physics::CollidersInBox -> colliders (+ parts written since sync)
+  islands: union(group, group) through a moving part either may reach, a part
+           an anchor or deform collider rides, a shared DeformColliderGroup or
+           cloth one follows; root = lowest group; static and anchored parts join nothing
+  solve: waves, one group an island a wave in Jobs::For; every island's last
+         group in the last wave; inside a group, LinkOrder shares as before
+  finish: in island order, ApplyImpulse for speed, the solver's place for the rest
+-> deform.softbody (ClothHandoff: the last wave beside the soft bodies) -> physics.contacts
 ```
 
 A merge needs no state: islands are built fresh each tick, so two nets that catch
@@ -150,10 +162,10 @@ gate is the behaviour (P2, P3); the damping form is chosen by S1.
 
 | use | pays when | avoid | because |
 |---|---|---|---|
-| `physics::OverlapBox` | always: replaces two store walks | `store.Query` per group | O(all parts) per group (K7) |
-| `physics::ClosestPointOn` | hull, mesh, compound near cloth | box fallback for hulls | wrong shape (K8) |
+| `physics::CollidersInBox` | always: replaces two store walks | `store.Query` per group | O(all parts) per group (K7) |
+| box for hulls, meshes and compounds | until a hull test is under 0.2 us | `physics::ClosestPointOn` per particle | 2.3 us a call on `dev` (U6) |
 | union-find as in `SolveOrder.cpp` | any tick with cloth | AABB barriers (K15) | no merge, serial chains |
-| `ApplyImpulse` | each pushed body | `BulkMoveTo` | rule 7, hidden momentum (K11) |
+| `ApplyImpulse` for speed, `BulkMoveTo` only for a place that adds none | each pushed body | a shove turned into speed | rule 7, hidden momentum (K11, U2) |
 | existing XPBD, `LinkBatches`, `SelfGrid` | always | a new solver core | D1 |
 
 ## Placement
@@ -181,25 +193,25 @@ Determinism: a whole-tick state hash (S6) equal at 1, 3 and all workers. `just c
 | `cloth islands`, `cloth largest island` | island build in `deform.cloth` | count, particles | U4, S6 |
 | `cloth island build` span | same | us | island budget |
 | `cloth colliders gathered` | new gather | count a group | K7 gone |
-| `cloth shoves` | finish | count | 0 (P4) |
-| `cloth anchors dropped` | anchor step | count | link join |
-| `cloth anchor error` | anchor step | studs, max | P1 |
+| `cloth shoves` | finish | count | not built: the shove stays as a place (U2) |
+| `cloth anchors dropped` | anchor step | count | not built |
+| `cloth anchor error` | anchor step | studs, max | not built: P1 is held by the catch case |
 
-All counters on the frame graph as the existing deform spans are (`91a3531ba`).
+The built counters are on the frame graph as the existing deform spans are (`91a3531ba`).
 A hook `test.cloth-islands` (new, `test.` family, `docs/hooks.toml:106-108`) lets tests
 read the island list and a whole-tick state hash; checked by `just hooks-check`.
 
 ## Goes away
 
-| old part | keep, modernise, replace, delete | proof | in slice |
-|---|---|---|---|
-| net station, kinematic ram (K1) | replace | new stations print PASS | S4 |
-| `BulkMoveTo` shove (K11) | delete | U2, trampoline tests pass | S2 |
-| collider gather in `ClothSystem.cpp:495-603` (K7) | delete | one gather, callers listed | S5 |
-| box fallback for hulls (K8) | replace | hull test | S5 |
-| `MeetsPushed` (K15) | replace by islands | hash equal at 1, 3, all workers | S6 |
-| tether-only Fixed net | modernise (material) | P2 | S1 |
-| `cloth-performance.md` numbers | modernise | rebaselined | S8 |
+| old part | keep, modernise, replace, delete | proof | in slice | done |
+|---|---|---|---|---|
+| net station, kinematic ram (K1) | replace | new stations print PASS | S4 | replaced |
+| `BulkMoveTo` shove (K11) | delete | U2, trampoline tests pass | S2 | kept as a place that adds no speed (U2) |
+| collider gather in `ClothSystem.cpp:495-603` (K7) | delete | one gather, callers listed | S5 | deleted |
+| box fallback for hulls (K8) | replace | hull test | S5 | kept (U6) |
+| `MeetsPushed` (K15) | replace by islands | hash equal at 1, 3, all workers | S6 | replaced: `MeetsPushed` (gone), `FollowsDrawnCloth` (gone) |
+| tether-only Fixed net | modernise (material) | P2 | S1 | the catch net is the coupling's and `Damping`'s (S2, S4) |
+| `cloth-performance.md` numbers | modernise | rebaselined | S8 | rebaselined |
 
 ## Slices
 
@@ -221,6 +233,17 @@ P8 GPU field budget.
 | S7 | GPU for every island with no movable body: edge contact, `ShowParticles`, Spring on the device; flag field station (8 x 8 poles, 32 x 32 flags, gusting wind); the hidden compare case `render/tests/compute/ClothGpu.cpp:193-224` runs under `--gpu-tests` | P8; compare case within 0.25 studs | `just device-cloth-bench`; `just test --gpu-tests` | host 0.6 ms | host cost over 1 ms: keep refusals |
 | S8 | Three rounds against the budgets; `cloth-performance.md` and `deform/AGENTS.md` updated | every budget row met or the miss written with numbers | `just ab-bench`; `just cloth-replay-bench` | | a round gains under 3% |
 
+| id | status | commits | result |
+|---|---|---|---|
+| S1 | done | `3a71213d6` | U1: the rebound is the coupling, not the material; the catch case, `[!mayfail]` |
+| S2 | closed, two promises open | `6e767d54f`; probes `60db31a46`, `9faa7bed8`, `1ea45bb9b` | a part is told only the speed its contacts gave it; catch 15.6% and 6% at the default material; free-sheet momentum not held. The two `[!mayfail]` cases stay as its record; momentum-exact coupling is in Tried and rejected |
+| S3 | done | `f3ebaca37` | P5; the scrap falls 43 studs in a second |
+| S4 | done | `83fd19aaf`, `d28ddca14`, `307f36a55` | 19 stations print PASS or FAIL; `ClothBench stations pass` in 48 s on `dev`; the 30 tick tablecloth and the demo check closed in S8 |
+| S5 | done | `14449c3d7`, `b67e23121`, `b3cf81c35` | one gather, 2.9 ms a `dev` tick for 4.2; U5 stale and fixed; U6 over, hulls stay boxes |
+| S6 | done | `197803edf`, `ebeb22504` | islands; `deform.cloth` 0.38 x; build 43 to 44 us; hash equal at 1, 3, 23 workers |
+| S7 | done | `11c1457a3`, `ca7e48f04` | P8 |
+| S8 | done | `6d44f917b`, `d4416fffc` | D7; the tablecloth passes at 30 ticks; one optimisation round kept, the second under 3%; `cloth-performance.md` rebaselined |
+
 Changed from the plan: S7's gate for edge contact on the device was "edge pass at most 1.5 x the point collide pass". It is now "device edge pass total under the CPU path and within P8's GPU budget". On 64 flags of 32 x 32, three runs, device solve 0.419/0.449/0.401 ms with no poles, 0.429/0.488/0.395 with point contact, 0.627/0.568/0.580 with edge contact: the edge pass is about 0.15 ms against about 0.01 for the point pass, because it is 4 coloured dispatches a substep against 1. The CPU tick for the same flags is 6.2/6.7/5.8 ms; with the device, the host tick is 0.46 to 0.61 ms over 12 runs (1.3 to 1.5 before `DeviceGroup::Send` stopped hashing every link each tick) and the device 0.51 to 0.64 ms. Reopen when edge contact has an unordered formulation of one dispatch a substep.
 
 Changed from the plan: S3 checks the tear once a step, as the step ends, not each substep. Both pass P5 and free the scrap on the net case (`ClothSystem.cpp`, `a ball shot through a net tears it without throwing its particles`), but the substep check cost 1.03 ms a step on `dev` against 0.085 ms. A substep check would also have to drop tethers to cut-off cloth at once: kept to the step's end, they yanked the 80 studs/s XPBD scrap toward the bar and threw it 73 studs up. `GetTornCount` still counts torn cell sides only.
@@ -233,9 +256,11 @@ S2 status after S2c: not done, coupling unchanged. A velocity pass after each su
 
 S2 status after S2d: not done, coupling unchanged; S2d hit its stop of two cup failures (Tried and rejected). The entry-face normal does not apply: on the first yank tick the presses that ram an XPBD point cup (19.9 studs/s in one tick, against Coulomb's 0.15) have the same side normals at the substep's start, (-0.94 to -0.96, -0.27 to -0.34), as where they end, because that cloth was beside the cup's trailing bottom edge, never under it [M], pressed into the cup's skin by its weight [D]. Edge rows fail another way: cloth under the cup rises into it at 4 to 10 studs/s and launches it 3 to 4.4 studs/s up in one substep [M], squeezed between face contacts and the table [D]. The catch, free sheet, other deform cases and trampoline time were not run under S2d's variants. The cup limit of 1.5 stays: Coulomb friction allows under 0.12 studs here (Tried and rejected), not the 2.5 S2c worked out at 196.2 studs/s², since the case's parts fall at 9.81.
 
-S4 status: done but for the demo check's 45 s and the tablecloth on a 30 tick server. ClothBench's 19 stations each print PASS or FAIL with their measures, every threshold's comment naming its source. `ClothBench stations pass` (`[slow]`, examples) steps each station at 60 ticks a second in a world of its own on a thread of its own, chosen by the Workspace attribute `ClothBenchStations`, which keeps every other station's cloth disabled and unjudged, and stops a world at its station's verdict: 48 s on `dev` (4 m 45 s as one world), the tablecloth's and soft ball's worlds the last. With deform at 9faa7bed8 every station passes; the catch net keeps 1% of its speed a second (group `Damping` 0.01) and comes back at 12.7% from 15 studs/s and 3.9% from 40 (16.7% and 5.9% at the default 0.98; `Elasticity` 0.05 to 1 and Spring with `SpringDamping` 4 to 1000 did no better than 15.3%). On a 30 tick server for 900 ticks all 15 trampoline verdicts pass: the brick read 1.07 under the sheet was read in the heartbeat, after physics moved it and before cloth met it (it bounced off over the rim the next ticks; the old bench on the pre-remake server read the same 1 in 28), so the bench judges a brick a tick of its speed back, and the deform case `bricks fired at a trampoline from all sides never pass through it` runs at 30 ticks as well as 60. The tablecloth's slow pull still FAILs at 30 ticks, slip about 1.2 against 0.03 to 0.05, as on the pre-remake server (average 3.2 both): with 10 substeps a tick and 2 iterations a cup squeezes the cloth onto the table with a whole tick's weight, so the table's grip holds the cloth under the near cups (cup 3 told -1e-5 studs along the pull a substep where following needs +7e-4); at 60 ticks, at 30 with 20 substeps or with 8 iterations the slip is 0.01, and table friction 0.05 lets the cups ride. The threshold stays, since the cups should ride; `Substeps` counting per 1/60 s rather than per tick would make 30 ticks step as 60 do, and is left to the owner to decide. `just demo-check` on `dev` times out at 45 s at this commit: 120 frames took 63 to 72 s through it (the old bench 37 s on the client alone). The resting balls' own work is small (Overlap 1.25% and KeepStopping 0.55% of client CPU); the cost was the flushes that readied, one after another inside `deform.cloth`, every group meeting a part another group pushes (lengths, glide, rubbing and catch 52 to 84 ms a step, tear and shared 30 to 44). On the client alone, against 54 s with all stations, it takes 34.7 s without catch, tear and shared, and 47 to 49 s without any one. With S6's islands, uncommitted when measured, the client takes 41 to 42 s and demo-check 45.5 to 45.8 s, still over: the catch ball, within the 20 stud reach of moving parts, ties the catch net and tear wall into one island (moving the tear wall out of reach measured 41.6 and 44.9 s, inside the noise). Changed from the plan: the wring steps VBD whatever `SOLVER` says, its promise (no crossing) being VBD's; the soft ball is thrown up at 15 studs/s (at 70 against gravity 9.8 it left the floor); the shared ball's nets are held on three sides with their inner edges free (on pinned rows the ball rolled off one net); the flag field is judged only where it is not drawn, since reading a group's particles keeps it off the device, and a standalone client (`IsClient` false, a local player) counts as drawn; the tablecloth's slow pull is judged by each cup's slip on the cloth under it (0.03 to 0.05), not against the handle, as the cloth runs 2.9 for the handle's 2.4 while more of it drapes over the table's edge.
+S4 status: done; the demo check's 45 s and the tablecloth on a 30 tick server were closed in S8. ClothBench's 19 stations each print PASS or FAIL with their measures, every threshold's comment naming its source. `ClothBench stations pass` (`[slow]`, examples) steps each station at 60 ticks a second in a world of its own on a thread of its own, chosen by the Workspace attribute `ClothBenchStations`, which keeps every other station's cloth disabled and unjudged, and stops a world at its station's verdict: 48 s on `dev` (4 m 45 s as one world), the tablecloth's and soft ball's worlds the last. With deform at 9faa7bed8 every station passes; the catch net keeps 1% of its speed a second (group `Damping` 0.01) and comes back at 12.7% from 15 studs/s and 3.9% from 40 (16.7% and 5.9% at the default 0.98; `Elasticity` 0.05 to 1 and Spring with `SpringDamping` 4 to 1000 did no better than 15.3%). On a 30 tick server for 900 ticks all 15 trampoline verdicts pass: the brick read 1.07 under the sheet was read in the heartbeat, after physics moved it and before cloth met it (it bounced off over the rim the next ticks; the old bench on the pre-remake server read the same 1 in 28), so the bench judges a brick a tick of its speed back, and the deform case `bricks fired at a trampoline from all sides never pass through it` runs at 30 ticks as well as 60. The tablecloth's slow pull still FAILs at 30 ticks, slip about 1.2 against 0.03 to 0.05, as on the pre-remake server (average 3.2 both): with 10 substeps a tick and 2 iterations a cup squeezes the cloth onto the table with a whole tick's weight, so the table's grip holds the cloth under the near cups (cup 3 told -1e-5 studs along the pull a substep where following needs +7e-4); at 60 ticks, at 30 with 20 substeps or with 8 iterations the slip is 0.01, and table friction 0.05 lets the cups ride. The threshold stays, since the cups should ride; `Substeps` counting per 1/60 s rather than per tick (D7) makes 30 ticks step as 60 do, and S8 built it. `just demo-check` on `dev` times out at 45 s at this commit: 120 frames took 63 to 72 s through it (the old bench 37 s on the client alone). The resting balls' own work is small (Overlap 1.25% and KeepStopping 0.55% of client CPU); the cost was the flushes that readied, one after another inside `deform.cloth`, every group meeting a part another group pushes (lengths, glide, rubbing and catch 52 to 84 ms a step, tear and shared 30 to 44). On the client alone, against 54 s with all stations, it takes 34.7 s without catch, tear and shared, and 47 to 49 s without any one. With S6's islands, uncommitted when measured, the client takes 41 to 42 s and demo-check 45.5 to 45.8 s, still over: the catch ball, within the 20 stud reach of moving parts, ties the catch net and tear wall into one island (moving the tear wall out of reach measured 41.6 and 44.9 s, inside the noise). Changed from the plan: the wring steps VBD whatever `SOLVER` says, its promise (no crossing) being VBD's; the soft ball is thrown up at 15 studs/s (at 70 against gravity 9.8 it left the floor); the shared ball's nets are held on three sides with their inner edges free (on pinned rows the ball rolled off one net); the flag field is judged only where it is not drawn, since reading a group's particles keeps it off the device, and a standalone client (`IsClient` false, a local player) counts as drawn; the tablecloth's slow pull is judged by each cup's slip on the cloth under it (0.03 to 0.05), not against the handle, as the cloth runs 2.9 for the handle's 2.4 while more of it drapes over the table's edge.
 
 S6 status: done. `ClothIslands.hpp` joins a step's cloth groups by union-find (`physics/src/SolveOrder.cpp`'s, lowest group the root), rebuilt each step: a moving part (dynamic and `Simulated`) that a group's gather may meet within `SHOVE_REACH` past its margin, swept from its last frame; the nearest part above an anchor's target or a deform collider of the group's DeformColliderGroup, when it moves; a shared DeformColliderGroup; and cloth an anchor or collider follows that another group draws (was `FollowsDrawnCloth`). Static and anchored parts tie nothing. `MeetsPushed` and `FollowsDrawnCloth` are gone. Islands step in waves: each wave readies one group per island in island order, solves them in `Jobs::For` and finishes them in order, and every island's last group is in the last wave, which is the one left beside the soft bodies (`ClothMayReach` reads its pushes as before). A group that waited regathers where the others left its parts, and is built again if it was built that step. Measured on `dev`, ClothBench (the bench as of b3cf81c35), ticks 20 to 300, 3 runs each, interleaved, load 0.8 to 5.6: `deform.cloth` 32.8 to 32.9 ms a tick against 84.1 to 92.0 (0.38 x), `deform.softbody` 162 to 163 against 161 to 163, `simulation` 205 to 206 against 257 to 265, and `cloth island build` 43 to 44 us [M]. The build was 141 us until the anchor walk stopped at the nearest part, the DeformColliderGroup was read once per group, the island lists became flat and kept between steps, and the counters moved to the step's end. Every captured step is the same to the bit: 510 ClothBench and 78 Cloth step files from 600 ticks, and ClothBench's 146 verdict lines [M]. `test.cloth-islands` (server flag `--test-cloth-islands TICKS`) keeps the islands and a hash of every particle and every island part's frame and speeds: on ClothBench at ticks 100, 200 and 300 the hash is the same with 1, 3 and 23 workers [M], and the case `cloths that may reach one moving part are one island, solved alike on any pool` holds the shared ball (one island while it may reach both nets, two once it is anchored or gone), far nets apart, the hash equal on no pool, 1, 3 and every worker. Changed from the plan: inside an island groups go in entity order, as before, not the followed group first, which kept every step the same; a group following another's cloth keeps its island off the device, not every group; captures stay per group; MeshCloth chains stay soft body chains (`SoftBodySystem.cpp`) outside cloth islands. Tried and rejected: every island's first group in the first wave left the last wave small and the soft bodies waiting, `deform.cloth` 166 to 181 ms [M].
+
+S8 status: done. `SubstepsForStep` (`ParticleSystem.hpp`) gives cloth, soft bodies and strands as many substeps as keep each within 1/(60 x `Substeps`) s, never fewer than `Substeps`, with `Substeps` held to 1 to 64 and a step counted as at most 60 sixtieths; the device group takes the same count (`6d44f917b`). On a 30 tick server ClothBench's tablecloth cups slip 0.02 studs on the slow pull, not 1.12 [M]; at 60 ticks every deform case and all 588 captured steps (510 ClothBench, 78 Cloth, 600 ticks) are the same to the bit [M]. The deform case `cups on a tablecloth rest on it, ride a slow pull, stay for a yank and are never thrown` now builds ClothBench's table and runs at 30 ticks too: with a tick's substeps at 30, XPBD cups slipped 0.52 to 0.86 (limit 0.1) and a VBD edge cup moved up to 2.9 on the yank (limit 1.5) [M]; every table passes now. The wring judged at every tick counted 2 crossings on every other tick of a 30 tick server where every tick counted none, its stretch the same [M], so the bench now judges it every 1/30 s. `just demo-check` for ClothBench passes in 41.8, 42.0 and 42.0 s on `dev` (load 0.3 to 2.5, then 0.9 to 2.3 after round 1) [M]. Changed from the plan: the moving-part reach was not cut to a swept speed. The catch ball ties the catch net and tear wall because the torn wall's scraps fly far, its particle box x 1.6 to 22.9 and z -58.9 to 14.1, so the ball is inside it, not within 20 studs of it [M]; the joined island is about 6.5% of the solve and never the busiest (10 to 20%) [M], so parting it cannot shorten the tick, and a reach swept by speed could miss a part a script speeds up. Round 1 split the VBD offset self contact search into fixed shares of 32 particles or edges run side by side and joined in share order (`d4416fffc`): the wring 15.0 to 4.59 ms a replayed step; the bench server at 30 ticks, five interleaved pairs, tick 23.0 to 19.4 ms and `deform.softbody` 17.6 to 13.8, every replay hash and captured step at 30 and 60 ticks the same [M]. Shares of 16 gave 4.57, of 64 5.40 [M]. Round 2 profiled the trampoline, which the tick now waits for (12.4 ms a replayed step; without it the tick is 16.4 ms, not 19.4): its largest phase is the stretch limit, 2.5 ms, of whose batch visits 60% do work [M]; passing over a batch while none of its places moved kept the bits but took 2.59 ms for 2.53 [M], so the rounds ended. Found and left open: at 60 ticks the tablecloth's second yank, about 20 s in, moves a cup 2.54 studs (limit 1.5), on the commit before S8 too [M], and the `ClothBench stations pass` case stops at the first verdict so it does not see it; with `--wall-clock 3` the soft ball falls through the floor (Y -41.4 at 30 ticks, -38.2 at 60), before S8 too [M], its spin coming from `math.random`.
 
 Per visible slice (S4, S7):
 - Actors: server script, headless client, windowed client, free camera.
@@ -246,7 +271,7 @@ Per visible slice (S4, S7):
 
 - Cloth across a shard border (`distributed-world-sim.md:278-279` refuses it); islands are the unit it would move.
 - A GPU fixed tick, or GPU results read by the simulation (D3).
-- Cloth sleep: refused with numbers in `cloth-performance.md:150`.
+- Cloth sleep: refused with numbers in `cloth-performance.md` (Tried and refused).
 - New script API beyond what the stations need.
 
 ## Tried and rejected
@@ -259,5 +284,7 @@ Per visible slice (S4, S7):
 | S2c: S2b's carry plus a velocity pass after each substep over that substep's contacts with a pushed part (relative normal speed set to 0, shared by inverse mass), the stretch limit's and a fixed shape's stops only stopping approach (inelastic), a part that begins a step inside the cloth's thickness placed clear first (XPBD), told end speed less start speed | catch 1.03 studs/s at 15 (6.9%) and 1.27 at 40 (3.2%), anchors within 2.4e-7, never through; free sheet 49.86 (XPBD) and 57.29 (VBD); tipped brick and XPBD drawn sideways pass. Tablecloth yank, the limit's rub counted as speed: XPBD point cups slide 4.2 to 9.8 studs and 3 drop under 4.3 (to 1.28), 28 wild ticks; VBD point cups slide 36.7 to 48.6, 66 wild ticks; edge rows 2.2 to 2.9 under both. Rub counted as place: bricks drawn sideways fall through (Y -38.7 XPBD, -48.3 VBD), XPBD point cups to 27.9. Skim test leaving out the carried speed: point cups to 31 (XPBD) and 49.5 (VBD). VBD alone also fails drawn sideways (3.77 off, Y -2.5) and a 4 cm overlap (told 0.237 studs/s, limit 0.15), its pre-clear dropped because soft contacts overlap at every step start and a resting ball sank [M] | Cloth yanked under a cup's bottom edge is pushed out its side with normals 0.7 to 0.96 horizontal, and the velocity pass gives the cup the cloth's speed along them; a faster cup skims less, so it is rammed harder. Edge rows slide about as far as full Coulomb friction over the yank would carry them (about 2.5 studs at 0.89 for 0.1 s [D]); the committed coupling tells only part of it [D] | a cup's side contacts with cloth sliding under it are told apart from a push (contact normal from the shape's face, or cloth under an edge kept skimming), and the 1.5 stud cup limit is checked against Coulomb friction at the yank's friction |
 | S2d: S2c's coupling plus a skimming particle met on the face it slides along (normal square to its motion against the shape, the plane where the shape reaches furthest that way), XPBD and VBD point contacts; cloth held by a fixed shape taking back what its put back gave a part past how it left as the substep began; each part's slide in a substep capped by its friction times what the substep pressed it with | S2c base on this tree: XPBD point cups 4.6 to 31.1 studs off and one at Y 2.04, 65 wild ticks; XPBD edge 2.18 and 2.65; VBD point 38.6 to 49.5, 66 wild; VBD edge 2.54 to 2.98. First try, slide from any motion: rest broke (XPBD point Y 4.57 to 5.70, VBD up to 35.4), cups fell through (Y to -138), 246 to 372 wild ticks; one table at a time without the slide: XPBD point 2.83 and 10.2 with one cup down to Y 3.68, VBD point 13.3 to 23.6. Second try, slide only for a path longer than the thickness that the plane keeps clear of the shape: rest passes; yank XPBD point 5.6 to 26.3 (66 wild), XPBD edge 2.72 to 6.20, VBD point 20.2 to 30.3 (65 wild), VBD edge 8.1 to 13.1 (33 wild) [M]. Coulomb at the case's numbers: parts fall at 9.81 studs/s², cloth on cup sqrt(0.8 x 1) = 0.89, cup on table sqrt(1 x 0.25) = 0.5; the cloth leaves a cup after 2.4 or 5.4 of its 9 studs (0.027 or 0.06 s at 90 studs/s), so a cup leaves at no more than 8.77 x 0.06 = 0.53 studs/s and goes 0.016 + 0.53² / 9.81 = 0.05 studs; 0.12 if the cloth stayed under it all 0.1 s [D] | The ramming presses' normals were side normals as the substep began too, so no entry face gives the bottom's; the push and velocity pass then act on speed the solve made from cloth pressed 0.03 of its 0.05 thickness into a resting cup [D]. Under faces and links, and in VBD, a fixed shape's put back of squeezed cloth becomes cloth speed and part speed, which S2c's place rule covers only for point contacts held by `Grounds` [M for XPBD edge, D for VBD] | every contact kind under both solvers treats cloth squeezed between a pushable and a fixed shape as a place, and a probe of the first yank tick shows a cup gaining under 0.15 studs/s before any velocity pass |
 | Clip what a part is told by the patch of cloth under it moving apart from it | fired on 1e-4 studs of noise; free-sheet momentum 62 against 50 [M] | noise reads as contact | |
-| Stretch limit started from last substep's pulls | yanked cup 1.0 studs against 0.18 (`cloth-performance.md:146`) | drags parts | |
-| Sleep for settled cloth | 3.3 of 30 ms (`cloth-performance.md:150`) | little to gain | more than half of cloths still |
+| Stretch limit started from last substep's pulls | yanked cup 1.0 studs against 0.18 (`cloth-performance.md`) | drags parts | |
+| Sleep for settled cloth | 3.3 of 30 ms (`cloth-performance.md`) | little to gain | more than half of cloths still |
+| Moving parts' reach cut to their swept speed (S8) | not built: the catch ball lies inside the torn wall's particle box, and the joined island is 6.5% of the solve [M] | parting it cannot shorten the tick; a part a script speeds up could be missed | an island over half the solve is joined by a far part |
+| Stretch limit batches passed over while none of their places moved (S8 round 2) | same bits; the trampoline's limit 2.59 ms a step for 2.53 [M] | 60% of batch visits do work | |
