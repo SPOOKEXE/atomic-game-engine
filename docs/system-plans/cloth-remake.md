@@ -816,6 +816,72 @@ at 30 (medians of 12) for 7.1 and 4.4 before, one run each at a load near 15
 material says` pass, 14038 assertions, 5 m 29 s; `just typecheck` and `just
 hooks-check` pass [M].
 
+S19 lab probe (`c6717c47b`, `mono.complexsims`, `complexsims_bricks`): the
+engine's `FireAtTrampoline` at `StretchStrength` 1000, the bench's 10 to 120
+studs/s, carried, on the lab's copy (deform at `e5eed33a9`, so its VBD is
+the S12 one, before S13's carry, and its heap is one layer of six bricks
+that never touch, on the toy world). As in the engine, bricks pass: XPBD 4
+(60 ticks) and 3 (30) of 32, all fired at 81 to 109 studs/s, the most
+stretched link 2.47 and 2.87 x its rest; VBD 4 and 6, at 91 to 119, 0.64
+and 0.63 [M]. What Edge contact does against a part, read in the copy [C]:
+three passes each iteration, after the links: faces keep 27 points of the
+shape (a box's corners, edge middles, face middles and centre) off each
+triangle by the thickness, on the side each point was on as the substep
+began, acting on the first point a face finds and passing over one deeper
+than twice the face's own move; Stretch links are held off the shape on
+their side at the substep's start; and each particle's own test has the
+last word. Traced, brick 6 (106 studs/s, XPBD, 60 ticks) never has a
+particle inside it and its centre stays 0.22 to 0.36 over the cell under
+it while that cell stretches from 1.0 to 3.2 x its rest [M]. Stage by stage
+in tick 82's sixth substep, each iteration's link pass drags that cell's
+faces 0.24 to 0.36 studs into the brick, the face pass wins back to 0.10 to
+0.22 inside, the edge pass to 0.001 to 0.006, and the particles' pass ends
+the substep 0.046 inside [M]. From then on each substep starts with the
+brick's points on the wrong side, so the side rule keeps them there, and the
+cell, 3.5 x its rest (1.2 studs a side), slides over the brick in ticks 83
+and 84 [M]. So no sweep is missing (the side rule is the substep's sweep),
+no particle is inside (thickness against stretch is not it), and a substep's
+travel, 0.15 studs at 106 studs/s, is under the brick's half height and
+thickness, 0.23 [M]; the cause is the solve: three iterations of a stiff
+sheet against a brick of the sheet's whole mass leave its links pulling a
+stretched cell through the brick, and a cut that outlives a substep stays
+[D]. The user's Face design, a cell's quad from its corners tested against
+the shape on the side it began, is this face pass; made a stronger wall in
+the copy, the face acting on its deepest point, every point taking the side
+the shape's centre began on, and the faces run again after the particles
+(the last word): 3, 3 and 5 of 32 through alone (XPBD, 60 ticks; the last at
+8.4 x stretch and a 12.2 ms step for 2.0), centre and last 1, all three 5 and
+4 (60, 30) [M]. Not kept (Tried and rejected). More solve: 16, 18, 20, 24
+and 48 substeps let 1, 0, 0, 0 and 0 through at 60 ticks (16 to 20: 0 at
+30), the most stretched link 1.4 x at 18 to 20; 4, 5, 6 and 8 iterations 1,
+0, 1 and 0 at 60 and 2, 1, 0 at 30; thickness 0.16 1 (VBD 0); 24 substeps
+under VBD 0 at 60 [M]. Kept for the engine, as lab settings
+(`ClothSettings::FastShare`): a carried group with a moving part in reach
+takes as many substeps as keep its fastest such part, or particle at its
+last substep's speed, to a quarter of its shortest Stretch rest a substep:
+XPBD 0 and 0 of 32 at 60 and 30 ticks, the step 2138 and 3817 us against
+2033 and 4275 (means over the firing and 6 s of heap) [M]; counting the
+parts alone let 1 to 3 through [M]. The lab's VBD with it: 2 and 2; at an
+eighth to a tenth of the cell 1 and 0, at three twentieths 2 and 7 with a
+319 ms step at 30 ticks [M], so VBD waits for the engine's own VBD.
+
+The contact loss (lab, `deform::Settings::ContactBounce` and `RestSpeed`):
+a carried part's speed out of the cloth, along what its contacts pushed it
+by in a substep, is kept to `ContactBounce` of the fastest it came in on
+its last way in, its own path counted; a way in slower than `RestSpeed`
+studs/s keeps none. On P14's sheet (XPBD, carried) [M]: 0 brings the ball
+back at 0.0002 to 0.0003 of its speed from 15 and 40 at 60 and 30 ticks,
+never through, as deep as without it (3.24 and 7.53); 0.5 at 0.502 and 0.509
+to 0.529; 1, and `RestSpeed` 1 or 2 alone, at 0.8431, 0.8444, 0.8410 and
+0.8447, the same as without it to the last digit. The lab heap (six apart,
+dropped 1 stud, no firing, XPBD, 60 ticks), fastest brick at 5 and 10 s:
+`StretchStrength` 10 5.01 and 3.11, with `RestSpeed` 1 0.81 and 0.44, 2 0.68
+and 0.43, `ContactBounce` 0 0.63 and 0.42; at 100 3.25 and 1.60, 1.24 and
+0.33, 0.95 and 0.49, 0.77 and 0.33 [M]. One brick at `ContactBounce` 0 and
+100: 0.19 at 5 s, its bounce dead and its rocking left [M]. The firing with
+`FastShare` 0.25 and `RestSpeed` 1: none through, the heap's fastest at 5 s
+0.40 (60) and 0.36 (30) for 2.85 and 1.22, the step 1.14 and 1.22 x [M].
+
 Per visible slice (S16):
 - Actors: server script, headless client, windowed client, free camera.
 - Settings with ranges: `Bounciness` -1 to 1 (below 0 unset), `StretchStrength` above 0 (1e-4 the weakest), `TearStretch` 0 to 100 (0 never tears), shot speed 0 to 200 studs/s.
@@ -861,6 +927,9 @@ Per visible slice (S4, S7):
 | S14 rework, first strike: the dashpot only while a link moves away from its rest (its stretch and its stretching the same sign), so a sheet takes back its stretch freely | P14's sheet at `Bounciness` 0's ratio: XPBD 0.345 and 0.294 back, VBD 0.158 and 0.120; at ratio 1000, 5000 and 30000 XPBD 0.316, 0.311 and 0.309, never lower; VBD 0.032 at 1000 and 0.014 at 5000 only as a wall (depth 0.06 and 0.00), and at 30000 the ball leaves at 1e21 [M] | the stretch a catch stores is given back undamped [D] | |
 | S14 rework, second strike: gamma (the dashpot's seconds over the substep's) capped, and more iterations for a set Spring group | P14's sheet at `Bounciness` 0, XPBD: cap 3, 10, 30 and 100 bring the ball back at 0.826, 0.787, 0.687 and 0.453, four times the iterations changing that by 0.007 at most; uncapped with four times the iterations it comes back at 0.011 and the tipped brick and the heap pass, but XPBD tablecloth cups ride 0.0002 to 0.53 of the pull (1.5 asked) and 20 (60 ticks) and 38 (30) bricks go through the Spring trampoline; under VBD twice and four times the iterations throw cups off the Spring tablecloth at `Bounciness` 0 and 0.5, twice at 1 too [M] | a dead catch on P14's sheet needs gamma in the hundreds, and XPBD's few iterations then take back a stiff sheet's stretch too slowly to hold a load [D] | an XPBD link solve that converges a strongly damped stiff sheet in a few iterations |
 | S14 fallback search: a floor on XPBD Spring `Bounciness` | floors 0.5, 0.55, 0.6 and 0.65: 1, 1, 2 and 1 bricks through the Spring trampoline at 30 ticks; floors 0.55 to 0.84: the Spring heap moves 0.09 to 0.13 in 5 s (limit 0.08); a dashpot of ratio 1e-6, nothing to the bounce, already moves it 0.123 at 30 ticks against 0.0725 unset (0.050 and 0.041 at 60) [M] | the XPBD Spring heap's walk sits 0.0075 under its limit unset and any change to the link pass tips it [D], so no floor under the sheet's own rebound passes every rest case | the XPBD Spring heap stops walking (S19) and the first or second strike's reopen holds |
+| S19 lab: Edge's face pass made the stronger wall (the user's Face design): each face acting on the deepest of a shape's 27 points, every point on the side the shape's centre began, the faces run again after the particles, and their mixes | 32 bricks at 10 to 120 studs/s on the carried Spring trampoline, XPBD: 3, 3 and 5 through at 60 ticks (the last at 8.4 x stretch and 12.2 ms a step for 2.0), centre and last 1, deepest and centre 6 and 4 (60, 30), all three 5 and 4 [M] | the face pass already is a cell's quad tested on the side it began; bricks pass because the link pass drags a stretched cell through and a cut that outlives a substep stays, which no face rule wins back in three iterations [D] | a link solve that converges a stiff sheet against a heavy part in three iterations |
+| S19 lab: more solve for every Spring group (substeps 16 to 48, iterations 4 to 8, thickness 0.16) | XPBD through at 60 and 30 ticks: 16 substeps 1 and 0, 18 and 20 0 and 0, 24 and 48 0 at 60; 4 iterations 1 and 2, 5 0 and 1, 6 1 and 0, 8 0 at 60; thickness 0.16 1 (VBD 0) [M] | holds only at 18 substeps or more, every step of every Spring sheet paying it, where the speed-scaled substeps pay only while a fast part is near | |
+| S19 lab: substeps raised for a carried group's fastest moving part alone | 1 to 3 through of 32 [M] | the stretched sheet moving after the brick, not the brick, outruns a cell a substep | |
 | Kinematic ball through the net | 169 to 239 particles carried 18.8 studs; 13 stud snap [M] | infinite mass can only drag or tear | never for a catch |
 | A pushed part carried at its solved speed through each substep (XPBD), told the last substep's speed | catch 12.9% and 6.2%, free-sheet momentum exact, but a ball at rest rang at 0.9 to 1.4 studs/s, cups slid 1.58 to 3.55 studs on the yanked tablecloth against 1.5, and a VBD brick drawn sideways fell 26 studs [M] | rest and friction break before the catch is won | a velocity-level contact solve that rests parts without a carry |
 | S2b: the same carry under both solvers, the stretch limit's stops carried too, and the speed the scene gave the part since the cloth last told it spread over the substeps | catch 1.28 studs/s at 15 (8.5%) and 1.70 at 40 (4.3%); free-sheet momentum 49.9 (XPBD) and 56.9 (VBD, 1 iteration; 51.2 at 2); resting ball still (U3). But a brick let go touching a taut sheet (`StretchLimit` 0.02) lands at 1.85 studs/s and leaves the sheet at 2.15 with its energy kept to 0.1 J, where the committed coupling stops it dead in one tick, and it never settles in 480 ticks; turning off, `Damping` 0.01, it still flies from 0.24 to 1.30 studs, and with `StretchLimit` 0 it settles. Not carrying the limit's stops ends the flights but the catch at 15 comes back at 2.87 (19%). Bricks drawn sideways fell 21 to 70 studs, the tipped brick kept spinning at 1.4 rad/s, and the tablecloth cups passed or slid 5.5 to 16 studs as the variant changed [M] | the carried part keeps the energy the committed coupling throws away, and `KeepStopping`'s estimate of the limit's stop, carried as speed, adds energy | the stretch limit's push on a part is a velocity-level contact against cloth at its limit, and the rest cases' sheets have material damping |
