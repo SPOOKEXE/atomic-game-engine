@@ -354,6 +354,22 @@ namespace engine::deform {
 		// (Macklin, Muller and Chentanez 2016, eq. 26), VBD adds it to its own
 		// Rayleigh damping.
 		std::vector<float> LinkDampings;
+		// Per particle, its piece: the lowest particle joined to it through
+		// whole Stretch and Seam links (cloth-pieces.md). Empty until
+		// `FindPieces` first runs; once it has, a step that tears finds them
+		// again, and nothing in a step reads them. Cloth finds them as built
+		// and after a Mend; soft bodies keep none.
+		std::vector<uint32_t> Pieces;
+		// How many pieces `Pieces` names.
+		size_t PieceCount = 0;
+		// Times `FindPieces` ran since the caller last zeroed it.
+		size_t PieceFinds = 0;
+		// Where the Stretch and Seam links are in `Links`, which `FindPieces`
+		// reads in place of every link: a 128 x 128 find takes 36 us where
+		// one reading every link took 61 (the `pieces found` bench rows).
+		// Made by a find that finds it empty; whoever adds, removes or
+		// reorders links after a find empties it.
+		std::vector<uint32_t> PieceLinks;
 		// When set, each step adds where its time went and what it looked at
 		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.
 		detail::StepProfile *Profile = nullptr;
@@ -376,6 +392,13 @@ namespace engine::deform {
 		// `1 + slack`. Rebuilt with the same arguments when links tear, so a
 		// torn-off flap is not held by its old path.
 		void Tether(std::span<const uint32_t> held, float slack, bool alongLinks);
+
+		// Fills `Pieces` and `PieceCount` from the links as they are: a
+		// union-find over whole Stretch and Seam links in link order, the
+		// lower root kept, so the answer depends only on which links are
+		// whole. Shear links add nothing: a tear leaves one whole only with a
+		// whole way round it (cloth-pieces.md U1).
+		void FindPieces();
 
 		// Called after each substep with its length and how far through the
 		// step it began and ended (0 to 1), for contact the solver does not

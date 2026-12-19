@@ -204,5 +204,5 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 | `test.portal-producer-restart` | A destination server stops its portal image producer at a lease request |
 | `test.portal-acknowledgement-loss` | A source server loses the next portal lease acknowledgement |
 | `test.cloth-step-capture` | Before a cloth or soft body solver step, whose inputs are written to a directory |
-| `test.cloth-islands` | At the end of a cloth step, which keeps its islands and a hash of every particle and island part it left |
+| `test.cloth-islands` | At the end of a cloth step, which keeps its islands, a hash of every particle and island part it left, and a hash of every particle's piece |
 | `test.cloth-energy` | At the end of a cloth step, which keeps each island's energy at its start and end, its counted losses and the remainder |

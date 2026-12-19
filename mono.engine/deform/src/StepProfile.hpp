@@ -46,6 +46,8 @@ namespace engine::deform::detail {
 		Solve,
 		Pushed,
 		Duals,
+		// Cloth pieces found again after a tear.
+		Pieces,
 		Count,
 	};
 
@@ -64,6 +66,7 @@ namespace engine::deform::detail {
 		"solve",
 		"pushed",
 		"duals",
+		"pieces",
 	};
 
 	// What was looked at and what was found.

@@ -147,6 +147,9 @@ namespace engine::deform {
 		to.Accelerations = from.Accelerations;
 		to.Collides = from.Collides;
 		to.LinkDampings = from.LinkDampings;
+		to.Pieces = from.Pieces;
+		to.PieceCount = from.PieceCount;
+		to.PieceLinks = from.PieceLinks;
 	}
 
 	std::vector<StepInput> ReadSteps(const std::filesystem::path &directory) {
@@ -163,6 +166,9 @@ namespace engine::deform {
 			read(input.Delta, input.Solve, input.Colliders, input.System);
 			// Last and only when set, so a step without them keeps its bytes.
 			if (read.More()) read(input.System.LinkDampings);
+			// Pieces are not archived: a cloth's are found again from its
+			// links, so a replayed tear finds them as the step did.
+			if (input.Solve.TearLattice) input.System.FindPieces();
 			if (read.Whole()) steps.push_back(std::move(input));
 		}
 		return steps;

@@ -473,7 +473,7 @@ boundary = "Before a cloth or soft body solver step, whose inputs are written to
 [[hook]]
 family = "test"
 name = "test.cloth-islands"
-boundary = "At the end of a cloth step, which keeps its islands and a hash of every particle and island part it left"
+boundary = "At the end of a cloth step, which keeps its islands, a hash of every particle and island part it left, and a hash of every particle's piece"
 
 [[hook]]
 family = "test"

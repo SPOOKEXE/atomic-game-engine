@@ -5,7 +5,9 @@
 // Each case is a lattice hanging from its top edge over a ball it drapes on,
 // stepped at sixty hertz after a second of settling, so contact, tethers and
 // the multipliers' warm start are all in what is measured. The VBD rows run
-// on the job system and, as `serial`, with every dispatch forced inline.
+// on the job system and, as `serial`, with every dispatch forced inline. The
+// `pieces found` rows time `ParticleSystem::FindPieces` alone, which a step
+// runs only when something tore.
 
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>
@@ -87,6 +89,34 @@ namespace cloth_bench {
 		Run(side, solver, self, steps);
 		engine::parallel::SetForceSerialCompute(false);
 	}
+
+	// A lattice of `side` particles a side with every link from its middle
+	// half (by column and row) out torn: two pieces, the cut the piece
+	// finder's budget is set on (cloth-pieces.md P2). Built once a size.
+	ParticleSystem &RingCut(uint32_t side) {
+		static std::map<uint32_t, std::unique_ptr<ParticleSystem>> built;
+		auto &slot = built[side];
+		if (slot) return *slot;
+		slot = std::make_unique<ParticleSystem>();
+		LatticeShape shape;
+		shape.Columns = shape.Rows = side;
+		const Lattice lattice = BuildLattice(*slot, shape);
+		auto inside = [&](uint32_t p) {
+			const uint32_t column = (p - lattice.First) % side, row = (p - lattice.First) / side;
+			return column >= side / 4 && column < 3 * side / 4 && row >= side / 4 && row < 3 * side / 4;
+		};
+		for (Link &link : slot->Links)
+			if (inside(link.A) != inside(link.B)) link.Torn = true;
+		return *slot;
+	}
+
+	void FindPiecesOf(uint32_t side, int finds) {
+		ParticleSystem &system = RingCut(side);
+		for (int i = 0; i < finds; ++i) {
+			system.FindPieces();
+			Consume(system.PieceCount);
+		}
+	}
 }
 
 using namespace cloth_bench;
@@ -145,4 +175,20 @@ BENCH("VBD · 128 x 128", 2) {
 
 BENCH("VBD · 128 x 128 serial", 2) {
 	Serial(128, SolverKind::VBD, false, 2);
+}
+
+BENCH("pieces found · 32 x 32 cut in a ring", 200) {
+	FindPiecesOf(32, 200);
+}
+
+BENCH("pieces found · 64 x 64 cut in a ring", 100) {
+	FindPiecesOf(64, 100);
+}
+
+BENCH("pieces found · 128 x 128 cut in a ring", 50) {
+	FindPiecesOf(128, 50);
+}
+
+BENCH("pieces found · 256 x 256 cut in a ring", 20) {
+	FindPiecesOf(256, 20);
 }

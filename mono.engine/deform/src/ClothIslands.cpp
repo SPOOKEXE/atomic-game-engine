@@ -2,6 +2,8 @@
 
 #include "ClothIslands.hpp"
 
+#include "UnionFind.hpp"
+
 #include <algorithm>
 #include <numeric>
 #include <utility>
@@ -9,28 +11,13 @@
 namespace engine::deform::detail {
 
 	namespace {
-		size_t Find(std::vector<size_t> &parent, size_t group) {
-			while (parent[group] != group) {
-				parent[group] = parent[parent[group]];
-				group = parent[group];
-			}
-			return group;
-		}
-
-		// The lower root is kept, so an island's root is its lowest group.
-		void Join(std::vector<size_t> &parent, size_t a, size_t b) {
-			a = Find(parent, a);
-			b = Find(parent, b);
-			if (a != b) parent[std::max(a, b)] = std::min(a, b);
-		}
-
 		// Joins the groups of each run of equal keys in sorted `pairs`.
 		template <class Key>
 		void JoinRuns(std::vector<std::pair<Key, size_t>> &pairs, std::vector<size_t> &parent) {
 			std::sort(pairs.begin(), pairs.end());
 			for (size_t at = 1; at < pairs.size(); ++at)
 				if (pairs[at].first == pairs[at - 1].first)
-					Join(parent, pairs[at - 1].second, pairs[at].second);
+					JoinLower(parent, pairs[at - 1].second, pairs[at].second);
 		}
 	}
 
@@ -49,7 +36,7 @@ namespace engine::deform::detail {
 				bodies.emplace_back(body, group);
 			if (ties.Colliders != 0) colliders.emplace_back(ties.Colliders, group);
 			for (const size_t followed : ties.Follows)
-				if (followed < count) Join(parent, group, followed);
+				if (followed < count) JoinLower(parent, group, followed);
 		}
 		JoinRuns(bodies, parent);
 		JoinRuns(colliders, parent);
@@ -60,7 +47,7 @@ namespace engine::deform::detail {
 		islandOf.resize(count);
 		islands.Follows.clear();
 		for (size_t group = 0; group < count; ++group) {
-			const size_t root = Find(parent, group);
+			const size_t root = FindRoot(parent, group);
 			if (root == group) {
 				islandOf[group] = islands.Follows.size();
 				islands.Follows.push_back(false);

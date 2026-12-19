@@ -43,6 +43,13 @@ from the same inputs.
   on one Body are a chain in `SoftBodySystem.cpp`. The cloth step's last solve
   runs beside the soft bodies (`ClothHandoff.hpp`) only while `ClothMayReach`
   finds no soft body that may meet or read a part it pushes.
+- A find of cloth pieces (`ParticleSystem::FindPieces`, cloth-pieces.md) on a
+  step where no link changed, or a step that reads `Pieces`. Pieces are found
+  as a group is built, at the end of a step that tore, and after a `Mend`,
+  never otherwise (the `cloth piece finds` count, and the Mend case through
+  `test.cloth-islands`). Its `PieceHash` holds them equal on no pool, 1, 3
+  and every worker. The union-find is `UnionFind.hpp`'s, shared with the
+  islands; keep no third copy.
 - A wait inside that joint solve for an item not yet taken. Item 0 readies the
   soft bodies on the stepping thread and the body chains wait only for it;
   under a busy pool the caller is one of few threads, so it must not wait on

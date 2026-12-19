@@ -15,8 +15,7 @@
 // Built afresh each step, so two cloths that catch one ball join on the step
 // they may both reach it and part on the step they cannot. Static and anchored
 // parts join nothing: the caller names only bodies the physics moves. The
-// union-find is `physics/src/SolveOrder.cpp`'s: path halving, the lowest
-// index the root.
+// union-find is `UnionFind.hpp`'s, the lowest group the root.
 //
 // @tier L9 · shared
 

@@ -346,6 +346,8 @@ namespace engine::deform {
 			}
 			// Tethers come with the first `Tune`, which knows each lattice's mode.
 			state.Sewn = !seams.empty();
+			// Lattices sewn together are one piece from the start.
+			state.System.FindPieces();
 		}
 
 		bool InSpringLattice(const GroupState &state, uint32_t particle) {
@@ -935,22 +937,22 @@ namespace engine::deform {
 
 	namespace {
 		// What a group is made of, each sorted by entity.
-		struct GroupPieces {
+		struct GroupRows {
 			std::vector<ecs::Entity> Lattices, Seams, Anchors;
 		};
 
-		GroupPieces PiecesOf(ecs::Store &store, ecs::Entity group) {
-			GroupPieces pieces;
+		GroupRows RowsOf(ecs::Store &store, ecs::Entity group) {
+			GroupRows rows;
 			store.EachDescendant(group, [&](ecs::Entity e) {
-				if (store.Get<scene::ClothLattice>(e)) pieces.Lattices.push_back(e);
-				if (store.Get<scene::ClothSeam>(e)) pieces.Seams.push_back(e);
-				if (store.Get<scene::ClothAnchor>(e)) pieces.Anchors.push_back(e);
+				if (store.Get<scene::ClothLattice>(e)) rows.Lattices.push_back(e);
+				if (store.Get<scene::ClothSeam>(e)) rows.Seams.push_back(e);
+				if (store.Get<scene::ClothAnchor>(e)) rows.Anchors.push_back(e);
 			});
-			for (std::vector<ecs::Entity> *list : {&pieces.Lattices, &pieces.Seams, &pieces.Anchors})
+			for (std::vector<ecs::Entity> *list : {&rows.Lattices, &rows.Seams, &rows.Anchors})
 				std::sort(list->begin(), list->end(), [](ecs::Entity a, ecs::Entity b) {
 					return a.Id < b.Id;
 				});
-			return pieces;
+			return rows;
 		}
 
 		// Moves this world's cloth with its origin. The lattices' own rows
@@ -963,7 +965,7 @@ namespace engine::deform {
 			for (auto &[id, state] : world->Groups) {
 				const ecs::Entity group{id};
 				if (!store.Alive(group) || scene::HasOwnSpace(store, group)) continue;
-				const auto [lattices, seams, anchors] = PiecesOf(store, group);
+				const auto [lattices, seams, anchors] = RowsOf(store, group);
 				if (SignatureOf(store, group, lattices, seams, anchors) == state.Signature)
 					state.Signature = SignatureOf(store, group, lattices, seams, anchors, delta);
 				state.System.Translate(delta);
@@ -986,7 +988,7 @@ namespace engine::deform {
 			ecs::Entity Group;
 			scene::ClothGroup Row;
 			GroupState *State = nullptr;
-			GroupPieces Pieces;
+			GroupRows Rows;
 			// Its DeformColliderGroup's name, which ties it and picks its
 			// deform colliders.
 			core::Name ColliderGroup;
@@ -1014,6 +1016,8 @@ namespace engine::deform {
 			size_t Sent = 0, Solvable = 0;
 			// Colliders the groups met, summed.
 			size_t Gathered = 0;
+			// Times groups found their pieces since the last step's counts.
+			size_t PieceFinds = 0;
 			// The groups stepped and the islands made of them, whose lists
 			// go back to the world at the end.
 			std::vector<ActiveGroup> Active;
@@ -1091,17 +1095,27 @@ namespace engine::deform {
 				for (const uint64_t body : run.Islands.BodiesOf(i))
 					island.Bodies.push_back(ecs::Entity{body});
 				bodies.insert(bodies.end(), island.Bodies.begin(), island.Bodies.end());
-				for (const size_t group : run.Islands.GroupsOf(i))
+				for (const size_t group : run.Islands.GroupsOf(i)) {
 					island.Particles += run.Active[group].State->System.Count();
+					island.Pieces += run.Active[group].State->System.PieceCount;
+				}
 				island.SolveNanoseconds = solved[i];
 			}
 			std::sort(bodies.begin(), bodies.end(), [](ecs::Entity a, ecs::Entity b) { return a.Id < b.Id; });
 			record.Hash = StateHash(store, world, bodies);
+			record.PieceHash = 1469598103934665603ull;
+			for (const auto &[id, state] : world.Groups) {
+				const std::vector<uint32_t> &pieces = state.System.Pieces;
+				record.PieceHash = Mix(record.PieceHash, &id, sizeof(id));
+				record.PieceHash = Mix(record.PieceHash, pieces.data(), pieces.size() * sizeof(uint32_t));
+			}
+			record.PieceFinds = run.PieceFinds;
 			const int64_t every = detail::IslandHook.Value();
 			if (every > 0 && record.Tick % uint64_t(every) == 0) {
-				size_t largest = 0;
+				size_t largest = 0, pieces = 0;
 				uint64_t total = 0, busiest = 0;
 				for (size_t i = 0; i < record.Islands.size(); ++i) {
+					pieces += record.Islands[i].Pieces;
 					total += record.Islands[i].SolveNanoseconds;
 					busiest = std::max(busiest, record.Islands[i].SolveNanoseconds);
 					if (record.Islands[i].Particles > record.Islands[largest].Particles) largest = i;
@@ -1112,7 +1126,8 @@ namespace engine::deform {
 				const ClothIsland *big = record.Islands.empty() ? nullptr : &record.Islands[largest];
 				ENGINE_INFO(
 					"cloth islands at tick {}: {} islands, the largest {} particles in {} groups with {} "
-					"bodies and {:.1f}% of {:.3f} ms solving, the busiest {:.1f}%; state hash {:016x}",
+					"bodies and {:.1f}% of {:.3f} ms solving, the busiest {:.1f}%; state hash {:016x}; "
+					"{} pieces, found {} times, piece hash {:016x}",
 					record.Tick,
 					record.Islands.size(),
 					big ? big->Particles : 0,
@@ -1121,7 +1136,10 @@ namespace engine::deform {
 					share(big ? big->SolveNanoseconds : 0),
 					double(total) / 1e6,
 					share(busiest),
-					record.Hash
+					record.Hash,
+					pieces,
+					record.PieceFinds,
+					record.PieceHash
 				);
 			}
 			world.Record = std::move(record);
@@ -1200,10 +1218,17 @@ namespace engine::deform {
 			world.Solvable = run.Solvable;
 			world.LeftSpeeds = std::move(run.Left);
 			scene::SetDeviceCloth(store, std::move(run.DeviceParts));
-			size_t particles = 0, links = 0;
+			size_t particles = 0, links = 0, pieces = 0;
 			for (const PendingStep &step : run.Pending) {
 				particles += step.State->System.Count();
 				links += step.State->System.Links.size();
+				pieces += step.State->System.PieceCount;
+			}
+			// A group not stepped (disabled, or built empty) keeps its finds
+			// for the step it next takes part in.
+			for (const PendingStep &step : run.Pending) {
+				run.PieceFinds += step.State->System.PieceFinds;
+				step.State->System.PieceFinds = 0;
 			}
 			core::FrameGraph::Count(
 				"cloth groups", core::ProfileCategory::Cloth, static_cast<double>(run.Pending.size())
@@ -1217,6 +1242,12 @@ namespace engine::deform {
 			core::FrameGraph::Count("cloth links", core::ProfileCategory::Cloth, static_cast<double>(links));
 			core::FrameGraph::Count(
 				"cloth colliders gathered", core::ProfileCategory::Cloth, static_cast<double>(run.Gathered)
+			);
+			core::FrameGraph::Count(
+				"cloth pieces", core::ProfileCategory::Cloth, static_cast<double>(pieces)
+			);
+			core::FrameGraph::Count(
+				"cloth piece finds", core::ProfileCategory::Cloth, static_cast<double>(run.PieceFinds)
 			);
 			size_t largest = 0;
 			for (size_t i = 0; i < run.Islands.Count(); ++i) {
@@ -1307,7 +1338,7 @@ namespace engine::deform {
 				if (!lattices) {
 					lattices.emplace();
 					for (size_t k = 0; k < active.size(); ++k)
-						for (const ecs::Entity lattice : active[k].Pieces.Lattices)
+						for (const ecs::Entity lattice : active[k].Rows.Lattices)
 							lattices->emplace(lattice.Id, k);
 				}
 				return *lattices;
@@ -1405,15 +1436,14 @@ namespace engine::deform {
 		active.reserve(groups.size());
 		for (const ecs::Entity group : groups) {
 			const scene::ClothGroup settingsRow = *store.Get<scene::ClothGroup>(group);
-			GroupPieces pieces = PiecesOf(store, group);
+			GroupRows rows = RowsOf(store, group);
 
 			GroupState &state = world.Groups[group.Id];
-			const uint64_t signature =
-				SignatureOf(store, group, pieces.Lattices, pieces.Seams, pieces.Anchors);
+			const uint64_t signature = SignatureOf(store, group, rows.Lattices, rows.Seams, rows.Anchors);
 			bool built = false;
 			if (signature != state.Signature) {
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
-				Build(store, state, pieces.Lattices, pieces.Seams, pieces.Anchors);
+				Build(store, state, rows.Lattices, rows.Seams, rows.Anchors);
 				state.Signature = signature;
 				built = true;
 			}
@@ -1433,7 +1463,7 @@ namespace engine::deform {
 			entry.Group = group;
 			entry.Row = settingsRow;
 			entry.State = &state;
-			entry.Pieces = std::move(pieces);
+			entry.Rows = std::move(rows);
 			if (const auto *colliderGroup = store.Get<scene::DeformColliderGroup>(group))
 				entry.ColliderGroup = colliderGroup->Group;
 			entry.Built = built;
@@ -1479,7 +1509,7 @@ namespace engine::deform {
 			GroupState &state = *entry.State;
 			if (waited && entry.Built) {
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
-				Build(store, state, entry.Pieces.Lattices, entry.Pieces.Seams, entry.Pieces.Anchors);
+				Build(store, state, entry.Rows.Lattices, entry.Rows.Seams, entry.Rows.Anchors);
 			}
 #if ENGINE_TEST_HOOKS
 			// Null unless the meter is on for this step.
@@ -1777,10 +1807,13 @@ namespace engine::deform {
 		if (slot == nullptr) return std::nullopt;
 		const_cast<GroupState *>(group)->Asked = true;
 		const auto &positions = group->System.Positions;
+		const size_t count = size_t(slot->Grid.Columns) * slot->Grid.Rows;
+		const auto &pieces = group->System.Pieces;
 		return LatticeParticles{
-			std::span(positions.data() + slot->Grid.First, size_t(slot->Grid.Columns) * slot->Grid.Rows),
+			std::span(positions.data() + slot->Grid.First, count),
 			slot->Grid.Columns,
 			slot->Grid.Rows,
+			pieces.empty() ? std::span<const uint32_t>() : std::span(pieces.data() + slot->Grid.First, count),
 		};
 	}
 
@@ -1944,6 +1977,7 @@ namespace engine::deform {
 		if (any) {
 			slot->TornSeen = SIZE_MAX;
 			++group->Edits;
+			group->System.FindPieces();
 		}
 		return mended;
 	}

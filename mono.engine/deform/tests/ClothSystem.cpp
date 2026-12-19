@@ -77,6 +77,31 @@ namespace {
 				deform::StepCloth(Store, 1.0f / 60.0f, present);
 		}
 	};
+
+#if ENGINE_TEST_HOOKS
+	// `test.cloth-islands` armed for one scope.
+	struct Watch {
+		Watch() {
+			deform::WatchClothIslands();
+		}
+		~Watch() {
+			deform::UnwatchClothIslands();
+		}
+	};
+#endif
+
+	// The distinct pieces the particles of a group's only lattice name,
+	// each checked to be the lowest particle of its own piece.
+	std::vector<uint32_t> PieceIds(std::span<const uint32_t> pieces) {
+		std::vector<uint32_t> ids(pieces.begin(), pieces.end());
+		std::sort(ids.begin(), ids.end());
+		ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+		for (uint32_t p = 0; p < pieces.size(); ++p) {
+			CHECK(pieces[p] <= p);
+			CHECK(pieces[pieces[p]] == pieces[p]);
+		}
+		return ids;
+	}
 }
 
 TEST_CASE("an anchored lattice hangs from its top edge and follows its target", "[deform]") {
@@ -298,10 +323,26 @@ TEST_CASE("a pinned particle stays where it is placed, and a reset lets it go", 
 }
 
 TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[deform]") {
+#if ENGINE_TEST_HOOKS
+	// Pieces are found as the group is built, on a step that tears and
+	// after a Mend, and on no other step.
+	Watch watch;
+	auto finds = [](const ecs::Store &store) { return deform::ClothIslandsOf(store)->PieceFinds; };
+#endif
 	Scene world;
 	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 1.5f;
 	world.Run(1, true);
+#if ENGINE_TEST_HOOKS
+	CHECK(finds(world.Store) == 1);
+#endif
+	// A step that may tear but does not finds nothing.
+	world.Run(1, true);
+#if ENGINE_TEST_HOOKS
+	CHECK(finds(world.Store) == 0);
+#endif
 	CHECK(deform::TornLinks(world.Store, world.Lattice) == 0);
+	// Whole, it is one piece, named by its first particle.
+	CHECK(PieceIds(deform::ParticlesOf(world.Store, world.Lattice)->Pieces) == std::vector<uint32_t>{0});
 	const core::Vector3 home = deform::ParticlesOf(world.Store, world.Lattice)->Positions[2];
 	REQUIRE(deform::Pin(world.Store, world.Lattice, 2, 0, true));
 	REQUIRE(deform::Place(world.Store, world.Lattice, 2, 0, core::Vector3(0, -10, 0)));
@@ -309,15 +350,24 @@ TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[defo
 	const size_t torn = deform::TornLinks(world.Store, world.Lattice);
 	CHECK(torn > 0);
 	CHECK(world.Store.Get<scene::EditableMesh>(world.Lattice)->Indices.size() < 5 * 5 * 2 * 3 * 2);
+	// The particle dragged off is a piece apart from the anchored corner's.
+	const auto pieces = deform::ParticlesOf(world.Store, world.Lattice)->Pieces;
+	CHECK(PieceIds(pieces).size() > 1);
+	CHECK(pieces[2] != pieces[0]);
 	REQUIRE(deform::Place(world.Store, world.Lattice, 2, 0, home));
 	REQUIRE(deform::Pin(world.Store, world.Lattice, 2, 0, false));
 	CHECK(deform::Mend(world.Store, world.Lattice) == torn);
 	CHECK(deform::TornLinks(world.Store, world.Lattice) == 0);
+	CHECK(PieceIds(deform::ParticlesOf(world.Store, world.Lattice)->Pieces) == std::vector<uint32_t>{0});
 	// The neighbours it dragged are still far off, so stop tearing before
 	// stepping, and the whole sheet draws again.
 	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 0.0f;
 	world.Run(1, true);
 	CHECK(world.Store.Get<scene::EditableMesh>(world.Lattice)->Indices.size() == 5 * 5 * 2 * 3 * 2);
+#if ENGINE_TEST_HOOKS
+	// The Mend's find, counted with the step after it.
+	CHECK(finds(world.Store) == 1);
+#endif
 }
 
 namespace {
@@ -1036,6 +1086,34 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	if (speed > 50.0f) CHECK(scrap > 0);
 	CHECK(nearest > 0.5f);
 	CHECK(highest < -4.0f);
+
+	// The engine's pieces: each particle's is the lowest particle it reaches
+	// over whole cell sides (a lattice alone has no seams), walked here from
+	// each particle in turn. A scrap punched out is a piece of its own.
+	const uint32_t count = uint32_t(particles->Positions.size());
+	std::vector<std::vector<uint32_t>> sides(count);
+	for (const deform::Link &link : deform::LinksOf(store, net))
+		if (!link.Torn && link.Kind == deform::LinkKind::Stretch) {
+			sides[link.A].push_back(link.B);
+			sides[link.B].push_back(link.A);
+		}
+	std::vector<uint32_t> lowest(count, UINT32_MAX);
+	for (uint32_t start = 0; start < count; ++start) {
+		if (lowest[start] != UINT32_MAX) continue;
+		lowest[start] = start;
+		std::vector<uint32_t> open{start};
+		while (!open.empty()) {
+			const uint32_t p = open.back();
+			open.pop_back();
+			for (const uint32_t q : sides[p])
+				if (lowest[q] == UINT32_MAX) {
+					lowest[q] = start;
+					open.push_back(q);
+				}
+		}
+	}
+	CHECK(std::vector<uint32_t>(particles->Pieces.begin(), particles->Pieces.end()) == lowest);
+	if (speed > 50.0f) CHECK(PieceIds(particles->Pieces).size() > 1);
 }
 
 namespace {
@@ -2338,14 +2416,6 @@ namespace {
 		}
 	};
 
-	struct Watch {
-		Watch() {
-			deform::WatchClothIslands();
-		}
-		~Watch() {
-			deform::UnwatchClothIslands();
-		}
-	};
 }
 
 TEST_CASE("cloths that may reach one moving part are one island, solved alike on any pool", "[deform]") {
@@ -2410,6 +2480,37 @@ TEST_CASE("cloths that may reach one moving part are one island, solved alike on
 	CHECK(hash(1u) == alone);
 	CHECK(hash(3u) == alone);
 	CHECK(hash(0u) == alone);
+
+	// With the nets tearing under the ball, which slits them, and a particle
+	// of the first dragged far off its middle, which frees a scrap: the same
+	// pieces and the same state whatever the pool.
+	auto torn = [](std::optional<unsigned> workers) {
+		PoolOf pool(workers);
+		IslandWorld again;
+		for (const ecs::Entity sheet : again.NetSheets)
+			again.Store.GetMutable<scene::ClothLattice>(sheet)->TearStretch = 1.1f;
+		deform::ClothIslandRecord last;
+		size_t finds = 0;
+		for (int tick = 0; tick < 60; ++tick) {
+			if (tick == 30) {
+				REQUIRE(deform::Pin(again.Store, again.NetSheets[0], 3, 6, true));
+				REQUIRE(deform::Place(again.Store, again.NetSheets[0], 3, 6, core::Vector3(-2, -10, 0)));
+			}
+			last = again.Tick();
+			finds += last.PieceFinds;
+		}
+		const deform::ClothIsland *nets = IslandWorld::IslandOf(last, again.Nets[0]);
+		INFO(finds << " finds, " << (nets ? nets->Pieces : 0) << " pieces in the first net's island");
+		CHECK(deform::TornLinks(again.Store, again.NetSheets[0]) > 0);
+		CHECK(deform::TornLinks(again.Store, again.NetSheets[1]) > 0);
+		REQUIRE(nets != nullptr);
+		CHECK(nets->Pieces > nets->Groups.size());
+		return std::pair(last.Hash, last.PieceHash);
+	};
+	const std::pair<uint64_t, uint64_t> tornAlone = torn(std::nullopt);
+	CHECK(torn(1u) == tornAlone);
+	CHECK(torn(3u) == tornAlone);
+	CHECK(torn(0u) == tornAlone);
 }
 namespace {
 	// The most the steps of a closed island may make, summed from its start,

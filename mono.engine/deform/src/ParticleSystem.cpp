@@ -9,6 +9,7 @@
 #include "ShapeCodes.hpp"
 #include "StepEnergy.hpp"
 #include "StepProfile.hpp"
+#include "UnionFind.hpp"
 
 #include <engine/core/Assert.hpp>
 #include <engine/core/math/Segments.hpp>
@@ -498,8 +499,31 @@ namespace engine::deform {
 			Energy->Fresh = true;
 			Energy->Nanoseconds += detail::Elapsed(began);
 		}
+		if (torn > 0 && !Pieces.empty()) {
+			const PhaseTimer timer(Profile, StepPhase::Pieces);
+			FindPieces();
+		}
 		if (torn > 0 && !TetherHeld.empty()) Retether();
 		return torn;
+	}
+
+	void ParticleSystem::FindPieces() {
+		if (PieceLinks.empty())
+			for (uint32_t l = 0; l < uint32_t(Links.size()); ++l)
+				if (Links[l].Kind == LinkKind::Stretch || Links[l].Kind == LinkKind::Seam)
+					PieceLinks.push_back(l);
+		const uint32_t count = uint32_t(Positions.size());
+		Pieces.resize(count);
+		std::iota(Pieces.begin(), Pieces.end(), 0u);
+		for (const uint32_t l : PieceLinks) {
+			ENGINE_ASSERT(Links[l].Kind == LinkKind::Stretch || Links[l].Kind == LinkKind::Seam);
+			if (!Links[l].Torn) detail::JoinLower(Pieces, Links[l].A, Links[l].B);
+		}
+		detail::Flatten(Pieces);
+		PieceCount = 0;
+		for (uint32_t i = 0; i < count; ++i)
+			PieceCount += Pieces[i] == i ? 1 : 0;
+		++PieceFinds;
 	}
 
 	float

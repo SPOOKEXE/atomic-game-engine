@@ -52,6 +52,10 @@ namespace engine::deform {
 		std::span<const Vector3> Positions;
 		uint32_t Columns = 0;
 		uint32_t Rows = 0;
+		// Each particle's piece, named by the lowest particle in it counted
+		// over the whole group, since a piece may run on through a seam: two
+		// particles share one while whole Stretch and Seam links join them.
+		std::span<const uint32_t> Pieces;
 	};
 
 	// Nullopt until the lattice's group has stepped once, or when `lattice`
@@ -121,6 +125,9 @@ namespace engine::deform {
 		// The parts the physics moves that tie it, by ascending entity id.
 		std::vector<ecs::Entity> Bodies;
 		size_t Particles = 0;
+		// Its groups' pieces: sets of particles still held together by whole
+		// Stretch and Seam links.
+		size_t Pieces = 0;
 		// Its groups' solves, summed: worker time, not the step's.
 		uint64_t SolveNanoseconds = 0;
 	};
@@ -133,6 +140,12 @@ namespace engine::deform {
 		// then each island part's frame and velocities, as the step left
 		// them. Two runs agree on it only if every step agreed to the bit.
 		uint64_t Hash = 0;
+		// Every group's piece of each particle, group by group: equal for
+		// two runs only if the same links tore.
+		uint64_t PieceHash = 0;
+		// How many times groups found their pieces since the last step's
+		// record: once a build, a step that tore or a Mend, else none.
+		size_t PieceFinds = 0;
 	};
 
 	// Arms `test.cloth-islands`: each world's cloth step keeps its islands,
