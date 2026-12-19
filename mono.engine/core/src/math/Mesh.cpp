@@ -80,13 +80,33 @@ namespace engine::core::math::mesh {
 		std::span<const uint32_t> weld
 	) {
 		std::vector<Vector3> sums(positions.size());
-		const auto slot = [&](uint32_t vertex) { return vertex < weld.size() ? weld[vertex] : vertex; };
+		// Plain floats over raw pointers, the same arithmetic in the same
+		// order as `(b - a).Cross(c - a)`: a drawn cloth's normals are summed
+		// every step, and on `dev` the calls per triangle were most of it.
+		const size_t count = positions.size(), welded = weld.size();
+		const Vector3 *at = positions.data();
+		const uint32_t *corners = triangles.data();
+		const uint32_t *slots = weld.data();
+		Vector3 *into = sums.data();
 		for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
-			const uint32_t a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
-			if (a >= positions.size() || b >= positions.size() || c >= positions.size()) continue;
-			const Vector3 face = (positions[b] - positions[a]).Cross(positions[c] - positions[a]);
-			for (const uint32_t corner : {slot(a), slot(b), slot(c)})
-				if (corner < sums.size()) sums[corner] = sums[corner] + face;
+			const uint32_t a = corners[t], b = corners[t + 1], c = corners[t + 2];
+			if (a >= count || b >= count || c >= count) continue;
+			const float abX = at[b].X - at[a].X, abY = at[b].Y - at[a].Y, abZ = at[b].Z - at[a].Z;
+			const float acX = at[c].X - at[a].X, acY = at[c].Y - at[a].Y, acZ = at[c].Z - at[a].Z;
+			const float x = abY * acZ - abZ * acY;
+			const float y = abZ * acX - abX * acZ;
+			const float z = abX * acY - abY * acX;
+			const uint32_t three[3] = {
+				a < welded ? slots[a] : a,
+				b < welded ? slots[b] : b,
+				c < welded ? slots[c] : c,
+			};
+			for (const uint32_t corner : three)
+				if (corner < count) {
+					into[corner].X = into[corner].X + x;
+					into[corner].Y = into[corner].Y + y;
+					into[corner].Z = into[corner].Z + z;
+				}
 		}
 		return sums;
 	}

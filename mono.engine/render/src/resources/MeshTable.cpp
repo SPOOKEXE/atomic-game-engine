@@ -585,14 +585,21 @@ namespace engine::render {
 		if (patch.Count == 0) return true;
 
 		const size_t base = static_cast<size_t>(entry.Whole.VertexOffset);
-		for (size_t record = 0; record < patch.Count; record++) {
-			assets::MeshVertex &vertex = HostVertices[base + patch.First + record];
-			if (!patch.Positions.empty())
-				std::copy_n(patch.Positions.data() + record * 3, 3, vertex.Position);
-			if (!patch.Normals.empty()) std::copy_n(patch.Normals.data() + record * 3, 3, vertex.Normal);
-			if (!patch.TexCoords.empty())
-				std::copy_n(patch.TexCoords.data() + record * 2, 2, vertex.TexCoord);
-		}
+		// A stream at a time over raw pointers: a drawn cloth's mesh is
+		// patched whole every frame.
+		assets::MeshVertex *patched = HostVertices.data() + base + patch.First;
+		if (const float *from = patch.Positions.data(); !patch.Positions.empty())
+			for (size_t record = 0; record < patch.Count; record++)
+				for (int axis = 0; axis < 3; axis++)
+					patched[record].Position[axis] = from[record * 3 + axis];
+		if (const float *from = patch.Normals.data(); !patch.Normals.empty())
+			for (size_t record = 0; record < patch.Count; record++)
+				for (int axis = 0; axis < 3; axis++)
+					patched[record].Normal[axis] = from[record * 3 + axis];
+		if (const float *from = patch.TexCoords.data(); !patch.TexCoords.empty())
+			for (size_t record = 0; record < patch.Count; record++)
+				for (int axis = 0; axis < 2; axis++)
+					patched[record].TexCoord[axis] = from[record * 2 + axis];
 		const size_t firstRecord = size_t(entry.AttributeFirst) + patch.First;
 		for (size_t channel = 0; channel < patch.Attributes.size(); channel++) {
 			if (patch.Attributes[channel].empty()) continue;

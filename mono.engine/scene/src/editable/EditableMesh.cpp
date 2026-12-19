@@ -1602,14 +1602,38 @@ namespace engine::scene {
 		} else {
 			floats.resize(written * width);
 			if (written != 0) std::memcpy(floats.data(), bytes.data(), bytes.size());
-			for (const float value : floats)
-				if (!std::isfinite(value)) return false;
+			const float *value = floats.data();
+			for (size_t at = 0; at < floats.size(); at++)
+				if (!std::isfinite(value[at])) return false;
 		}
 		if (written == 0) return true;
 
-		const auto float3 = [&](size_t record) {
-			return core::Vector3{floats[record * 3], floats[record * 3 + 1], floats[record * 3 + 2]};
-		};
+		// Positions and normals, the streams a drawn cloth writes every step,
+		// compared and written as plain floats over raw pointers: on `dev`
+		// the calls per record were most of the write.
+		if (stream == EditableVertexStream::Position || stream == EditableVertexStream::Normal) {
+			const float *in = floats.data();
+			const core::Vector3 *was =
+				(stream == EditableVertexStream::Position ? held->Positions : held->Normals).data() + first;
+			bool same = true;
+			for (size_t record = 0; record < written && same; record++)
+				same = was[record].X == in[record * 3] && was[record].Y == in[record * 3 + 1] &&
+					   was[record].Z == in[record * 3 + 2];
+			if (same) return true;
+			EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
+			core::Vector3 *to =
+				(stream == EditableVertexStream::Position ? mesh->Positions : mesh->Normals).data() + first;
+			for (size_t record = 0; record < written; record++) {
+				to[record].X = in[record * 3];
+				to[record].Y = in[record * 3 + 1];
+				to[record].Z = in[record * 3 + 2];
+			}
+			mesh->Signature = 0;
+			mesh->Revision++;
+			NoteStreams(*mesh, EditableStreamBit(stream), first, static_cast<uint32_t>(first + written));
+			return true;
+		}
+
 		const auto float4 = [&](size_t record) {
 			return EditableAttribute{
 				floats[record * 4], floats[record * 4 + 1], floats[record * 4 + 2], floats[record * 4 + 3]
@@ -1621,12 +1645,6 @@ namespace engine::scene {
 		for (size_t record = 0; record < written && same; record++) {
 			const size_t vertex = first + record;
 			switch (stream) {
-			case EditableVertexStream::Position:
-				same = held->Positions[vertex] == float3(record);
-				break;
-			case EditableVertexStream::Normal:
-				same = held->Normals[vertex] == float3(record);
-				break;
 			case EditableVertexStream::UV:
 				same = held->UVs[vertex] == core::Vector2{floats[record * 2], floats[record * 2 + 1]};
 				break;
@@ -1653,12 +1671,6 @@ namespace engine::scene {
 		for (size_t record = 0; record < written; record++) {
 			const size_t vertex = first + record;
 			switch (stream) {
-			case EditableVertexStream::Position:
-				mesh->Positions[vertex] = float3(record);
-				break;
-			case EditableVertexStream::Normal:
-				mesh->Normals[vertex] = float3(record);
-				break;
 			case EditableVertexStream::UV:
 				mesh->UVs[vertex] = core::Vector2{floats[record * 2], floats[record * 2 + 1]};
 				break;
@@ -1707,7 +1719,6 @@ namespace engine::scene {
 		if (written == 0) return true;
 
 		const bool welded = held->Welds.size() == vertices;
-		const auto point = [&](uint32_t vertex) { return welded ? held->Welds[vertex] : vertex; };
 		// Triangles at the end that touch none of the range add nothing to it.
 		size_t used = held->Indices.size();
 		const auto outside = [&](uint32_t vertex) { return vertex < first || vertex >= first + written; };
@@ -1723,14 +1734,23 @@ namespace engine::scene {
 		std::vector<core::Vector3> normals(
 			held->Normals.begin() + first, held->Normals.begin() + first + written
 		);
+		// Raw pointers and plain floats: a drawn cloth recalculates its sheet
+		// every step, and on `dev` the calls per vertex were most of it.
 		bool changed = false;
+		const core::Vector3 *summed = sums.data();
+		const uint32_t *welds = welded ? held->Welds.data() : nullptr;
+		core::Vector3 *out = normals.data();
 		for (size_t record = 0; record < written; record++) {
-			const core::Vector3 &sum = sums[point(static_cast<uint32_t>(first + record))];
+			const uint32_t vertex = static_cast<uint32_t>(first + record);
+			const core::Vector3 &sum = summed[welds != nullptr ? welds[vertex] : vertex];
 			const float length = std::sqrt(sum.X * sum.X + sum.Y * sum.Y + sum.Z * sum.Z);
 			if (!(length > 0.0f) || !std::isfinite(length)) continue;
-			const core::Vector3 normal{sum.X / length, sum.Y / length, sum.Z / length};
-			if (normals[record] == normal) continue;
-			normals[record] = normal;
+			const float x = sum.X / length, y = sum.Y / length, z = sum.Z / length;
+			core::Vector3 &normal = out[record];
+			if (normal.X == x && normal.Y == y && normal.Z == z) continue;
+			normal.X = x;
+			normal.Y = y;
+			normal.Z = z;
 			changed = true;
 		}
 		if (!changed) return true;

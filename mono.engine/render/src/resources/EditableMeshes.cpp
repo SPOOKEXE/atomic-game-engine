@@ -379,13 +379,16 @@ namespace engine::render {
 			std::vector<float> normals;
 			std::vector<float> texCoords;
 			std::array<std::vector<float>, engine::scene::EDITABLE_ATTRIBUTE_CHANNELS> channels;
+			// Raw pointers: a drawn cloth's mesh is patched whole every frame.
 			const auto vector3 = [&](const std::vector<engine::core::Vector3> &from,
 									 std::vector<float> &into) {
 				into.resize(count * 3);
+				const engine::core::Vector3 *source = from.data() + first;
+				float *target = into.data();
 				for (size_t record = 0; record < count; record++) {
-					into[record * 3] = from[first + record].X;
-					into[record * 3 + 1] = from[first + record].Y;
-					into[record * 3 + 2] = from[first + record].Z;
+					target[record * 3] = source[record].X;
+					target[record * 3 + 1] = source[record].Y;
+					target[record * 3 + 2] = source[record].Z;
 				}
 			};
 			MeshVertexPatch patch;
