@@ -113,9 +113,10 @@ namespace engine::scene {
 		// Velocity kept per second.
 		float Damping = 0.98f;
 		// Below 0, unset: Damping steps as typed. 0 to 1, the share of its
-		// speed a ball thrown into a catch net at 15 studs a second comes back
-		// with; it replaces Damping by a measured table, clamped to the band
-		// Damping reaches (deform's `Bounciness.hpp`).
+		// speed a ball thrown into the cloth at 15 studs a second comes back
+		// with, by measured tables clamped to the band each reaches (deform's
+		// `Bounciness.hpp`): with a Fixed lattice it replaces Damping, on
+		// Spring lattices it damps each link's stretching.
 		float Bounciness = -1.0f;
 		// Distance kept from parts and, with SelfCollision, from itself.
 		float Thickness = 0.05f;

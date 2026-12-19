@@ -2770,30 +2770,78 @@ TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", "[def
 	CheckFling(scene::ClothSolver::VBD, true, false);
 }
 
-// Expected to fail (cloth-remake.md S13): carried, VBD makes no energy on the
-// sheet but brings the ball back at 0.66 of its speed, its stabilisation
-// taking out each substep's lag of the soft links as position only.
+// P15 and P14 at Bounciness 1 on one solver (cloth-remake.md S14): P14's sheet
+// at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60 and 30 ticks, a ball thrown at
+// 15 and 40 studs/s. Bounciness 1 brings it back at 0.7 of its speed or more,
+// stretching the sheet to twice its rest or more at 15; 0 at 0.05 or less; a
+// higher Bounciness never slower; and at 15 within 0.03 of Bounciness held to
+// what the sheet reaches (the ends of `Bounciness.hpp`'s Spring tables).
+// Every throw is held with its edges within 0.001 and makes no energy (P13).
+namespace {
+	void CheckSpringBounciness(scene::ClothSolver solver) {
+		const bool vbd = solver == scene::ClothSolver::VBD;
+		const float low = 0.022f, high = vbd ? 0.708f : 0.843f;
+		for (const int rate : {60, 30})
+			for (const float speed : {15.0f, 40.0f}) {
+				float last = 0.0f;
+				for (const float bounciness : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+					NetThrow how = FlingSheet(solver, rate);
+					how.Bounciness = bounciness;
+					const NetCatch flung = ThrowIntoNet(speed, how);
+					const float rebound = flung.Rebound / speed;
+					INFO(
+						"solver " << int(solver) << " at " << rate << " ticks, " << speed
+								  << " studs/s, Bounciness " << bounciness << ": back at " << rebound
+								  << ", stretch " << flung.Stretch << ", depth " << flung.Depth
+								  << (flung.Through ? ", through" : "") << ", anchors " << flung.AnchorError
+								  << ", made " << (flung.Remainder + flung.Before) / flung.Entry
+								  << " of the entry"
+					);
+					if (bounciness == 1.0f) {
+						CHECK(rebound >= 0.7f);
+						if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
+					}
+					if (bounciness == 0.0f) CHECK(rebound <= 0.05f);
+					if (speed < 20.0f) CHECK(std::abs(rebound - std::clamp(bounciness, low, high)) <= 0.03f);
+					CHECK(rebound >= last);
+					CHECK_FALSE(flung.Through);
+					CHECK(flung.AnchorError < 0.001f);
+					CHECK(flung.Judged);
+					CHECK(flung.Remainder + flung.Before <= 0.01 * flung.Entry);
+					last = rebound;
+				}
+			}
+	}
+}
+
+TEST_CASE("a Spring sheet's Bounciness is how fast a ball thrown into it comes back", "[deform][slow]") {
+	CheckSpringBounciness(scene::ClothSolver::XPBD);
+}
+
+// Unset, VBD brings the ball back at 0.66 of its speed (S13); its P14 is
+// kept at Bounciness 1, which steps an elastic VBD sheet at 1.5 times its
+// substeps (S14).
 TEST_CASE(
-	"a ball thrown into an elastic sheet comes back as its material says under VBD",
-	"[deform][slow][!mayfail]"
+	"a Spring sheet's Bounciness is how fast a ball thrown into it comes back under VBD", "[deform][slow]"
 ) {
-	CheckFling(scene::ClothSolver::VBD, false, true);
+	CheckSpringBounciness(scene::ClothSolver::VBD);
 }
 
 // S13's probe (cloth-remake.md): the fling case's P14 sheet under one solver
 // (`MONO_FLING_SOLVER` XPBD or VBD, VBD by default), at `MONO_FLING_SUBSTEPS`
-// substeps when set, a row a tick rate and speed. Hidden: it prints and judges
-// nothing.
+// substeps and `MONO_FLING_BOUNCINESS` when set, a row a tick rate and speed.
+// Hidden: it prints and judges nothing.
 TEST_CASE("fling probe: P14's sheet by tick rate and speed", "[.][fling-probe]") {
 	const char *named = std::getenv("MONO_FLING_SOLVER");
-	const scene::ClothSolver solver = named != nullptr && std::string(named) == "XPBD"
-										  ? scene::ClothSolver::XPBD
-										  : scene::ClothSolver::VBD;
+	const scene::ClothSolver solver =
+		named != nullptr && std::string(named) == "XPBD" ? scene::ClothSolver::XPBD : scene::ClothSolver::VBD;
 	const char *substeps = std::getenv("MONO_FLING_SUBSTEPS");
 	for (const int rate : {60, 30})
 		for (const float speed : {15.0f, 40.0f}) {
 			NetThrow how = FlingSheet(solver, rate);
 			if (substeps != nullptr) how.Substeps = std::atoi(substeps);
+			if (const char *bounciness = std::getenv("MONO_FLING_BOUNCINESS"))
+				how.Bounciness = float(std::atof(bounciness));
 			const NetCatch flung = ThrowIntoNet(speed, how);
 			std::printf(
 				"| %d | %g | back %.3f | stretch %.2f | depth %.2f | %s | anchors %.1e | R %+.3f (before "

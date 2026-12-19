@@ -293,6 +293,7 @@ namespace engine::deform {
 		const PlaneSource &planes
 	) {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
+		ENGINE_ASSERT(LinkDampings.empty() || LinkDampings.size() == Links.size());
 		const int substeps =
 			std::clamp(settings.Substeps, 1, MAX_SUBSTEPS_PER_SIXTIETH * MAX_SIXTIETHS_PER_STEP);
 		const float h = dt / float(substeps);
@@ -313,7 +314,7 @@ namespace engine::deform {
 
 		if (!Order) Order = std::make_unique<detail::LinkOrder>();
 		if (settings.Solver != SolverKind::VBD) {
-			Order->Links.Follow(Links, false);
+			Order->Links.Follow(Links, false, LinkDampings);
 			Order->Tethers.Follow(Tethers, false);
 		}
 		if (settings.StretchLimit > 0.0f) Order->Limited.Follow(Links, true);
@@ -657,12 +658,14 @@ namespace engine::deform {
 		Pushes.assign(n * colliders.size(), 0.0f);
 		ResetMultipliers();
 		Order->Ready(*this, Weights);
-		if (Order->LinksReady) Order->Links.Begin(h2);
-		if (Order->TethersReady) Order->Tethers.Begin(h2);
+		if (Order->LinksReady) Order->Links.Begin(h);
+		if (Order->TethersReady) Order->Tethers.Begin(h);
+		if (Order->LinksReady && Order->Links.Damped())
+			detail::ToPlaces(Previous, Order->Before, Order->Shares);
 		predicting.reset();
 		const bool apart = colliders.empty() && Volumes.empty() && Clusters.empty() && PullApart(settings);
 		for (int iteration = 0; !apart && iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
-			PullLinks(h2);
+			PullLinks(h);
 			ProjectShapes(h2);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
@@ -711,7 +714,7 @@ namespace engine::deform {
 			[&](size_t begin, size_t end) {
 				for (uint32_t share = uint32_t(begin); share < end; ++share)
 					for (int iteration = 0; iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
-						Order->Links.Pull(places, share);
+						Order->Links.Pull(places, Order->Before, share);
 						if (!Tethers.empty()) Order->Tethers.Tether(places, share);
 					}
 			},
@@ -721,15 +724,17 @@ namespace engine::deform {
 		return true;
 	}
 
-	void ParticleSystem::PullLinks(float h2) {
+	void ParticleSystem::PullLinks(float h) {
 		// Four at a time where the order allows it, else one after another: the
 		// same answer either way.
 		std::optional<PhaseTimer> pulling(std::in_place, Profile, StepPhase::Links);
+		const float h2 = h * h;
 		std::vector<detail::Place4> &places = Order->Places;
+		const bool damped = !LinkDampings.empty();
 		const bool together = Order->LinksReady, tethered = Order->TethersReady && !Tethers.empty();
 		if (together) {
 			detail::ToPlaces(Positions, places, Order->Shares);
-			Order->Links.Pull(places);
+			Order->Links.Pull(places, Order->Before);
 		} else {
 			for (size_t l = 0; l < Links.size(); ++l) {
 				const Link &link = Links[l];
@@ -744,6 +749,15 @@ namespace engine::deform {
 				const float alpha = link.Compliance / h2;
 				float &lambda = LinkLambdas[l];
 				float dl = (-c - alpha * lambda) / (w + alpha);
+				if (damped && LinkDampings[l] > 0.0f) {
+					// Macklin, Muller and Chentanez 2016, eq. 26: the dashpot's
+					// gamma is its seconds over the substep's, against the
+					// link's stretching since the substep began.
+					const float gamma = LinkDampings[l] / h;
+					const Vector3 moved = d - (Previous[link.B] - Previous[link.A]);
+					const float stretching = moved.Dot(d) / length;
+					dl = (-c - alpha * lambda - gamma * stretching) / ((1.0f + gamma) * w + alpha);
+				}
 				if (link.Kind == LinkKind::Tether) {
 					// Only pulls: the multiplier never pushes the ends apart.
 					const float total = std::min(lambda + dl, 0.0f);

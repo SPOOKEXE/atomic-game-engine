@@ -99,13 +99,16 @@ namespace engine::deform::detail {
 		return order;
 	}
 
-	void LinkBatches::Follow(std::span<const Link> links, bool stretchOnly) {
+	void LinkBatches::Follow(std::span<const Link> links, bool stretchOnly, std::span<const float> dampings) {
 		static_assert(std::is_trivially_copyable_v<Link>);
 		if (StretchOnly == stretchOnly && links.size() == Links.size() &&
-			(links.empty() || std::memcmp(links.data(), Links.data(), links.size_bytes()) == 0))
+			(links.empty() || std::memcmp(links.data(), Links.data(), links.size_bytes()) == 0) &&
+			dampings.size() == Dampings.size() &&
+			(dampings.empty() || std::memcmp(dampings.data(), Dampings.data(), dampings.size_bytes()) == 0))
 			return;
 		StretchOnly = stretchOnly;
 		Links.assign(links.begin(), links.end());
+		Dampings.assign(dampings.begin(), dampings.end());
 		Ordered = false;
 	}
 
@@ -172,6 +175,8 @@ namespace engine::deform::detail {
 		Weights.assign(weights.begin(), weights.end());
 		Ordered = true;
 		Batches.clear();
+		Seconds.clear();
+		Gammas.clear();
 		H2 = 0.0f;
 
 		// How many links must come before each, one after another.
@@ -224,6 +229,7 @@ namespace engine::deform::detail {
 					batch.Weight[k] = 1.0f;
 				}
 				Batches.push_back(batch);
+				if (!Dampings.empty()) Seconds.emplace_back();
 				filled.push_back(0);
 				next.push_back(at);
 			}
@@ -237,6 +243,7 @@ namespace engine::deform::detail {
 			batch.Weight[k] = batch.WeightA[k] + batch.WeightB[k];
 			batch.Rest[k] = link.Rest;
 			batch.Compliance[k] = link.Compliance;
+			if (!Dampings.empty()) Seconds[at].V[k] = Dampings[held[o]];
 			if (link.Kind == LinkKind::Tether) {
 				batch.Tether[k] = 1;
 				batch.AnyTether = true;
@@ -245,25 +252,49 @@ namespace engine::deform::detail {
 			if (b) after[link.B] = at + 1;
 		}
 		ShareStart.resize(shares + 1, uint32_t(Batches.size()));
+		Gammas.resize(Seconds.size());
 		Pays = float(held.size()) >= LEAST_FILL * float(Batches.size());
 	}
 
-	void LinkBatches::Begin(float h2) {
+	void LinkBatches::Begin(float h) {
+		const float h2 = h * h;
 		for (Batch &batch : Batches) {
 			if (h2 != H2) (Four::Load(batch.Compliance) / Four::Of(h2)).Store(batch.Alpha);
 			Four::Of(0.0f).Store(batch.Lambda);
 		}
+		for (size_t b = 0; b < Seconds.size(); ++b)
+			(Four::Load(Seconds[b].V) / Four::Of(h)).Store(Gammas[b].V);
 		H2 = h2;
 	}
 
-	void LinkBatches::Pull(std::vector<Place4> &places, std::span<Batch> batches) {
-		const Four zero = Four::Of(0.0f), least = Four::Of(1e-9f), back = Four::Of(-1.0f);
-		for (Batch &batch : batches) {
+	void LinkBatches::Pull(
+		std::vector<Place4> &places,
+		const std::vector<Place4> &previous,
+		std::span<Batch> batches,
+		std::span<const Lanes> gammas
+	) {
+		const Four zero = Four::Of(0.0f), one = Four::Of(1.0f), least = Four::Of(1e-9f),
+				   back = Four::Of(-1.0f);
+		for (size_t b = 0; b < batches.size(); ++b) {
+			Batch &batch = batches[b];
 			const Gather ends(places.data(), batch.A, batch.B);
 			const Four length = Four::Sqrt(ends.Squared());
 			const Four alpha = Four::Load(batch.Alpha), lambda = Four::Load(batch.Lambda);
 			const Four c = length - Four::Load(batch.Rest);
-			Four change = (c * back - alpha * lambda) / (Four::Load(batch.Weight) + alpha);
+			Four change;
+			if (gammas.empty()) [[likely]]
+				change = (c * back - alpha * lambda) / (Four::Load(batch.Weight) + alpha);
+			else {
+				// As `ParticleSystem::PullLinks` one by one: the dashpot against
+				// the link's stretching since the substep began.
+				const Gather before(previous.data(), batch.A, batch.B);
+				const Four gamma = Four::Load(gammas[b].V);
+				const Four stretching = ((ends.X - before.X) * ends.X + (ends.Y - before.Y) * ends.Y +
+										 (ends.Z - before.Z) * ends.Z) /
+										length;
+				change = (c * back - alpha * lambda - gamma * stretching) /
+						 ((one + gamma) * Four::Load(batch.Weight) + alpha);
+			}
 			if (batch.AnyTether) [[unlikely]] {
 				float changes[4], lambdas[4];
 				change.Store(changes);

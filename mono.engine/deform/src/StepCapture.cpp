@@ -102,6 +102,10 @@ namespace engine::deform {
 			bool Whole() const {
 				return bool(File);
 			}
+			// Whether the file goes on past what was read.
+			bool More() {
+				return File && File.peek() != std::char_traits<char>::eof();
+			}
 
 		  private:
 			template <typename Value> void Read(Value &value) {
@@ -142,6 +146,7 @@ namespace engine::deform {
 		to.Clusters = from.Clusters;
 		to.Accelerations = from.Accelerations;
 		to.Collides = from.Collides;
+		to.LinkDampings = from.LinkDampings;
 	}
 
 	std::vector<StepInput> ReadSteps(const std::filesystem::path &directory) {
@@ -156,6 +161,8 @@ namespace engine::deform {
 			input.Name = path.stem().string();
 			StepReader read(path);
 			read(input.Delta, input.Solve, input.Colliders, input.System);
+			// Last and only when set, so a step without them keeps its bytes.
+			if (read.More()) read(input.System.LinkDampings);
 			if (read.Whole()) steps.push_back(std::move(input));
 		}
 		return steps;
@@ -198,6 +205,7 @@ namespace engine::deform::detail {
 			CaptureDirectory() / (name + "." + std::to_string(owner.Id) + "." + place + ".step")
 		);
 		write(dt, settings, std::vector<Collider>(colliders.begin(), colliders.end()), system);
+		if (!system.LinkDampings.empty()) write(system.LinkDampings);
 	}
 #else
 	void WriteStep(

@@ -346,6 +346,13 @@ namespace engine::deform {
 		// Per particle, whether colliders push it (and its links and faces) out;
 		// empty means every particle collides. Self collision ignores it.
 		std::vector<uint8_t> Collides;
+		// Per link, seconds of damping on its stretching speed, solved with
+		// the link (a dashpot beside the spring, its force that many seconds
+		// of the link's stiffness times its speed); empty means none. Set only
+		// by a Spring lattice's `Bounciness` (cloth-remake.md S14). XPBD
+		// solves it in the link's own update (Macklin, Muller and Chentanez
+		// 2016, eq. 26), VBD adds it to its own Rayleigh damping.
+		std::vector<float> LinkDampings;
 		// When set, each step adds where its time went and what it looked at
 		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.
 		detail::StepProfile *Profile = nullptr;
@@ -433,8 +440,8 @@ namespace engine::deform {
 			float to,
 			const PlaneSource &planes
 		);
-		// One XPBD pass over links, then tethers.
-		void PullLinks(float h2);
+		// One XPBD pass over links, then tethers, in substeps of `h`.
+		void PullLinks(float h);
 		// Every such pass of a substep at once for each share of a system whose
 		// shares nothing joins, or false where there is but one.
 		bool PullApart(const Settings &settings);

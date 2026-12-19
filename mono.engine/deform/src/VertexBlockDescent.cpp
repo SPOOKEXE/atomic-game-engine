@@ -1072,7 +1072,13 @@ namespace engine::deform {
 			Vector3 force = (state.Inertia[i] - x) * inertia;
 			const Vector3 movedHere = x - state.Start[i];
 			const float damping = RAYLEIGH_SECONDS / h;
-			auto pull = [&](const Link &link, const Dual &dual, bool tether) {
+			// A link's damping a substep: a set `LinkDampings` adds its own
+			// seconds to Rayleigh's.
+			const bool damped = !LinkDampings.empty();
+			auto dampingOf = [&](uint32_t l) {
+				return damped ? (RAYLEIGH_SECONDS + LinkDampings[l]) / h : damping;
+			};
+			auto pull = [&](const Link &link, const Dual &dual, bool tether, float damping) {
 				const uint32_t j = link.A == i ? link.B : link.A;
 				// From A to B, the constraint's own direction.
 				const Vector3 d = Positions[link.B] - Positions[link.A];
@@ -1130,12 +1136,14 @@ namespace engine::deform {
 								Four::Of(movedHere.Y);
 				const Four rz = pz - each([&](const LinkEnd &end) { return state.Start[end.Other].Z; }) -
 								Four::Of(movedHere.Z);
-				const Four along = tension + Four::Of(damping) * stiffness * (nx * rx + ny * ry + nz * rz);
+				const Four lanes = damped ? each([&](const LinkEnd &end) { return dampingOf(end.Link); })
+										  : Four::Of(damping);
+				const Four along = tension + lanes * stiffness * (nx * rx + ny * ry + nz * rz);
 
 				// Each link's force, then what AddOuter and AddAcross add to
 				// the diagonal and to the rest of the Hessian.
 				const Four none = Four::Of(0.0f);
-				const Four outer = stiffness * Four::Of(1.0f + damping);
+				const Four outer = stiffness * (damped ? Four::Of(1.0f) + lanes : Four::Of(1.0f + damping));
 				const Four across = Four::Max(tension, none) / length;
 				const Four inward = none - across;
 				Four pulls[4] = {nx * along, ny * along, nz * along, across};
@@ -1173,12 +1181,15 @@ namespace engine::deform {
 					continue;
 				}
 				const Link &link = Links[end->Link];
-				if (!link.Torn) pull(link, state.LinkDuals[end->Link], link.Kind == LinkKind::Tether);
+				if (!link.Torn)
+					pull(
+						link, state.LinkDuals[end->Link], link.Kind == LinkKind::Tether, dampingOf(end->Link)
+					);
 				++end;
 			}
 			for (uint32_t k = state.TetherStart[i]; k < state.TetherStart[i + 1]; ++k) {
 				const uint32_t l = state.TetherItems[k];
-				pull(Tethers[l], state.TetherDuals[l], true);
+				pull(Tethers[l], state.TetherDuals[l], true, damping);
 			}
 			for (uint32_t k = state.AnchorStart[i]; k < state.AnchorStart[i + 1]; ++k) {
 				const uint32_t a = state.AnchorItems[k];

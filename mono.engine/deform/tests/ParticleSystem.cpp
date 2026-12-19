@@ -1098,16 +1098,25 @@ TEST_CASE("links solved four at a time answer as one after another, to the bit",
 		links.back().Torn = random() % 10 == 0;
 	}
 	links.push_back({7, 8, 0.5f, 0.0f, LinkKind::Stretch});
-	constexpr float H2 = 1e-4f, RELAX = 1.85f;
+	constexpr float H = 0.01f, H2 = H * H, RELAX = 1.85f;
+	// Every other link with a dashpot of up to 0.05 s, and the substep begun
+	// from places near the start, so damped links have stretching to resist.
+	std::vector<float> dampings(links.size());
+	for (size_t l = 0; l < links.size(); l += 2)
+		dampings[l] = between(0.0f, 0.05f);
+	std::vector<Vector3> begun(COUNT);
+	for (uint32_t i = 0; i < COUNT; ++i)
+		begun[i] = start[i] + Vector3(between(-0.1f, 0.1f), between(-0.1f, 0.1f), between(-0.1f, 0.1f));
 
-	auto batched = [&](bool stretchOnly, auto &&pass) {
+	auto batched = [&](bool stretchOnly, std::span<const float> damp, auto &&pass) {
 		detail::LinkBatches batches;
-		batches.Follow(links, stretchOnly);
+		batches.Follow(links, stretchOnly, damp);
 		REQUIRE(batches.Ready(weights));
-		batches.Begin(H2);
-		std::vector<detail::Place4> places;
+		batches.Begin(H);
+		std::vector<detail::Place4> places, previous;
 		detail::ToPlaces(start, places);
-		pass(batches, places);
+		detail::ToPlaces(begun, previous);
+		pass(batches, places, previous);
 		std::vector<Vector3> out(COUNT);
 		detail::FromPlaces(places, out);
 		return out;
@@ -1123,40 +1132,72 @@ TEST_CASE("links solved four at a time answer as one after another, to the bit",
 				const Vector3 d = p[link.B] - p[link.A];
 				const float length = detail::ParticleLength(d);
 				if (length < 1e-9f) continue;
-				const float by = change(link, length, wa + wb, lambdas[l]);
+				const float by = change(l, d, length, wa + wb, lambdas[l]);
 				p[link.A] = p[link.A] - d * by * wa;
 				p[link.B] = p[link.B] + d * by * wb;
 			}
 		return p;
 	};
+	auto pull = [](detail::LinkBatches &batches,
+				   std::vector<detail::Place4> &places,
+				   const std::vector<detail::Place4> &previous) {
+		for (int pass = 0; pass < 4; ++pass)
+			batches.Pull(places, previous);
+	};
+	// `ParticleSystem::PullLinks` one by one, with `damp`'s dashpots.
+	auto pulled = [&](std::span<const float> damp) {
+		return alone(false, [&](size_t l, const Vector3 &d, float length, float w, float &lambda) {
+			const Link &link = links[l];
+			const float alpha = link.Compliance / H2;
+			float by = (-(length - link.Rest) - alpha * lambda) / (w + alpha);
+			if (!damp.empty() && damp[l] > 0.0f) {
+				const float gamma = damp[l] / H;
+				const float stretching = (d - (begun[link.B] - begun[link.A])).Dot(d) / length;
+				by = (-(length - link.Rest) - alpha * lambda - gamma * stretching) /
+					 ((1.0f + gamma) * w + alpha);
+			}
+			if (link.Kind == LinkKind::Tether) by = std::min(lambda + by, 0.0f) - lambda;
+			lambda += by;
+			return by / length;
+		});
+	};
 
-	CHECK(batched(false, [](detail::LinkBatches &batches, std::vector<detail::Place4> &places) {
-			  for (int pass = 0; pass < 4; ++pass)
-				  batches.Pull(places);
-		  }) == alone(false, [&](const Link &link, float length, float w, float &lambda) {
-			  const float alpha = link.Compliance / H2;
-			  float by = (-(length - link.Rest) - alpha * lambda) / (w + alpha);
-			  if (link.Kind == LinkKind::Tether) by = std::min(lambda + by, 0.0f) - lambda;
-			  lambda += by;
-			  return by / length;
-		  }));
-	CHECK(batched(false, [](detail::LinkBatches &batches, std::vector<detail::Place4> &places) {
-			  for (int pass = 0; pass < 4; ++pass)
-				  batches.Tether(places);
-		  }) == alone(false, [](const Link &link, float length, float w, float &lambda) {
-			  const float by = std::min(lambda + (-(length - link.Rest)) / w, 0.0f) - lambda;
-			  lambda += by;
-			  return by / length;
-		  }));
-	CHECK(batched(true, [&](detail::LinkBatches &batches, std::vector<detail::Place4> &places) {
-			  batches.BeginLimit(0.0f);
-			  for (int pass = 0; pass < 4; ++pass)
-				  batches.Limit(places, RELAX, 0.0f);
-		  }) == alone(true, [&](const Link &link, float length, float w, float &pull) {
-			  const float before = pull;
-			  pull = std::max(0.0f, before + RELAX * (length - link.Rest));
-			  return (before - pull) / (length * w);
-		  }));
+	CHECK(batched(false, {}, pull) == pulled({}));
+	CHECK(batched(false, dampings, pull) == pulled(dampings));
+	CHECK(pulled(dampings) != pulled({}));
+	CHECK(
+		batched(
+			false,
+			{},
+			[](detail::LinkBatches &batches,
+			   std::vector<detail::Place4> &places,
+			   const std::vector<detail::Place4> &) {
+				for (int pass = 0; pass < 4; ++pass)
+					batches.Tether(places);
+			}
+		) == alone(false, [&](size_t l, const Vector3 &, float length, float w, float &lambda) {
+			const float by = std::min(lambda + (-(length - links[l].Rest)) / w, 0.0f) - lambda;
+			lambda += by;
+			return by / length;
+		})
+	);
+	CHECK(
+		batched(
+			true,
+			{},
+			[&](detail::LinkBatches &batches,
+				std::vector<detail::Place4> &places,
+				const std::vector<detail::Place4> &) {
+				batches.BeginLimit(0.0f);
+				for (int pass = 0; pass < 4; ++pass)
+					batches.Limit(places, RELAX, 0.0f);
+			}
+		) == alone(true, [&](size_t l, const Vector3 &, float length, float w, float &pull) {
+			const float before = pull;
+			pull = std::max(0.0f, before + RELAX * (length - links[l].Rest));
+			return (before - pull) / (length * w);
+		})
+	);
 }
 
 TEST_CASE("links of a mesh in colours are every link once, a short chain deep", "[deform]") {

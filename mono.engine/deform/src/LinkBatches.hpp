@@ -11,6 +11,9 @@
 //     batches.Follow(links, stretchOnly);         // as a step begins
 //     if (batches.Ready(weights)) { ... }         // as a substep begins
 //
+// A link may carry a dashpot (`ParticleSystem::LinkDampings`), solved with it
+// as the one-by-one pass does.
+//
 // Not ready means too few links could go together to be worth it (one rope, a
 // star), and the caller solves them one by one.
 //
@@ -37,10 +40,11 @@ namespace engine::deform::detail {
 
 	class LinkBatches {
 	  public:
-		// Notes the links as they are now: the order is worked out again when
+		// Notes the links as they are now, with each one's dashpot seconds
+		// (`dampings`, empty for none): the order is worked out again when
 		// they are not as they were. `stretchOnly` leaves every kind but
 		// Stretch out.
-		void Follow(std::span<const Link> links, bool stretchOnly);
+		void Follow(std::span<const Link> links, bool stretchOnly, std::span<const float> dampings = {});
 
 		// Whether the links are in order for these weights already.
 		bool Current(std::span<const float> weights) const;
@@ -55,16 +59,27 @@ namespace engine::deform::detail {
 			Ordered = false;
 		}
 
-		// Zeroes every multiplier and reads the compliances for a substep of
-		// `h2` seconds squared.
-		void Begin(float h2);
-		// One pass over links that hold their rest length with a compliance, of
-		// every share or of one.
-		void Pull(std::vector<Place4> &places) {
-			Pull(places, Batches);
+		// Zeroes every multiplier and reads the compliances and dashpots for
+		// a substep of `h` seconds.
+		void Begin(float h);
+		// Whether any link followed has a dashpot, so `Pull` reads `previous`.
+		bool Damped() const {
+			return !Dampings.empty();
 		}
-		void Pull(std::vector<Place4> &places, uint32_t share) {
-			Pull(places, Of(share));
+		// One pass over links that hold their rest length with a compliance, of
+		// every share or of one. `previous` holds each particle's place as the
+		// substep began, read only when `Damped`.
+		void Pull(std::vector<Place4> &places, const std::vector<Place4> &previous) {
+			Pull(places, previous, Batches, Gammas);
+		}
+		void Pull(std::vector<Place4> &places, const std::vector<Place4> &previous, uint32_t share) {
+			const uint32_t at = ShareStart[share], count = ShareStart[share + 1] - at;
+			Pull(
+				places,
+				previous,
+				Of(share),
+				Gammas.empty() ? std::span<const Lanes>() : std::span<const Lanes>(Gammas).subspan(at, count)
+			);
 		}
 		// One pass over links that only pull, past their rest, with none.
 		void Tether(std::vector<Place4> &places) {
@@ -94,14 +109,24 @@ namespace engine::deform::detail {
 			uint32_t Tether[4];
 			bool AnyTether = false;
 		};
+		// Four floats, one a lane of a batch.
+		struct alignas(16) Lanes {
+			float V[4] = {};
+		};
 		void Order(std::span<const float> weights, std::span<const uint32_t> shareOf, uint32_t shares);
-		static void Pull(std::vector<Place4> &places, std::span<Batch> batches);
+		static void Pull(
+			std::vector<Place4> &places,
+			const std::vector<Place4> &previous,
+			std::span<Batch> batches,
+			std::span<const Lanes> gammas
+		);
 		static void Tether(std::vector<Place4> &places, std::span<Batch> batches);
 		std::span<Batch> Of(uint32_t share) {
 			return std::span(Batches).subspan(ShareStart[share], ShareStart[share + 1] - ShareStart[share]);
 		}
 
 		std::vector<Link> Links;
+		std::vector<float> Dampings;
 		std::vector<float> Weights;
 		bool StretchOnly = false;
 		bool Ordered = false;
@@ -109,6 +134,9 @@ namespace engine::deform::detail {
 		float H2 = 0.0f;
 		// Share by share, from `ShareStart[share]`.
 		std::vector<Batch> Batches;
+		// By batch, only when `Damped`: each lane's dashpot seconds, and
+		// those over the substep's (Macklin's gamma).
+		std::vector<Lanes> Seconds, Gammas;
 		std::vector<uint32_t> ShareStart;
 	};
 
@@ -131,6 +159,8 @@ namespace engine::deform::detail {
 		LinkBatches Links, Tethers, Limited;
 		bool LinksReady = false, TethersReady = false;
 		std::vector<Place4> Places;
+		// Each particle's place as the substep began, for damped links.
+		std::vector<Place4> Before;
 		std::vector<uint32_t> ShareOf;
 		uint32_t Shares = 1;
 	};

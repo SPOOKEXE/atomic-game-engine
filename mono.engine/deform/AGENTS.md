@@ -67,6 +67,17 @@ from the same inputs.
   and rewrite them. The `[slow]` case `a ClothGroup's Bounciness is how fast a
   ball thrown into its net comes back` holds them within 0.03. Below 0 it is
   unset and the row's `Damping` steps as typed, to the bit.
+- A change that moves P14's Spring sheet's rebound with `Bounciness.hpp`'s
+  Spring tables left as they were. On Spring lattices a set `Bounciness` puts a
+  dashpot on each link (`ParticleSystem::LinkDampings`, a damping ratio from
+  those tables) and steps a VBD group of only Spring lattices at 1.5 times its
+  substeps; the tables are the hidden `fling probe: P14's sheet by tick rate
+  and speed` readings, and the `[slow]` cases `a Spring sheet's Bounciness is
+  how fast a ball thrown into it comes back` (and `... under VBD`) hold them
+  within 0.03. XPBD solves the dashpot in the link's own update, one by one or
+  in `LinkBatches` alike to the bit; VBD adds it to its Rayleigh damping. Unset,
+  `LinkDampings` is empty and nothing reads it. A step capture appends it only
+  when set, so unset captures keep their bytes.
 - A pushed part carried through the substeps (`Collider::Carried`) by anything
   but a group whose lattices are all Spring, without the catch, tablecloth and
   heap cases and `just cloth-bounce-sweep` run again. Carried, a part goes on

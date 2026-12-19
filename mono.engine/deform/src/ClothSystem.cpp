@@ -521,6 +521,27 @@ namespace engine::deform {
 				system.Energy->Springs += before - detail::KineticEnergy(system, pinned, h);
 		}
 
+		// Puts a dashpot of damping ratio `ratio` on each link of the group's
+		// Spring lattices (cloth-remake.md S14), or none at 0: its seconds
+		// twice the ratio times the root of the link's mass (its ends'
+		// reduced) over its stiffness, so a stiff sheet or a light one is as
+		// dead as a soft heavy one at the same Bounciness.
+		void DampSpringLinks(GroupState &state, float ratio) {
+			ParticleSystem &system = state.System;
+			system.LinkDampings.clear();
+			if (!(ratio > 0.0f)) return;
+			system.LinkDampings.assign(system.Links.size(), 0.0f);
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (slot.Mode != scene::ClothStretchMode::Spring) continue;
+				for (uint32_t l = slot.Grid.FirstLink; l < slot.Grid.EndLink; ++l) {
+					const Link &link = system.Links[l];
+					const float w = system.InverseMasses[link.A] + system.InverseMasses[link.B];
+					if (w > 0.0f && link.Compliance > 0.0f)
+						system.LinkDampings[l] = 2.0f * ratio * std::sqrt(link.Compliance / w);
+				}
+			}
+		}
+
 		// The drawable sits at the particles' centre with the particles' own
 		// extent and `margin` more, so the renderer's fit-to-bounds is the
 		// identity.
@@ -859,6 +880,8 @@ namespace engine::deform {
 			if (const auto *inertia = store.Get<scene::DeformInertia>(group);
 				inertia != nullptr && InertiaActs(*inertia))
 				return false;
+			// The device has no dashpot on links (a Spring lattice's Bounciness).
+			if (!state.System.LinkDampings.empty()) return false;
 			// Unrolled UVs follow the particles each draw; the device writes positions only.
 			for (const LatticeSlot &slot : state.Lattices)
 				if (const auto *tuning = store.Get<scene::ClothLatticeTuning>(slot.Entity);
@@ -1500,18 +1523,42 @@ namespace engine::deform {
 			if (metered != nullptr && state.Tuned != tuned) detail::Mark(*metered, ClothEnergyInput::Retuned);
 #endif
 
+			auto anyLattice = [&](scene::ClothStretchMode mode) {
+				return std::any_of(
+					state.Lattices.begin(), state.Lattices.end(), [&](const LatticeSlot &slot) {
+						return slot.Mode == mode;
+					}
+				);
+			};
+			const bool fixedLattice = anyLattice(scene::ClothStretchMode::Fixed),
+					   springLattice = anyLattice(scene::ClothStretchMode::Spring);
+			// Unset (below 0, or NaN written from C++), Bounciness changes
+			// nothing. Set, it replaces Damping where a Fixed lattice is
+			// (S10), and puts a dashpot on each Spring lattice's links
+			// (cloth-remake.md S14), the row's Damping then as typed.
+			const bool bouncy = settingsRow.Bounciness >= 0.0f;
 			Settings settings;
 			settings.Gravity = settingsRow.Gravity;
 			settings.Wind = settingsRow.Wind;
 			settings.WindDrag = settingsRow.WindDrag;
-			// A set Bounciness replaces Damping; unset (below 0, or NaN
-			// written from C++), the row's Damping steps as typed.
-			settings.Damping = settingsRow.Bounciness >= 0.0f
+			settings.Damping = bouncy && fixedLattice
 								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver)
 								   : settingsRow.Damping;
+			DampSpringLinks(
+				state,
+				bouncy && springLattice
+					? detail::BouncinessDampingRatio(settingsRow.Bounciness, settingsRow.Solver)
+					: 0.0f
+			);
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;
-			settings.Substeps = SubstepsForStep(settingsRow.Substeps, dt);
+			// VBD's step damps an elastic sheet by its length (U20), so a set
+			// Bounciness on one of only Spring lattices takes half as many
+			// substeps again, for Bounciness 1 to come back at 0.7 (D12).
+			const bool finer =
+				bouncy && springLattice && !fixedLattice && settingsRow.Solver == scene::ClothSolver::VBD;
+			settings.Substeps =
+				SubstepsForStep(finer ? (settingsRow.Substeps * 3 + 1) / 2 : settingsRow.Substeps, dt);
 			settings.Iterations = std::max<int>(1, settingsRow.Iterations);
 			settings.SelfCollision = settingsRow.SelfCollision;
 			settings.Solver = detail::SolverOf(settingsRow.Solver);
