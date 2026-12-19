@@ -5,8 +5,11 @@ the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 (`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
 `a ball thrown at a free sheet gives it what it loses` in
 `deform/tests/ParticleSystem.cpp`) stay as its record. Planned against
-`21d827ca6` on 2026-12-19; last measured at `d4416fffc`. [M] measured, [C]
-read in code, [D] deduced, [W] from a paper.
+`21d827ca6` on 2026-12-19; last measured at `d4416fffc`. S9 to S11 (an energy
+meter, a `Bounciness` property, and an energy projection behind a gate) are
+planned against `e957ec0fc` on 2026-12-19 and not built. [M] measured, [C]
+read in code, [D] deduced, [W] from a paper, [U] the user said it, [G] a guess
+with a probe.
 
 ## Goal
 
@@ -24,6 +27,10 @@ Every ClothBench station proves one numbered promise and says PASS or FAIL.
 | ClothBench cloth time | `deform.cloth` + `deform.softbody` no more than 1.1 x the baseline on the kept stations | bench server, 300 ticks unpaced, 5 runs, Ryzen 9 9900X | 11.9 ms [M] `cloth-performance.md`, load 29 | the 15 kept stations alone (`ClothBenchStations`), load 1 to 4: 5.41 ms at 60 ticks, the substeps a tick the baseline took (0.45 x); 12.64 at 30 ticks with twice them (1.06 x) [M] | yes |
 | island build | 50 us a tick | ClothBench, 31 cloths, 120 bricks | does not exist | 43 to 44 us a `dev` tick (S6) [M] | yes |
 | GPU field | 0.6 ms CPU host, 2 ms GPU a frame | 64 flags of 32 x 32 (65,536 particles), release client | 0.5 ms host per GPU solve [C] `ClothSystem.cpp:118-122` | host 0.46 to 0.61 ms over 12 runs, device 0.40 to 0.64 (S7) [M] | yes |
+| energy meter cost (S9) | off: the same bits and no time over noise; on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | catch case; bench server, 300 ticks unpaced, 5 interleaved runs, Ryzen 9 9900X | does not exist | | |
+| energy growth (S9) | no cloth step adds more than 1e-3 x E_scale to its island past what was fed in (P9) | S9's closed scenes, XPBD and VBD, 60 and 30 ticks | not measured | | |
+| bounce map (S10) | catch rebound at 15 studs/s within 0.03 of `Bounciness` over the band the knob reaches (P11) | catch case, 15 (40 reported) studs/s, XPBD and VBD, 60 and 30 ticks | knob is group `Damping`: 12.7% at 0.01, 16.7% at 0.98 in the bench (S4) [M] | | |
+| energy projection (S11, if its gate opens) | 10% of its island's solve | catch case and ClothBench's bounce station | does not exist | | |
 
 Real uses:
 1. A goal net or a cargo net that catches a thrown ball or crate and holds it.
@@ -39,7 +46,7 @@ position corrections turned into velocities; we leave its rigid integrator.
 
 ## Decisions for you
 
-Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8.
+Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8. Open: D8 to D10, for S10 and S11.
 
 | # | question | recommended | if not |
 |---|---|---|---|
@@ -50,6 +57,9 @@ Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8.
 | D5 | Should ClothBench fail a run? | Yes: each station prints PASS or FAIL; a new `[slow]` e2e case loads it and fails on any FAIL | It stays a show piece, and nothing catches the next break |
 | D6 | One solver for cloth and rigid bodies (cloth particles as AVBD blocks)? | Not now: VBD cloth costs 7 times XPBD on the CPU (64 x 64: 12.5 ms against 1.8 ms, `cloth-performance.md`) | Islands with a ball would run in the rigid solve; the 7 x lands on every caught ball |
 | D7 | Does a 30 tick server step cloth as a 60 tick one does? | Yes: cloth, soft body and strand `Substeps` count each 1/60 s (`SubstepsForStep`), so a tick takes as many as keep each substep within 1/(60 x Substeps) s | 10 substeps a 30 tick let a cup squeeze the tablecloth onto the table with a whole tick's weight; its cups slip 1.2 studs on the slow pull |
+| D8 | Where does `Bounciness` live, and what is it when nobody set it? | A stored float on the ClothGroup row beside `Damping` (K35), default -1, clamped to -1 to 1: below 0 is unset and the group's `Damping` is used as typed, so every existing world steps to the same bits. Set to 0 to 1 it replaces `Damping` in the step by the measured map (S10). A group, because `Damping` is one per `ParticleSystem` (K26) | A computed property over `Damping` with no storage: no format change, but it is a second spelling of `Damping`, which `scene/AGENTS.md` refuses. A per-lattice value: lattices of one group share one `Settings`, so they would have to be merged |
+| D9 | What does `Bounciness` promise? | The rebound speed ratio of a ball thrown at the catch net at 15 studs/s: 0.4 means it comes back at 40% of its speed (16% of its energy). Bounciness 1 should give at least 0.7 [G: a target, not a measurement]; S11's gate is set from it | A promise in energy share: the numbers below change to their squares |
+| D10 | How does a restitution target enter the energy projection (S11)? | Restore `Bounciness^2` of what the solver alone lost this step: target = energy at the step's start + counted inputs - counted knob losses - (1 - b^2) x the solver's own loss. Unset or 0: no projection, today's bits. The user's form, energy before x restitution [U], taken each step would drain a swinging sheet by (1 - e) sixty times a second, and restitution scales speed, so energy scales by its square | Apply the user's form only on the step a contact with a pushable part begins: a ball resting in the net would then be judged a new hit each time its contacts flicker |
 
 Assumed, say if wrong:
 - "The cloth wall" is the net station (`ClothBench.luau:281-302`). No station is named wall.
@@ -69,12 +79,12 @@ As of `21d827ca6`; line numbers are of that commit.
 | K4 | Tear rule | `ParticleSystem.cpp:284-296` | Only Stretch and Seam links tear, once a step at its end | Shear and Bend links crossing a torn cell must tear too |
 | K5 | Torn drawing | `ClothSystem.cpp:656-671` | A triangle with a torn edge is not drawn | Keep; with K4 fixed the scrap also falls away |
 | K6 | Catch material | `deform/src/Lattice.cpp:34-71` | Fixed: tether slack `0.005 + 0.5 e^2` (1.6% at Elasticity 0.15), stretch limit `0.01 + 0.2 e^2` | The net cannot bag; a catch needs slack and damping |
-| K7 | Two collider gathers | `ClothSystem.cpp:495-603`, `PartColliders.cpp:23-94` | Same logic twice; a whole `store.Query<Transform,Collider,Bounds>` walk per group per tick. `PartColliders` also serves strands (`StrandSystem.cpp:502`) and soft bodies (`SoftBodySystem.cpp:9`); it reads `physics::LinearVelocity` (`:100`) | One gather through the physics index, for all three callers |
+| K7 | Two collider gathers | `ClothSystem.cpp:495-603`, `PartColliders.cpp:23-94` | Same logic twice; a whole `store.Query<Transform,Collider,Bounds>` walk per group per tick. `PartColliders` also serves strands (`deform/src/StrandSystem.cpp:502`) and soft bodies (`SoftBodySystem.cpp:9`); it reads `physics::LinearVelocity` (`:100`) | One gather through the physics index, for all three callers |
 | K8 | Shapes cloth sees | `ClothSystem.cpp:551-567` | Sphere, cylinder as capsule, box; a hull, mesh or compound is its `Collider::Extent` box | Hulls by `physics::ClosestPointOn` (`physics/include/engine/physics/Query.hpp:478`, threadsafe) |
 | K9 | Pushable mass | `ClothSystem.cpp:568-589` | Mass only if `PushParts`, Dynamic and `Simulated`; spin only for a Box or Sphere outside a weld | Keep the test; take mass and inertia of the assembly |
 | K10 | Push inside cloth | `ParticleSystem.cpp:568-575, 860-876, 279-283` | Contact moves the shape by its inverse-mass share; impulse = shoves x m / dt | Velocity-level impulse; no position effect |
 | K11 | Write back | `ClothSystem.cpp:843-880` | `physics::ApplyImpulse` and `ApplyAngularImpulse`, then `scene::BulkMoveTo` by the shove | Delete the shove; physics rule 7 says impulses only (`physics-expansion.md:163-165`) |
-| K12 | Tick order | phases `ecs/include/engine/ecs/Scheduler.hpp:36-52`; edges `ClothSystem.cpp:1311`, `SoftBodySystem.cpp:2133`, `StrandSystem.cpp:608`; `physics/src/Pipeline.cpp:188-216` | `physics.simulation` (integrate, sweep, `SyncBroadphase`), then `script-heartbeat`, then `deform.cloth`, `deform.softbody`, `deform.strands` (each after only the first two; `ClothHandoff` orders cloth before soft bodies), then `physics.contacts` | Keep; the index is older than the script's moves (U5) |
+| K12 | Tick order | phases `ecs/include/engine/ecs/Scheduler.hpp:36-52`; edges `ClothSystem.cpp:1311`, `deform/src/SoftBodySystem.cpp:2133`, `deform/src/StrandSystem.cpp:608`; `physics/src/Pipeline.cpp:188-216` | `physics.simulation` (integrate, sweep, `SyncBroadphase`), then `script-heartbeat`, then `deform.cloth`, `deform.softbody`, `deform.strands` (each after only the first two; `ClothHandoff` orders cloth before soft bodies), then `physics.contacts` | Keep; the index is older than the script's moves (U5) |
 | K13 | Push API | `physics/include/engine/physics/BodyMotion.hpp:49-100` | `ApplyImpulse`, `...AtPosition`, `...Angular`; refused for Static or Anchored | Use as is; no constraint rows API |
 | K14 | Rigid islands | `physics/src/SolveOrder.cpp:73-123` | Union-find with path halving, canonical by lowest body, rebuilt each step; static and kinematic join nothing | Copy the pattern for cloth islands |
 | K15 | Group barrier | `ClothSystem.cpp:793-837, 1085-1104, 1129` | `MeetsPushed` AABB test serialises groups that may meet one pushed part; others in `Jobs::For` | Replace by islands |
@@ -91,6 +101,22 @@ As of `21d827ca6`; line numbers are of that commit.
 
 Counts: `wc -l mono.engine/deform/src/*` gives 13,378 lines in 43 files; `GetParticles()` on the net returns 768 [M]. ClothBench has 15 stations (`ClothBench.luau:2-58`, header).
 
+For S9 to S11, as of `e957ec0fc`, all [C]:
+
+| # | part | where | gives | must change |
+|---|---|---|---|---|
+| K26 | `Damping` | `engine/deform/ParticleSystem.hpp:213-214`; `deform/src/ParticleSystem.cpp:513, 526`; `VertexBlockDescent.cpp:417, 433`; group row `engine/scene/deform/Cloth.hpp:113-114`, property 0 to 1 `scene/src/deform/Cloth.cpp:139`, into `Settings` at `deform/src/ClothSystem.cpp:1374` | Each substep's velocity times `Damping^h`: the share of velocity kept per second, whatever the substeps or tick rate; kinetic energy keeps `Damping^2` a second. Default 0.98. Particles of inverse mass 0 (`Pin`) skip it; an XPBD particle held by a strength 1 anchor is damped, then put back on its target (`deform/src/ParticleSystem.cpp:541-545`). One per group | S10 maps `Bounciness` onto it |
+| K27 | `WindDrag` | `deform/src/ParticleSystem.cpp:514, 527`; `VertexBlockDescent.cpp:418, 434`; group default 1 `engine/scene/deform/Cloth.hpp:111-112`; `deform/src/ClothSystem.cpp:1373` | Each substep moves velocity `1 - e^(-WindDrag h)` of the way to `Wind`. With `Wind` 0 a group at the default 1 keeps e^-1 of its speed a second, a loss rate 50 times that of `Damping` 0.98 (0.0202 a second) [D]. The catch case and catch net leave it at 1 (`ClothBench.luau:378-382` sets no `WindDrag`) | S10 sweeps it; S9 counts its work |
+| K28 | `SpringDamping` | `engine/scene/deform/Cloth.hpp:172-174` (default 4); `deform/src/ClothSystem.cpp:465-503`, hook `:685-691` | Spring lattices only: after each substep takes `1 - e^(-rate h)` of each spring's stretching speed off its ends by weight, moving `Previous` only | S9 counts its loss |
+| K29 | `Elasticity`, `Rigidity` | `deform/src/Lattice.cpp:34-57, 59-72, 77-104`; stretch limit `deform/src/ClothSystem.cpp:1390-1400` | Fixed stretch compliance `e^2 x 0.01` scaled per link by `SheetCompliance`; bend `(1 - r)^2 + 1e-6`; tether slack `0.005 + 0.5 e^2`; with `PushParts` and no tear a stretch limit `0.01 + 0.2 e^2`. Spring lattices take `SpringCompliance` from `StretchStrength`. A seam's compliance is `StretchCompliance(seam.Elasticity)`, unscaled, 0 at its default (`deform/src/ClothSystem.cpp:288-295`) | none |
+| K30 | Links | `engine/deform/ParticleSystem.hpp:68-90, 284, 290-292`; `deform/src/Lattice.cpp:106-136`; tethers `deform/src/ParticleSystem.cpp:264`; XPBD `deform/src/ParticleSystem.cpp:641`; VBD hard rule `VertexBlockDescent.cpp:105, 552-554`, Rayleigh damping `:106-110, 1075` | `Link{A, B, Rest, Compliance, Kind, Torn}`. Kinds Stretch, Shear, Bend, Seam in `Links`; Tether in `Tethers`, compliance always 0. Spring is a lattice mode, not a kind (`engine/scene/deform/Cloth.hpp:83-94`). `Compliance` is XPBD's alpha, the inverse stiffness (the local `alpha` at `:641` is `Compliance / h^2`), so a link stores `U = C^2 / (2 Compliance)`. Hard (`Compliance` 0): tethers, Fixed Stretch and Shear at `Elasticity` 0, seams at 0, the stretch limit (an inequality) and pins; Bend never is (at least 1e-6). VBD holds a link as hard when `Compliance x m / h^2 x 10 < 1`, and damps every link's ends along it by `1e-4 s` times its stiffness (Rayleigh), a loss no author setting reaches | S9's elastic sums read `Compliance`, not VBD's hard rule (D in S9) |
+| K31 | Particle mass and speed | `engine/deform/ParticleSystem.hpp:278-280`; `deform/src/Lattice.cpp:144`; pins `deform/src/ParticleSystem.cpp:540-545`, `VertexBlockDescent.cpp:409-411`; script `Pin` `deform/src/ClothSystem.cpp:1667-1681`; `GroupState::Substep` `deform/src/ClothSystem.cpp:100-103` | Inverse mass per particle, lattice `Columns x Rows / Mass`. An anchor of strength 1 zeroes the particle's weight for the substep only; its inverse mass stays. `Pin` sets it 0 and keeps the mass in `Pinned`. Speed is `(Positions - Previous) / h`, `h` the last substep | none |
+| K32 | Gravity and inputs | particle gravity `deform/src/ParticleSystem.cpp:515, 533`, `VertexBlockDescent.cpp:441`, group default -196.2 `engine/scene/deform/Cloth.hpp:109`; parts `engine/scene/environment/Gravity.hpp:40-48` (default -9.81); inertia block `Accelerations` `engine/deform/ParticleSystem.hpp:297-299`, `deform/src/ClothSystem.cpp:1427-1446`; moving anchors `deform/src/ClothSystem.cpp:1355-1365`; origin shift `deform/src/ClothSystem.cpp:905, 1539` | A cloth and the ball it catches fall in different uniform fields, each with its own potential. Energy enters by wind, a moved or partial anchor, a moving fixed shape, the inertia block, a rebuild, `Pin`, `Mend`, a retune, and an origin shift moves every height | S9 counts or flags each |
+| K33 | Pushed bodies | mass `PartColliders.cpp:181-198`; inverse inertia `ParticleGeometry.hpp:68-82`; impulses `deform/src/ClothSystem.cpp:733-759`; speeds `physics/include/engine/physics/BodyMotion.hpp:23-27`; `physics::InspectBodyMasses` `BodyInspection.hpp:24-42` | A pushed part has mass if dynamic and `Simulated`, its own `MassOf`, while `ApplyImpulse` divides by the body's physical mass, a welded assembly's whole (`BodyMotion.hpp:55-60`); it turns (and gets `ApplyAngularImpulse`) only as a Box or Sphere outside a weld, so the cloth step changes no other body's spin. `InspectBodyMasses` walks every body, for debug views | S9 reads island bodies at their first readying and last finish |
+| K34 | Test hook pattern | `ClothIslands.hpp:36`; record `engine/deform/ClothSystem.hpp:113-143`; armed timing `deform/src/ClothSystem.cpp:693-707`; flag `mono.server/app/main.cpp:188, 483-484`; `docs/hooks.toml:107-118, 475-476`, rules `:478-524`; solver-side pointer `engine/deform/ParticleSystem.hpp:325-327` (`Profile`) | `ENGINE_TEST_HOOK`, a record behind `ENGINE_TEST_HOOKS`, a server flag, a hooks.toml entry. Rules: read to report, availability mask, an off family is one branch | S9 copies it |
+| K35 | Property path | `engine/scene/deform/Cloth.hpp:107-135` (`Reserved[1]` last); `scene/src/deform/Cloth.cpp:127-160`, docs `:162-189` (the `Solver` row is there twice); generated by `just bindings` (`script/bindings/manifest.json`, `engine.d.luau`, `api-dump.json`) and `just components` (`docs/engine/ECS_COMPONENTS.md`); checked by `.githooks/pre-commit:109-123`; worlds saved as XML by property (`TornadoSim.aworld`, `<World format="3">`) | Where a ClothGroup property is declared, documented, typed for Luau and checked | S10 adds `Bounciness` there |
+| K36 | The two `[!mayfail]` cases | `deform/tests/ClothSystem.cpp:952-1077`; `deform/tests/ParticleSystem.cpp:357-396` | Catch: default `Damping` 0.98, `WindDrag` 1, `Friction` 0.3, 12 substeps, 4 iterations, Edge, `PushParts`, `Elasticity` 0.15, net mass 1, rebound the most +z speed in 2 s. Free sheet: no gravity, `Damping` 1, `WindDrag` 0, 8 substeps, ball mass 5, 289 particles of 0.01 | S9 reads both through the meter |
+
 ## Unknown
 
 | # | question | matters because | probe | settles | answer |
@@ -104,6 +130,12 @@ Counts: `wc -l mono.engine/deform/src/*` gives 13,378 lines in 43 files; `GetPar
 | U7 | What does the GPU cost at 64 x 32 x 32? | GPU field budget | `just device-cloth-bench`, rows 32x32 and 128x32 | Over 2 ms: fewer substeps on the device | Under. The device 0.40 to 0.64 ms, the host 0.46 to 0.61 (S7) [M] |
 | U8 | Does a ball held in a net ever sleep? | Cloth never sleeps (`cloth-performance.md:150`), so a held ball keeps its island awake | S2 test: ball `Motion` after 5 s held | Awake costs only that island; accept and record | No: asleep on 0 of ticks 300 to 600, `Motion` kept, before and after S2 [M]. It rolls (U3) [M], and an impulse each tick wakes it [D]. Accepted |
 | U9 | Does a client push a replicated ball it does not own? | Client and server would disagree | Read `Simulated` on a replicated body in `mono.client/src/Replicated.cpp`; a host test with one ball | Client pushes: cloth treats parts not simulated here as kinematic | open: no slice probed it. The gather already takes mass only from a part that is dynamic and `Simulated` [C] |
+| U10 | Which loss knob moves the catch rebound, and over what range? | S10 maps `Bounciness` onto one knob; a knob with no range is a promise it cannot keep | S10's sweep: `Damping` 0, 0.01, 0.1, 0.5, 0.9, 0.98, 1 by `WindDrag` 0 and 1, at 15 and 40, XPBD and VBD, 60 and 30 ticks | `Damping` spans 5 points or more at 15: map onto it. Less: no map from S10; S11's gate decides | open. Known: `Damping` 0.01 gives 12.7% and 0.98 gives 16.7% in the bench (S4) [M], so a span near 4 points [D]; link damping 1 to 1000 gave 18 to 21% and Spring with `SpringDamping` 4 to 1000 no better than 15.3% (U1, S4) [M]; the rebound grew with `Iterations` and `Substeps` (U1) [M]. `WindDrag` was never swept |
+| U11 | Is a stiff link's `C^2 / (2 alpha)` mostly the solver's leftover error? | At `Elasticity` 0.1 alpha is small, so a residual of 1e-3 studs could read as more energy than the motion carries, and P9 would judge noise | S9 case: a sheet released flat from its top edge, XPBD 4 x 2 and VBD, `Elasticity` 0 and 0.1; print each kind's elastic sum and its largest jump a step against the kinetic sum | Jumps under the 1e-3 x E_scale of P9: keep `C^2 / (2 alpha)`. Over: kinds VBD holds as hard (K30) count as hard, residual only | open |
+| U12 | Where does a caught ball's energy go? | Decides S11's gate: kept in the net is not a solver loss and FEPR cannot return it to the ball | S9 meter on the catch case with `Damping` 1, `WindDrag` 0, `Friction` 0: ball kinetic, net kinetic plus elastic, and the remainder, over the hit (first contact to 1 s after) | Remainder over 50% of the entry energy: S11 runs. Net holds most: the bounce is mass and stiffness, record and stop | open |
+| U13 | Does the free sheet's extra momentum (74.7 and 64.1 of 50) show as energy made? | P9 on a ball in a net fails if the coupling makes energy | S9 meter on `a ball thrown at a free sheet gives it what it loses` (no gravity, `Damping` 1, no anchors) | Remainder above 1e-3 x E_scale on contact steps: the coupling makes energy, the ball-in-net case of P9 stays `[!mayfail]` with S2's two | open. Guess [G]: yes, since inside a step the solver meets the ball on its old path at its old speed (S2's record), so it pushes it more than once for one overlap |
+| U14 | Does a world saved before `Bounciness` load after the ClothGroup row grows 4 bytes? | D8 stores a field; a refused load loses worlds | Save an `.aworld` and a `Store` snapshot with a ClothGroup at `e957ec0fc`; add the field; load both | XML loads with `Bounciness` -1: keep D8. Refused: a new component registered at the end, as `ClothLatticeTuning` was (`engine/scene/deform/Cloth.hpp:283-285`) | open. Deduced [D]: worlds are XML by property name (K35), so a missing property takes the row's default; a snapshot is read only by the same build |
+| U15 | Which mass turns a pushed body's speed into energy? | The solver pushes with the part's `MassOf`; `ApplyImpulse` divides by the body's physical mass (K33) | Read `ApplyImpulse`'s mass source in `physics`; a case with one part and one two-part weld in a net | Equal for a lone part: the meter uses it. A weld: the assembly's mass, or the step is flagged | open. Guess [G]: equal for a lone part |
 
 ## Joins
 
@@ -124,8 +156,17 @@ Counts: `wc -l mono.engine/deform/src/*` gives 13,378 lines in 43 files; `GetPar
 | join | cloth | renderer | particle and mesh rows | cloth writes, render reads | after the step | unchanged |
 | join | ClothBench | e2e test | printed PASS and FAIL lines | script | each promise window | no line in time: FAIL |
 | map | `TearStretch` | torn links | Stretch, Shear and Bend of a cell side | solver | end of each step | old saves: same property, more torn links |
+| join | `ParticleSystem::Step` | energy meter (S9) | particle sums at the step's start and end, counted losses and inputs, flags | solver writes `ParticleSystem::Energy` (new), as `Profile` | each step, inside the island's job | pointer null: nothing measured or allocated |
+| join | island bodies | energy meter (S9) | mass, speed, spin of a turning body, height under `scene::Gravity` | cloth reads physics rows | before the island's first group readies, after its last finishes | no `Gravity` resource: body heights unmeasured, said in the record's mask |
+| join | energy meter | tests, server log | `ClothEnergyRecord` (new) a tick per island | cloth writes, test copies after the tick | step end | hook off: none kept |
+| map | `Bounciness` (S10) | `Settings::Damping` | one float through the measured table | cloth, at readying | each step | unset (below 0): the group's `Damping` as typed; the device gets `Damping` as before, so `DeviceMaySolve` needs no new line |
+| join | energy projection (S11) | `physics::ApplyImpulse` | each island body's speed change times its mass, added to what Finish gives it | cloth | the island's last finish | projection off: nothing added |
+| join | origin shift | energy meter | every height moves | world | on shift | the step after a shift is flagged and not judged across ticks |
+| join | Finish's `BulkMoveTo` place (K11) | energy meter | each pushed body's shove | cloth | the island's finishes | counted as P_place, never in `R` |
+| link | pushed body's mass | energy meter | the mass `ApplyImpulse` divides by (U15) | physics | island finish | a welded assembly: flagged, not judged |
+| join | energy projection (S11) | step capture, `cloth-replay-bench` | nothing: the capture is the solve's input | cloth | | S11 is judged on the end-of-step `test.cloth-islands` hash |
 
-Not touched: save format (no new properties beyond the D2 material), wire format (cloth is not sent), Studio tools, audio, input, strands (they only read colliders, `PartColliders.cpp:23-103`), soft body solver.
+Not touched: save format (no new properties beyond the D2 material, and S10's `Bounciness`, U14), wire format (cloth is not sent), Studio tools, audio, input, strands (they only read colliders, `PartColliders.cpp:23-103`), soft body solver. S9 to S11 leave soft bodies, MeshCloth and strands alone: their own `Damping` rows (`deform/src/SoftBodySystem.cpp:1443-1523`) are not metered or mapped.
 
 ## Model
 
@@ -158,6 +199,61 @@ Catch material: a net is a Spring lattice with tether slack from `Elasticity` an
 strain-rate damping on links, so stretch absorbs energy instead of storing it. The
 gate is the behaviour (P2, P3); the damping form is chosen by S1.
 
+### Energy (S9 to S11)
+
+**Rule:** the meter only reads, so a run steps to the same bits with it on or
+off, and an unset `Bounciness` changes no bit; only S11's projection, behind
+its gate and a set `Bounciness`, may change a step.
+
+An island's energy is, summed in double: each free particle's `m v^2 / 2`
+(K31; pinned and `Pin`ned particles are its boundary, like a fixed part); each
+island body's `m v^2 / 2`, plus `w . I w / 2` for one that turns (K33); each
+soft link's `C^2 / (2 alpha)` by kind (K30); and `-m g . x` for every particle
+and body in its own field (K32). Hard links store none: their largest `|C|` is
+reported beside the sums, so a hard link that holds badly shows as error, not as
+energy. A step's change splits as
+
+```
+E_end - E_start = W_air - L_damping - L_springs - L_maxspeed - U_torn + P_place + R
+```
+
+where the counted terms are worked out from the same arithmetic the step does
+(K26 to K28): W_air is the one `WindDrag` line's change in kinetic energy,
+signed (a loss with `Wind` 0, so it is not split into wind and drag), and
+P_place the bodies' change of height from Finish's `BulkMoveTo` place (K11),
+which moves them with no speed. `R`, the remainder, is everything else: contact,
+friction, the stretch limit, hard projections, VBD's Rayleigh damping (K30), the
+coupling and the solver's own error.
+`R` above 0 is energy made; below 0, lost. An input the meter cannot count
+(K32: a moved or partial anchor, a moving fixed shape, the inertia block, a
+rebuild (`Signature`), a retune (`Tuned`), `Pin`, `Mend` or `ResetCloth` (which leave no mark today: S9 adds a change count to `GroupState` that each bumps), a body that is a welded assembly (K33), and a substep length other than the last
+step's, since speed is `(Positions - Previous) / h` and a new `h` reads the same
+displacement as a new speed) sets a flag, and P9 judges no flagged step. The
+sums keep the last step's `h` for the start's speeds. An island's bodies are
+read at the speed and place physics left them before its first group readies,
+and after its last finish, so the island's change is the cloth step's alone;
+what physics does to them between ticks is physics' and not judged here.
+E_scale, P9's yardstick, is what a scene starts with above rest: a thrown
+ball's entry kinetic energy, a dropped ball's `m |g|` times its height above
+the net's plane at release, or a released sheet's potential above where it hangs.
+
+S11, only if its gate opens: FEPR (Dinev, Liu, Li, Thomaszewski, Kavan, ACM TOG
+37(4), SIGGRAPH 2018) takes the solver's result and finds the nearest state in
+the mass metric with the step's starting energy and with linear and angular
+momentum between the last step's and this one's (its `s, t` terms), so an
+anchored or touching island, whose momentum is not kept, is still feasible; a
+7 x 7 dense solve an iteration, typically about 10% over the step it corrects,
+damping applied after it so it does not undo it [W, sections 3, 3.1, 3.2, 4].
+Here the target is D10's, and the first form projects velocities only: the
+particles stay where the solver left them, so contacts and pins stay solved,
+and a body's change goes out as an impulse (rule 7). Positions join the
+projection only as S11's second try.
+
+Rivals: per-hit restitution in the contact itself (the velocity passes of S2c
+and S2d): rejected twice in Tried and rejected for the cups. A `Bounciness`
+that only rescales `Damping` with no meter: cannot tell a knob with no range
+from a solver that loses the energy, which is the question.
+
 ### Use and avoid
 
 | use | pays when | avoid | because |
@@ -167,6 +263,9 @@ gate is the behaviour (P2, P3); the damping form is chosen by S1.
 | union-find as in `SolveOrder.cpp` | any tick with cloth | AABB barriers (K15) | no merge, serial chains |
 | `ApplyImpulse` for speed, `BulkMoveTo` only for a place that adds none | each pushed body | a shove turned into speed | rule 7, hidden momentum (K11, U2) |
 | existing XPBD, `LinkBatches`, `SelfGrid` | always | a new solver core | D1 |
+| `Profile`'s pointer pattern for the meter (K34) | S9: the solver writes, never reads | a meter that feeds a decision | rule "Read to report", `docs/hooks.toml:498-500` |
+| deform's `InverseInertia` for turning island bodies | S9: the same inertia the solver pushes with | `physics::InspectBodyMasses` each tick | walks every body in the world, for debug views (K33) |
+| FEPR's `s, t` momentum terms | S11: anchored and touching islands | momentum held exactly | an anchored net does not keep momentum; exact constraints make it infeasible [W section 3] |
 
 ## Placement
 
@@ -176,12 +275,18 @@ gate is the behaviour (P2, P3); the damping form is chosen by S1.
 | particles of an island without one | GPU `ClothStage` buffers, client | upload on rebuild only | step rows: 6 vec4 a sheet a round plus anchors and colliders (`cloth-common.glsl:22-78`) | only shown |
 | island list | CPU, per tick, per world | built in `deform.cloth` | 0 | decides |
 | impulses | `Motion` rows | cloth at finish | 0 | decides |
+| a group's energy sums (S9) | `detail::StepEnergy` (new) in `GroupState`, only while the hook is armed | solver, each step | 0 | only shown |
+| an island's energy record (S9) | `WorldState`, as `Record` (K34) | island finish | 0 | only shown |
+| projected speeds (S11) | particles in `ParticleSystem`; bodies as one more impulse | island's last finish | 0 | decides |
 
 | stage | thread or queue | may wait for | grain |
 |---|---|---|---|
 | gather and islands | world's thread | nothing | 1 tick |
 | island solve | `Jobs::For`, one island a job | its own island only | island; inline under 30 us |
+| particle energy sums (S9) | inside its group's solve | nothing | group, 2 passes a step plus 1 over particles a substep for the counted losses |
 | finish | world's thread, island order | all solves | island |
+| island energy and bodies (S9) | world's thread, island order | its island's finish | island |
+| energy projection (S11) | the island's job when it is one group, else the world's thread at the island's last finish | its island's solves | island |
 | GPU field | graphics queue, client | nothing, readback polled | all sheets |
 
 Determinism: a whole-tick state hash (S6) equal at 1, 3 and all workers. `just cloth-replay-bench` hashes one group's captured steps only, so it cannot show island order.
@@ -196,10 +301,19 @@ Determinism: a whole-tick state hash (S6) equal at 1, 3 and all workers. `just c
 | `cloth shoves` | finish | count | not built: the shove stays as a place (U2) |
 | `cloth anchors dropped` | anchor step | count | not built |
 | `cloth anchor error` | anchor step | studs, max | not built: P1 is held by the catch case |
+| `test.cloth-energy` (new) record per island | island finish (S9) | energy by term, momentum, hard `|C|` max, flags, mask | P9, P10, U11 to U13, S11's gate |
+| `cloth energy` span (new), only while armed | around the meter's own passes | us | S9's cost budget |
+| `cloth energy projection` span (new) and iterations a step | S11's projection | us, count | S11's cost budget |
 
 The built counters are on the frame graph as the existing deform spans are (`91a3531ba`).
 A hook `test.cloth-islands` (new, `test.` family, `docs/hooks.toml:106-108`) lets tests
 read the island list and a whole-tick state hash; checked by `just hooks-check`.
+S9 adds `test.cloth-energy` the same way (K34): `ENGINE_TEST_HOOK(EnergyHook, ...)` in
+`deform/src/ClothEnergy.hpp` (new), `WatchClothEnergy` (new), `UnwatchClothEnergy` (new) and
+`ClothEnergyOf` (new) in `ClothSystem.hpp` under `ENGINE_TEST_HOOKS`, the server flag
+`--test-cloth-energy TICKS` (logs one line per island every TICKS), and a `docs/hooks.toml`
+entry. The record says which terms it measured (the availability rule): 0 never means not
+measured. Shipped presets compile the test family out, so the meter costs them nothing.
 
 ## Goes away
 
@@ -212,6 +326,9 @@ read the island list and a whole-tick state hash; checked by `just hooks-check`.
 | `MeetsPushed` (K15) | replace by islands | hash equal at 1, 3, all workers | S6 | replaced: `MeetsPushed` (gone), `FollowsDrawnCloth` (gone) |
 | tether-only Fixed net | modernise (material) | P2 | S1 | the catch net is the coupling's and `Damping`'s (S2, S4) |
 | `cloth-performance.md` numbers | modernise | rebaselined | S8 | rebaselined |
+| catch net's `group.Damping = 0.01` (`ClothBench.luau:422`) | replace by `Bounciness` if S10's band holds the rebound it gives, else keep | the catch net verdict passes with the same numbers | S10 | |
+| catch case's `[!mayfail]` (K36) | keep, or drop the tag | P3 at the default material, or P12 | S11 | |
+| S11's projection, if its keep rule fails | delete in the slice, record in Tried and rejected | the tree as before S11, bits equal | S11 | |
 
 ## Slices
 
@@ -220,7 +337,17 @@ or less past the plane. P3 rebound 15% or less. P4 0 shoves; ball dv x m equals 
 handed impulse within 1%. P5 no surviving link longer than `TearStretch` x rest x 1.05
 after a step; the torn scrap leaves the ball. P6 two nets that touch one ball are one
 island; hash equal at 1, 3, all workers. P7 ClothBench prints PASS for every station.
-P8 GPU field budget.
+P8 GPU field budget. P9 in a closed island (anchors fixed, no wind, `Damping` 1,
+`WindDrag` 0, nothing flagged) no cloth step's remainder `R` is above 1e-3 x
+E_scale [G: the bound, set again from S9's measured floor x 4 if float noise is
+larger], and over 600 ticks the sum of the positive ones is under 1e-2 x E_scale;
+with the knobs on, the counted losses take the energy down and `R` still holds the
+bound. P10 the meter on or off gives the same `test.cloth-islands` hash and the same
+captured steps. P11 `Bounciness` unset: every captured step and hash the same as
+before S10; set within the band S10 measured: the catch rebound at 15 studs/s
+within 0.03 of it, and at 15 and 40 never lower for a higher `Bounciness`. P12 (S11)
+`Bounciness` 1 brings the catch ball back at 0.7 of its speed or more at 15 studs/s
+(40 reported), P2 and P9 still held.
 
 | id | what | done when | command | cost limit | stop when |
 |---|---|---|---|---|---|
@@ -232,6 +359,9 @@ P8 GPU field budget.
 | S6 | Islands replace `MeetsPushed` and `FollowsDrawnCloth` ordering; hook and counters; island case in `deform/tests/ClothSystem.cpp` reads the whole-tick hash through the hook with the pool at 1, 3 and all workers | P6; island build 50 us or less | `just test`; `just hooks-check`; bench server with `--flag engine.jobs.workers=N` | `deform.cloth` 1.1 x baseline | hash differs by worker count |
 | S7 | GPU for every island with no movable body: edge contact, `ShowParticles`, Spring on the device; flag field station (8 x 8 poles, 32 x 32 flags, gusting wind); the hidden compare case `render/tests/compute/ClothGpu.cpp:193-224` runs under `--gpu-tests` | P8; compare case within 0.25 studs | `just device-cloth-bench`; `just test --gpu-tests` | host 0.6 ms | host cost over 1 ms: keep refusals |
 | S8 | Three rounds against the budgets; `cloth-performance.md` and `deform/AGENTS.md` updated | every budget row met or the miss written with numbers | `just ab-bench`; `just cloth-replay-bench` | | a round gains under 3% |
+| S9 | Energy meter (Model, Energy): `detail::StepEnergy` (new) behind `ParticleSystem::Energy` (new), filled by `Step` at its start and end, the counted losses in a pass of their own each substep that writes nothing the solver reads, `DampSprings` adding its loss; `ClothSystem` sums an island's groups and bodies and keeps `ClothEnergyRecord` (new) per island while `test.cloth-energy` is armed (Instruments). New case in `deform/tests/ClothSystem.cpp` through the hook: a 16 x 16 sheet held by its top edge, released from flat, and a 1.6 stud ball dropped into the catch net, both closed (P9), XPBD and VBD, 60 and 30 ticks, 600 ticks each; the free-sheet case reads the meter by setting `Energy` itself. Answers U11, U12, U13, U15 | P9 on the swinging sheet; the dropped ball judged too, or `[!mayfail]` by U13 with numbers; P10; the catch case at its default material and the free sheet written in the status: entry energy, ball and net shares, `R` per hit | `just test`; `just hooks-check`; `just ab-bench` meter on against off | off: 0 (P10); on: 2% of `deform.cloth` on the catch case, 5% on ClothBench | U11's noise over P9's bound with the hard fallback: set the bound from the measured floor x 4 and say so. Cost over budget: reuse a group's end sums as its next start when nothing touched it between steps; still over: meter only the islands a test names |
+| S10 | Bounce sweep and `Bounciness`. Sweep: a hidden case on `ThrowIntoNet` run by `just cloth-bounce-sweep` (new), table beside the build: rebound ratio and S9's split for `Damping` 0, 0.01, 0.1, 0.5, 0.9, 0.98, 1 by `WindDrag` 0 and 1, at 15 and 40 studs/s, XPBD and VBD, 60 and 30 ticks (U10). Then `ClothGroup::Bounciness` (new) per D8 and D9: below 0 unset, 0 to 1 replaces `Settings::Damping` with `BouncinessDamping` (new) of it, the measured table at 15 studs/s and 60 ticks read backwards (an analytic fit if one is within 0.02 of every cell), one table per solver where XPBD's and VBD's differ by more than 0.03, clamped to the band's ends; a `[deform]` case checks the map at the band's ends and middle under both solvers. Property and doc row in `scene/src/deform/Cloth.cpp`, regenerated by `just bindings` and `just components`; a line in `deform/AGENTS.md`. ClothBench: the catch net sets `Bounciness` in place of `Damping` 0.01 if the band holds 0.127; a bounce station only if the band reaches 0.5, its verdict a ball thrown at a held sheet at `Bounciness` 0.5 coming back at 0.45 to 0.55 of its speed | U10 and U14 answered in the status with the table; P11; `just bindings-check`, `just components-check`, `just typecheck` and `just hooks-check` pass; with `Bounciness` unset every captured step's hash is the one before S10 | `just cloth-bounce-sweep`; `just test`; `just test --slow only`; `just cloth-capture` then `just cloth-replay-bench` | unset: 0; set: one table read a group step; the sweep under 15 min on `dev` | the band at 15 studs/s is under 5 points (U10): no property from S10, which would promise what no knob does; the table goes in the status and S11's gate decides |
+| S11 | Energy projection experiment, only if its gate opens. Gate: on the catch case at 15 studs/s with `Damping` 1, `WindDrag` 0, `Friction` 0 and the Fixed net, S9's `R` over the hit (first contact to 1 s after) is a loss of more than 50% of the ball's entry kinetic energy under XPBD or VBD, so no knob can reach P12's 0.7 (49% of the energy). Closed: written as not needed, with the numbers. Open: `ProjectEnergy` (new) in `deform/src/EnergyProjection.cpp` (new) after each island's last solve, onto D10's target with FEPR's `s, t` momentum terms, velocities only (Model, Energy), moving `Previous` and, under VBD, its kept `Moved` speeds (`VertexBlockDescent.cpp:421-446`) so the next first guess starts from the projected speed; pinned and `Pin`ned particles and non-turning spins fixed; a body's change an impulse added in Finish; an island with `Bounciness` above S10's band refused by `DeviceMaySolve` with a line for it; then `Bounciness` above the band sets the restored share | P12 at 60 and 30 ticks under both solvers; P9 with the projection on; `Bounciness` unset: every captured step and `test.cloth-islands` hash as before (the capture is taken before the solve, so only the end-of-step hash sees the projection); every deform case and ClothBench PASS | `just test`; `just test --slow only`; `just cloth-capture` then `just cloth-replay-bench`; `just ab-bench` | projection 10% of its island's solve [W: FEPR's usual overhead]; unset: 0 | two strikes: velocities only, then positions of free particles too; each fails P12, P9 or a rest case (heap, cups, tipped brick): revert the code in the slice, record both in Tried and rejected. Kept only if every gate holds |
 
 | id | status | commits | result |
 |---|---|---|---|
@@ -243,6 +373,16 @@ P8 GPU field budget.
 | S6 | done | `197803edf`, `ebeb22504` | islands; `deform.cloth` 0.38 x; build 43 to 44 us; hash equal at 1, 3, 23 workers |
 | S7 | done | `11c1457a3`, `ca7e48f04` | P8 |
 | S8 | done | `6d44f917b`, `d4416fffc`, `875f9f42d`, `6625a0d14` | D7; the tablecloth passes at 30 ticks; one optimisation round kept, the second under 3%; `cloth-performance.md` rebaselined |
+| S9 | planned | | |
+| S10 | planned, after S9 | | |
+| S11 | planned, after S9 and S10, behind its gate | | |
+
+S9 to S11 order: S9 first, since S10's sweep prints S9's split and S11's gate is S9's number. S10 before S11, since S11's restored share starts where S10's band ends. Guess [G], to be shown by S9 and S10: `Damping` spans about 4 points of rebound (U10's known numbers), and `WindDrag` at its default 1 takes more speed a second than `Damping` 0.98 does (K27), so S10's band is likely narrow and S11's gate likely open.
+
+Per visible slice (S10):
+- Actors: server script, headless client, windowed client.
+- Settings with ranges: `Bounciness` clamped on write to -1 to 1, as `Damping` is to 0 to 1 by `ClampedProperty`; any value below 0 is unset, so a script can unset it again; a NaN write is refused, as for every `ClampedProperty` (`ecs/include/engine/ecs/Property.hpp:114-121`); 0 is the band's bottom (the most loss the knob gives), not "no change".
+- Walk: open ClothBench, look at the catch net: with the bench's `Bounciness` the ball comes back as it did with `Damping` 0.01; set `Bounciness` 1 on it from the command bar: the ball comes back at the band's top; the console has only PASS lines.
 
 Changed from the plan: S7's gate for edge contact on the device was "edge pass at most 1.5 x the point collide pass". It is now "device edge pass total under the CPU path and within P8's GPU budget". On 64 flags of 32 x 32, three runs, device solve 0.419/0.449/0.401 ms with no poles, 0.429/0.488/0.395 with point contact, 0.627/0.568/0.580 with edge contact: the edge pass is about 0.15 ms against about 0.01 for the point pass, because it is 4 coloured dispatches a substep against 1. The CPU tick for the same flags is 6.2/6.7/5.8 ms; with the device, the host tick is 0.46 to 0.61 ms over 12 runs (1.3 to 1.5 before `DeviceGroup::Send` stopped hashing every link each tick) and the device 0.51 to 0.64 ms. Reopen when edge contact has an unordered formulation of one dispatch a substep.
 
@@ -272,7 +412,15 @@ Per visible slice (S4, S7):
 - Cloth across a shard border (`distributed-world-sim.md:278-279` refuses it); islands are the unit it would move.
 - A GPU fixed tick, or GPU results read by the simulation (D3).
 - Cloth sleep: refused with numbers in `cloth-performance.md` (Tried and refused).
-- New script API beyond what the stations need.
+- New script API beyond what the stations need, and beyond `Bounciness` (S10).
+- Tearing by energy, Griffith style. Per link, `C^2 / (2 alpha)` past a limit is `C`
+  past `sqrt(2 alpha U)`: for links of one stiffness and rest, the stretch rule
+  `TearStretch` already is that test [D]. Tearing where an island's total stored energy
+  passes a limit would, as a guess [G], tear much as the stretch rule does, since the
+  energy sits in the most stretched links, which that rule tears first. Reopen when a
+  material must tear by energy across stiffnesses (a stiff seam and a soft sheet giving
+  at one energy); S9's per-kind sums are then the probe.
+- Metering or mapping soft bodies, MeshCloth and strands (S9 to S11 are cloth groups only).
 
 ## Tried and rejected
 
