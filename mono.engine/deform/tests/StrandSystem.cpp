@@ -24,7 +24,7 @@
 #include <vector>
 
 TEST_SUITE_ID("engine.deform.strandsystem")
-TEST_DEPENDS("engine.deform.particlesystem")
+TEST_DEPENDS("engine.deform.particles")
 
 using namespace engine;
 using core::CFrame;
