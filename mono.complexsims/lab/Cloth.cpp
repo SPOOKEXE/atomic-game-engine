@@ -226,6 +226,11 @@ namespace complexsims {
 			island.Torn += energy.Torn;
 			island.HardError = std::max(island.HardError, energy.End.HardError);
 			if (energy.Inputs.Any()) island.Uncounted = true;
+			island.Reasons.NewSubstep = island.Reasons.NewSubstep || energy.Inputs.NewSubstep;
+			island.Reasons.AnchorWork = island.Reasons.AnchorWork || energy.Inputs.AnchorWork;
+			island.Reasons.MovingShape = island.Reasons.MovingShape || energy.Inputs.MovingShape;
+			island.Reasons.Inertia = island.Reasons.Inertia || energy.Inputs.Inertia;
+			island.Reasons.ShapeKeeping = island.Reasons.ShapeKeeping || energy.Inputs.ShapeKeeping;
 		}
 	}
 
@@ -352,15 +357,20 @@ namespace complexsims {
 
 	// Port: the engine has no way to let go of one anchor; an edited
 	// ClothAnchor changes the group's signature and rebuilds it at rest. Here
-	// the anchor goes, the tethers are rebuilt from what still holds, and the
-	// meter is told the particles were written.
+	// the anchor goes and the tethers are rebuilt from what still holds. The
+	// meter reads the next step's start again, as the freed particles now
+	// hold energy; it judges that step unless tethers moved (a Fixed sheet),
+	// which can pull particles with work it does not count.
 	void Cloth::Release(size_t index) {
 		if (index >= State.Anchors.size()) return;
 		State.Anchors.erase(State.Anchors.begin() + std::ptrdiff_t(index));
 		if (index < Anchors.size()) Anchors.erase(Anchors.begin() + std::ptrdiff_t(index));
 		State.System.Anchors.clear();
 		Retether();
-		State.Written = true;
+		if (State.Mode == StretchMode::Fixed && Settings.Tethers)
+			State.Written = true;
+		else
+			State.Refresh = true;
 	}
 
 	std::vector<std::pair<uint32_t, Vector3>> Cloth::HeldTargets() const {
@@ -469,14 +479,17 @@ namespace complexsims {
 
 		if (Metered) {
 			if (!state.Energy) state.Energy = std::make_unique<detail::StepEnergy>();
-			if (state.Written) state.Energy->Fresh = true;
+			if (state.Written || state.Refresh) state.Energy->Fresh = true;
 			system.Energy = state.Energy.get();
 			island.Uncounted = state.Written;
+			island.Reasons.Written = state.Written;
 		} else {
 			state.Energy.reset();
 			system.Energy = nullptr;
 		}
 		state.Written = false;
+		state.Refresh = false;
+		state.LimitUsed = settings.StretchLimit;
 
 		deform::ParticleSystem::SubstepHook damp;
 		if (!dampers.empty()) damp = [&](float h, float, float) { DampSprings(system, dampers, h); };

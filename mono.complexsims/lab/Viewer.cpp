@@ -148,9 +148,9 @@ namespace complexsims {
 		Camera CameraFor(const std::string &name) {
 			Camera camera;
 			if (name == "trampoline") {
-				camera.Target = Vector3(0, 4, 0);
-				camera.Pitch = 0.45f;
-				camera.Distance = 20.0f;
+				camera.Target = Vector3(0, 9, 0);
+				camera.Pitch = 0.35f;
+				camera.Distance = 30.0f;
 			} else if (name == "slingshot") {
 				camera.Target = Vector3(0, 2.5f, 0);
 				camera.Yaw = 0.25f;
@@ -188,7 +188,7 @@ namespace complexsims {
 			// rebuild the scene.
 			void Panel() {
 				ImGui::SetNextWindowPos(ImVec2(8, 8), ImGuiCond_Always);
-				ImGui::SetNextWindowSize(ImVec2(300, 0), ImGuiCond_Always);
+				ImGui::SetNextWindowSize(ImVec2(400, 0), ImGuiCond_Always);
 				ImGui::Begin("complexsims", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
 				bool rebuild = false;
 				const std::vector<std::string> &names = ScenarioNames();
@@ -229,7 +229,13 @@ namespace complexsims {
 				float speed = Opt.Speed.value_or(Current.Result.Speed);
 				if (ImGui::SliderFloat("speed", &speed, 0.0f, 120.0f, "%.1f")) Opt.Speed = speed;
 				if (ImGui::IsItemDeactivatedAfterEdit()) rebuild = true;
+				// Only lets the engine's limit be: it is set on a Fixed sheet that
+				// pushes bodies and cannot tear, never on a Spring sheet.
 				if (ImGui::Checkbox("stretch limit", &Opt.StretchLimit)) live.StretchLimit = Opt.StretchLimit;
+				if (ImGui::IsItemHovered())
+					ImGui::SetTooltip(
+						"the engine's limit, where it sets one: Fixed sheets that push and cannot tear"
+					);
 				ImGui::SameLine();
 				if (ImGui::Checkbox("tethers", &Opt.Tethers)) rebuild = true;
 				if (ImGui::Button(Playing ? "pause" : "play")) Playing = !Playing;
@@ -251,7 +257,10 @@ namespace complexsims {
 					if (s.HasBall) ImGui::Text("ball speed %8.3f", double(s.BallVelocity.Magnitude()));
 					ImGui::Text("stretch    %8.3f  (most %.3f)", double(s.MaxStretch), double(r.MaxStretch));
 					ImGui::Text("drift      %8.1e  torn %zu", double(s.AnchorDrift), s.Torn);
-					ImGui::Text("R this tick %+.3e", s.R);
+					ImGui::Text("R this tick %+.3e%s", s.R, s.Judged ? "" : " (not judged)");
+					ImGui::Text(
+						"limit      %s", Current.Net.LimitUsed() > 0.0f ? "on" : "none on this sheet"
+					);
 				}
 				if (r.Speed > 0.0f)
 					ImGui::Text(
@@ -262,6 +271,23 @@ namespace complexsims {
 					);
 				if (r.Speed > 0.0f && r.Hit && r.Entry > 0.0)
 					ImGui::Text("hit R %+.3f of entry", r.R / r.Entry);
+				const Split &e = r.Energy;
+				const double scale = e.Scale > 0.0 ? e.Scale : Current.Scale;
+				if (e.Steps > 0 && scale > 0.0)
+					ImGui::Text(
+						"split of %.4g: R %+.3f, unjudged %+.3f, torn %.3f",
+						scale,
+						e.R / scale,
+						e.Unjudged / scale,
+						e.Torn / scale
+					);
+				if (r.Sling.ExitTick >= 0)
+					ImGui::Text(
+						"launch %.2f studs/s, %.3f of %.4g stored",
+						double(r.Sling.ExitSpeed),
+						r.Sling.Exit / Current.Scale,
+						Current.Scale
+					);
 				ImGui::End();
 				if (rebuild) Reset();
 			}
@@ -336,20 +362,26 @@ namespace complexsims {
 						at = s.Tick;
 					}
 				}
-				viewer.Reset();
-				while (viewer.Current.Tick <= at && !viewer.Current.Done())
-					viewer.Current.Advance();
-				// Two frames for the panel to size itself, the third saved.
-				for (int frame = 0; frame < 3; ++frame)
-					Frame(renderer, viewer, width, height);
-				const std::string path = directory + "/" + name + ".png";
-				if (SavePng(renderer, path))
-					std::printf("%s at tick %d (most stretch %.3f)\n", path.c_str(), at, double(most));
-				else {
-					std::fprintf(stderr, "%s: %s\n", path.c_str(), SDL_GetError());
-					status = 1;
+				// The slingshot is also shown as the ball leaves the band.
+				std::vector<std::pair<std::string, int>> saves{{name, at}};
+				if (probe.Result.Sling.ExitTick >= 0)
+					saves.emplace_back(name + "-exit", probe.Result.Sling.ExitTick);
+				for (const auto &[file, tick] : saves) {
+					viewer.Reset();
+					while (viewer.Current.Tick <= tick && !viewer.Current.Done())
+						viewer.Current.Advance();
+					// Two frames for the panel to size itself, the third saved.
+					for (int frame = 0; frame < 3; ++frame)
+						Frame(renderer, viewer, width, height);
+					const std::string path = directory + "/" + file + ".png";
+					if (SavePng(renderer, path))
+						std::printf("%s at tick %d (most stretch %.3f)\n", path.c_str(), tick, double(most));
+					else {
+						std::fprintf(stderr, "%s: %s\n", path.c_str(), SDL_GetError());
+						status = 1;
+					}
+					SDL_RenderPresent(renderer);
 				}
-				SDL_RenderPresent(renderer);
 			}
 		} else {
 			viewer.Reset();

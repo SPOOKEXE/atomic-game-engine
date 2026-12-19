@@ -134,6 +134,15 @@ namespace complexsims {
 		// (`deform::detail::EnergyInputs`), or the group rebuilt, retuned or
 		// edited between steps.
 		bool Uncounted = false;
+		// Which of those it was, for a reader to say why a step went unjudged.
+		struct Why {
+			bool Written = false;
+			bool NewSubstep = false;
+			bool AnchorWork = false;
+			bool MovingShape = false;
+			bool Inertia = false;
+			bool ShapeKeeping = false;
+		} Reasons;
 		// Every body has a mass.
 		bool Weighed = true;
 		bool Metered = false;
@@ -192,6 +201,11 @@ namespace complexsims {
 		size_t TornLinks() const {
 			return State.Torn;
 		}
+		// The stretch limit the last step ran with (0 for none). The engine
+		// sets one only on a Fixed sheet that pushes bodies and cannot tear.
+		float LimitUsed() const {
+			return State.LimitUsed;
+		}
 		// Each particle an anchor of strength 1 holds, with where it is held.
 		std::vector<std::pair<uint32_t, Vector3>> HeldTargets() const;
 		// The rest each link had when built, before any Spring tuning.
@@ -219,8 +233,12 @@ namespace complexsims {
 			std::map<size_t, CFrame> LastFrames;
 			std::unique_ptr<engine::deform::detail::StepEnergy> Energy;
 			// Written between steps since the last metered one: built,
-			// retuned or released.
+			// retuned or released where tethers change.
 			bool Written = true;
+			// Released where nothing else changes: the meter reads the start
+			// again (the freed particles now hold energy) and still judges it.
+			bool Refresh = false;
+			float LimitUsed = 0.0f;
 		};
 		GroupState State;
 

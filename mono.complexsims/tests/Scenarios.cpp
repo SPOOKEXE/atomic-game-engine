@@ -64,11 +64,14 @@ TEST_CASE("a closed swinging sheet makes no energy past the meter's tolerance", 
 	o.Solver = solver;
 	o.Rate = rate;
 	const Summary r = Run(o);
-	INFO("made at most " << r.MostMade << " summed, " << r.MostStep << " a step");
+	const double scale = r.Energy.Scale;
+	INFO("made at most " << r.MostMade / scale << " summed, " << r.MostStep / scale << " a step");
 	// The engine's CLOSED_GROWTH: four times the largest remainder of a step
 	// on the held sheet at rest. Only the step that built it is not judged.
+	// Losing energy is allowed here: this holds only that none is made.
+	REQUIRE(scale > 0.0);
 	CHECK(r.Judged == 599);
-	CHECK(r.MostMade <= 2e-4);
+	CHECK(r.MostMade / scale <= 2e-4);
 }
 
 TEST_CASE("the meter only reads: a metered catch ends on the bits of one that is not", "[energy]") {
@@ -119,6 +122,46 @@ TEST_CASE("today's coupling makes energy on the fling sheet and carrying the bal
 	CHECK(carried.AnchorDrift < 0.001f);
 }
 
+TEST_CASE(
+	"the slingshot reports its launch, and carrying the ball keeps the energy the band gives", "[slingshot]"
+) {
+	const float pull = GENERATE(2.0f, 3.0f, 4.0f);
+	const SolverKind solver = GENERATE(SolverKind::XPBD, SolverKind::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO(Name(solver) << " at " << rate << " ticks, pulled " << pull << " x");
+	Options o;
+	o.Scenario = "slingshot";
+	o.Solver = solver;
+	o.Rate = rate;
+	o.Pull = pull;
+	const Summary today = Run(o);
+	o.Coupling = Coupling::Carried;
+	const Summary carried = Run(o);
+	for (const Summary *r : {&today, &carried}) {
+		const Launch &l = r->Sling;
+		INFO(
+			"stored " << l.Stored << ", out " << l.ExitSpeed << " studs/s, efficiency " << l.Efficiency()
+					  << ", most stretch " << r->MaxStretch
+		);
+		REQUIRE(l.Stored > 0.0);
+		REQUIRE(l.ExitTick > l.Release);
+		CHECK(l.Efficiency() > 0.0);
+		CHECK(l.Efficiency() < 1.0);
+		CHECK(r->MaxStretch >= pull);
+		// Where the stored energy was at exit and what the split says went
+		// add up: the meter's terms, the ball and band close the account.
+		const Split &e = l.ToExit;
+		const double held = l.Exit + l.BallRise * 9.81 + l.BandKinetic + l.BandElastic + l.BandRise;
+		const double moved =
+			e.R + e.Unjudged + e.Air - e.Damping - e.Springs - e.MaxSpeed - e.Torn + e.Place + e.Between;
+		CHECK(std::abs(held - (l.Stored + moved)) <= 0.02 * l.Stored);
+	}
+	// The band slamming into a ball that waits out the step's substeps loses
+	// most of the launch; carried, the ball keeps going with the pouch.
+	CHECK(carried.Sling.Efficiency() > today.Sling.Efficiency());
+	if (solver == SolverKind::XPBD) CHECK(carried.Sling.Efficiency() >= 0.3);
+}
+
 TEST_CASE("a free sheet and its ball carry what was thrown once the ball is carried", "[fling]") {
 	const int substeps = GENERATE(1, 4, 8, 32);
 	INFO("XPBD at " << substeps << " substeps");
@@ -150,7 +193,19 @@ TEST_CASE("every scenario runs to its end with finite readings", "[scenarios]") 
 		CHECK(std::isfinite(last.Momentum.X + last.Momentum.Y + last.Momentum.Z));
 		for (const Vector3 &p : scene.Net.System().Positions)
 			REQUIRE(std::isfinite(p.X + p.Y + p.Z));
-		if (name == "tear") CHECK(scene.Result.Torn > 0);
-		if (name == "slingshot") CHECK(scene.Result.Rebound > 10.0f);
+		// Every summary has a split over its window, on a real scale.
+		const Split &e = scene.Result.Energy;
+		CHECK(e.Steps > 0);
+		CHECK(e.Scale > 0.0);
+		CHECK_FALSE(e.ScaleName.empty());
+		if (name == "tear") {
+			CHECK(scene.Result.Torn > 0);
+			// What the torn links held is a term of its own, not remainder.
+			CHECK(e.Torn > 0.0);
+			CHECK(std::abs(e.R) <= 0.2 * e.Scale);
+		}
+		if (name == "slingshot") CHECK(scene.Result.Sling.Exit > 0.0);
+		// The trampoline catches the ball before the toy ground can take it.
+		if (name == "trampoline") CHECK(e.Between >= -0.01 * e.Scale);
 	}
 }

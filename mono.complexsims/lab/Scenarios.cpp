@@ -9,6 +9,8 @@ namespace complexsims {
 
 	namespace {
 		constexpr float QUARTER_TURN = 1.5707963f;
+		// How high the trampoline is held.
+		constexpr float TRAMPOLINE = 15.0f;
 
 		// An anchored box, the engine's `block` in ThrowIntoNet.
 		int AddBlock(RigidWorld &world, const Vector3 &at, const Vector3 &size, bool collide) {
@@ -34,6 +36,29 @@ namespace complexsims {
 			body.Mass = mass;
 			world.Bodies.push_back(body);
 			return int(world.Bodies.size()) - 1;
+		}
+
+		// A free body's kinetic energy, spin included, and its potential in
+		// `gravity`.
+		double BodyEnergy(const Body &body, const Vector3 &gravity) {
+			const double m = double(body.Mass);
+			double e = 0.5 * m * double(body.Velocity.MagnitudeSquared());
+			const Vector3 inverse = body.InverseInertia();
+			if (inverse.X > 0.0f && inverse.Y > 0.0f && inverse.Z > 0.0f) {
+				const Vector3 w = body.Frame().VectorToObjectSpace(body.AngularVelocity);
+				e += 0.5 * (double(w.X) * double(w.X) / double(inverse.X) +
+							double(w.Y) * double(w.Y) / double(inverse.Y) +
+							double(w.Z) * double(w.Z) / double(inverse.Z));
+			}
+			return e - m * double(gravity.Dot(body.Position));
+		}
+
+		// Every free body's energy in the world's gravity.
+		double BodiesEnergy(const RigidWorld &world) {
+			double e = 0.0;
+			for (const Body &body : world.Bodies)
+				if (!body.Anchored) e += BodyEnergy(body, world.Gravity);
+			return e;
 		}
 
 		// The options' overrides on top of a scenario's group and lattice.
@@ -120,7 +145,9 @@ namespace complexsims {
 			const float speed = o.Speed.value_or(15.0f);
 			scene.Result.Speed = speed;
 			scene.Scale = 0.5 * double(speed) * double(speed);
+			scene.ScaleName = "the ball's kinetic energy as thrown";
 			const int settle = o.Rate / 2;
+			scene.SplitFrom = settle;
 			scene.Ticks = settle + 2 * o.Rate;
 			// A ball made this tick has no frame from the last, so it is not
 			// swept: one that covers more than its gap in its first tick (40
@@ -132,8 +159,10 @@ namespace complexsims {
 		}
 
 		// A soft Spring sheet 10 studs square of 30 by 30 particles held on
-		// its four edges 5 studs up, with weight, and a 1.6 stud ball thrown
+		// its four edges 15 studs up, with weight, and a 1.6 stud ball thrown
 		// down at it from 3 studs over its middle after a second's settling.
+		// It is that high so the ball is caught before the ground: at 5 up a
+		// ball at 40 studs/s reached the toy ground, which took its speed.
 		void BuildTrampoline(Scene &scene, const Options &o) {
 			RigidWorld &world = scene.World;
 			world.Ground = 0.0f;
@@ -146,7 +175,7 @@ namespace complexsims {
 			sheet.Lattice.Columns = sheet.Lattice.Rows = 30;
 			sheet.Lattice.Width = sheet.Lattice.Height = 10;
 			sheet.Lattice.Mode = StretchMode::Spring;
-			sheet.Lattice.Origin = CFrame(Vector3(0, 5, 0)) * CFrame::Angles(-QUARTER_TURN, 0, 0);
+			sheet.Lattice.Origin = CFrame(Vector3(0, TRAMPOLINE, 0)) * CFrame::Angles(-QUARTER_TURN, 0, 0);
 			Override(sheet, o);
 			for (const deform::LatticeEdge edge :
 				 {deform::LatticeEdge::Top,
@@ -157,20 +186,24 @@ namespace complexsims {
 			sheet.Build(world);
 			const float speed = o.Speed.value_or(40.0f);
 			scene.Out = Vector3(0, 1, 0);
-			scene.Plane = 5.0f;
+			scene.Plane = TRAMPOLINE;
 			scene.Result.Speed = speed;
 			scene.Scale = 0.5 * double(speed) * double(speed);
+			scene.ScaleName = "the ball's kinetic energy as thrown";
 			const int settle = o.Rate;
+			scene.SplitFrom = settle;
 			scene.Ticks = settle + 3 * o.Rate;
 			scene.Script = [settle, speed](Scene &s) {
-				if (s.Tick == settle) s.Ball = AddBall(s.World, {0, 8, 0}, 1.6f, {0, -speed, 0});
+				if (s.Tick == settle)
+					s.Ball = AddBall(s.World, {0, TRAMPOLINE + 3.0f, 0}, 1.6f, {0, -speed, 0});
 			};
 		}
 
 		// A Spring band 4 studs across and 1.6 deep, held by its two short
-		// edges 6 studs up. A handle pulls its middle column down until the
-		// links from the edges to it are `Pull` times their rest (3 unless
-		// told), a ball of 1 stud is laid in the pouch, and the handle lets go.
+		// edges 6 studs up. A handle pulls its middle column down over half a
+		// second until the band from each edge to it is `Pull` times its rest
+		// (3 unless told), a ball of 1 stud is laid in the V at rest touching
+		// both arms, and a quarter second later the pouch lets go.
 		void BuildSlingshot(Scene &scene, const Options &o) {
 			RigidWorld &world = scene.World;
 			const float top = 6.0f, pull = std::max(1.0f, o.Pull.value_or(3.0f));
@@ -210,12 +243,16 @@ namespace complexsims {
 			scene.Plane = top;
 			const int pulling = o.Rate / 2, laid = pulling, release = pulling + o.Rate / 4;
 			scene.Ticks = release + 3 * o.Rate / 2;
+			scene.SplitFrom = scene.ReleaseTick = release;
+			scene.ScaleName = "the band's elastic energy as the pouch let go";
+			// Arms rising `sqrt(pull^2 - 1)` a stud across meet a ball of radius
+			// r (and the cloth's thickness) `pull` times that over the V's point.
 			const float thickness = band.Settings.Thickness;
+			const float seat = pull * (0.5f + thickness) + 0.05f;
 			scene.Script = [=](Scene &s) {
 				if (s.Tick <= pulling)
 					s.World.Bodies[0].Position = Vector3(0, top - depth * float(s.Tick) / float(pulling), 0);
-				if (s.Tick == laid)
-					s.Ball = AddBall(s.World, {0, top - depth + 0.5f + thickness + 0.02f, 0}, 1.0f, {});
+				if (s.Tick == laid) s.Ball = AddBall(s.World, {0, top - depth + seat, 0}, 1.0f, {});
 				if (s.Tick == release)
 					for (size_t k = s.Net.Anchors.size(); k-- > 2;)
 						s.Net.Release(k);
@@ -256,6 +293,8 @@ namespace complexsims {
 			const float speed = o.Speed.value_or(80.0f);
 			scene.Result.Speed = speed;
 			const int hang = 10;
+			scene.SplitFrom = hang;
+			scene.ScaleName = "what the driven ball put in (its steps' remainders, by difference)";
 			const int crossing = int(std::ceil(10.0f / (speed / float(o.Rate))));
 			scene.Ticks = hang + crossing + o.Rate / 2;
 			scene.Script = [hang, speed](Scene &s) {
@@ -290,6 +329,7 @@ namespace complexsims {
 			scene.Out = Vector3(0, 1, 0);
 			scene.Result.Speed = speed;
 			scene.Scale = 0.5 * 5.0 * double(speed) * double(speed);
+			scene.ScaleName = "the ball's kinetic energy as thrown";
 			scene.Ticks = 60;
 			scene.Ball = AddBall(world, {0, 1.0f, 0}, 1.6f, {0, -speed, 0}, 5.0f);
 			scene.Result.MomentumStart = Vector3(0, -speed * 5.0f, 0);
@@ -314,6 +354,7 @@ namespace complexsims {
 			sheet.Build(scene.World);
 			// Its centre falls half its 4 studs at 196.2 with a mass of 1.
 			scene.Scale = 1.0 * 196.2 * 2.0;
+			scene.ScaleName = "the sheet's mass x 196.2 x the 2 studs its centre can fall";
 			scene.Ticks = 600;
 		}
 	}
@@ -374,13 +415,47 @@ namespace complexsims {
 		if (!island.Metered) return;
 		const double r = island.Remainder();
 		sample.R += r;
+		sample.Judged = sample.Judged && island.Judged();
 		++Result.Steps;
 		if (island.Judged()) {
 			++Result.Judged;
-			const double made = r / Scale;
-			Result.Made += made;
+			Result.Made += r;
 			Result.MostMade = std::max(Result.MostMade, Result.Made);
-			Result.MostStep = std::max(Result.MostStep, made);
+			Result.MostStep = std::max(Result.MostStep, r);
+		}
+		if (Tick >= SplitFrom) {
+			Split &split = Result.Energy;
+			if (split.Steps == 0) {
+				split.From = Tick;
+				if (Tick == ReleaseTick) {
+					Scale = island.Start.ElasticTotal();
+					ReleaseBandPotential = island.Start.ParticlePotential;
+				}
+			}
+			++split.Steps;
+			if (island.Judged()) {
+				++split.Judged;
+				split.R += r;
+			} else {
+				split.Unjudged += r;
+				const EnergyIsland::Why &why = island.Reasons;
+				if (why.Written)
+					++split.Written;
+				else if (why.MovingShape)
+					++split.MovingShape;
+				else if (why.AnchorWork)
+					++split.AnchorWork;
+				else if (why.NewSubstep)
+					++split.NewSubstep;
+				else
+					++split.Other;
+			}
+			split.Air += island.Air;
+			split.Damping += island.Damping;
+			split.Springs += island.Springs;
+			split.MaxSpeed += island.MaxSpeed;
+			split.Torn += island.Torn;
+			split.Place += island.Place;
 		}
 		if (island.Bodies == 0 || HitLeft == 0) return;
 		const double bodyStart = island.Start.BodyKinetic + island.Start.BodyPotential,
@@ -462,31 +537,72 @@ namespace complexsims {
 				furthest = std::min(furthest, p.Dot(Out));
 			r.Through = r.Through || along < furthest;
 		}
+		// The slingshot: the ball's fastest after the pouch let go, with the
+		// band and the split as they were then.
+		if (ReleaseTick >= 0 && Tick >= ReleaseTick && sample.HasBall) {
+			const Body &ball = World.Bodies[size_t(Ball)];
+			const double energy = BodyEnergy(ball, Vector3());
+			Launch &sling = r.Sling;
+			if (energy > sling.Exit) {
+				sling.Exit = energy;
+				sling.ExitTick = Tick;
+				sling.ExitSpeed = ball.Velocity.Magnitude();
+				sling.BallRise = double(ball.Position.Y - ReleaseBallHeight);
+				sling.BandKinetic = sample.Energy.End.ParticleKinetic;
+				sling.BandElastic = sample.Energy.End.ElasticTotal();
+				sling.BandRise = sample.Energy.End.ParticlePotential - ReleaseBandPotential;
+				sling.ToExit = r.Energy;
+			}
+		}
+	}
+
+	void Scene::Finish() {
+		Summary &r = Result;
+		// The tear's scale is what its driven ball put in, known at the end.
+		if (Scale <= 0.0 && r.Energy.Unjudged > 0.0) Scale = r.Energy.Unjudged;
+		r.Energy.ScaleName = ScaleName;
+		r.Energy.Scale = Scale;
+		r.LimitUsed = Net.LimitUsed();
+		if (ReleaseTick >= 0) {
+			r.Sling.Release = ReleaseTick;
+			r.Sling.Stored = Scale;
+			r.Sling.ToExit.Scale = Scale;
+			r.Sling.ToExit.ScaleName = ScaleName;
+		}
 	}
 
 	const Sample &Scene::Advance() {
 		if (Script) Script(*this);
+		if (Opt.GhostBall && Ball >= 0) World.Bodies[size_t(Ball)].Collides = false;
+		if (Tick == ReleaseTick && Ball >= 0) ReleaseBallHeight = World.Bodies[size_t(Ball)].Position.Y;
 		Sample sample;
 		sample.Tick = Tick;
 		sample.Time = float(Tick + 1) * Dt();
 		const float dt = Dt();
+		// The rigid world's own steps, read off its bodies, for the split.
+		auto world = [&](float by) {
+			const double before = BodiesEnergy(World);
+			World.Step(by);
+			if (Tick >= SplitFrom) Result.Energy.Between += BodiesEnergy(World) - before;
+		};
 		if (Opt.Coupling == Coupling::Subticks) {
 			const int n = deform::SubstepsForStep(Net.Settings.Substeps, dt);
 			const float each = dt / float(n);
 			for (int k = 0; k < n; ++k) {
-				World.Step(each);
+				world(each);
 				const ClothStep step = Net.Step(World, each, 1);
 				LastSubstep = each;
 				Tally(step, Opt.Rate * n, sample);
 			}
 		} else {
-			World.Step(dt);
+			world(dt);
 			const ClothStep step = Net.Step(World, dt);
 			LastSubstep = dt / float(deform::SubstepsForStep(Net.Settings.Substeps, dt));
 			Tally(step, Opt.Rate, sample);
 		}
 		Measure(sample);
 		++Tick;
+		if (Done()) Finish();
 		Samples.push_back(sample);
 		return Samples.back();
 	}

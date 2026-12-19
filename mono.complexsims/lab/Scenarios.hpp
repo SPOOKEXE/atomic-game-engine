@@ -53,6 +53,8 @@ namespace complexsims {
 		// Lab toggles (`ClothSettings`).
 		bool StretchLimit = true;
 		bool Tethers = true;
+		// The ball passes through the cloth: what the cloth does on its own.
+		bool GhostBall = false;
 	};
 
 	// The scenarios `MakeScene` knows, in the order a picker lists them.
@@ -75,12 +77,62 @@ namespace complexsims {
 		// counted terms summed, and `R` their remainders summed.
 		EnergyIsland Energy;
 		double R = 0.0;
+		// Every cloth step this tick was judged.
+		bool Judged = true;
 		// What the bodies' energy changed by between cloth steps (the rigid
 		// world's steps), over this tick.
 		double Between = 0.0;
 		// Every free particle's and free body's m v.
 		Vector3 Momentum;
 		double Kinetic = 0.0;
+	};
+
+	// Where the energy went over a scenario's window (from `From` to the
+	// end), every metered cloth step in it, in the meter's units. `Scale` is
+	// the energy the window is about (the ball's entry, the band's stored
+	// energy at release, the driven ball's work, the swing's drop), and each
+	// term is read as a share of it.
+	struct Split {
+		std::string ScaleName;
+		double Scale = 0.0;
+		int From = 0;
+		size_t Steps = 0, Judged = 0;
+		// Remainders of the judged steps: above 0 the cloth step made energy.
+		double R = 0.0;
+		// Remainders of the steps the meter could not judge, which hold
+		// their uncounted inputs (a driven body's work) and whatever else
+		// those steps did.
+		double Unjudged = 0.0;
+		// Unjudged steps by why: written between steps, a driven (anchored
+		// and moving) shape, a moving anchor, a changed substep, other.
+		size_t Written = 0, MovingShape = 0, AnchorWork = 0, NewSubstep = 0, Other = 0;
+		// The rigid world's steps, and the counted terms (as the meter signs
+		// them: Air is gained, the rest taken; Torn is what links held as
+		// they tore).
+		double Between = 0.0, Air = 0.0, Damping = 0.0, Springs = 0.0, MaxSpeed = 0.0, Torn = 0.0,
+			   Place = 0.0;
+	};
+
+	// The slingshot's launch: what the band held as the pouch let go and
+	// what the ball left with.
+	struct Launch {
+		int Release = -1;
+		// The band's elastic energy at the start of the release step.
+		double Stored = 0.0;
+		// The ball's fastest kinetic energy after release (with its spin), the
+		// tick and speed, and how high it had risen since release.
+		double Exit = 0.0;
+		int ExitTick = -1;
+		float ExitSpeed = 0.0f;
+		double BallRise = 0.0;
+		// The band at that tick: kinetic, elastic, and its rise in potential
+		// since release.
+		double BandKinetic = 0.0, BandElastic = 0.0, BandRise = 0.0;
+		// The split from release to the exit tick.
+		Split ToExit;
+		double Efficiency() const {
+			return Stored > 0.0 ? Exit / Stored : 0.0;
+		}
 	};
 
 	// What a whole run did, as the engine's cases read it.
@@ -106,9 +158,15 @@ namespace complexsims {
 		double Damping = 0.0, Air = 0.0, Springs = 0.0, Place = 0.0, BallEnd = 0.0, NetEnd = 0.0;
 		bool HitJudged = true;
 		// Over every cloth step: how many the meter could judge, the most their
-		// remainders summed to and the largest one, as shares of `Scene::Scale`.
+		// remainders summed to and the largest one, in the meter's units
+		// (divide by `Split.Scale`).
 		size_t Steps = 0, Judged = 0;
 		double Made = 0.0, MostMade = -1e300, MostStep = -1e300;
+		// The scenario's window and where its energy went.
+		Split Energy;
+		Launch Sling;
+		// The stretch limit the cloth last ran with (0: none).
+		float LimitUsed = 0.0f;
 		Vector3 MomentumStart, MomentumEnd;
 		bool MomentumKnown = false;
 	};
@@ -124,8 +182,14 @@ namespace complexsims {
 		// Which way the ball comes back, and where the net's plane lies along it.
 		Vector3 Out{0.0f, 0.0f, 1.0f};
 		float Plane = 0.0f;
-		// The energy the closed tally divides by.
-		double Scale = 1.0;
+		// The energy the split is a share of, and what it is; the window starts
+		// at `SplitFrom`. A scale of 0 is set as the window opens (the
+		// slingshot's stored energy) or at the end (the tear's driven work).
+		double Scale = 0.0;
+		std::string ScaleName;
+		int SplitFrom = 0;
+		// The slingshot's release tick, or -1.
+		int ReleaseTick = -1;
 		int Tick = 0;
 		int Ticks = 0;
 		// Runs before each tick: throws, drives, releases.
@@ -148,6 +212,10 @@ namespace complexsims {
 		int HitLeft = -1;
 		// The bodies' energy at the last cloth step's end, for `Between`.
 		std::optional<double> LastBodyEnd;
+		// The band's and ball's potential as the slingshot let go.
+		double ReleaseBandPotential = 0.0;
+		float ReleaseBallHeight = 0.0f;
+		void Finish();
 		// The last cloth step's substep, which turns a particle's move into speed.
 		float LastSubstep = 1.0f / 240.0f;
 		void Tally(const ClothStep &step, int stepsPerSecond, Sample &sample);

@@ -37,9 +37,11 @@ scenarios: catch fling trampoline slingshot tear free swing
   --spawn D             how far in front of the net the ball is made (1.6)
   --closed 0|1          --weightless 0|1      --floor 0|1     --held-below 0|1
   --no-limit            --no-tethers          --unmetered
+  --ghost-ball          the ball passes through the cloth
   --every N             print a row every N ticks (default: summary only)
   --csv FILE            write every tick to FILE
   --table               print the lab's stage tables beside the engine's
+  --sling-table         print only the slingshot's launch table
   --view                open the viewer window
   --shots DIR           render the viewer offscreen for catch, fling and
                         slingshot (or --shot-scenes a,b) into DIR as PNGs
@@ -58,6 +60,105 @@ scenarios: catch fling trampoline slingshot tear free swing
 			default:
 				return "today";
 			}
+		}
+
+		// One window's split, each term a share of its scale.
+		void PrintSplit(const char *label, const Split &e) {
+			if (e.Steps == 0) return;
+			const double s = e.Scale > 0.0 ? e.Scale : 1.0;
+			std::printf(
+				"%s from tick %d, shares of %s (%.4g): R %+.4f over %zu judged steps, unjudged %+.4f over "
+				"%zu",
+				label,
+				e.From,
+				e.ScaleName.c_str(),
+				e.Scale,
+				e.R / s,
+				e.Judged,
+				e.Unjudged / s,
+				e.Steps - e.Judged
+			);
+			if (e.Steps > e.Judged) {
+				std::printf(" (");
+				const char *sep = "";
+				auto why = [&](size_t n, const char *name) {
+					if (n == 0) return;
+					std::printf("%s%zu %s", sep, n, name);
+					sep = ", ";
+				};
+				why(e.Written, "written between steps");
+				why(e.MovingShape, "driven shape");
+				why(e.AnchorWork, "moving anchor");
+				why(e.NewSubstep, "new substep");
+				why(e.Other, "other");
+				std::printf(")");
+			}
+			std::printf(
+				", between %+.4f, damping %.4f, air %+.4f, springs %.4f, max speed %.4f, torn %.4f, place "
+				"%+.4f\n",
+				e.Between / s,
+				e.Damping / s,
+				e.Air / s,
+				e.Springs / s,
+				e.MaxSpeed / s,
+				e.Torn / s,
+				e.Place / s
+			);
+		}
+
+		// The slingshot's launch, and where the stored energy was at the exit.
+		void PrintLaunch(const Launch &l) {
+			if (l.ExitTick < 0) {
+				std::printf("launch: the ball never moved after release\n");
+				return;
+			}
+			const double s = l.Stored > 0.0 ? l.Stored : 1.0;
+			std::printf(
+				"launch: stored %.4g as the pouch let go (tick %d); ball out at %.4f studs/s (tick %d) with "
+				"%.4g, efficiency %.4f\n",
+				l.Stored,
+				l.Release,
+				double(l.ExitSpeed),
+				l.ExitTick,
+				l.Exit,
+				l.Efficiency()
+			);
+			std::printf(
+				"at exit, shares of the stored: ball %.4f, ball rise %+.4f, band kinetic %.4f, band elastic "
+				"%.4f, band rise %+.4f\n",
+				l.Exit / s,
+				l.BallRise * 9.81 / s,
+				l.BandKinetic / s,
+				l.BandElastic / s,
+				l.BandRise / s
+			);
+			PrintSplit("to exit", l.ToExit);
+		}
+
+		// The engine's free sheet probe at the run's solver and coupling, so
+		// `free` also prints the row cloth-remake.md quotes.
+		void PrintProbe(const Options &o) {
+			const int substeps = o.Substeps.value_or(8), iterations = o.Iterations.value_or(1);
+			const FreeSheet f = FreeSheetProbe(o.Solver, substeps, iterations, o.Coupling);
+			const bool engine =
+				o.Solver == deform::SolverKind::XPBD && o.Coupling == Coupling::Today && iterations == 1;
+			const char *quoted = !engine		  ? nullptr
+								 : substeps == 1  ? "51.9"
+								 : substeps == 4  ? "69.0"
+								 : substeps == 8  ? "74.7"
+								 : substeps == 32 ? "78.5"
+												  : nullptr;
+			std::printf(
+				"engine's free sheet probe (bare particles, no stretch limit), %d substeps, %d iteration%s: "
+				"%.2f of 50 carried (ball %.2f)",
+				substeps,
+				iterations,
+				iterations == 1 ? "" : "s",
+				f.Ball + f.Sheet,
+				f.Ball
+			);
+			if (quoted != nullptr) std::printf(", engine %s", quoted);
+			std::printf("\n");
 		}
 
 		void PrintSummary(const Scene &scene) {
@@ -90,7 +191,12 @@ scenarios: catch fling trampoline slingshot tear free swing
 				r.Torn
 			);
 			if (r.FirstTear >= 0) std::printf(" (first at tick %d)", r.FirstTear);
+			if (r.LimitUsed > 0.0f)
+				std::printf(", stretch limit %.3f x rest", 1.0 + double(r.LimitUsed));
+			else
+				std::printf(", no stretch limit");
 			std::printf("\n");
+			if (scene.ReleaseTick >= 0) PrintLaunch(r.Sling);
 			// A ball laid at rest (the slingshot) has no entry to share by.
 			if (r.Speed > 0.0f && r.Hit && r.Entry > 0.0) {
 				const double e = r.Entry;
@@ -112,16 +218,18 @@ scenarios: catch fling trampoline slingshot tear free swing
 					r.HitJudged ? "" : " (not every step judged)"
 				);
 			}
+			PrintSplit("split", r.Energy);
+			const double scale = r.Energy.Scale > 0.0 ? r.Energy.Scale : 1.0;
 			if (r.Steps > 0)
 				std::printf(
-					"meter: %zu of %zu steps judged; remainders summed to at most %+.3e of %.4g, one step "
-					"%+.3e\n",
+					"meter: %zu of %zu steps judged; judged remainders summed to at most %+.3e of the scale, "
+					"one step %+.3e\n",
 					r.Judged,
 					r.Steps,
-					r.Judged > 0 ? r.MostMade : 0.0,
-					scene.Scale,
-					r.Judged > 0 ? r.MostStep : 0.0
+					r.Judged > 0 ? r.MostMade / scale : 0.0,
+					r.Judged > 0 ? r.MostStep / scale : 0.0
 				);
+			if (scene.Name == "free") PrintProbe(o);
 			if (!scene.Samples.empty()) {
 				const Vector3 &p = r.MomentumEnd;
 				std::printf("momentum at the end: (%.4f, %.4f, %.4f)", double(p.X), double(p.Y), double(p.Z));
@@ -140,7 +248,7 @@ scenarios: catch fling trampoline slingshot tear free swing
 			std::printf(
 				"tick %4d  ball (%7.3f %7.3f %7.3f) v (%8.3f %8.3f %8.3f)  stretch %.3f  drift %.1e  torn "
 				"%zu  "
-				"R %+.4e\n",
+				"R %+.4e%s\n",
 				s.Tick,
 				double(s.BallPosition.X),
 				double(s.BallPosition.Y),
@@ -151,7 +259,8 @@ scenarios: catch fling trampoline slingshot tear free swing
 				double(s.MaxStretch),
 				double(s.AnchorDrift),
 				s.Torn,
-				s.R
+				s.R,
+				s.Judged ? "" : " (not judged)"
 			);
 		}
 
@@ -223,11 +332,66 @@ scenarios: catch fling trampoline slingshot tear free swing
 			return Row{Run(o)};
 		}
 
+		// The slingshot at 2, 3 and 4 x pull under both solvers, both rates and
+		// every coupling: the launch and where the stored energy was at exit.
+		void PrintSlingshotTable() {
+			using deform::SolverKind;
+			std::printf("### Slingshot: launch by pull, solver, rate and coupling\n\n");
+			std::printf(
+				"| pull | solver | ticks | coupling | stored | out studs/s | efficiency | most stretch | "
+				"band kinetic | band elastic | band rise | ball rise | R | unjudged | damping | springs | "
+				"air "
+				"| between |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+			);
+			for (const float pull : {2.0f, 3.0f, 4.0f})
+				for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
+					for (const int rate : {60, 30})
+						for (const Coupling coupling :
+							 {Coupling::Today, Coupling::Carried, Coupling::Subticks}) {
+							Options o;
+							o.Scenario = "slingshot";
+							o.Solver = solver;
+							o.Rate = rate;
+							o.Coupling = coupling;
+							o.Pull = pull;
+							const Summary r = Run(o);
+							const Launch &l = r.Sling;
+							const Split &e = l.ToExit;
+							const double s = l.Stored > 0.0 ? l.Stored : 1.0;
+							std::printf(
+								"| %g | %s | %d | %s | %.1f | %.2f | %.3f | %.2f | %.3f | %.3f | %+.3f | "
+								"%+.3f | "
+								"%+.3f | %+.3f | %.3f | %.3f | %+.3f | %+.3f |\n",
+								double(pull),
+								SolverName(solver),
+								rate,
+								CouplingName(coupling),
+								l.Stored,
+								double(l.ExitSpeed),
+								l.Efficiency(),
+								double(r.MaxStretch),
+								l.BandKinetic / s,
+								l.BandElastic / s,
+								l.BandRise / s,
+								l.BallRise * 9.81 / s,
+								e.R / s,
+								e.Unjudged / s,
+								e.Damping / s,
+								e.Springs / s,
+								e.Air / s,
+								e.Between / s
+							);
+							std::fflush(stdout);
+						}
+			std::printf("\n");
+		}
+
 		// The stage table, the fling matrix, the VBD substep sweep and the free
 		// sheet probe, each lab reading beside the engine's from
 		// docs/system-plans/cloth-remake.md (S12 diagnosis, U16 to U20).
 		void PrintTables() {
 			using deform::SolverKind;
+			PrintSlingshotTable();
 			auto net = [](SolverKind solver, int rate, float speed) {
 				Options o;
 				o.Scenario = "catch";
@@ -548,7 +712,7 @@ scenarios: catch fling trampoline slingshot tear free swing
 		Options options;
 		int every = 0;
 		const char *csv = nullptr;
-		bool view = false, table = false;
+		bool view = false, table = false, slingTable = false;
 		std::string shots;
 		std::vector<std::string> shotScenes{"catch", "fling", "slingshot"};
 		for (int i = 1; i < argc; ++i) {
@@ -621,6 +785,8 @@ scenarios: catch fling trampoline slingshot tear free swing
 				options.StretchLimit = false;
 			else if (Flag(a, "--no-tethers"))
 				options.Tethers = false;
+			else if (Flag(a, "--ghost-ball"))
+				options.GhostBall = true;
 			else if (Flag(a, "--unmetered"))
 				options.Metered = false;
 			else if (Flag(a, "--every"))
@@ -629,6 +795,8 @@ scenarios: catch fling trampoline slingshot tear free swing
 				csv = next();
 			else if (Flag(a, "--table"))
 				table = true;
+			else if (Flag(a, "--sling-table"))
+				slingTable = true;
 			else if (Flag(a, "--view"))
 				view = true;
 			else if (Flag(a, "--shots"))
@@ -650,6 +818,10 @@ scenarios: catch fling trampoline slingshot tear free swing
 		}
 		if (table) {
 			PrintTables();
+			return 0;
+		}
+		if (slingTable) {
+			PrintSlingshotTable();
 			return 0;
 		}
 		if (view || !shots.empty()) {
