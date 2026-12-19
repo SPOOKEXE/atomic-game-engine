@@ -38,6 +38,8 @@ on four edges, which is what the lab and engine trampolines already are.
 
 ## Decisions for you
 
+Taken: D1 to D6 as recommended on 2026-12-19. Build order taken the same day: PS1 and PS2 in the lab now, PS3 to PS9 in the engine once cloth-remake.md S14 lands, before S16.
+
 | # | question | recommended | if not |
 |---|---|---|---|
 | D1 | The word. `GroupPieces` and `PiecesOf` already name a group's authored rows inside `ClothSystem.cpp` (K9). | Public word "piece"; rename the internal pair and the field `ActiveGroup::Pieces` to `GroupRows` (new), `RowsOf` (new) and `Rows` in PS3 | Call them "scraps" or "fragments" in the API; nothing internal moves |
