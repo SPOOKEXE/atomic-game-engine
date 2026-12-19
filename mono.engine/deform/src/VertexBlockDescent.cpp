@@ -98,11 +98,6 @@ namespace engine::deform {
 		constexpr float PENALTY_MOST = 1e4f;
 		constexpr float CONTACT_GROWTH = 1.0f;
 		constexpr float CONTACT_MOST = 100.0f;
-		// A link whose compliance makes it stiffer than this many times its
-		// substep inertia (m / h^2) is held hard. Measured on the sawn strip
-		// and the spinner: 1 and 10 hold them equally well, 100 lets the
-		// spinner's strips stretch 19% instead of 5%.
-		constexpr float HARD_RATIO = 10.0f;
 		// Stiffness-proportional (Rayleigh) damping, in seconds: a link damps
 		// its ends' motion along it by this times its stiffness. Overdamps the
 		// stiff stretching modes (thousands of radians a second) that would
@@ -550,7 +545,9 @@ namespace engine::deform {
 		// allows under a load it was never sized for (a heavy weight on a
 		// light strip). Softer links keep their compliance.
 		auto complianceOf = [&](const Link &link) {
-			return link.Compliance * massOf(link.A, link.B) / h2 * HARD_RATIO < 1.0f ? 0.0f : link.Compliance;
+			return detail::HeldHard(link.Compliance, InverseMasses[link.A], InverseMasses[link.B], h2)
+					   ? 0.0f
+					   : link.Compliance;
 		};
 		auto warm = [&](const Link &link, Dual &dual, bool tether) {
 			const float least = PENALTY_START * massOf(link.A, link.B) / h2;

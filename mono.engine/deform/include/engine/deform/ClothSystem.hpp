@@ -27,6 +27,7 @@
 #include <engine/deform/Lattice.hpp>
 #include <engine/ecs/Entity.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -141,5 +142,139 @@ namespace engine::deform {
 
 	// The islands of the world's last cloth step while watched, else nullopt.
 	std::optional<ClothIslandRecord> ClothIslandsOf(const ecs::Store &store);
+
+	// An input to an island's energy that the meter cannot count. A step with
+	// any of them does not balance, and is not judged.
+	enum class ClothEnergyInput : uint8_t {
+		// The substep is not the last metered step's length, so the same
+		// displacement reads as another speed.
+		NewSubstep,
+		// An anchor moved, or pulls with a strength under 1.
+		AnchorWork,
+		// A shape with no mass moved.
+		MovingShape,
+		// The inertia block (`DeformInertia`) moved or pulled the particles.
+		Inertia,
+		// Volumes or clusters, whose stored energy is not summed.
+		ShapeKeeping,
+		// The group was built, or its links given new rests or compliances.
+		Rebuilt,
+		Retuned,
+		// A script pinned, placed, pushed or mended a particle, or the world's
+		// origin moved, since the last step.
+		Edited,
+		// A body is welded to others, so the mass the cloth pushes is not the
+		// mass that moves.
+		Welded,
+		// A group was not stepped on this side's CPU (the device took it, or
+		// it is being rebuilt).
+		Unmetered,
+	};
+
+	// A term an island's reading measured.
+	enum class ClothEnergyTerm : uint8_t {
+		// Every particle sum and counted loss.
+		Particles,
+		// The bodies' speeds and spins.
+		Bodies,
+		// The bodies' heights, which need the world's `Gravity`.
+		BodyHeights,
+	};
+
+	// Where an island's energy is at one moment, in studs, seconds and the
+	// masses the solver uses, summed in double. Pinned particles are the
+	// island's boundary and hold none.
+	struct ClothEnergySums {
+		// Free particles' m v^2 / 2, and -m g . x in their group's gravity.
+		double ParticleKinetic = 0.0;
+		double ParticlePotential = 0.0;
+		// Soft links' C^2 / (2 compliance), by `LinkKind`. A link stiffer
+		// than VBD holds softly at the step's substep counts as hard under
+		// either solver, and hard links hold none: see
+		// `ClothEnergyIsland::HardError`.
+		std::array<double, 5> Elastic{};
+		// Its bodies' m v^2 / 2 (and w . I w / 2 for one cloth turns), and
+		// -m g . x in the world's `Gravity`.
+		double BodyKinetic = 0.0;
+		double BodyPotential = 0.0;
+		// Free particles' and bodies' m v.
+		std::array<double, 3> Momentum{};
+
+		double ElasticTotal() const {
+			return Elastic[0] + Elastic[1] + Elastic[2] + Elastic[3] + Elastic[4];
+		}
+		double Total() const {
+			return ParticleKinetic + ParticlePotential + ElasticTotal() + BodyKinetic + BodyPotential;
+		}
+	};
+
+	// One island's energy over one cloth step: where it was and is, what the
+	// counted terms did, and what is left.
+	struct ClothEnergyIsland {
+		std::vector<ecs::Entity> Groups;
+		std::vector<ecs::Entity> Bodies;
+		// Particles at their group's step start and end; bodies before the
+		// island's first group readied and after its last finished.
+		ClothEnergySums Start;
+		ClothEnergySums End;
+		// The change in kinetic energy by WindDrag towards Wind (signed: a
+		// loss in still air), and the losses to Damping, SpringDamping and
+		// the speed limit, summed over the substeps.
+		double Air = 0.0;
+		double Damping = 0.0;
+		double Springs = 0.0;
+		double MaxSpeed = 0.0;
+		// The energy the links that tore this step held as they tore.
+		double Torn = 0.0;
+		// The bodies' rise from where the solver left them (Finish's place,
+		// which gives no speed), as m |g| h.
+		double Place = 0.0;
+		// The largest |C| of a hard link (and stretch of a tether) at the
+		// step's end, in studs.
+		double HardError = 0.0;
+		// Bits of `ClothEnergyInput` and of `ClothEnergyTerm`.
+		uint32_t Uncounted = 0;
+		uint32_t Available = 0;
+
+		bool Has(ClothEnergyInput input) const {
+			return (Uncounted >> uint32_t(input)) & 1u;
+		}
+		bool Measured(ClothEnergyTerm term) const {
+			return (Available >> uint32_t(term)) & 1u;
+		}
+		// Every counted input measured, none uncounted: `Remainder` is the
+		// solver's alone.
+		bool Judged() const {
+			return Uncounted == 0 && Measured(ClothEnergyTerm::Particles) &&
+				   Measured(ClothEnergyTerm::Bodies) &&
+				   (Bodies.empty() || Measured(ClothEnergyTerm::BodyHeights));
+		}
+		// What the counted terms do not explain: contact, friction, the
+		// stretch limit, hard links, VBD's link damping, the coupling and the
+		// solver's error. Above 0 the step made energy.
+		double Remainder() const {
+			return End.Total() - Start.Total() - (Air - Damping - Springs - MaxSpeed - Torn + Place);
+		}
+	};
+
+	// One cloth step's energy by island, as the test hook `test.cloth-energy`
+	// keeps it. Islands as in `ClothIslandRecord`.
+	struct ClothEnergyRecord {
+		uint64_t Tick = 0;
+		std::vector<ClothEnergyIsland> Islands;
+		// The meter's own time this step, summed over threads: its passes
+		// inside every group's solve and its reads on the stepping thread
+		// (those alone are `cloth energy` on the frame graph).
+		uint64_t MeterNanoseconds = 0;
+	};
+
+	// Arms `test.cloth-energy`: each world's cloth step meters its islands,
+	// and with `logEvery` above 0 logs each island every that many ticks.
+	// The meter only reads: a step comes out the same to the bit.
+	void WatchClothEnergy(int logEvery = 0);
+	void UnwatchClothEnergy();
+
+	// The energy of the world's last cloth step while watched, else nullopt.
+	std::optional<ClothEnergyRecord> ClothEnergyOf(const ecs::Store &store);
 #endif
 }

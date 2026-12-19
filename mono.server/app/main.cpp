@@ -189,6 +189,11 @@ int main(int argc, char **argv) {
 		"TICKS",
 		"Test hook: log each world's cloth islands and state hash every TICKS ticks"
 	);
+	arguments.Value(
+		"test-cloth-energy",
+		"TICKS",
+		"Test hook: meter each world's cloth islands' energy and log it every TICKS ticks"
+	);
 #endif
 	arguments.Value("processes", "N", "How many processes share this machine (default: worked out)");
 	arguments.Value("physical-core", "N", "Physical-core slot assigned by a supervising driver");
@@ -482,6 +487,8 @@ int main(int argc, char **argv) {
 		);
 	if (arguments.Has("test-cloth-islands"))
 		engine::deform::WatchClothIslands(static_cast<int>(arguments.GetNumber("test-cloth-islands", 100.0)));
+	if (arguments.Has("test-cloth-energy"))
+		engine::deform::WatchClothEnergy(static_cast<int>(arguments.GetNumber("test-cloth-energy", 100.0)));
 #endif
 	if (auto directory = arguments.Get("observe-dir")) options.ObserveDirectory = *directory;
 	options.ObserveTrace =

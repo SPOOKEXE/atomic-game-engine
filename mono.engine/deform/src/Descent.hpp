@@ -29,6 +29,23 @@
 
 namespace engine::deform::detail {
 
+	// A link whose compliance makes it stiffer than this many times its
+	// substep inertia (m / h^2) is held hard. Measured on the sawn strip and
+	// the spinner: 1 and 10 hold them equally well, 100 lets the spinner's
+	// strips stretch 19% instead of 5%.
+	inline constexpr float HARD_RATIO = 10.0f;
+
+	// Whether VBD holds a link of `compliance` between ends of inverse masses
+	// `a` and `b` as hard in a substep of h^2 = `h2`, its stretch taken out by
+	// a multiplier rather than left at what its compliance allows. The energy
+	// meter counts such a link as hard too: what it stores is the solve's
+	// leftover error (cloth-remake.md U11).
+	inline bool HeldHard(float compliance, float a, float b, float h2) {
+		const float w = a + b;
+		const float mass = w > 0.0f ? 1.0f / w : 0.0f;
+		return compliance * mass / h2 * HARD_RATIO < 1.0f;
+	}
+
 	// What a contact is between.
 	enum class TouchKind : uint8_t {
 		// A particle against a collider: the plane where it met the shape, in

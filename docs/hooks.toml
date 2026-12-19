@@ -475,6 +475,11 @@ family = "test"
 name = "test.cloth-islands"
 boundary = "At the end of a cloth step, which keeps its islands and a hash of every particle and island part it left"
 
+[[hook]]
+family = "test"
+name = "test.cloth-energy"
+boundary = "At the end of a cloth step, which keeps each island's energy at its start and end, its counted losses and the remainder"
+
 [[rule]]
 title = "Stable string names"
 body = "`<prefix><boundary>` is the identity in manifests, logs, MCP and benchmark output. Enum values and slot indices are process-local and never saved."

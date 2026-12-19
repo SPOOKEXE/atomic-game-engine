@@ -12,6 +12,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -32,6 +33,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -957,6 +960,26 @@ namespace {
 		float Depth = 0.0f;
 		// The fastest the ball came back out (+z), in studs a second.
 		float Rebound = 0.0f;
+		// With the energy meter on: the ball's kinetic energy at the start of
+		// the step it first met the net, and over that step and a second's
+		// more (the hit) the remainders and counted terms summed, and the
+		// ball's kinetic energy and the net's kinetic and stored energy at
+		// the hit's end. Every step of the hit judged.
+		double Entry = 0.0, Remainder = 0.0, Damping = 0.0, Air = 0.0, Place = 0.0;
+		double Ball = 0.0, Net = 0.0;
+		bool Judged = true;
+		// Over every step, the meter's own time and the solves' it was in.
+		uint64_t MeterNanoseconds = 0, SolveNanoseconds = 0;
+	};
+
+	// How `ThrowIntoNet` throws: the net's solver and the tick rate, and
+	// whether its group is closed (no Damping, WindDrag or Friction) and
+	// metered.
+	struct NetThrow {
+		scene::ClothSolver Solver = scene::ClothSolver::XPBD;
+		int Rate = 60;
+		bool Closed = false;
+		bool Metered = false;
 	};
 
 	// ClothBench's net station (`ClothBench.luau`, the Net group) with its
@@ -965,7 +988,7 @@ namespace {
 	// the posts' feet, pushing the parts it meets. A free ball of 1.6 studs is
 	// thrown at it along -z from 1.6 studs in front of its middle at `speed`,
 	// and the world is stepped with physics and cloth for 2 seconds.
-	NetCatch ThrowIntoNet(float speed) {
+	NetCatch ThrowIntoNet(float speed, const NetThrow &how = {}) {
 		ecs::Store store{"catch"};
 		ecs::Scheduler scheduler;
 		scene::EnsureClassTree();
@@ -999,6 +1022,12 @@ namespace {
 		settings->Substeps = 12;
 		settings->Iterations = 4;
 		settings->Thickness = 0.05f;
+		settings->Solver = how.Solver;
+		if (how.Closed) {
+			settings->Damping = 1.0f;
+			settings->WindDrag = 0.0f;
+			settings->Friction = 0.0f;
+		}
 		const ecs::Entity net = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(net, group);
 		auto *lattice = store.GetMutable<scene::ClothLattice>(net);
@@ -1028,8 +1057,46 @@ namespace {
 					);
 
 		NetCatch result;
+#if ENGINE_TEST_HOOKS
+		if (how.Metered) {
+			deform::WatchClothEnergy();
+			deform::WatchClothIslands();
+		}
+		// The step the ball first met the net, and how many of the hit's are
+		// left.
+		int hitLeft = -1;
+#endif
 		auto tick = [&] {
-			scheduler.Tick(store, 1.0f / 60.0f);
+			scheduler.Tick(store, 1.0f / float(how.Rate));
+#if ENGINE_TEST_HOOKS
+			if (const auto record = how.Metered ? deform::ClothEnergyOf(store) : std::nullopt;
+				record && !record->Islands.empty()) {
+				result.MeterNanoseconds += record->MeterNanoseconds;
+				const std::optional<deform::ClothIslandRecord> islands = deform::ClothIslandsOf(store);
+				REQUIRE(islands);
+				for (const deform::ClothIsland &island : islands->Islands)
+					result.SolveNanoseconds += island.SolveNanoseconds;
+			}
+			if (const auto record = how.Metered ? deform::ClothEnergyOf(store) : std::nullopt;
+				record && !record->Islands.empty() && !record->Islands[0].Bodies.empty() && hitLeft != 0) {
+				const deform::ClothEnergyIsland &island = record->Islands[0];
+				if (hitLeft < 0 &&
+					(island.End.BodyKinetic != island.Start.BodyKinetic || island.Place != 0.0)) {
+					hitLeft = how.Rate + 1;
+					result.Entry = island.Start.BodyKinetic;
+				}
+				if (hitLeft > 0) {
+					result.Remainder += island.Remainder();
+					result.Damping += island.Damping;
+					result.Air += island.Air;
+					result.Place += island.Place;
+					result.Ball = island.End.BodyKinetic;
+					result.Net = island.End.ParticleKinetic + island.End.ElasticTotal();
+					result.Judged = result.Judged && island.Judged();
+					--hitLeft;
+				}
+			}
+#endif
 			const auto particles = deform::ParticlesOf(store, net);
 			REQUIRE(particles);
 			for (const auto &[index, target] : held)
@@ -1038,7 +1105,7 @@ namespace {
 				);
 		};
 		// The net hangs still first, as it does in the bench before a shot.
-		for (int k = 0; k < 30; ++k)
+		for (int k = 0; k < how.Rate / 2; ++k)
 			tick();
 		const ecs::Entity ball = store.CreateInstance(scene::PartClass());
 		REQUIRE(store.SetParent(ball, scene::WorkspaceOf(store)));
@@ -1047,11 +1114,17 @@ namespace {
 		write(ball, "CFrame", core::CFrame(core::Vector3(0, 0, 1.6f)));
 		write(ball, "Anchored", false);
 		REQUIRE(physics::SetLinearVelocity(store, ball, core::Vector3(0, 0, -speed)));
-		for (int k = 0; k < 120; ++k) {
+		for (int k = 0; k < 2 * how.Rate; ++k) {
 			tick();
 			result.Depth = std::max(result.Depth, -store.Get<scene::Transform>(ball)->Frame.Position.Z);
 			result.Rebound = std::max(result.Rebound, physics::LinearVelocity(store, ball).Z);
 		}
+#if ENGINE_TEST_HOOKS
+		if (how.Metered) {
+			deform::UnwatchClothEnergy();
+			deform::UnwatchClothIslands();
+		}
+#endif
 		return result;
 	}
 }
@@ -1929,5 +2002,390 @@ TEST_CASE("cloths that may reach one moving part are one island, solved alike on
 	CHECK(hash(1u) == alone);
 	CHECK(hash(3u) == alone);
 	CHECK(hash(0u) == alone);
+}
+namespace {
+	// The most the steps of a closed island may make, summed from its start,
+	// as a share of the scene's energy above rest: four times the largest
+	// remainder of a step on the held sheet left closed at rest (4.6e-5
+	// under VBD, 1.5e-8 under XPBD; cloth-remake.md S9).
+	constexpr double CLOSED_GROWTH = 2e-4;
+	// The same for the dropped ball's case, against the ball's drop: four
+	// times the most the settled catch net's steps summed to closed with no
+	// ball in it (0.0039 under XPBD, 3.6e-4 under VBD), where the ball's
+	// case peaks too, before the ball arrives.
+	constexpr double NET_GROWTH = 0.016;
+
+	struct EnergyWatch {
+		EnergyWatch() {
+			deform::WatchClothEnergy();
+		}
+		~EnergyWatch() {
+			deform::UnwatchClothEnergy();
+		}
+	};
+
+	// What a run's judged steps made of the energy, each as a share of the
+	// energy the scene started with above rest.
+	struct EnergyTally {
+		size_t Steps = 0, Judged = 0;
+		// Their remainders summed so far, the most that sum reached, and the
+		// largest one step's.
+		double Made = 0.0, MostMade = -INFINITY, MostStep = -INFINITY;
+		uint32_t Uncounted = 0;
+
+		void Add(const deform::ClothEnergyIsland &island, double scale) {
+			++Steps;
+			Uncounted |= island.Uncounted;
+			if (!island.Judged()) return;
+			++Judged;
+			const double made = island.Remainder() / scale;
+			Made += made;
+			MostMade = std::max(MostMade, Made);
+			MostStep = std::max(MostStep, made);
+		}
+	};
+
+	// A sheet of 16 by 16 particles, 4 studs square, laid flat 10 studs up
+	// and held by its top edge where it was built, stepped with physics and
+	// gravity: closed once `Damping` is 1 and `WindDrag` 0. With `ball`, a
+	// free ball of 0.8 studs is let go just over its middle and the sheet
+	// pushes it.
+	struct HeldSheet {
+		ecs::Store Store{"energy"};
+		ecs::Scheduler Scheduler;
+		ecs::Entity Group, Sheet, Ball;
+
+		HeldSheet(scene::ClothSolver solver, float elasticity, bool ball = false) {
+			scene::EnsureClassTree();
+			physics::PreparePhysicsWorld(Store);
+			physics::RegisterPhysicsSystems(Scheduler);
+			deform::RegisterClothSystem(Scheduler, false);
+			scene::PrepareGravity(Store);
+			scene::RegisterGravitySystem(Scheduler);
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
+			auto *row = Store.GetMutable<scene::ClothGroup>(Group);
+			row->Damping = 1.0f;
+			row->WindDrag = 0.0f;
+			row->CollideWithParts = ball;
+			row->PushParts = ball;
+			row->Solver = solver;
+			Sheet = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(Sheet, Group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Sheet);
+			lattice->Columns = lattice->Rows = 16;
+			lattice->Width = lattice->Height = 4;
+			lattice->Elasticity = elasticity;
+			lattice->Origin = core::CFrame(core::Vector3(0, 10, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+			Store.SetParent(anchor, Sheet);
+			Store.GetMutable<scene::ClothAnchor>(anchor)->Edge = scene::ClothEdge::Top;
+			if (!ball) return;
+			Ball = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(Ball, scene::WorkspaceOf(Store)));
+			auto write = [&](const char *property, const auto &value) {
+				REQUIRE(Store.SetProperty(Ball, core::Name(property), &value, sizeof(value)));
+			};
+			write("Shape", core::Name("Ball"));
+			write("Size", core::Vector3(0.8f, 0.8f, 0.8f));
+			write("CFrame", core::CFrame(core::Vector3(0, 10.6f, 0)));
+			write("Anchored", false);
+		}
+
+		void Tick(int rate) {
+			Scheduler.Tick(Store, 1.0f / float(rate));
+		}
+
+		// Makes the sheet ClothBench's catch net (`ThrowIntoNet`'s) laid flat
+		// at y = 0 and held where it was built by its left, right and top
+		// edges, pushing the parts it meets; lets it settle for a second, as
+		// released flat its sag is energy above rest; then closes it again.
+		void MakeNet(int rate) {
+			auto *row = Store.GetMutable<scene::ClothGroup>(Group);
+			row->CollisionMode = scene::ClothCollisionMode::Edge;
+			row->CollideWithParts = row->PushParts = true;
+			row->Substeps = 12;
+			row->Iterations = 4;
+			row->Damping = 0.01f;
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Sheet);
+			lattice->Columns = 32;
+			lattice->Rows = 24;
+			lattice->Width = 8;
+			lattice->Height = 6;
+			lattice->Rigidity = 0.02f;
+			lattice->Origin = core::CFrame::Angles(-1.5707963f, 0, 0);
+			for (const scene::ClothEdge edge : {scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+				const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+				Store.SetParent(anchor, Sheet);
+				Store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+			}
+			for (int tick = 0; tick < rate; ++tick)
+				Tick(rate);
+			Store.GetMutable<scene::ClothGroup>(Group)->Damping = 1.0f;
+		}
+
+		// A free ball of 1.6 studs at `at`.
+		ecs::Entity NetBall(const core::Vector3 &at) {
+			const ecs::Entity ball = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(ball, scene::WorkspaceOf(Store)));
+			auto write = [&](const char *property, const auto &value) {
+				REQUIRE(Store.SetProperty(ball, core::Name(property), &value, sizeof(value)));
+			};
+			write("Shape", core::Name("Ball"));
+			write("Size", core::Vector3(1.6f, 1.6f, 1.6f));
+			write("CFrame", core::CFrame(at));
+			write("Anchored", false);
+			return ball;
+		}
+
+		double MassOf(ecs::Entity part) const {
+			return double(scene::MassOf(
+				*Store.Get<scene::Collider>(part),
+				*Store.Get<scene::RigidBody>(part),
+				Store.Get<scene::PhysicsProperties>(part),
+				scene::CollisionShapesOf(Store)
+			));
+		}
+
+		// Its potential above where it hangs: its centre falls half its 4
+		// studs at 196.2 with a mass of 1.
+		static constexpr double SCALE = 1.0 * 196.2 * 2.0;
+	};
+}
+
+TEST_CASE("the cloth energy meter changes no bit", "[deform]") {
+	// A sheet that catches a ball, metered or not, leaves the same bits
+	// every step: its particles, the ball's frame and speeds.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO("solver " << int(solver) << " at " << rate << " ticks");
+	auto hashes = [&](bool metered) {
+		Watch islands;
+		std::optional<EnergyWatch> energy;
+		if (metered) energy.emplace();
+		HeldSheet sheet(solver, 0.1f, true);
+		std::vector<uint64_t> each;
+		bool met = false;
+		for (int tick = 0; tick < rate; ++tick) {
+			sheet.Tick(rate);
+			const std::optional<deform::ClothIslandRecord> record = deform::ClothIslandsOf(sheet.Store);
+			REQUIRE(record);
+			each.push_back(record->Hash);
+			if (!metered) continue;
+			const std::optional<deform::ClothEnergyRecord> reading = deform::ClothEnergyOf(sheet.Store);
+			REQUIRE(reading);
+			REQUIRE(reading->Islands.size() == 1);
+			const deform::ClothEnergyIsland &island = reading->Islands[0];
+			CHECK(island.Bodies == std::vector<ecs::Entity>{sheet.Ball});
+			CHECK(island.Measured(deform::ClothEnergyTerm::Bodies));
+			CHECK(island.Measured(deform::ClothEnergyTerm::BodyHeights));
+			met = met || island.End.BodyKinetic != island.Start.BodyKinetic;
+		}
+		// The sheet pushed the ball, which the meter saw.
+		if (metered) CHECK(met);
+		return each;
+	};
+	CHECK(hashes(true) == hashes(false));
+}
+
+TEST_CASE("a closed cloth step makes no energy", "[deform][slow]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO("solver " << int(solver) << " at " << rate << " ticks");
+
+	// Released from flat, the held sheet swings for 600 ticks with nothing
+	// to slow it.
+	EnergyWatch watch;
+	HeldSheet sheet(solver, 0.1f);
+	EnergyTally tally;
+	for (int tick = 0; tick < 600; ++tick) {
+		sheet.Tick(rate);
+		const std::optional<deform::ClothEnergyRecord> record = deform::ClothEnergyOf(sheet.Store);
+		REQUIRE(record);
+		REQUIRE(record->Islands.size() == 1);
+		const deform::ClothEnergyIsland &island = record->Islands[0];
+		CHECK(island.Groups == std::vector<ecs::Entity>{sheet.Group});
+		if (tick == 0) CHECK(island.Has(deform::ClothEnergyInput::Rebuilt));
+		tally.Add(island, HeldSheet::SCALE);
+	}
+	INFO(
+		"made at most " << tally.MostMade << " summed, " << tally.MostStep << " a step; uncounted "
+						<< tally.Uncounted
+	);
+	// Only the step that built it is not judged, and what its steps make
+	// never sums to more than float noise.
+	CHECK(tally.Judged == 599);
+	CHECK(tally.MostMade <= CLOSED_GROWTH);
+}
+
+TEST_CASE("a ball dropped into a closed net makes no energy", "[deform][slow]") {
+	// A free ball of 1.6 studs let go 2.4 studs over the middle of the
+	// settled, closed catch net.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO("solver " << int(solver) << " at " << rate << " ticks");
+	EnergyWatch watch;
+	HeldSheet world(solver, 0.15f);
+	world.MakeNet(rate);
+	const ecs::Entity ball = world.NetBall(core::Vector3(0, 2.4f, 0));
+	// Its fall onto the net's plane, which is what the scene has above rest.
+	const double scale = world.MassOf(ball) * 9.81 * 2.4;
+	// Five seconds.
+	const int ticks = 5 * rate;
+	EnergyTally tally;
+	int peak = 0;
+	for (int tick = 0; tick < ticks; ++tick) {
+		world.Tick(rate);
+		const std::optional<deform::ClothEnergyRecord> record = deform::ClothEnergyOf(world.Store);
+		REQUIRE(record);
+		REQUIRE(record->Islands.size() == 1);
+		CHECK(record->Islands[0].Bodies == std::vector<ecs::Entity>{ball});
+		const double before = tally.MostMade;
+		tally.Add(record->Islands[0], scale);
+		if (tally.MostMade > before) peak = tick;
+	}
+	INFO(
+		"made at most " << tally.MostMade << " summed, " << tally.MostStep << " a step; uncounted "
+						<< tally.Uncounted << ", the most at tick " << peak << "; ball at "
+						<< world.Store.Get<scene::Transform>(ball)->Frame.Position.Y
+	);
+	// The ball lies in the net.
+	CHECK(world.Store.Get<scene::Transform>(ball)->Frame.Position.Y > -3.0f);
+	CHECK(tally.Judged == size_t(ticks));
+	CHECK(tally.MostMade <= NET_GROWTH);
+}
+
+// U11's probe (docs/system-plans/cloth-remake.md): the held sheet released
+// from flat at Elasticity 0 and 0.1, each kind's stored energy and its largest
+// change in a step against the kinetic energy's, and the remainder with the
+// soft links' energy and without it, as shares of the sheet's energy above
+// rest. Hidden: it prints readings and judges nothing.
+TEST_CASE("energy probe: a released sheet's link energy against its motion", "[.][energy-probe]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const float elasticity = GENERATE(0.0f, 0.1f);
+	const int rate = GENERATE(60, 30);
+	EnergyWatch watch;
+	HeldSheet sheet(solver, elasticity);
+	std::array<double, 5> most{}, jump{};
+	double kineticMost = 0.0, kineticJump = 0.0, made = -INFINITY, madeRigid = -INFINITY, hardError = 0.0;
+	// The most the total ever stood above where it began, and the most it
+	// ever rose from its lowest so far.
+	double first = NAN, above = -INFINITY, rise = -INFINITY, lowest = INFINITY;
+	std::optional<deform::ClothEnergySums> last;
+	for (int tick = 0; tick < 600; ++tick) {
+		sheet.Tick(rate);
+		const deform::ClothEnergyIsland island = deform::ClothEnergyOf(sheet.Store)->Islands[0];
+		const deform::ClothEnergySums &end = island.End;
+		for (size_t kind = 0; kind < 5; ++kind) {
+			most[kind] = std::max(most[kind], end.Elastic[kind]);
+			if (last) jump[kind] = std::max(jump[kind], std::abs(end.Elastic[kind] - last->Elastic[kind]));
+		}
+		kineticMost = std::max(kineticMost, end.ParticleKinetic);
+		if (last) kineticJump = std::max(kineticJump, std::abs(end.ParticleKinetic - last->ParticleKinetic));
+		last = end;
+		if (!island.Judged()) continue;
+		if (std::isnan(first)) first = island.Start.Total();
+		lowest = std::min(lowest, island.Start.Total());
+		above = std::max(above, (island.End.Total() - first) / HeldSheet::SCALE);
+		rise = std::max(rise, (island.End.Total() - lowest) / HeldSheet::SCALE);
+		if (std::getenv("ENERGY_TRACE") != nullptr && tick < 60)
+			std::printf(
+				"%d %d %.3f tick %d R %.5f dK %.5f dP %.5f dE %.5f hard %.4f\n",
+				int(solver),
+				rate,
+				double(elasticity),
+				tick,
+				island.Remainder() / HeldSheet::SCALE,
+				(island.End.ParticleKinetic - island.Start.ParticleKinetic) / HeldSheet::SCALE,
+				(island.End.ParticlePotential - island.Start.ParticlePotential) / HeldSheet::SCALE,
+				(island.End.ElasticTotal() - island.Start.ElasticTotal()) / HeldSheet::SCALE,
+				island.HardError
+			);
+		hardError = std::max(hardError, island.HardError);
+		made = std::max(made, island.Remainder() / HeldSheet::SCALE);
+		madeRigid = std::max(
+			madeRigid,
+			(island.Remainder() - (island.End.ElasticTotal() - island.Start.ElasticTotal())) /
+				HeldSheet::SCALE
+		);
+	}
+	const double scale = HeldSheet::SCALE;
+	WARN(
+		"solver " << int(solver) << " elasticity " << elasticity << " at " << rate << ": kinetic most "
+				  << kineticMost / scale << " jump " << kineticJump / scale << "; stretch most "
+				  << most[0] / scale << " jump " << jump[0] / scale << "; shear most " << most[1] / scale
+				  << " jump " << jump[1] / scale << "; bend most " << most[2] / scale << " jump "
+				  << jump[2] / scale << "; most made a step " << made << ", without link energy " << madeRigid
+				  << "; hard error " << hardError << "; most above the start " << above
+				  << ", most risen from the lowest " << rise
+	);
+}
+// The meter's floor: the held sheet settled, then left closed for 600 ticks,
+// the largest remainder of a step either way as a share of its energy above
+// rest. Hidden: it prints readings and judges nothing.
+TEST_CASE("energy probe: cloth at rest", "[.][energy-probe]") {
+	// The held sheet settled for 20 s, then closed for 600 ticks, against its
+	// energy above rest; and the settled catch net closed for 5 s, as the
+	// dropped ball's case begins, against the ball's drop. Each step's
+	// largest remainder either way, and the most they summed to.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	const bool net = GENERATE(false, true);
+	EnergyWatch watch;
+	HeldSheet world(solver, net ? 0.15f : 0.1f);
+	double scale = HeldSheet::SCALE;
+	int ticks = 600;
+	if (net) {
+		world.MakeNet(rate);
+		scale = world.MassOf(world.NetBall(core::Vector3(0, 1000, 0))) * 9.81 * 2.4;
+		ticks = 5 * rate;
+	} else {
+		world.Store.GetMutable<scene::ClothGroup>(world.Group)->Damping = 0.01f;
+		for (int tick = 0; tick < 1200; ++tick)
+			world.Tick(rate);
+		world.Store.GetMutable<scene::ClothGroup>(world.Group)->Damping = 1.0f;
+	}
+	double most = 0.0, kinetic = 0.0, summed = 0.0, mostSummed = -INFINITY;
+	for (int tick = 0; tick < ticks; ++tick) {
+		world.Tick(rate);
+		const deform::ClothEnergyIsland island = deform::ClothEnergyOf(world.Store)->Islands[0];
+		REQUIRE(island.Judged());
+		REQUIRE(island.Bodies.empty());
+		most = std::max(most, std::abs(island.Remainder()) / scale);
+		summed += island.Remainder() / scale;
+		mostSummed = std::max(mostSummed, summed);
+		kinetic = std::max(kinetic, island.End.ParticleKinetic / scale);
+	}
+	WARN(
+		"rest " << (net ? "net" : "sheet") << " solver " << int(solver) << " at " << rate
+				<< ": most remainder " << most << ", most summed " << mostSummed << ", most kinetic "
+				<< kinetic
+	);
+}
+
+// The catch case's energy (cloth-remake.md S9, U12 and S11's gate): from the
+// step the ball first meets the net to a second after, the ball's entry
+// energy, the steps' remainders and counted losses summed, and where the
+// energy is at the end, at the default material and closed. Hidden: it prints
+// readings and judges nothing.
+TEST_CASE("energy probe: where a caught ball's energy goes", "[.][energy-probe]") {
+	NetThrow how;
+	how.Metered = true;
+	how.Solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	how.Closed = GENERATE(false, true);
+	how.Rate = GENERATE(60, 30);
+	const float speed = GENERATE(15.0f, 40.0f);
+	const NetCatch caught = ThrowIntoNet(speed, how);
+	const double entry = caught.Entry;
+	WARN(
+		"catch solver " << int(how.Solver) << (how.Closed ? " closed" : " default") << " at " << how.Rate
+						<< " ticks, " << speed << " studs/s: entry " << entry << "; over the hit remainder "
+						<< caught.Remainder / entry << ", damping " << caught.Damping / entry << ", air "
+						<< caught.Air / entry << ", place " << caught.Place / entry << "; at its end ball "
+						<< caught.Ball / entry << ", net " << caught.Net / entry << "; rebound "
+						<< caught.Rebound / speed << ", depth " << caught.Depth << "; meter "
+						<< double(caught.MeterNanoseconds) / double(caught.SolveNanoseconds)
+						<< " of the solves" << (caught.Judged ? "" : " (not judged)")
+	);
 }
 #endif

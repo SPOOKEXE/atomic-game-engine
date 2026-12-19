@@ -7,8 +7,10 @@
 #include "ParticleGeometry.hpp"
 #include "SelfGrid.hpp"
 #include "ShapeCodes.hpp"
+#include "StepEnergy.hpp"
 #include "StepProfile.hpp"
 
+#include <engine/core/Assert.hpp>
 #include <engine/core/math/Segments.hpp>
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -326,6 +328,28 @@ namespace engine::deform {
 		}
 
 		readying.reset();
+		// Read before the first substep moves anything, at the speed the last
+		// step left.
+		std::vector<uint8_t> pinned;
+		if (Energy != nullptr) [[unlikely]] {
+			const auto began = std::chrono::steady_clock::now();
+			pinned = detail::PinnedBy(*this);
+			detail::StepEnergy &energy = *Energy;
+			energy.Air = energy.Damping = energy.MaxSpeed = energy.Springs = energy.Torn = 0.0;
+			energy.Inputs = detail::UncountedInputs(*this, colliders);
+			energy.Inputs.NewSubstep = energy.LastSubstep > 0.0f && energy.LastSubstep != h;
+			const float last = energy.LastSubstep > 0.0f ? energy.LastSubstep : h;
+			// Untouched since the last step's end, the particles still hold
+			// what it read; a checked build reads them again to prove it.
+			if (energy.Fresh || energy.LastSubstep <= 0.0f || energy.Inputs.Any()) {
+				energy.Start = detail::MeasureEnergy(*this, settings, pinned, last);
+			} else {
+				energy.Start = energy.End;
+				ENGINE_ASSERT(energy.Start == detail::MeasureEnergy(*this, settings, pinned, last));
+			}
+			energy.Fresh = false;
+			energy.Nanoseconds += detail::Elapsed(began);
+		}
 		if (settings.StretchLimit > 0.0f) StepStart = Positions;
 		ShoveDrift.assign(colliders.size(), Vector3());
 		TurnDrift.assign(colliders.size(), Vector3());
@@ -354,6 +378,11 @@ namespace engine::deform {
 					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !vbd)
 									  ? Overlap(settings, moving[c], c, from)
 									  : 0.0f;
+			}
+			if (Energy != nullptr) [[unlikely]] {
+				const auto began = std::chrono::steady_clock::now();
+				detail::CountPrediction(*Energy, *this, settings, pinned, h);
+				Energy->Nanoseconds += detail::Elapsed(began);
 			}
 			if (vbd)
 				SubstepDescent(h, settings, moving, from, to, planes);
@@ -393,6 +422,13 @@ namespace engine::deform {
 				frame.VectorToWorldSpace(Vector3(own.X / inverse.X, own.Y / inverse.Y, own.Z / inverse.Z));
 		}
 
+		if (Energy != nullptr) [[unlikely]] {
+			const auto began = std::chrono::steady_clock::now();
+			Energy->End = detail::MeasureEnergy(*this, settings, pinned, h);
+			Energy->LastSubstep = h;
+			Energy->Nanoseconds += detail::Elapsed(began);
+		}
+
 		size_t torn = 0;
 		if (settings.TearStretch > 1.0f && settings.TearLattice) {
 			torn = TearLattice(Links, Positions, settings.TearStretch);
@@ -405,6 +441,16 @@ namespace engine::deform {
 					++torn;
 				}
 			}
+		}
+		if (torn > 0 && Energy != nullptr) [[unlikely]] {
+			// The links that tore take what they held with them.
+			const auto began = std::chrono::steady_clock::now();
+			const detail::EnergySums whole = Energy->End;
+			Energy->End = detail::MeasureEnergy(*this, settings, pinned, h);
+			Energy->Torn = whole.ElasticTotal() - Energy->End.ElasticTotal();
+			// Retethering below moves what the tethers hold.
+			Energy->Fresh = true;
+			Energy->Nanoseconds += detail::Elapsed(began);
 		}
 		if (torn > 0 && !TetherHeld.empty()) Retether();
 		return torn;

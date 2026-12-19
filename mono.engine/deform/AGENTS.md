@@ -52,6 +52,15 @@ from the same inputs.
   index (`physics::CollidersInBox`) plus every part written since it was synced,
   since a script's heartbeat moves come after `SyncBroadphase`. A store walk per
   group is what it replaced; it runs only in a world with no physics index.
+- A meter that writes what a step reads. `ParticleSystem::Profile` and
+  `ParticleSystem::Energy` (`StepProfile.hpp`, `StepEnergy.hpp`) and the island
+  energy `test.cloth-energy` keeps (`ClothEnergy.hpp`) only read; the case `the
+  cloth energy meter changes no bit` holds a metered step to the bits of one
+  that is not. A link VBD holds hard (`HeldHard`) is hard to the meter too.
+- A write to a group's particles, links or masses between its steps that sets
+  neither `StepEnergy::Fresh` nor a mark in `ClothSystem.cpp`'s ready (bump
+  `GroupState::Edits`). The meter takes the last step's end as the next start,
+  and a checked build stops where the two differ.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

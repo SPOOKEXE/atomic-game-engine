@@ -60,6 +60,7 @@ namespace engine::deform {
 		class ShapeCodes;
 		class SelfGrid;
 		struct StepProfile;
+		struct StepEnergy;
 	}
 
 	using core::CFrame;
@@ -325,6 +326,10 @@ namespace engine::deform {
 		// When set, each step adds where its time went and what it looked at
 		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.
 		detail::StepProfile *Profile = nullptr;
+		// When set, each step writes the energy it began and ended with and
+		// what its counted losses took (`src/StepEnergy.hpp`). The caller keeps
+		// it; the solver never reads it.
+		detail::StepEnergy *Energy = nullptr;
 
 		uint32_t AddParticle(const Vector3 &position, float inverseMass);
 

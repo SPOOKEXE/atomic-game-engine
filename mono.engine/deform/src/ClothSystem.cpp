@@ -1,5 +1,6 @@
 // See `engine/deform/ClothSystem.hpp`.
 
+#include "ClothEnergy.hpp"
 #include "ClothHandoff.hpp"
 #include "ClothIslands.hpp"
 #include "DeformColliders.hpp"
@@ -9,6 +10,7 @@
 #include "PartColliders.hpp"
 #include "ParticleView.hpp"
 #include "StepCapture.hpp"
+#include "StepEnergy.hpp"
 #include "WorldLease.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -31,6 +33,7 @@
 #include <engine/scene/deform/DeviceCloth.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
@@ -116,6 +119,12 @@ namespace engine::deform {
 			bool Asked = false;
 			// Times `Tune` gave its links new rests, compliances or tethers.
 			uint64_t Tuned = 0;
+			// Times a script or an origin shift moved, pinned or mended its
+			// particles, and the count its last metered step saw.
+			uint64_t Edits = 0;
+			uint64_t EditsSeen = 0;
+			// Its step's energy while `test.cloth-energy` is armed, else null.
+			std::unique_ptr<detail::StepEnergy> Energy;
 		};
 
 		// The device's solve costs the host about half a millisecond however
@@ -134,6 +143,8 @@ namespace engine::deform {
 #if ENGINE_TEST_HOOKS
 			// The last step's islands, kept while `test.cloth-islands` is armed.
 			std::optional<ClothIslandRecord> Record;
+			// The last step's energy, kept while `test.cloth-energy` is armed.
+			std::optional<ClothEnergyRecord> EnergyRecord;
 #endif
 		};
 
@@ -478,9 +489,9 @@ namespace engine::deform {
 		// ringing while its swinging and falling are left alone. Velocity is
 		// position minus previous, so only the previous positions move.
 		void DampSprings(ParticleSystem &system, std::span<const SpringDamper> dampers, float h) {
-			std::vector<uint8_t> pinned(system.Count(), 0);
-			for (const Anchor &anchor : system.Anchors)
-				if (anchor.Strength >= 1.0f && anchor.Particle < pinned.size()) pinned[anchor.Particle] = 1;
+			const std::vector<uint8_t> pinned = detail::PinnedBy(system);
+			// With the meter on, what it takes is counted as a loss.
+			const double before = system.Energy != nullptr ? detail::KineticEnergy(system, pinned, h) : 0.0;
 			for (const SpringDamper &damper : dampers) {
 				const float share = 1.0f - std::exp(-damper.RatePerSecond * h);
 				for (uint32_t l = damper.FirstLink; l < damper.EndLink; ++l) {
@@ -501,6 +512,8 @@ namespace engine::deform {
 					system.Previous[link.B] = system.Previous[link.B] + taken * wb;
 				}
 			}
+			if (system.Energy != nullptr) [[unlikely]]
+				system.Energy->Springs += before - detail::KineticEnergy(system, pinned, h);
 		}
 
 		// The drawable sits at the particles' centre with the particles' own
@@ -680,6 +693,9 @@ namespace engine::deform {
 			uint64_t SolveNanoseconds = 0;
 			// Its group's place in the step's `ClothRun::Active`.
 			size_t Active = 0;
+			// The parts Finish placed, each by its shove times its mass, for
+			// the energy meter's count of what placing them lifted.
+			Vector3 Placed;
 		};
 
 		void Solve(PendingStep &pending, float dt) {
@@ -753,6 +769,7 @@ namespace engine::deform {
 				// speed: the impulse above is all the speed the cloth gave it.
 				const ecs::Entity part = pending.Parts[c];
 				if (const scene::Transform *placed = store.Get<scene::Transform>(part)) {
+					pending.Placed = pending.Placed + state.System.ColliderShoves[c] * collider.Mass;
 					CFrame moved = placed->Frame;
 					shift(moved);
 					(void)scene::BulkMoveTo(store, std::span(&part, 1), std::span(&moved, 1));
@@ -800,6 +817,14 @@ namespace engine::deform {
 			return false;
 		}
 
+		// Whether an inertia block does anything: one as it is made changes
+		// nothing.
+		bool InertiaActs(const scene::DeformInertia &inertia) {
+			return inertia.WorldInertia < 1.0f || inertia.WorldSpeedLimit > 0.0f ||
+				   inertia.WorldRotationLimit > 0.0f || inertia.ParticleSpeedLimit > 0.0f ||
+				   inertia.TeleportDistance > 0.0f || inertia.TeleportRotation > 0.0f;
+		}
+
 		// Whether nothing but the picture depends on where the group's cloth
 		// is, and the device's solver does all its settings ask.
 		bool DeviceMaySolve(
@@ -820,12 +845,9 @@ namespace engine::deform {
 			if (row.PushParts) return false;
 			// The device keeps links off shapes, but has no face test.
 			if (settings.EdgeCollision && PassesBetween(state, colliders, settings.Thickness)) return false;
-			// The device has no inertia block; one as it is made changes nothing.
+			// The device has no inertia block.
 			if (const auto *inertia = store.Get<scene::DeformInertia>(group);
-				inertia != nullptr &&
-				(inertia->WorldInertia < 1.0f || inertia->WorldSpeedLimit > 0.0f ||
-				 inertia->WorldRotationLimit > 0.0f || inertia->ParticleSpeedLimit > 0.0f ||
-				 inertia->TeleportDistance > 0.0f || inertia->TeleportRotation > 0.0f))
+				inertia != nullptr && InertiaActs(*inertia))
 				return false;
 			// Unrolled UVs follow the particles each draw; the device writes positions only.
 			for (const LatticeSlot &slot : state.Lattices)
@@ -912,6 +934,7 @@ namespace engine::deform {
 				if (SignatureOf(store, group, lattices, seams, anchors) == state.Signature)
 					state.Signature = SignatureOf(store, group, lattices, seams, anchors, delta);
 				state.System.Translate(delta);
+				++state.Edits;
 				state.Device.Shift = state.Device.Shift + delta;
 				for (AnchorSlot &anchor : state.Anchors) {
 					if (anchor.Target == ecs::NULL_ENTITY) detail::MovePoints(anchor.Offsets, delta);
@@ -962,6 +985,12 @@ namespace engine::deform {
 			// go back to the world at the end.
 			std::vector<ActiveGroup> Active;
 			detail::Islands Islands;
+#if ENGINE_TEST_HOOKS
+			// With `test.cloth-energy` armed as the step began, one meter an
+			// island, and its time on this thread.
+			std::vector<detail::IslandMeter> Meters;
+			uint64_t MeterNanoseconds = 0;
+#endif
 		};
 
 		// Finishes the run's next pending group. Every group after it by
@@ -1062,6 +1091,73 @@ namespace engine::deform {
 			}
 			world.Record = std::move(record);
 		}
+
+		// One meter an island, with its bodies as they are before any of its
+		// groups readies. Islands share no body, so another island's finish
+		// before this one's first ready leaves them as they are now.
+		void StartMeters(const ecs::Store &store, ClothRun &run) {
+			ENGINE_PROFILE_CAT("cloth energy", core::ProfileCategory::Cloth);
+			const auto began = std::chrono::steady_clock::now();
+			run.Meters.assign(run.Islands.Count(), {});
+			for (size_t i = 0; i < run.Islands.Count(); ++i) {
+				detail::IslandMeter &meter = run.Meters[i];
+				const std::span<const size_t> groups = run.Islands.GroupsOf(i);
+				for (const size_t group : groups)
+					meter.Island.Groups.push_back(run.Active[group].Group);
+				for (const uint64_t id : run.Islands.BodiesOf(i)) {
+					const ecs::Entity part{id};
+					// The collider a gather made of it says whether cloth turns it.
+					const Collider *gathered = nullptr;
+					for (const size_t group : groups) {
+						const ActiveGroup &entry = run.Active[group];
+						for (size_t c = 0; c < entry.Parts.size() && gathered == nullptr; ++c)
+							if (entry.Parts[c] == part) gathered = &entry.Colliders[c];
+					}
+					meter.Bodies.push_back(detail::MeterBody(store, part, gathered));
+					meter.Island.Bodies.push_back(part);
+				}
+				detail::AddBodies(store, meter.Bodies, meter.Island, meter.Island.Start);
+			}
+			run.MeterNanoseconds += detail::Elapsed(began);
+		}
+
+		// Sums each island's groups and reads its bodies after its last
+		// finish, keeps the record for `ClothEnergyOf`, logs it every
+		// `EnergyHook.Value()` ticks with the meter's time.
+		void RecordEnergy(const ecs::Store &store, WorldState &world, ClothRun &run) {
+			ENGINE_PROFILE_CAT("cloth energy", core::ProfileCategory::Cloth);
+			const auto began = std::chrono::steady_clock::now();
+			uint64_t solving = 0;
+			std::vector<Vector3> placed(run.Meters.size());
+			for (const PendingStep &step : run.Pending) {
+				detail::IslandMeter &meter = run.Meters[step.Island];
+				detail::StepEnergy *energy = step.State->Energy.get();
+				if (energy == nullptr) {
+					detail::Mark(meter.Island, ClothEnergyInput::Unmetered);
+					continue;
+				}
+				detail::AddGroup(*energy, meter.Island);
+				solving += energy->Nanoseconds;
+				energy->Nanoseconds = 0;
+				placed[step.Island] = placed[step.Island] + step.Placed;
+			}
+			const scene::Gravity *gravity = store.Resource<scene::Gravity>();
+			ClothEnergyRecord record;
+			record.Tick = store.Time().Tick;
+			for (size_t i = 0; i < run.Meters.size(); ++i) {
+				detail::IslandMeter &meter = run.Meters[i];
+				detail::AddBodies(store, meter.Bodies, meter.Island, meter.Island.End);
+				// Placing a body where the solver left it gives it no speed, but
+				// lifts it.
+				if (gravity != nullptr) meter.Island.Place = -double(gravity->Acceleration.Dot(placed[i]));
+				detail::Mark(meter.Island, ClothEnergyTerm::Particles);
+				record.Islands.push_back(std::move(meter.Island));
+			}
+			record.MeterNanoseconds = solving + run.MeterNanoseconds + detail::Elapsed(began);
+			const int64_t every = detail::EnergyHook.Value();
+			if (every > 0 && record.Tick % uint64_t(every) == 0) detail::LogEnergy(record);
+			world.EnergyRecord = std::move(record);
+		}
 #endif
 
 		// The step's end: the device's groups handed on, and its counts.
@@ -1101,6 +1197,7 @@ namespace engine::deform {
 			);
 #if ENGINE_TEST_HOOKS
 			if (detail::IslandHook.Armed()) RecordIslands(store, world, run);
+			if (!run.Meters.empty()) RecordEnergy(store, world, run);
 #endif
 			world.Islands = std::move(run.Islands);
 		}
@@ -1244,8 +1341,10 @@ namespace engine::deform {
 		world.UsesDevice =
 			offered && world.Solvable >= (world.UsesDevice ? DEVICE_PARTICLES / 2 : DEVICE_PARTICLES);
 		for (scene::DeviceClothReturn &moved : scene::TakeDeviceClothReturns(store))
-			if (const auto found = world.Groups.find(moved.Group); found != world.Groups.end())
+			if (const auto found = world.Groups.find(moved.Group); found != world.Groups.end()) {
 				found->second.Device.Accept(found->second.System, std::move(moved));
+				++found->second.Edits;
+			}
 		pending.reserve(groups.size());
 		auto flush = [&] {
 			const size_t first = finished;
@@ -1328,6 +1427,10 @@ namespace engine::deform {
 			run->Islands = std::move(world.Islands);
 			TieIslands(store, active, ties, run->Islands);
 		}
+#if ENGINE_TEST_HOOKS
+		if (detail::EnergyHook.Armed()) [[unlikely]]
+			StartMeters(store, *run);
+#endif
 
 		// One group readied: its anchors, tuning, settings and colliders, then
 		// sent to the device or left pending. `waited`: others in its island
@@ -1342,6 +1445,19 @@ namespace engine::deform {
 				ENGINE_PROFILE_CAT("cloth build", core::ProfileCategory::Cloth);
 				Build(store, state, entry.Pieces.Lattices, entry.Pieces.Seams, entry.Pieces.Anchors);
 			}
+#if ENGINE_TEST_HOOKS
+			// Null unless the meter is on for this step.
+			ClothEnergyIsland *metered = run->Meters.empty() ? nullptr : &run->Meters[island].Island;
+			// Whether something other than its step wrote the group's
+			// particles, links or masses since that step ended.
+			bool written = entry.Built || state.Edits != state.EditsSeen;
+			if (metered != nullptr) {
+				if (entry.Built) detail::Mark(*metered, ClothEnergyInput::Rebuilt);
+				if (state.Edits != state.EditsSeen) detail::Mark(*metered, ClothEnergyInput::Edited);
+				state.EditsSeen = state.Edits;
+			}
+			const uint64_t tuned = state.Tuned;
+#endif
 
 			// Anchors follow their targets, from where they were last step.
 			state.System.Anchors.clear();
@@ -1366,6 +1482,10 @@ namespace engine::deform {
 			// pins are going this step.
 			Tune(store, state);
 			MaskCollisions(store, state);
+#if ENGINE_TEST_HOOKS
+			written = written || state.Tuned != tuned;
+			if (metered != nullptr && state.Tuned != tuned) detail::Mark(*metered, ClothEnergyInput::Retuned);
+#endif
 
 			Settings settings;
 			settings.Gravity = settingsRow.Gravity;
@@ -1431,12 +1551,21 @@ namespace engine::deform {
 					if (anchor.Target != ecs::NULL_ENTITY && anchor.Strength >= 1.0f)
 						if ((reference = TargetFrame(store, anchor.Target))) break;
 				if (reference) {
+#if ENGINE_TEST_HOOKS
+					if (metered != nullptr && InertiaActs(*inertia)) {
+						detail::Mark(*metered, ClothEnergyInput::Inertia);
+						written = true;
+					}
+#endif
 					const detail::InertiaOutcome outcome = detail::ApplyInertia(
 						state.System, *inertia, state.Reference, *reference, dt, {}, settings
 					);
 					// A reset teleport rebuilds the group at its targets.
 					if (outcome == detail::InertiaOutcome::Reset) {
 						state.Signature = 0;
+#if ENGINE_TEST_HOOKS
+						if (metered != nullptr) detail::Mark(*metered, ClothEnergyInput::Unmetered);
+#endif
 						return;
 					}
 				} else {
@@ -1453,9 +1582,18 @@ namespace engine::deform {
 				state.Device.Send(group.Id, state.System, settings, state.Tuned, dampers, colliders, dt)) {
 				PresentDevice(store, state, settings, settingsRow.ShowParticles, deviceParts);
 				++sent;
+#if ENGINE_TEST_HOOKS
+				if (metered != nullptr) detail::Mark(*metered, ClothEnergyInput::Unmetered);
+#endif
 				return;
 			}
 			state.Device = {};
+#if ENGINE_TEST_HOOKS
+			if (metered != nullptr && !state.Energy) state.Energy = std::make_unique<detail::StepEnergy>();
+			if (metered != nullptr && written) state.Energy->Fresh = true;
+			if (metered == nullptr) state.Energy.reset();
+			state.System.Energy = state.Energy.get();
+#endif
 			for (size_t c = 0; c < colliderParts.size(); ++c)
 				if (colliders[c].Mass > 0.0f) {
 					const auto *bounds = store.Get<scene::Bounds>(colliderParts[c]);
@@ -1598,6 +1736,7 @@ namespace engine::deform {
 		GroupState *group = Particle(store, lattice, column, row, index);
 		if (group == nullptr || group->System.InverseMasses[index] == 0.0f) return false;
 		group->System.Previous[index] = group->System.Previous[index] - velocity * group->Substep;
+		++group->Edits;
 		return true;
 	}
 
@@ -1607,6 +1746,7 @@ namespace engine::deform {
 		GroupState *group = Particle(store, lattice, column, row, index);
 		if (group == nullptr) return false;
 		group->System.Positions[index] = group->System.Previous[index] = position;
+		++group->Edits;
 		return true;
 	}
 
@@ -1678,6 +1818,7 @@ namespace engine::deform {
 			masses[index] = held->second;
 			group->Pinned.erase(held);
 		}
+		++group->Edits;
 		return true;
 	}
 
@@ -1717,7 +1858,10 @@ namespace engine::deform {
 			link.Torn = false;
 			any = true;
 		}
-		if (any) slot->TornSeen = SIZE_MAX;
+		if (any) {
+			slot->TornSeen = SIZE_MAX;
+			++group->Edits;
+		}
 		return mended;
 	}
 
@@ -1752,6 +1896,20 @@ namespace engine::deform {
 		const WorldState *world = WorldOf(store, false);
 		if (world == nullptr || !detail::IslandHook.Armed()) return std::nullopt;
 		return world->Record;
+	}
+
+	void WatchClothEnergy(int logEvery) {
+		detail::EnergyHook.Arm(std::max(logEvery, 0));
+	}
+
+	void UnwatchClothEnergy() {
+		detail::EnergyHook.Disarm();
+	}
+
+	std::optional<ClothEnergyRecord> ClothEnergyOf(const ecs::Store &store) {
+		const WorldState *world = WorldOf(store, false);
+		if (world == nullptr || !detail::EnergyHook.Armed()) return std::nullopt;
+		return world->EnergyRecord;
 	}
 #endif
 }

@@ -9,6 +9,7 @@
 #include "../src/NearLists.hpp"
 #include "../src/SelfGrid.hpp"
 #include "../src/ShapeCodes.hpp"
+#include "../src/StepEnergy.hpp"
 
 #include <engine/deform/ParticleSystem.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -393,6 +394,69 @@ TEST_CASE("a ball thrown at a free sheet gives it what it loses", "[deform][!may
 	UNSCOPED_INFO("solver " << int(still.Solver) << " ball " << v.Y << " momentum " << carried.Y);
 	CHECK(v.Y > -10.0f);
 	CHECK(carried.Y == Approx(-50.0f).epsilon(0.01));
+}
+
+// U13's probe (docs/system-plans/cloth-remake.md): the free sheet above with
+// the energy meter set, the ball's energy added as the scene moves it. For
+// each solver, over the 30 steps, the largest remainder of a step and their
+// sum as shares of the ball's entry energy, and where the energy is at the
+// end. Hidden: it prints readings and judges nothing.
+TEST_CASE("energy probe: a ball thrown at a free sheet", "[.][energy-probe]") {
+	for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD}) {
+		ParticleSystem free;
+		const int across = 17;
+		for (int r = 0; r < across; ++r)
+			for (int c = 0; c < across; ++c)
+				free.AddParticle(Vector3(float(c - 8) * 0.25f, 0, float(r - 8) * 0.25f), 100.0f);
+		for (int r = 0; r < across; ++r)
+			for (int c = 0; c < across; ++c) {
+				const uint32_t p = uint32_t(r * across + c);
+				if (c + 1 < across) free.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+				if (r + 1 < across) free.Connect(p, p + uint32_t(across), 1e-3f, LinkKind::Stretch);
+			}
+		Settings still;
+		still.Solver = solver;
+		still.Gravity = Vector3();
+		still.Damping = 1.0f;
+		still.Substeps = 8;
+		const float dt = 1.0f / 60.0f;
+		Collider thrown;
+		thrown.Size = Vector3(0.8f, 0, 0);
+		thrown.Frame = CFrame(Vector3(0, 1.0f, 0));
+		thrown.Mass = 5.0f;
+		detail::StepEnergy energy;
+		free.Energy = &energy;
+		Vector3 v(0, -10.0f, 0);
+		auto kinetic = [&](const Vector3 &speed) {
+			return 0.5 * double(thrown.Mass) * double(speed.MagnitudeSquared());
+		};
+		const double entry = kinetic(v);
+		double most = -INFINITY, sum = 0.0;
+		int contacts = 0;
+		for (int i = 0; i < 30; ++i) {
+			thrown.From = thrown.Frame;
+			thrown.Frame = CFrame(thrown.Frame.Position + v * dt);
+			free.Step(dt, still, std::span(&thrown, 1));
+			const Vector3 after = v + free.ColliderImpulses[0] / thrown.Mass;
+			const double remainder = energy.Remainder() + kinetic(after) - kinetic(v);
+			if (!(after == v) || !(free.ColliderShoves[0] == Vector3())) {
+				++contacts;
+				most = std::max(most, remainder / entry);
+			}
+			sum += remainder / entry;
+			v = after;
+			thrown.Frame = CFrame(thrown.Frame.Position + free.ColliderShoves[0]);
+		}
+		WARN(
+			"free sheet solver " << int(solver) << ": entry " << entry << "; " << contacts
+								 << " contact steps, the most made " << most << ", summed " << sum
+								 << "; at the end ball " << kinetic(v) / entry << ", sheet kinetic "
+								 << energy.End.Kinetic / entry << ", stored "
+								 << energy.End.ElasticTotal() / entry << ", momentum "
+								 << energy.End.Momentum[1] + double(v.Y * thrown.Mass)
+								 << (energy.Inputs.Any() ? " (uncounted inputs)" : "")
+		);
+	}
 }
 
 TEST_CASE("a collider with mass is told the momentum the cloth gave it", "[deform]") {
