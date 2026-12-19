@@ -1,8 +1,10 @@
 // The lab's viewer: SDL's 2D renderer, a hand-made perspective projection,
 // and a Dear ImGui panel. Cloth links are lines coloured by stretch, particles
-// dots, anchored particles cyan, bodies circles and boxes. With shots, it
-// renders offscreen and saves PNGs instead of opening a window.
+// dots, anchored particles cyan, bodies circles and boxes. Once a cloth tears
+// into pieces, every piece but the largest takes a colour of its own. With
+// shots, it renders offscreen and saves PNGs instead of opening a window.
 
+#include "Pieces.hpp"
 #include "Scenarios.hpp"
 
 #include <SDL3/SDL.h>
@@ -74,6 +76,39 @@ namespace complexsims {
 			SDL_SetRenderDrawColor(renderer, mix(161, 255), mix(161, 150), mix(170, 40), 255);
 		}
 
+		// Colours for the pieces after the largest, by size: none is grey or
+		// amber, which the largest piece's stretch and its anchors use.
+		constexpr Uint8 PIECE_COLOURS[][3] = {
+			{96, 165, 250},
+			{74, 222, 128},
+			{244, 114, 182},
+			{167, 139, 250},
+			{248, 113, 113},
+			{45, 212, 191},
+			{190, 242, 100},
+			{56, 189, 248},
+		};
+
+		// Each particle's colour slot: -1 for the largest piece (drawn by
+		// stretch), else its piece's rank by size less one, wrapping round
+		// the colours. Ties go to the lower id. Empty for one piece.
+		std::vector<int> PieceSlots(const deform::ParticleSystem &system, const PieceWatch &watch) {
+			if (watch.Count < 2 || watch.Labels.size() != system.Count()) return {};
+			std::vector<Piece> pieces = ListPieces(system, watch.Labels);
+			std::stable_sort(pieces.begin(), pieces.end(), [](const Piece &a, const Piece &b) {
+				return a.Particles > b.Particles;
+			});
+			std::vector<int> rank(system.Count(), 0);
+			for (size_t k = 0; k < pieces.size(); ++k)
+				rank[pieces[k].Id] = int(k) - 1;
+			std::vector<int> slots(system.Count());
+			for (size_t i = 0; i < slots.size(); ++i) {
+				const int r = rank[watch.Labels[i]];
+				slots[i] = r < 0 ? -1 : r % int(std::size(PIECE_COLOURS));
+			}
+			return slots;
+		}
+
 		void DrawBody(SDL_Renderer *renderer, const Projector &view, const Body &body, bool ball) {
 			const Uint8 shade = body.Collides ? 228 : 82;
 			SDL_SetRenderDrawColor(renderer, shade, shade, shade, 255);
@@ -105,9 +140,16 @@ namespace complexsims {
 					if (!(a & bit)) Line(renderer, view, corners[a], corners[a | bit]);
 		}
 
-		// The scene in 3D: ground grid, bodies, cloth links and particles.
-		void
-		DrawScene(SDL_Renderer *renderer, const Scene &scene, const Camera &camera, int width, int height) {
+		// The scene in 3D: ground grid, bodies, cloth links and particles,
+		// pieces coloured by `slots` (`PieceSlots`; empty for none).
+		void DrawScene(
+			SDL_Renderer *renderer,
+			const Scene &scene,
+			const Camera &camera,
+			int width,
+			int height,
+			const std::vector<int> &slots
+		) {
 			SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
 			SDL_RenderClear(renderer);
 			const Projector view(camera, float(width), float(height));
@@ -125,7 +167,13 @@ namespace complexsims {
 			for (const deform::Link &link : system.Links) {
 				if (link.Torn || link.Kind != deform::LinkKind::Stretch || !(link.Rest > 0.0f)) continue;
 				const Vector3 &a = system.Positions[link.A], &b = system.Positions[link.B];
-				StretchColour(renderer, (b - a).Magnitude() / link.Rest);
+				const int slot = slots.empty() ? -1 : slots[link.A];
+				if (slot < 0)
+					StretchColour(renderer, (b - a).Magnitude() / link.Rest);
+				else {
+					const Uint8 *c = PIECE_COLOURS[slot];
+					SDL_SetRenderDrawColor(renderer, c[0], c[1], c[2], 255);
+				}
 				Line(renderer, view, a, b);
 			}
 			std::vector<uint8_t> held(system.Count(), 0);
@@ -134,11 +182,16 @@ namespace complexsims {
 			for (size_t i = 0; i < system.Count(); ++i) {
 				SDL_FPoint p;
 				if (!view.Project(system.Positions[i], p)) continue;
+				const int slot = slots.empty() ? -1 : slots[i];
 				if (held[i])
 					SDL_SetRenderDrawColor(renderer, 34, 211, 238, 255);
+				else if (slot >= 0)
+					SDL_SetRenderDrawColor(
+						renderer, PIECE_COLOURS[slot][0], PIECE_COLOURS[slot][1], PIECE_COLOURS[slot][2], 255
+					);
 				else
 					SDL_SetRenderDrawColor(renderer, 113, 113, 122, 255);
-				const float size = held[i] ? 3.0f : 2.0f;
+				const float size = held[i] || slot >= 0 ? 3.0f : 2.0f;
 				const SDL_FRect dot{p.x - size * 0.5f, p.y - size * 0.5f, size, size};
 				SDL_RenderFillRect(renderer, &dot);
 			}
@@ -178,10 +231,21 @@ namespace complexsims {
 			Camera Eye;
 			bool Playing = false;
 			int TicksPerFrame = 1;
+			// The cloth's pieces, found on build and on each tick that tore.
+			PieceWatch Pieces;
+			bool ColourPieces = true;
 
 			void Reset() {
 				Current = MakeScene(Opt);
 				Eye = CameraFor(Current.Name);
+				Pieces = PieceWatch{};
+				Pieces.Update(Current.Net);
+			}
+
+			// One tick, then the pieces if it tore.
+			void Advance() {
+				Current.Advance();
+				Pieces.Update(Current.Net);
 			}
 
 			// The panel. Live settings go onto the cloth at once; the rest
@@ -242,7 +306,7 @@ namespace complexsims {
 				ImGui::SameLine();
 				if (ImGui::Button("step")) {
 					Playing = false;
-					if (!Current.Done()) Current.Advance();
+					if (!Current.Done()) Advance();
 				}
 				ImGui::SameLine();
 				if (ImGui::Button("reset")) rebuild = true;
@@ -262,6 +326,17 @@ namespace complexsims {
 						"limit      %s", Current.Net.LimitUsed() > 0.0f ? "on" : "none on this sheet"
 					);
 				}
+				size_t held = 0;
+				for (const Piece &piece : ListPieces(Current.Net.System(), Pieces.Labels))
+					held += piece.Held;
+				ImGui::Text(
+					"pieces     %zu (%zu held), %zu finds, last %.1f us",
+					Pieces.Count,
+					held,
+					Pieces.Finds,
+					double(Pieces.LastNanoseconds) * 1e-3
+				);
+				ImGui::Checkbox("colour pieces", &ColourPieces);
 				if (r.Speed > 0.0f)
 					ImGui::Text(
 						"back %.3f of %.1f%s",
@@ -307,7 +382,10 @@ namespace complexsims {
 			ImGui::NewFrame();
 			viewer.Panel();
 			ImGui::Render();
-			DrawScene(renderer, viewer.Current, viewer.Eye, width, height);
+			const std::vector<int> slots = viewer.ColourPieces
+											   ? PieceSlots(viewer.Current.Net.System(), viewer.Pieces)
+											   : std::vector<int>{};
+			DrawScene(renderer, viewer.Current, viewer.Eye, width, height, slots);
 			ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
 		}
 	}
@@ -353,29 +431,47 @@ namespace complexsims {
 				// The tick the most stretched link peaked after the throw,
 				// found by a first run, then the same run stopped there.
 				Scene probe = MakeScene(viewer.Opt);
-				int at = 0;
+				int at = 0, lastTear = -1;
 				float most = 0.0f;
+				size_t torn = 0;
 				while (!probe.Done()) {
 					const Sample &s = probe.Advance();
 					if (s.HasBall && s.MaxStretch > most) {
 						most = s.MaxStretch;
 						at = s.Tick;
 					}
+					if (s.Torn != torn) lastTear = s.Tick;
+					torn = s.Torn;
 				}
 				// The slingshot is also shown as the ball leaves the band.
 				std::vector<std::pair<std::string, int>> saves{{name, at}};
 				if (probe.Result.Sling.ExitTick >= 0)
 					saves.emplace_back(name + "-exit", probe.Result.Sling.ExitTick);
+				// A cloth that tore is also shown in pieces, a sixth of a
+				// second after its last tear (free scraps fall with nothing
+				// under them), and at its last tick.
+				if (lastTear >= 0) {
+					saves.emplace_back(
+						name + "-pieces", std::min(lastTear + probe.Opt.Rate / 6, probe.Ticks - 1)
+					);
+					saves.emplace_back(name + "-end", probe.Ticks - 1);
+				}
 				for (const auto &[file, tick] : saves) {
 					viewer.Reset();
 					while (viewer.Current.Tick <= tick && !viewer.Current.Done())
-						viewer.Current.Advance();
+						viewer.Advance();
 					// Two frames for the panel to size itself, the third saved.
 					for (int frame = 0; frame < 3; ++frame)
 						Frame(renderer, viewer, width, height);
 					const std::string path = directory + "/" + file + ".png";
 					if (SavePng(renderer, path))
-						std::printf("%s at tick %d (most stretch %.3f)\n", path.c_str(), tick, double(most));
+						std::printf(
+							"%s at tick %d (most stretch %.3f, %zu pieces)\n",
+							path.c_str(),
+							tick,
+							double(most),
+							viewer.Pieces.Count
+						);
 					else {
 						std::fprintf(stderr, "%s: %s\n", path.c_str(), SDL_GetError());
 						status = 1;
@@ -407,7 +503,7 @@ namespace complexsims {
 				}
 				if (viewer.Playing)
 					for (int k = 0; k < viewer.TicksPerFrame && !viewer.Current.Done(); ++k)
-						viewer.Current.Advance();
+						viewer.Advance();
 				int w = width, h = height;
 				SDL_GetRenderOutputSize(renderer, &w, &h);
 				Frame(renderer, viewer, w, h);

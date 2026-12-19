@@ -44,6 +44,7 @@ add_library(complexsims_sim STATIC
 	deform/src/StepEnergy.cpp
 	deform/src/VertexBlockDescent.cpp
 	lab/Cloth.cpp
+	lab/Pieces.cpp
 	lab/RigidWorld.cpp
 	lab/Scenarios.cpp
 )
@@ -102,7 +103,7 @@ if(COMPLEXSIMS_TESTS)
 	set(CATCH_INSTALL_EXTRAS OFF CACHE BOOL "" FORCE)
 	set(CATCH_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 	add_subdirectory("${COMPLEXSIMS_VENDOR}/catch2" "${CMAKE_BINARY_DIR}/vendor/catch2" EXCLUDE_FROM_ALL SYSTEM)
-	add_executable(complexsims_tests tests/Scenarios.cpp)
+	add_executable(complexsims_tests tests/Scenarios.cpp tests/Pieces.cpp)
 	target_link_libraries(complexsims_tests PRIVATE complexsims_sim Catch2::Catch2WithMain)
 	enable_testing()
 	add_test(NAME complexsims_tests COMMAND complexsims_tests)

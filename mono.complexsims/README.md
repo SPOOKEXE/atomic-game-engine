@@ -74,7 +74,31 @@ gravity is 196.2. The mismatch is the engine's own.
 - `subticks`: today's code, stepped one substep per call with the rigid world
   stepped between them. It is the reference the carried mode should match.
 
-## Scenarios
+## Pieces (`lab/Pieces.cpp`)
+
+PS1 of `docs/system-plans/cloth-pieces.md`. A piece is a set of particles that
+whole links still join, named by its lowest particle index. `FindPieces` is a
+union-find over the links in link order that keeps the lower root, then one
+pass that gives each particle its root, so the labels depend only on which
+links are whole. Two rules:
+
+- `Holds`: whole Stretch, Shear and Seam links, the engine's `Holds` in
+  `ParticleSystem.cpp`.
+- `StretchSeam`: whole Stretch and Seam links only. A tear leaves a Shear link
+  whole only when a way round it over cell sides is whole (`TearAcrossCuts`),
+  so the pieces are the same. The tests measure this on every tear tick (U1),
+  so this is the rule the lab uses.
+
+The lab cannot hook `ParticleSystem::Step`, so `PieceWatch` runs the finder
+after a tick in which `Cloth::TornLinks()` changed, and once as built. The lab
+has no Mend. A piece is held when an anchor or a zero inverse mass holds one of
+its particles. This is read when asked (`ListPieces`), because the lab's
+anchors get to the system only when each step starts.
+
+A run that tears prints one line for each tick that tore, and a line at the
+end: the piece count, how many are held, and the eight largest pieces with
+their size, held or free, and id.
+
 
 | name | what |
 |---|---|
@@ -124,6 +148,7 @@ nice -n 19 ionice -c3 cmake --build .cache/build/complexsims -j 4
 - Output: `--every N` (a row every N ticks, marked "not judged" where the meter
   could not judge it), `--csv FILE` (every tick), `--table` (all the tables
   below, about a minute), `--sling-table` (only the slingshot's, about 5 s).
+  A run that tears always prints its pieces (see "Pieces").
 
 The default output gives:
 
@@ -149,11 +174,15 @@ The default output gives:
 
 `--view` opens an SDL window with an ImGui panel: scenario, solver, coupling,
 sliders, play, pause, step and reset. Links are drawn grey to amber by stretch,
-anchors in cyan.
+anchors in cyan. When a cloth tears into more than one piece, each piece but
+the largest gets its own colour, and the panel shows the piece count and the
+finder's last time ("colour pieces" turns the colours off).
 
 `--shots DIR` renders the viewer offscreen into PNGs, one per scene, at the tick
-of most stretch after the throw, and for the slingshot also at its exit tick. It
-opens no window:
+of most stretch after the throw, and for the slingshot also at its exit tick. A
+scene that tears is also saved as `NAME-pieces`, a sixth of a second after its
+last tear, and as `NAME-end`, at its last tick. Free scraps fall with nothing
+under them, so by the end they can be off screen. It opens no window:
 
 ```
 SDL_VIDEODRIVER=offscreen .cache/build/complexsims/complexsims_lab \
@@ -164,6 +193,19 @@ The window itself has not been opened in testing; only the offscreen path has
 been checked.
 
 ## Tests
+
+`tests/Pieces.cpp` checks P1 of the pieces plan:
+
+- A 32 x 32 sheet with a ring torn round its middle half has two pieces under
+  both rules: 768 particles with id 0 and 256 with id 264.
+- `tear` and `trampoline --coupling carried --tear 1.5 --speed 30`, XPBD and
+  VBD, 60 and 30 ticks: on every tick that tore, both rules give the same
+  labels. The finder runs once as built and once for each tick whose torn
+  count changed, and no more. A second run gives the same tear ticks and the
+  same labels.
+- The catch net, which does not tear, is found once, as one held piece of 768.
+- Cost (`[cost]`): `StretchSeam` on the ring sheet at 32, 64, 128 and 256
+  squared, best of 50, is at most twice the plan's scratch numbers.
 
 `tests/Scenarios.cpp` (Catch2) checks:
 
@@ -469,6 +511,43 @@ and lost it again: the judged remainders summed from the throw peak at +9285
 (11.6 x the 800 thrown) as the ball stops at the bottom, with the sheet's
 elastic energy at 10621, and come back to -71 by the end. Carried, the running
 sum never goes above 0 and the elastic energy peaks at 996.
+
+### Pieces
+
+Measured with this lab at the PS1 commit (RelWithDebInfo, -O2). The working
+tree also held another agent's uncommitted S14 probes in `deform/` and
+`lab/Cloth.cpp`. They are off unless their environment variables are set.
+
+| run | torn | ticks that tore | pieces at the end |
+|---|---|---|---|
+| tear, XPBD, 60 | 166 | 14, 15 | 11: 758 held, 10 free single particles |
+| tear, XPBD, 30 | 168 | 12, 13, 15 | 12: 757 held, 11 free single particles |
+| tear, VBD, 60 | 154 | 14, 15 | 3: 766 held, 2 free single particles |
+| tear, VBD, 30 | 120 | 12 | 4: 765 held, 3 free single particles |
+| trampoline carried, tear 1.5, 30 studs/s, XPBD, 60 | 89 | 71, 72 | 4: 887 held, an 11 particle scrap, 2 single particles |
+| the same, XPBD, 30 | 114 | 35, 36, 37 | 7: 885 held, a 10 particle scrap, 5 single particles |
+| the same, VBD, 60 | 73 | 72, 73 | 3: 898 held, 2 single particles |
+| the same, VBD, 30 | 76 | 36 | 5: 896 held, 4 single particles |
+
+The two rules gave the same labels on every one of these ticks (U1).
+
+The finder's cost on a ring sheet, best of 50, in us. The plan's scratch
+union-find saw only row and column links. This lattice has six links a
+particle, 20 bytes each. Ranges are over three runs at load 4 to 16:
+
+| particles | StretchSeam | Holds | scratch (plan) | only scanning the links |
+|---|---|---|---|---|
+| 32 x 32 | 3.3 to 3.5 | 5.0 to 5.3 | 2.5 | 1.34 |
+| 64 x 64 | 13.1 to 15.5 | 21.2 to 21.4 | 10.3 | 6.15 |
+| 128 x 128 | 52.4 to 56.6 | 84.8 to 88.4 | 44 | 23.05 |
+| 256 x 256 | 208 to 214 | 338 to 341 | 175 | 85.66 |
+
+`StretchSeam` is 1.2 to 1.5 x the scratch numbers. Take away the scan and
+2.0, 7 to 9, 29 to 34 and 122 to 128 us are left, each below the scratch's
+total. So the extra cost is the longer link list, not the unions. This is
+deduced from two separate bests. At 128 x 128 it is over the engine's 50 us
+budget (P2, PS3). In the tear and
+trampoline runs above, one find took 4 to 28 us.
 
 ### Free sheet
 

@@ -2,8 +2,10 @@
 // prints the comparison tables against the engine's readings, or opens the
 // viewer. `complexsims_lab --help` lists the flags.
 
+#include "Pieces.hpp"
 #include "Scenarios.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -242,6 +244,35 @@ scenarios: catch fling trampoline slingshot tear free swing
 					);
 				std::printf("\n");
 			}
+		}
+
+		// A cloth's pieces, largest first: each one's size and held or free,
+		// the first eight, then the rest counted.
+		void PrintPieces(const deform::ParticleSystem &system, const PieceWatch &watch) {
+			std::vector<Piece> pieces = ListPieces(system, watch.Labels);
+			std::stable_sort(pieces.begin(), pieces.end(), [](const Piece &a, const Piece &b) {
+				return a.Particles > b.Particles;
+			});
+			size_t held = 0;
+			for (const Piece &piece : pieces)
+				held += piece.Held;
+			std::printf("%zu piece%s (%zu held):", pieces.size(), pieces.size() == 1 ? "" : "s", held);
+			const size_t shown = std::min<size_t>(pieces.size(), 8);
+			for (size_t k = 0; k < shown; ++k)
+				std::printf(
+					"%s %u %s (id %u)",
+					k == 0 ? "" : ",",
+					pieces[k].Particles,
+					pieces[k].Held ? "held" : "free",
+					pieces[k].Id
+				);
+			if (pieces.size() > shown) {
+				size_t rest = 0;
+				for (size_t k = shown; k < pieces.size(); ++k)
+					rest += pieces[k].Particles;
+				std::printf(", and %zu more of %zu particles", pieces.size() - shown, rest);
+			}
+			std::printf("\n");
 		}
 
 		void PrintRow(const Sample &s) {
@@ -833,11 +864,27 @@ scenarios: catch fling trampoline slingshot tear free swing
 #endif
 		}
 		Scene scene = MakeScene(options);
+		// Pieces, found as built and again on each tick that tore.
+		PieceWatch pieces;
+		pieces.Update(scene.Net);
 		while (!scene.Done()) {
 			const Sample &s = scene.Advance();
 			if (every > 0 && s.Tick % every == 0) PrintRow(s);
+			if (pieces.Update(scene.Net)) {
+				std::printf(
+					"tick %d: torn %zu, found in %.2f us, ",
+					s.Tick,
+					s.Torn,
+					double(pieces.LastNanoseconds) * 1e-3
+				);
+				PrintPieces(scene.Net.System(), pieces);
+			}
 		}
 		PrintSummary(scene);
+		if (pieces.Finds > 1) {
+			std::printf("pieces at the end, found %zu times: ", pieces.Finds);
+			PrintPieces(scene.Net.System(), pieces);
+		}
 		if (csv != nullptr && !WriteCsv(scene, csv)) {
 			std::fprintf(stderr, "could not write %s\n", csv);
 			return 1;

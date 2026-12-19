@@ -11,6 +11,8 @@ world. README.md has the scenarios, flags and measured numbers.
 - `parallel/`: a serial stand-in for `parallel::Jobs`.
 - `lab/`: a port of ClothSystem's group step onto plain `Body` structs
   (`Cloth.cpp`), the toy rigid world, the scenarios, the CLI and the viewer.
+  `Pieces.cpp` is the cloth pieces plan's finder (PS1). It runs from outside
+  the port, after each tick that tore, so it needs no hook in `Cloth.cpp`.
 - `tests/`: a Catch2 suite of the scenarios.
 
 ## Rules
