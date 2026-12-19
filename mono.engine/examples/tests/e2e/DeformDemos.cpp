@@ -469,8 +469,9 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	// the deform cases its thresholds come from were measured at, and cloth
 	// not presented, so nothing is on a device. Each station steps in a world
 	// of its own (the script's ClothBenchStations attribute), the worlds side
-	// by side, and a world stops once its station has given a verdict, which
-	// must come within 30 seconds: none may fail, and each must pass.
+	// by side, and a world stops once its station has given the verdicts of
+	// its window, which must come within 30 seconds: none may fail, and each
+	// must pass.
 	const StagedAssets assets;
 	const ScopedJobs jobs;
 	ScriptPrints printed;
@@ -488,13 +489,18 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 		bool Loaded = false;
 		int Ticks = 0;
 	};
-	// Whether `station` has printed a verdict yet.
+	// A station's window is its first verdict, but for the tablecloth's: its
+	// slow pull at 8 seconds and its yank at 12, whose cups the first alone
+	// never saw.
+	const std::map<std::string, std::ptrdiff_t> WINDOWS{{"tablecloth", 2}};
+	// Whether `station` has printed every verdict of its window yet.
 	auto heard = [&](const std::string &station) {
+		const auto window = WINDOWS.find(station);
 		const std::lock_guard guard(printed.Lock);
-		return std::ranges::any_of(printed.Lines, [&](const std::string &line) {
-			return (line.starts_with("PASS ") || line.starts_with("FAIL ")) &&
-				   line.compare(5, station.size() + 1, station + ":") == 0;
-		});
+		return std::ranges::count_if(printed.Lines, [&](const std::string &line) {
+				   return (line.starts_with("PASS ") || line.starts_with("FAIL ")) &&
+						  line.compare(5, station.size() + 1, station + ":") == 0;
+			   }) >= (window == WINDOWS.end() ? 1 : window->second);
 	};
 	// Builds the bench in `world` with only its station's cloth stepping;
 	// the world has physics before the script runs, which sets the cups'
