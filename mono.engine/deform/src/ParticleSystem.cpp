@@ -332,22 +332,28 @@ namespace engine::deform {
 		readying.reset();
 		// Read before the first substep moves anything, at the speed the last
 		// step left.
-		std::vector<uint8_t> pinned;
 		if (Energy != nullptr) [[unlikely]] {
 			const auto began = std::chrono::steady_clock::now();
-			pinned = detail::PinnedBy(*this);
 			detail::StepEnergy &energy = *Energy;
+			detail::Weigh(energy, *this, h);
 			energy.Air = energy.Damping = energy.MaxSpeed = energy.Springs = energy.Torn = 0.0;
 			energy.Inputs = detail::UncountedInputs(*this, colliders);
 			energy.Inputs.NewSubstep = energy.LastSubstep > 0.0f && energy.LastSubstep != h;
 			const float last = energy.LastSubstep > 0.0f ? energy.LastSubstep : h;
 			// Untouched since the last step's end, the particles still hold
 			// what it read; a checked build reads them again to prove it.
+			// The kept softness is this step's substep's; a new one reads the
+			// start's afresh.
 			if (energy.Fresh || energy.LastSubstep <= 0.0f || energy.Inputs.Any()) {
-				energy.Start = detail::MeasureEnergy(*this, settings, pinned, last);
+				const std::span<const double> soft =
+					last == h ? std::span<const double>(energy.Soft) : std::span<const double>();
+				energy.Start = detail::MeasureEnergy(*this, settings, energy.Masses, soft, last);
 			} else {
+				// Read from nothing kept, so a write that set no `Fresh` shows.
 				energy.Start = energy.End;
-				ENGINE_ASSERT(energy.Start == detail::MeasureEnergy(*this, settings, pinned, last));
+				ENGINE_ASSERT(
+					energy.Start == detail::MeasureEnergy(*this, settings, detail::MassesOf(*this), {}, last)
+				);
 			}
 			energy.Fresh = false;
 			energy.Nanoseconds += detail::Elapsed(began);
@@ -418,7 +424,8 @@ namespace engine::deform {
 			}
 			if (Energy != nullptr) [[unlikely]] {
 				const auto began = std::chrono::steady_clock::now();
-				detail::CountPrediction(*Energy, *this, settings, pinned, h);
+				// The first substep begins where the start was read.
+				detail::CountPrediction(*Energy, *this, settings, h, s == 0 ? &Energy->Start : nullptr);
 				Energy->Nanoseconds += detail::Elapsed(began);
 			}
 			if (vbd)
@@ -471,7 +478,7 @@ namespace engine::deform {
 
 		if (Energy != nullptr) [[unlikely]] {
 			const auto began = std::chrono::steady_clock::now();
-			Energy->End = detail::MeasureEnergy(*this, settings, pinned, h);
+			Energy->End = detail::MeasureEnergy(*this, settings, Energy->Masses, Energy->Soft, h);
 			Energy->LastSubstep = h;
 			Energy->Nanoseconds += detail::Elapsed(began);
 		}
@@ -493,7 +500,7 @@ namespace engine::deform {
 			// The links that tore take what they held with them.
 			const auto began = std::chrono::steady_clock::now();
 			const detail::EnergySums whole = Energy->End;
-			Energy->End = detail::MeasureEnergy(*this, settings, pinned, h);
+			Energy->End = detail::MeasureEnergy(*this, settings, Energy->Masses, Energy->Soft, h);
 			Energy->Torn = whole.ElasticTotal() - Energy->End.ElasticTotal();
 			// Retethering below moves what the tethers hold.
 			Energy->Fresh = true;

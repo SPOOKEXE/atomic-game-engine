@@ -71,8 +71,10 @@ from the same inputs.
   that is not. A link VBD holds hard (`HeldHard`) is hard to the meter too.
 - A write to a group's particles, links or masses between its steps that sets
   neither `StepEnergy::Fresh` nor a mark in `ClothSystem.cpp`'s ready (bump
-  `GroupState::Edits`). The meter takes the last step's end as the next start,
-  and a checked build stops where the two differ.
+  `GroupState::Edits`). The meter takes the last step's end as the next start
+  and keeps each particle's mass and each link's softness until `Fresh` is set
+  or the substep changes (`Weigh`); a checked build reads the start again with
+  nothing kept and stops where the two differ.
 - A change that moves the catch net's rebound with `Bounciness.hpp`'s tables
   left as they were. A set ClothGroup `Bounciness` replaces `Settings::Damping`
   by those tables, one a solver and tick rate, the step's length choosing it,
