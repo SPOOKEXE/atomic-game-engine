@@ -698,6 +698,11 @@ for _, edge in { Enum.ClothEdge.Top, Enum.ClothEdge.Bottom, Enum.ClothEdge.Left,
 end
 local bricks: { Part } = {}
 local BRICK_COUNT, BRICK_PERIOD = 120, 0.25
+-- A brick the sheet throws over its rim leaves the station once it is this
+-- far out across the floor, past the ring the bricks are fired from (7.2):
+-- one bounced 22 studs onto the tablecloth and knocked a cup 2.5 studs during
+-- the yank. The nearest other station is 22 studs off.
+local BRICK_RANGE = 12
 local function FireBrick(k: number)
 	-- From somewhere above the sheet, at 10 to 120 studs a second toward a
 	-- point on it.
@@ -1774,6 +1779,9 @@ local function Measure(now: number, dt: number)
 	local sheet = trampoline:GetParticles()
 	local below, where = 0, ""
 	for _, brick in bricks do
+		if brick.Parent == nil then
+			continue
+		end
 		local p = brick.Position - brick:GetLinearVelocity() * dt
 		local q = p - TRAMPOLINE
 		if math.abs(q.X) < TRAMPOLINE_SIZE / 2 and math.abs(q.Z) < TRAMPOLINE_SIZE / 2 then
@@ -1962,6 +1970,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- Trampoline: a brick every quarter second for half a minute.
 	if #bricks < BRICK_COUNT and elapsed > #bricks * BRICK_PERIOD + 1 then
 		FireBrick(#bricks + 1)
+	end
+	for _, brick in bricks do
+		if brick.Parent ~= nil then
+			local q = brick.Position - TRAMPOLINE
+			if q.X * q.X + q.Z * q.Z > BRICK_RANGE * BRICK_RANGE then
+				brick:Destroy()
+			end
+		end
 	end
 	-- Tablecloth: pull, put back, yank; the cups' travel against the pull's.
 	puller.Position = PullerAt(elapsed)
