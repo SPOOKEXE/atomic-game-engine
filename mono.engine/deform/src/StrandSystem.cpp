@@ -509,7 +509,12 @@ namespace engine::deform {
 				detail::CollectPartColliders(
 					store,
 					system.Positions,
-					{.Margin = 2.0f + thickness, .Skip = parent},
+					{.Margin = 2.0f + thickness,
+					 .Skip = parent,
+					 .Push = false,
+					 .Turns = false,
+					 .Friction = std::nullopt,
+					 .Ties = 0.0f},
 					set.LastFrames,
 					colliders,
 					colliderParts,

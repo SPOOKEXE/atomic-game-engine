@@ -581,7 +581,12 @@ namespace engine::deform {
 			detail::CollectPartColliders(
 				store,
 				system.Positions,
-				{.Margin = margin, .Skip = skip, .Push = push, .Friction = friction},
+				{.Margin = margin,
+				 .Skip = skip,
+				 .Push = push,
+				 .Turns = false,
+				 .Friction = friction,
+				 .Ties = 0.0f},
 				last,
 				out,
 				parts,
