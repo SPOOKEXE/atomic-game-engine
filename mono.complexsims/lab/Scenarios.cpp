@@ -74,6 +74,8 @@ namespace complexsims {
 			if (o.WindDrag) s.WindDrag = *o.WindDrag;
 			if (o.Friction) s.Friction = *o.Friction;
 			if (o.Bounciness) s.Bounciness = *o.Bounciness;
+			if (o.ContactBounce) s.ContactBounce = *o.ContactBounce;
+			if (o.RestSpeed) s.RestSpeed = *o.RestSpeed;
 			if (o.Substeps) s.Substeps = *o.Substeps;
 			if (o.Iterations) s.Iterations = *o.Iterations;
 			if (o.Thickness) s.Thickness = *o.Thickness;

@@ -43,6 +43,7 @@ add_library(complexsims_sim STATIC
 	deform/src/ShapeCodes.cpp
 	deform/src/StepEnergy.cpp
 	deform/src/VertexBlockDescent.cpp
+	lab/Bricks.cpp
 	lab/Cloth.cpp
 	lab/Ladder.cpp
 	lab/Pieces.cpp
@@ -99,12 +100,19 @@ if(NOT MSVC)
 	target_compile_options(complexsims_lab PRIVATE -Wall -Wextra)
 endif()
 
+# The Spring trampoline firing probe (cloth-remake.md S19).
+add_executable(complexsims_bricks lab/BricksMain.cpp)
+target_link_libraries(complexsims_bricks PRIVATE complexsims_sim)
+if(NOT MSVC)
+	target_compile_options(complexsims_bricks PRIVATE -Wall -Wextra)
+endif()
+
 if(COMPLEXSIMS_TESTS)
 	set(CATCH_INSTALL_DOCS OFF CACHE BOOL "" FORCE)
 	set(CATCH_INSTALL_EXTRAS OFF CACHE BOOL "" FORCE)
 	set(CATCH_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 	add_subdirectory("${COMPLEXSIMS_VENDOR}/catch2" "${CMAKE_BINARY_DIR}/vendor/catch2" EXCLUDE_FROM_ALL SYSTEM)
-	add_executable(complexsims_tests tests/Scenarios.cpp tests/Pieces.cpp tests/Ladder.cpp)
+	add_executable(complexsims_tests tests/Scenarios.cpp tests/Pieces.cpp tests/Ladder.cpp tests/Bricks.cpp)
 	target_link_libraries(complexsims_tests PRIVATE complexsims_sim Catch2::Catch2WithMain)
 	enable_testing()
 	add_test(NAME complexsims_tests COMMAND complexsims_tests)

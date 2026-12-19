@@ -18,6 +18,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <map>
 #include <memory>
 #include <vector>
@@ -59,6 +61,15 @@ namespace complexsims {
 		// `deform::Settings::CarryPushed`: pushed bodies carried through the
 		// substeps (S12's idea).
 		bool CarryPushed = false;
+		// Carried only (S19): `deform::Settings::ContactBounce` and
+		// `RestSpeed`; and, above 0, the most a carried group's fastest
+		// pushed part or particle may travel a substep, as a share of its
+		// shortest Stretch rest, more substeps taken to keep it there.
+		float ContactBounce = -1.0f;
+		float RestSpeed = 0.0f;
+		float FastShare = 0.0f;
+		// `deform::Settings`' Face tries (S19, rejected).
+		bool FaceDeepest = false, FaceByCentre = false, FacesLast = false;
 	};
 
 	enum class StretchMode : uint8_t { Fixed, Spring };
@@ -171,6 +182,13 @@ namespace complexsims {
 		// Meter every step's energy (`StepEnergy`, `ClothEnergy`). It only
 		// reads, so a metered step ends where any other does.
 		bool Metered = true;
+		// Lab only: called after each substep with the step's colliders,
+		// the world body each came from, and how far through the step it is.
+		// A probe; it must not write.
+		std::function<void(
+			const deform::ParticleSystem &, std::span<const deform::Collider>, std::span<const size_t>, float
+		)>
+			AfterSubstep;
 
 		Cloth();
 		~Cloth();
@@ -192,6 +210,10 @@ namespace complexsims {
 		// Lets go of anchor `index` without a rebuild.
 		void Release(size_t index);
 
+		// Lab only: the system itself, to set a probe on.
+		deform::ParticleSystem &LabSystem() {
+			return State.System;
+		}
 		const deform::ParticleSystem &System() const {
 			return State.System;
 		}
@@ -239,6 +261,8 @@ namespace complexsims {
 			// again (the freed particles now hold energy) and still judges it.
 			bool Refresh = false;
 			float LimitUsed = 0.0f;
+			// Lab: the last step's substep.
+			float LastSubstep = 0.0f;
 		};
 		GroupState State;
 

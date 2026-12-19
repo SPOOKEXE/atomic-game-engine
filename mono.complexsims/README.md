@@ -247,6 +247,21 @@ skips links longer than Rest x TearStretch, as PS9 would. Lab: the port has
 no Mend, so the probe writes the links through a `const_cast`. The proper
 hook is a `Cloth::Mend` in `lab/Cloth.cpp`.
 
+## Spring trampoline bricks (`lab/Bricks.cpp`, S19)
+
+`complexsims_bricks` fires the engine's `FireAtTrampoline` bricks (0.6 x 0.3
+x 0.4, 10 to 120 studs/s, one every quarter second for 8 s) at a taut Spring
+sheet (30 x 30 over 10 studs, `StretchStrength` 1000, Edge, 12 substeps, 3
+iterations, thickness 0.08), carried, then lays a heap of up to six bricks.
+The toy world has no contact between bricks, so the heap is one layer.
+`--table` runs XPBD and VBD at 60 and 30 ticks. `--trace --only K` follows
+brick K tick by tick and substep by substep (the cell under its centre, the
+particles inside it); `--stages FROM TO` prints, after each stage of each
+substep (links, faces, edges, particles, carry), the face cutting deepest
+into it. `--fast-share`, `--contact-bounce`, `--rest-speed` and the three
+`--face-*` flags switch S19's tries (`ClothSettings`, `deform::Settings`,
+lab only). Readings are in `docs/system-plans/cloth-remake.md`, S19.
+
 ## Tests
 
 `tests/Ladder.cpp` checks P7 of the pieces plan, XPBD and VBD, 60 and 30
@@ -304,6 +319,11 @@ ticks, carried:
   scale name; the tear tears, with torn energy as its own term and its judged R
   within 0.2 of its scale; the slingshot launches; the trampoline's between
   stays above -0.01 (the ball is caught before the ground).
+
+`tests/Bricks.cpp` checks S19 under XPBD, carried: the firing passes bricks
+at 60 and 30 ticks, and none with `FastShare` 0.25; `ContactBounce` 0 brings
+P14's ball back at 0.05 or less from 15 and 40 studs/s, and `ContactBounce` 1
+or `RestSpeed` 1 back as without them, to the bit.
 
 ## Measured
 
@@ -773,6 +793,8 @@ unanchored sheet, with or without the carried coupling.
 
 ## Open
 
+- The lab's VBD is the copy's (S12 era, before the engine's S13 carry), so
+  its brick and heap readings under VBD are not the engine's.
 - VBD's momentum and energy errors are not fixed by carrying the ball (U20).
 - The stretch limit loses momentum on unanchored sheets.
 - A stiff Spring band snapping back loses most of its energy with no counted

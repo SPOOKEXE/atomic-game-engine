@@ -362,6 +362,10 @@ namespace engine::deform {
 		std::vector<Vector3> carried(colliders.size()), carriedTurns(colliders.size()), held;
 		std::vector<glm::quat> turnsHeld;
 		std::vector<float> overlaps(colliders.size());
+		LabShare = 1.0f / float(substeps);
+		LabStepH = h;
+		LabBounce = settings.CarryPushed ? settings.ContactBounce : -1.0f;
+		LabRest = settings.CarryPushed ? settings.RestSpeed : 0.0f;
 		for (int s = 0; s < substeps; ++s) {
 			SubstepsDone = float(s + 1);
 			SubstepShoves = ColliderShoves;
@@ -388,6 +392,7 @@ namespace engine::deform {
 							ColliderTurns[c] = glm::normalize(turn * ColliderTurns[c]);
 						}
 					}
+				if (LabStage) LabStage(*this, moving, "start", from);
 				for (size_t c = 0; c < moving.size(); ++c)
 					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !(vbd || carry))
 									  ? Overlap(settings, moving[c], c, from)
@@ -402,7 +407,9 @@ namespace engine::deform {
 				SubstepDescent(h, settings, moving, from, to, planes);
 			else
 				Substep(h, settings, moving, from, to);
+			if (LabStage) LabStage(*this, moving, "substep", to);
 			if (pushable) CarryShapes(moving, carried, carriedTurns, overlaps);
+			if (LabStage) LabStage(*this, moving, "carry", to);
 			if (settings.StretchLimit > 0.0f) {
 				if (pushable) {
 					held = ColliderShoves;
@@ -522,6 +529,30 @@ namespace engine::deform {
 				if (collider.Turns)
 					turned = carriedTurns[c] + (turned - carriedTurns[c]) * (1.0f - cleared / length);
 			}
+			// Lab: `Settings::ContactBounce` and `RestSpeed` (S19's contact
+			// loss), for a carried part.
+			if ((LabBounce >= 0.0f || LabRest > 0.0f) && collider.Mass > 0.0f) {
+				if (LabApproach.size() < colliders.size()) {
+					LabApproach.resize(colliders.size(), 0.0f);
+					LabOut.resize(colliders.size(), 1);
+				}
+				// The part's own path this substep, which the drift is on top of.
+				const Vector3 path =
+					collider.From ? (collider.Frame.Position - collider.From->Position) * LabShare : Vector3();
+				if (length > 1e-9f) {
+					const Vector3 n = pushed / length;
+					const float in = -(carried[c] + path).Dot(n);
+					if (in > 0.0f) {
+						LabApproach[c] = LabOut[c] ? in : std::max(LabApproach[c], in);
+						LabOut[c] = 0;
+					}
+					float e = LabBounce >= 0.0f ? LabBounce : 1.0f;
+					if (LabApproach[c] < LabRest * LabStepH) e = 0.0f;
+					const float out = (moved + path).Dot(n), most = e * LabApproach[c];
+					if (out > most) moved = moved - n * (out - most);
+					if ((moved + path).Dot(n) > 0.0f) LabOut[c] = 1;
+				}
+			}
 			ShoveDrift[c] = moved;
 			TurnDrift[c] = turned;
 			Told[c] = Told[c] + moved;
@@ -633,15 +664,24 @@ namespace engine::deform {
 		for (int iteration = 0; !apart && iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			PullLinks(h2);
 			ProjectShapes(h2);
+			if (LabStage) LabStage(*this, colliders, "links", to);
 			// Contact with shapes inside each iteration, so links and the
 			// friction that holds cloth on a bar settle together instead of the
 			// last pass undoing the other. Links against shapes first, so the
 			// particles' own test has the last word.
 			if (settings.EdgeCollision) {
 				CollideFaces(settings, colliders, from, to);
+				if (LabStage) LabStage(*this, colliders, "faces", to);
 				CollideEdges(settings, colliders, from, to);
+				if (LabStage) LabStage(*this, colliders, "edges", to);
 			}
 			Collide(settings, colliders, from, to, iteration + 1 == std::clamp(settings.Iterations, 1, 64));
+			if (LabStage) LabStage(*this, colliders, "particles", to);
+			// Lab: `Settings::FacesLast` gives the faces the last word too.
+			if (settings.FacesLast && settings.EdgeCollision) {
+				CollideFaces(settings, colliders, from, to);
+				if (LabStage) LabStage(*this, colliders, "faces2", to);
+			}
 		}
 
 		// Contact has had the last word in the loop; a held region volume gets
@@ -824,6 +864,14 @@ namespace engine::deform {
 			}
 			if (settled) break;
 		}
+	}
+
+	// Lab only: see the header.
+	Vector3 ParticleSystem::LabLocal(const Collider &collider, size_t c, float t, const Vector3 &world) const {
+		return Standing(collider, ColliderTurns, c, t).PointToObjectSpace(world - ColliderShoves[c]);
+	}
+	Vector3 ParticleSystem::LabWorld(const Collider &collider, size_t c, float t, const Vector3 &local) const {
+		return Standing(collider, ColliderTurns, c, t).PointToWorldSpace(local) + ColliderShoves[c];
 	}
 
 	detail::FrameMath ParticleSystem::Standing(
@@ -1602,9 +1650,32 @@ namespace engine::deform {
 				const float crossing = FaceCrossing(std::sqrt(moved));
 				near &= prism.Inside(points, grid);
 				if (near == 0) continue;
+				// Lab: with `Settings::FaceDeepest`, the face acts on the point
+				// furthest on the wrong side of it, not the first in order.
+				const bool deepest = settings.FaceDeepest;
+				size_t best = points.size();
+				if (deepest) {
+					float most = 0.0f;
+					for (size_t pi = 0; pi < points.size(); ++pi) {
+						if (!(near >> pi & 1u)) continue;
+						const auto &[point, radius] = points[pi];
+						const float height = (point - p[0]).Dot(normal);
+						float side = (point - q[0]).Dot(was);
+						if (std::abs(side) < 1e-12f) side = height;
+						const float sign = side >= 0.0f ? 1.0f : -1.0f;
+						if (height * sign >= radius + reach || height * sign < -crossing) continue;
+						const Vector3 v2 = point - p[0];
+						const float d20 = v2.Dot(v0), d21 = v2.Dot(v1);
+						const float v = (d11 * d20 - d01 * d21) / spread, u = (d00 * d21 - d01 * d20) / spread;
+						if (1.0f - v - u <= 0.0f || v <= 0.0f || u <= 0.0f) continue;
+						const float gap = radius + reach - height * sign;
+						if (gap > most) most = gap, best = pi;
+					}
+				}
 				for (size_t pi = 0; pi < points.size(); ++pi) {
 					// Points too far to act are passed over.
 					if (!(near >> pi & 1u)) continue;
+					if (deepest && pi != best) continue;
 					const auto &[point, radius] = points[pi];
 					const float height = (point - p[0]).Dot(normal);
 					const float wanted = radius + reach;
@@ -1613,9 +1684,15 @@ namespace engine::deform {
 					// have taken it, crossed the face in this substep and goes
 					// back.
 					float side = (point - q[0]).Dot(was);
+					// Lab: `Settings::FaceByCentre` takes the side the shape's
+					// centre was on for every point, and acts however deep a
+					// point is, within the shape's own reach of the face.
+					const bool byCentre = settings.FaceByCentre;
+					if (byCentre) side = (Vector3() - q[0]).Dot(was);
 					if (std::abs(side) < 1e-12f) side = height;
 					const float sign = side >= 0.0f ? 1.0f : -1.0f;
-					if (height * sign >= wanted || height * sign < -crossing) continue;
+					if (height * sign >= wanted || (!byCentre && height * sign < -crossing)) continue;
+					if (byCentre && height * sign < -2.0f * ParticleLength(point)) continue;
 					// Inside the face's prism only: its edges and corners are the
 					// links' and particles' own tests.
 					const Vector3 v2 = point - p[0];

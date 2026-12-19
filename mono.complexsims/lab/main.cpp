@@ -39,6 +39,7 @@ It takes the carried coupling unless --coupling says otherwise.
   --speed S             --substeps N          --iterations N
   --damping D           --winddrag W          --friction F
   --bounciness B        --tear T              --elasticity E
+  --contact-bounce E    --rest-speed V        S19's contact loss (carried only)
   --strength S          --mass M              --spring-damping R
   --thickness T         --pull P (slingshot)  --mode fixed|spring
   --spawn D             how far in front of the net the ball is made (1.6)
@@ -1003,6 +1004,10 @@ It takes the carried coupling unless --coupling says otherwise.
 				options.Friction = number();
 			else if (Flag(a, "--bounciness"))
 				options.Bounciness = number();
+			else if (Flag(a, "--contact-bounce"))
+				options.ContactBounce = number();
+			else if (Flag(a, "--rest-speed"))
+				options.RestSpeed = number();
 			else if (Flag(a, "--tear"))
 				options.TearStretch = number();
 			else if (Flag(a, "--elasticity"))

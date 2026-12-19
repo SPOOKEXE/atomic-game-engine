@@ -43,6 +43,8 @@ namespace complexsims {
 		bool Metered = true;
 		std::optional<float> Speed, Damping, WindDrag, Friction, Bounciness, TearStretch, Elasticity;
 		std::optional<float> Strength, NetMass, SpringDamping, Pull, Thickness;
+		// `ClothSettings::ContactBounce` and `RestSpeed` (S19), carried only.
+		std::optional<float> ContactBounce, RestSpeed;
 		// How far in front of the net the ball is made (1.6, as the engine's).
 		std::optional<float> Spawn;
 		// The ball's mass on the trampoline and the ladder (1 unless told).

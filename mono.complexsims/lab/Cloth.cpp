@@ -472,6 +472,33 @@ namespace complexsims {
 				Lattice.Mode == StretchMode::Spring ? 0.0f : deform::StretchLimit(Lattice.Elasticity);
 		if (!Settings.StretchLimit) settings.StretchLimit = 0.0f;
 		settings.CarryPushed = Settings.CarryPushed;
+		settings.ContactBounce = Settings.ContactBounce;
+		settings.RestSpeed = Settings.RestSpeed;
+		settings.FaceDeepest = Settings.FaceDeepest;
+		settings.FaceByCentre = Settings.FaceByCentre;
+		settings.FacesLast = Settings.FacesLast;
+		// Lab: `FastShare` (S19) for a carried group with a moving part in
+		// reach: the fastest such part, or particle at its last substep's
+		// speed, travels at most that share of the shortest Stretch rest a
+		// substep, at most 64 substeps a 1/60 s.
+		if (Settings.FastShare > 0.0f && settings.CarryPushed) {
+			float cell = 1e9f;
+			for (const deform::Link &link : system.Links)
+				if (link.Kind == deform::LinkKind::Stretch) cell = std::min(cell, link.Rest);
+			float fastest = 0.0f;
+			for (const Collider &c : colliders)
+				if (c.Mass > 0.0f && c.From)
+					fastest = std::max(fastest, (c.Frame.Position - c.From->Position).Magnitude());
+			if (fastest > 0.0f && state.LastSubstep > 0.0f)
+				for (size_t i = 0; i < system.Positions.size(); ++i)
+					fastest = std::max(
+						fastest, (system.Positions[i] - system.Previous[i]).Magnitude() * (dt / state.LastSubstep)
+					);
+			const float most = cell * Settings.FastShare;
+			if (fastest > most * float(settings.Substeps))
+				settings.Substeps =
+					std::min(int(std::ceil(fastest / most)), 64 * std::max(1, int(std::lround(dt * 60.0f))));
+		}
 
 		std::vector<SpringDamper> dampers;
 		if (Lattice.Mode == StretchMode::Spring && Lattice.SpringDamping > 0.0f)
@@ -492,8 +519,13 @@ namespace complexsims {
 		state.LimitUsed = settings.StretchLimit;
 
 		deform::ParticleSystem::SubstepHook damp;
-		if (!dampers.empty()) damp = [&](float h, float, float) { DampSprings(system, dampers, h); };
+		if (!dampers.empty() || AfterSubstep)
+			damp = [&](float h, float, float to) {
+				if (!dampers.empty()) DampSprings(system, dampers, h);
+				if (AfterSubstep) AfterSubstep(system, colliders, parts, to);
+			};
 		const size_t torn = system.Step(dt, settings, colliders, damp);
+		state.LastSubstep = dt / float(settings.Substeps);
 		out.Torn = torn;
 		out.Colliders = colliders.size();
 

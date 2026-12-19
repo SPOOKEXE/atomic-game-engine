@@ -258,6 +258,18 @@ namespace engine::deform {
 		// limit's stops taken out of that speed, and `ColliderImpulses` is its
 		// end speed less its start speed. Off, every bit is the engine's.
 		bool CarryPushed = false;
+		// Lab only (cloth-remake.md S19): with `CarryPushed`, a carried part's
+		// speed out of the cloth along what its contacts push it by is kept
+		// to `ContactBounce` (0 to 1; below 0 off) of the fastest it came in
+		// on its last way in, and a way in slower than `RestSpeed` studs/s
+		// keeps none (0: off).
+		float ContactBounce = -1.0f;
+		float RestSpeed = 0.0f;
+		// Lab only (S19's Face tries, rejected): the face pass acts on the
+		// point furthest on the wrong side of a face, not the first; takes
+		// the side the shape's centre was on for every point; and runs again
+		// after the particles' pass, so faces have the last word.
+		bool FaceDeepest = false, FaceByCentre = false, FacesLast = false;
 	};
 
 	// The most substeps an authored row may ask for each 1/60 s.
@@ -356,6 +368,18 @@ namespace engine::deform {
 		// step it began and ended (0 to 1), for contact the solver does not
 		// own (a posed body's surface) to act at every substep.
 		using SubstepHook = std::function<void(float h, float from, float to)>;
+		// Lab only: `world` in collider `c`'s own frame as it stands `t` of
+		// the way through the step, turned and shoved as the solver has it
+		// now (for probes run from a substep hook).
+		Vector3 LabLocal(const Collider &collider, size_t c, float t, const Vector3 &world) const;
+		Vector3 LabWorld(const Collider &collider, size_t c, float t, const Vector3 &local) const;
+		// Lab only: called at each stage of a substep (a probe; must not write).
+		std::function<void(const ParticleSystem &, std::span<const Collider>, const char *stage, float t)> LabStage;
+		// Lab only: the contact loss's fastest way in a collider (a substep's
+		// move), whether each is going out, and the step's numbers.
+		std::vector<float> LabApproach;
+		std::vector<uint8_t> LabOut;
+		float LabShare = 1.0f, LabStepH = 1.0f, LabBounce = -1.0f, LabRest = 0.0f;
 
 		// Called by the VBD solver whenever it looks for contact (at least once
 		// a substep), with how far through the step the substep begins and
