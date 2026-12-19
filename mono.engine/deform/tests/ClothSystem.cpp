@@ -648,8 +648,15 @@ namespace {
 		// With `faces`, as ClothBench sets it: the group meets parts with its
 		// faces and links too, and the cups are upright cylinders (round to the
 		// cloth), met on a face between particles rather than on particles.
-		Tablecloth(scene::ClothSolver solver, bool faces, int ticksPerSecond)
-			: TicksPerSecond(ticksPerSecond) {
+		// A Spring cloth (StretchStrength 100) carries the cups through its
+		// substeps (cloth-remake.md S12).
+		Tablecloth(
+			scene::ClothSolver solver,
+			bool faces,
+			int ticksPerSecond,
+			scene::ClothStretchMode mode = scene::ClothStretchMode::Fixed
+		)
+			: TicksPerSecond(ticksPerSecond), Spring(mode == scene::ClothStretchMode::Spring) {
 			scene::EnsureClassTree();
 			physics::PreparePhysicsWorld(Store);
 			physics::RegisterPhysicsSystems(Scheduler);
@@ -675,6 +682,11 @@ namespace {
 			lattice->Height = 6;
 			lattice->Origin =
 				core::CFrame(core::Vector3(START + 0.5f, 4.1f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+			if (Spring) {
+				auto *tuning = Store.GetMutable<scene::ClothLatticeTuning>(Cloth);
+				tuning->StretchMode = scene::ClothStretchMode::Spring;
+				tuning->StretchStrength = 100.0f;
+			}
 			Puller = Part(core::Vector3(START + 5, 4.1f, 0), core::Vector3(0.3f, 0.3f, 0.3f), true, 0.5f);
 			Write(Puller, "CanCollide", false);
 			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
@@ -742,6 +754,8 @@ namespace {
 		// The server's tick rate. Substeps count per 1/60 s, so a 30 tick
 		// server steps the cloth as finely as a 60 tick one.
 		int TicksPerSecond = 60;
+		// Spring cloth, which stretches as far as the handle draws it.
+		bool Spring = false;
 		std::array<core::Vector3, 4> Rested, Ridden, Stood, Yanked;
 		std::array<float, 4> Slip{};
 		// Ticks that ended with something thrown.
@@ -753,11 +767,13 @@ namespace {
 				if (Store.Get<scene::Transform>(cup)->Frame.Position.Y < 0.0f) return false;
 			}
 			// The cloth is 9 by 6, held by its right edge: none of it further
-			// from the handle than its diagonal and a quarter.
+			// from the handle than its diagonal and a quarter, unless it is
+			// Spring cloth, which stretches to what draws it.
 			const core::Vector3 handle = Store.Get<scene::Transform>(Puller)->Frame.Position;
 			const auto particles = deform::ParticlesOf(Store, Cloth);
 			for (const core::Vector3 &p : particles->Positions)
-				if (std::sqrt((p - handle).MagnitudeSquared()) > 12.0f || !std::isfinite(p.X + p.Y + p.Z))
+				if ((!Spring && std::sqrt((p - handle).MagnitudeSquared()) > 12.0f) ||
+					!std::isfinite(p.X + p.Y + p.Z))
 					return false;
 			return true;
 		}
@@ -814,6 +830,67 @@ TEST_CASE(
 			CHECK(world.Ridden[k].Y > 4.57f);
 			CHECK(std::abs(world.Yanked[k].X - world.Stood[k].X) < 1.5f);
 			CHECK(world.Yanked[k].Y > 4.3f);
+		}
+	}
+}
+
+// The slow pull on a Spring tablecloth (StretchStrength 100), which carries
+// the cups through its substeps (cloth-remake.md S12): they ride the cloth
+// under them and are never thrown, the yank included. What the yank does to
+// them is not judged: a Spring cloth stretches before it slides, and drags
+// the cups nearest the handle 0.6 to 3.2 studs under XPBD carried, 1.5 to
+// 4.3 under the old coupling and up to 10.8 under VBD (S12 status).
+TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "[deform][slow]") {
+	struct Table {
+		scene::ClothSolver Solver;
+		bool Edge;
+		int TicksPerSecond;
+		std::unique_ptr<Tablecloth> World;
+	};
+	std::vector<Table> tables;
+	for (const int ticksPerSecond : {60, 30})
+		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+			for (const bool edge : {false, true})
+				tables.push_back(
+					{solver,
+					 edge,
+					 ticksPerSecond,
+					 std::make_unique<Tablecloth>(
+						 solver, edge, ticksPerSecond, scene::ClothStretchMode::Spring
+					 )}
+				);
+	{
+		std::vector<std::jthread> threads;
+		for (const Table &table : tables)
+			threads.emplace_back([&world = *table.World] {
+				world.Store.BindToCallingThread();
+				world.Pull();
+			});
+	}
+	for (const Table &table : tables) {
+		Tablecloth &world = *table.World;
+		world.Store.BindToCallingThread();
+		const bool vbd = table.Solver == scene::ClothSolver::VBD;
+		INFO(
+			(vbd ? "VBD" : "XPBD") << (table.Edge ? " edge" : " point") << " at " << table.TicksPerSecond
+								   << " ticks a second"
+		);
+		CHECK(world.Wild == 0);
+		for (size_t k = 0; k < 4; ++k) {
+			INFO(
+				"cup " << k << ": rested at " << world.Rested[k].Y << ", rode "
+					   << world.Ridden[k].X - Tablecloth::PLACES[k].X << " slipping " << world.Slip[k]
+			);
+			// As on the Fixed cloth: resting on it, riding the 2 stud pull
+			// along at its height, slipping on the cloth under them by under
+			// 0.2 under XPBD (0.13 measured) and 0.6 under VBD, whose
+			// contacts give more on Spring cloth (0.53).
+			CHECK(world.Rested[k].Y > 4.57f);
+			CHECK(world.Rested[k].Y < 4.65f);
+			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X > 1.5f);
+			CHECK(world.Ridden[k].X - Tablecloth::PLACES[k].X < 2.2f);
+			CHECK(world.Slip[k] < (vbd ? 0.6f : 0.2f));
+			CHECK(world.Ridden[k].Y > 4.57f);
 		}
 	}
 }
@@ -1243,59 +1320,111 @@ TEST_CASE("ball thrown into an anchored net is caught", "[deform][!mayfail]") {
 	CHECK(caught.Rebound <= 0.15f * speed);
 }
 
+namespace {
+	// Where a brick lies 4 seconds after it was dropped tipped and spinning
+	// on a 4 stud sheet held on all four sides, and how fast it still goes.
+	struct Dropped {
+		core::CFrame At;
+		float Turning = 0.0f, Moving = 0.0f;
+	};
+
+	// A Spring sheet is a taut one, StretchStrength 100.
+	Dropped DropTippedBrick(scene::ClothSolver solver, scene::ClothStretchMode mode, int rate) {
+		ecs::Store store{"turning"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->PushParts = true;
+		settings->Substeps = 12;
+		settings->Iterations = 3;
+		settings->Thickness = 0.08f;
+		settings->Solver = solver;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = 12;
+		lattice->Width = lattice->Height = 4;
+		lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		if (mode == scene::ClothStretchMode::Spring) {
+			auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(sheet);
+			tuning->StretchMode = mode;
+			tuning->StretchStrength = 100.0f;
+		}
+		for (const scene::ClothEdge edge :
+			 {scene::ClothEdge::Top,
+			  scene::ClothEdge::Bottom,
+			  scene::ClothEdge::Left,
+			  scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheet);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+		const core::Vector3 size(0.6f, 0.3f, 0.4f);
+		const core::CFrame placed =
+			core::CFrame(core::Vector3(0, 5.7f, 0)) * core::CFrame::Angles(0.5f, 0.3f, 0.35f);
+		REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
+		REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &placed, sizeof(placed)));
+		const bool anchored = false;
+		REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
+		REQUIRE(physics::SetAngularVelocity(store, brick, core::Vector3(0, 12, 0)));
+		for (int tick = 0; tick < rate * 4; ++tick)
+			scheduler.Tick(store, 1.0f / float(rate));
+		return {
+			store.Get<scene::Transform>(brick)->Frame,
+			std::sqrt(physics::AngularVelocity(store, brick).MagnitudeSquared()),
+			std::sqrt(physics::LinearVelocity(store, brick).MagnitudeSquared())
+		};
+	}
+
+	// Still, on the sheet near where it fell, and lying on a face within
+	// about ten degrees (the sheet under it sags): its broad one, or with
+	// `anyFace` whichever it came to rest on.
+	void CheckLiesStill(const Dropped &dropped, bool anyFace) {
+		const core::CFrame &at = dropped.At;
+		const float right = std::abs(at.VectorToWorldSpace(core::Vector3(1, 0, 0)).Y),
+					up = std::abs(at.VectorToWorldSpace(core::Vector3(0, 1, 0)).Y),
+					back = std::abs(at.VectorToWorldSpace(core::Vector3(0, 0, 1)).Y);
+		INFO(
+			"upright " << right << " " << up << " " << back << ", turning " << dropped.Turning << ", moving "
+					   << dropped.Moving << ", at " << at.Position.X << " " << at.Position.Y << " "
+					   << at.Position.Z
+		);
+		CHECK((anyFace ? std::max({right, up, back}) : up) > 0.98f);
+		CHECK(dropped.Turning < 0.5f);
+		CHECK(dropped.Moving < 0.3f);
+		CHECK(std::abs(at.Position.X) < 1.5f);
+		CHECK(std::abs(at.Position.Z) < 1.5f);
+		CHECK(at.Position.Y > 4.0f);
+		CHECK(at.Position.Y < 5.5f);
+	}
+}
+
 TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and still", "[deform]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
-	ecs::Store store{"turning"};
-	ecs::Scheduler scheduler;
-	scene::EnsureClassTree();
-	physics::PreparePhysicsWorld(store);
-	physics::RegisterPhysicsSystems(scheduler);
-	deform::RegisterClothSystem(scheduler, false);
-	scene::PrepareGravity(store);
-	scene::RegisterGravitySystem(scheduler);
-	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
-	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
-	auto *settings = store.GetMutable<scene::ClothGroup>(group);
-	settings->CollisionMode = scene::ClothCollisionMode::Edge;
-	settings->PushParts = true;
-	settings->Substeps = 12;
-	settings->Iterations = 3;
-	settings->Thickness = 0.08f;
-	settings->Solver = solver;
-	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
-	store.SetParent(sheet, group);
-	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
-	lattice->Columns = lattice->Rows = 12;
-	lattice->Width = lattice->Height = 4;
-	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
-	for (const scene::ClothEdge edge :
-		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
-		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
-		store.SetParent(anchor, sheet);
-		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
-	}
-	const ecs::Entity brick = store.CreateInstance(scene::PartClass());
-	REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
-	const core::Vector3 size(0.6f, 0.3f, 0.4f);
-	const core::CFrame placed =
-		core::CFrame(core::Vector3(0, 5.7f, 0)) * core::CFrame::Angles(0.5f, 0.3f, 0.35f);
-	REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
-	REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &placed, sizeof(placed)));
-	const bool anchored = false;
-	REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
-	REQUIRE(physics::SetAngularVelocity(store, brick, core::Vector3(0, 12, 0)));
-	for (int tick = 0; tick < 60 * 4; ++tick)
-		scheduler.Tick(store, 1.0f / 60.0f);
-	// Flat within about ten degrees: the sheet under it sags.
-	const core::CFrame at = store.Get<scene::Transform>(brick)->Frame;
-	CHECK(std::abs(at.VectorToWorldSpace(core::Vector3(0, 1, 0)).Y) > 0.98f);
-	CHECK(std::sqrt(physics::AngularVelocity(store, brick).MagnitudeSquared()) < 0.5f);
-	CHECK(std::sqrt(physics::LinearVelocity(store, brick).MagnitudeSquared()) < 0.3f);
-	CHECK(std::abs(at.Position.X) < 1.5f);
-	CHECK(std::abs(at.Position.Z) < 1.5f);
-	CHECK(at.Position.Y > 4.0f);
-	CHECK(at.Position.Y < 5.5f);
+	CheckLiesStill(DropTippedBrick(solver, scene::ClothStretchMode::Fixed, 60), false);
+}
+
+// The same on a taut Spring sheet, which carries the brick through its
+// substeps (cloth-remake.md S12), at 60 ticks and a server's 30. Carried, it
+// lands tumbling (its spin grows from 12 to 13.3 at 60 ticks and 14.0 at 30
+// as it meets the sheet on a corner) and bounces, so it may come to rest on
+// any face: at 30 ticks under XPBD, its 0.6 by 0.3 one.
+TEST_CASE("a brick dropped tipped and spinning on a Spring sheet comes to rest still on a face", "[deform]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
+	CheckLiesStill(DropTippedBrick(solver, scene::ClothStretchMode::Spring, rate), true);
 }
 
 TEST_CASE("sheets that push bricks of their own come out together as each does alone", "[deform]") {
@@ -1455,71 +1584,121 @@ TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one afte
 	}
 }
 
-TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]") {
-	// Six bricks set down on a 6.5 stud sheet. Once settled they are held by
-	// its grip: it works a little under them every step, and must not walk
-	// them along by it.
-	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
-	ecs::Store store{"heap"};
-	ecs::Scheduler scheduler;
-	scene::EnsureClassTree();
-	physics::PreparePhysicsWorld(store);
-	physics::RegisterPhysicsSystems(scheduler);
-	deform::RegisterClothSystem(scheduler, false);
-	scene::PrepareGravity(store);
-	scene::RegisterGravitySystem(scheduler);
-	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
-	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
-	auto *settings = store.GetMutable<scene::ClothGroup>(group);
-	settings->CollisionMode = scene::ClothCollisionMode::Edge;
-	settings->PushParts = true;
-	settings->Substeps = 12;
-	settings->Iterations = 3;
-	settings->Thickness = 0.08f;
-	settings->Solver = solver;
-	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
-	store.SetParent(sheet, group);
-	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
-	lattice->Columns = lattice->Rows = 20;
-	lattice->Width = lattice->Height = 6.55f;
-	lattice->Elasticity = 0.35f;
-	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
-	for (const scene::ClothEdge edge :
-		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
-		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
-		store.SetParent(anchor, sheet);
-		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+namespace {
+	// Where each of a heap's six bricks lay 5 seconds after it was set down,
+	// and where it lies 5 seconds later.
+	struct Heap {
+		std::array<core::Vector3, 6> Lay, At;
+	};
+
+	// Six bricks set down on a 6.5 stud sheet held on all four sides. A
+	// Spring sheet is a taut one, StretchStrength 100: at the default 10 the
+	// heap sags below 3 under VBD and both solvers still bounce it 5 seconds
+	// on (S12 status).
+	Heap HeapOnTrampoline(scene::ClothSolver solver, scene::ClothStretchMode mode, int rate) {
+		ecs::Store store{"heap"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->PushParts = true;
+		settings->Substeps = 12;
+		settings->Iterations = 3;
+		settings->Thickness = 0.08f;
+		settings->Solver = solver;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = 20;
+		lattice->Width = lattice->Height = 6.55f;
+		lattice->Elasticity = 0.35f;
+		lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		if (mode == scene::ClothStretchMode::Spring) {
+			auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(sheet);
+			tuning->StretchMode = mode;
+			tuning->StretchStrength = 100.0f;
+		}
+		for (const scene::ClothEdge edge :
+			 {scene::ClothEdge::Top,
+			  scene::ClothEdge::Bottom,
+			  scene::ClothEdge::Left,
+			  scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheet);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+		std::array<ecs::Entity, 6> bricks;
+		for (int tick = 0; tick < rate; ++tick)
+			scheduler.Tick(store, 1.0f / float(rate));
+		for (int k = 0; k < 6; ++k) {
+			const ecs::Entity brick = bricks[size_t(k)] = store.CreateInstance(scene::PartClass());
+			REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+			const core::Vector3 size(0.6f, 0.3f, 0.4f);
+			const core::CFrame at(core::Vector3(float(k % 3 - 1) * 0.7f, 6.0f, float(k / 3) * 0.6f - 0.3f));
+			const bool anchored = false;
+			REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
+			REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &at, sizeof(at)));
+			REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
+		}
+		for (int tick = 0; tick < rate * 5; ++tick)
+			scheduler.Tick(store, 1.0f / float(rate));
+		Heap heap;
+		for (size_t k = 0; k < 6; ++k)
+			heap.Lay[k] = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+		for (int tick = 0; tick < rate * 5; ++tick)
+			scheduler.Tick(store, 1.0f / float(rate));
+		for (size_t k = 0; k < 6; ++k)
+			heap.At[k] = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+		return heap;
 	}
-	std::array<ecs::Entity, 6> bricks;
-	for (int tick = 0; tick < 60; ++tick)
-		scheduler.Tick(store, 1.0f / 60.0f);
-	for (int k = 0; k < 6; ++k) {
-		const ecs::Entity brick = bricks[size_t(k)] = store.CreateInstance(scene::PartClass());
-		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
-		const core::Vector3 size(0.6f, 0.3f, 0.4f);
-		const core::CFrame at(core::Vector3(float(k % 3 - 1) * 0.7f, 6.0f, float(k / 3) * 0.6f - 0.3f));
-		const bool anchored = false;
-		REQUIRE(store.SetProperty(brick, core::Name("Size"), &size, sizeof(size)));
-		REQUIRE(store.SetProperty(brick, core::Name("CFrame"), &at, sizeof(at)));
-		REQUIRE(store.SetProperty(brick, core::Name("Anchored"), &anchored, sizeof(anchored)));
-	}
-	for (int tick = 0; tick < 60 * 5; ++tick)
-		scheduler.Tick(store, 1.0f / 60.0f);
-	std::array<core::Vector3, 6> lay;
-	for (size_t k = 0; k < 6; ++k)
-		lay[k] = store.Get<scene::Transform>(bricks[k])->Frame.Position;
-	for (int tick = 0; tick < 60 * 5; ++tick)
-		scheduler.Tick(store, 1.0f / 60.0f);
-	for (size_t k = 0; k < 6; ++k) {
-		const core::Vector3 at = store.Get<scene::Transform>(bricks[k])->Frame.Position;
-		INFO("brick " << k + 1 << " at height " << at.Y);
-		CHECK(at.Y > 3.0f);
-		CHECK(std::sqrt((at - lay[k]).MagnitudeSquared()) < 0.08f);
+
+	// Once settled the bricks are held by the sheet's grip: it works a little
+	// under them every step, and must not walk them along by it.
+	void CheckHeapStays(const Heap &heap) {
+		for (size_t k = 0; k < 6; ++k) {
+			const core::Vector3 at = heap.At[k];
+			const float moved = std::sqrt((at - heap.Lay[k]).MagnitudeSquared());
+			INFO("brick " << k + 1 << " at height " << at.Y << ", moved " << moved);
+			CHECK(at.Y > 3.0f);
+			CHECK(moved < 0.08f);
+		}
 	}
 }
 
-TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
+TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Fixed, 60));
+}
+
+// The same on a taut Spring sheet, which carries the bricks through its
+// substeps (cloth-remake.md S12), at 60 ticks and a server's 30.
+TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", "[deform][slow]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
+	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Spring, rate));
+}
+
+namespace {
+	// What `FireAtTrampoline` saw beyond what it checks itself.
+	struct Fired {
+		// How fast the sheet's fastest particle went, left to itself, before
+		// the firing; its links' largest stretch past rest over the run; the
+		// heap's fastest brick in its last second.
+		float Stirring = 0.0f, Worst = 0.0f, Restless = 0.0f;
+		// Bricks that met the sheet falling at 5 studs/s or more, and those it
+		// threw back up at a fifth of that or more.
+		int Judged = 0, ThrownBack = 0;
+	};
+
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
 	// all four sides, meeting parts with its faces and links, fired at with
 	// small bricks from above and around at 10 to 120 studs a second, aimed
@@ -1529,164 +1708,257 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 	// 60 ticks a second, and at a server's 30, where a brick falls twice as
 	// far into the sheet in a tick and the bench once read Brick28 1.07 under
 	// it before cloth had met it that tick.
+	// A Spring sheet is a taut, strong one, StretchStrength 1000, fired at
+	// with bricks at 10 to 60 studs/s, not the bench's 120: faster ones get
+	// through Spring sheets under both solvers (S12 status).
+	Fired FireAtTrampoline(scene::ClothSolver solver, scene::ClothStretchMode mode, int hz) {
+		const bool spring = mode == scene::ClothStretchMode::Spring;
+		const int fastest = spring ? 60 : 120;
+		const float dt = 1.0f / float(hz);
+		INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << hz << " ticks a second");
+		ecs::Store store{"trampoline"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+			REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
+		};
+		const ecs::Entity floor = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(floor, scene::WorkspaceOf(store)));
+		write(floor, "Size", core::Vector3(40, 1, 40));
+		write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
+		write(floor, "Anchored", true);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->PushParts = true;
+		settings->Substeps = 12;
+		settings->Iterations = 3;
+		settings->Thickness = 0.08f;
+		settings->Solver = solver;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = 30;
+		lattice->Width = lattice->Height = 10;
+		lattice->Elasticity = 0.35f;
+		lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		if (spring) {
+			auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(sheet);
+			tuning->StretchMode = mode;
+			tuning->StretchStrength = 1000.0f;
+		}
+		for (const scene::ClothEdge edge :
+			 {scene::ClothEdge::Top,
+			  scene::ClothEdge::Bottom,
+			  scene::ClothEdge::Left,
+			  scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheet);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+		struct Brick {
+			ecs::Entity Part;
+			int Number = 0;
+			// Whether it has been over the sheet: one that then goes over the rim
+			// is out of play, and may roll back under the sheet along the floor.
+			bool Over = false;
+			// Its downward speed the tick before it first came within 0.6 of the
+			// sheet, and the fastest it went up after.
+			float Falling = 0.0f, Down = 0.0f, Up = 0.0f;
+			bool Caught = false;
+		};
+		std::vector<Brick> bricks;
+		int made = 0;
+		auto place = [&](const core::Vector3 &at, const core::Vector3 &velocity) {
+			const ecs::Entity brick = store.CreateInstance(scene::PartClass());
+			REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
+			write(brick, "Size", core::Vector3(0.6f, 0.3f, 0.4f));
+			write(brick, "CFrame", core::CFrame(at));
+			write(brick, "Anchored", false);
+			physics::SetLinearVelocity(store, brick, velocity);
+			bricks.push_back({brick, ++made});
+		};
+		auto fire = [&](int k) {
+			const float angle = std::fmod(float(k) * 2.39996f, 6.2831853f);
+			const float lift = 0.4f + 0.5f * std::fmod(float(k) * 0.618f, 1.0f);
+			const core::Vector3 from(
+				std::cos(angle) * 12 * (1 - lift), 5 + 12 * lift, std::sin(angle) * 12 * (1 - lift)
+			);
+			const core::Vector3 aim(
+				(std::fmod(float(k) * 0.37f, 1.0f) - 0.5f) * 6,
+				5,
+				(std::fmod(float(k) * 0.71f, 1.0f) - 0.5f) * 6
+			);
+			const core::Vector3 d = aim - from;
+			const float speed = float(10 + (k * 53) % (fastest - 9));
+			place(from, d * (speed / std::sqrt(d.MagnitudeSquared())));
+		};
+		// Left to itself the sheet hangs at its stretch limit, still.
+		for (int tick = 0; tick < hz * 5; ++tick)
+			scheduler.Tick(store, dt);
+		const std::span<const core::Vector3> before = deform::ParticlesOf(store, sheet)->Positions;
+		const std::vector<core::Vector3> hung(before.begin(), before.end());
+		scheduler.Tick(store, dt);
+		const std::span<const core::Vector3> after = deform::ParticlesOf(store, sheet)->Positions;
+		float stirring = 0.0f;
+		for (size_t i = 0; i < hung.size(); ++i)
+			stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * float(hz));
+
+		// A carried heap rings on a Spring sheet under XPBD: fired at with the
+		// bench's bricks, its fastest still goes 2.0 studs/s 5 seconds after it
+		// is set down at 60 ticks, 1.0 after 10 and 0.46 after 15 (S12 status).
+		const int FIRING = hz * 8, SETTLING = hz * (spring ? 20 : 5), HEAP = 12;
+		// The fastest any part of the heap went in the last second.
+		float restless = 0.0f;
+		int through = 0;
+		float worst = 0.0f;
+		Fired fired;
+		fired.Stirring = stirring;
+		// A brick that met the sheet falling at 5 studs/s or more, and whether it
+		// was thrown back up at a fifth of that or more.
+		auto tally = [&](const Brick &brick) {
+			if (!brick.Caught || brick.Down < 5.0f) return;
+			++fired.Judged;
+			if (brick.Up >= 0.2f * brick.Down) ++fired.ThrownBack;
+		};
+		const float rest = 10.0f / 29.0f;
+		for (int tick = 0; tick < FIRING + SETTLING; ++tick) {
+			// A brick every quarter second, as the bench's heartbeat fires them.
+			if (tick < FIRING && float(tick) / float(hz) >= float(made) * 0.25f) fire(made + 1);
+			if (tick == FIRING)
+				for (int k = 0; k < HEAP; ++k)
+					place(
+						core::Vector3(
+							float(k % 3 - 1) * 0.7f,
+							6.0f + float(k / 6) * 0.6f,
+							float(k / 3 % 2) * 0.6f - 0.3f
+						),
+						core::Vector3()
+					);
+			scheduler.Tick(store, dt);
+			const auto particles = deform::ParticlesOf(store, sheet);
+			if (!particles) continue;
+			const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
+			std::erase_if(bricks, [&](Brick &brick) {
+				const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
+				if (std::abs(at.X) >= 5 || std::abs(at.Z) >= 5) {
+					// A brick leaving over the rim goes out above it; one further
+					// down went through the sheet on its way.
+					if (brick.Over && at.Y < 4.0f) ++through;
+					if (brick.Over) tally(brick);
+					return brick.Over;
+				}
+				float nearest = 1e9f, height = 0.0f;
+				for (const core::Vector3 &q : p) {
+					const float d = (q.X - at.X) * (q.X - at.X) + (q.Z - at.Z) * (q.Z - at.Z);
+					if (d < nearest) nearest = d, height = q.Y;
+				}
+				brick.Over = true;
+				const float vy = physics::LinearVelocity(store, brick.Part).Y;
+				if (!brick.Caught && at.Y < height + 0.6f) brick.Caught = true, brick.Down = brick.Falling;
+				if (brick.Caught)
+					brick.Up = std::max(brick.Up, vy);
+				else
+					brick.Falling = std::max(0.0f, -vy);
+				if (at.Y >= height - 0.3f) return false;
+				UNSCOPED_INFO("brick " << brick.Number << " under the sheet at tick " << tick);
+				++through;
+				return true;
+			});
+			for (int r = 0; r < 30; ++r)
+				for (int c = 0; c + 1 < 30; ++c) {
+					const auto length = [&](size_t a, size_t b) {
+						return std::sqrt((p[a] - p[b]).MagnitudeSquared());
+					};
+					worst = std::max(worst, length(size_t(r * 30 + c), size_t(r * 30 + c + 1)) / rest - 1.0f);
+					worst =
+						std::max(worst, length(size_t(c * 30 + r), size_t((c + 1) * 30 + r)) / rest - 1.0f);
+				}
+			if (tick < FIRING + SETTLING - hz) continue;
+			for (const Brick &brick : bricks)
+				if (brick.Number > made - HEAP)
+					restless = std::max(
+						restless, std::sqrt(physics::LinearVelocity(store, brick.Part).MagnitudeSquared())
+					);
+		}
+		for (const Brick &brick : bricks)
+			if (brick.Number <= made - HEAP) tally(brick);
+		fired.Worst = worst;
+		fired.Restless = restless;
+		INFO(
+			"largest stretch " << worst << ", heap's fastest " << restless << ", " << fired.ThrownBack
+							   << " of " << fired.Judged << " thrown back"
+		);
+		CHECK(through == 0);
+		// The heap lies where it was set down, on the sheet (which sags to it),
+		// still.
+		CHECK(restless < 0.4f);
+		int resting = 0;
+		for (const Brick &brick : bricks) {
+			if (brick.Number <= made - HEAP) continue;
+			const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
+			INFO("brick " << brick.Number << " at height " << at.Y);
+			CHECK(std::abs(at.X) < 4.0f);
+			CHECK(std::abs(at.Z) < 4.0f);
+			CHECK(at.Y > 3.0f);
+			CHECK(at.Y < 6.0f);
+			++resting;
+		}
+		CHECK(resting == HEAP);
+		return fired;
+	}
+
+	// On a Spring sheet: still before the firing, and every brick that met it
+	// falling caught and thrown back by its springs.
+	void CheckThrownBack(const Fired &fired) {
+		INFO(
+			"stirring " << fired.Stirring << ", largest stretch " << fired.Worst << ", heap's fastest "
+						<< fired.Restless << ", " << fired.ThrownBack << " of " << fired.Judged
+						<< " thrown back"
+		);
+		CHECK(fired.Stirring < 0.05f);
+		CHECK(fired.Judged > 0);
+		CHECK(fired.ThrownBack == fired.Judged);
+	}
+}
+
+TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "[deform][slow]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int hz = GENERATE(60, 30);
-	const float dt = 1.0f / float(hz);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << hz << " ticks a second");
-	ecs::Store store{"trampoline"};
-	ecs::Scheduler scheduler;
-	scene::EnsureClassTree();
-	physics::PreparePhysicsWorld(store);
-	physics::RegisterPhysicsSystems(scheduler);
-	deform::RegisterClothSystem(scheduler, false);
-	scene::PrepareGravity(store);
-	scene::RegisterGravitySystem(scheduler);
-	auto write = [&](ecs::Entity part, const char *property, const auto &value) {
-		REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
-	};
-	const ecs::Entity floor = store.CreateInstance(scene::PartClass());
-	REQUIRE(store.SetParent(floor, scene::WorkspaceOf(store)));
-	write(floor, "Size", core::Vector3(40, 1, 40));
-	write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
-	write(floor, "Anchored", true);
-	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
-	REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
-	auto *settings = store.GetMutable<scene::ClothGroup>(group);
-	settings->CollisionMode = scene::ClothCollisionMode::Edge;
-	settings->PushParts = true;
-	settings->Substeps = 12;
-	settings->Iterations = 3;
-	settings->Thickness = 0.08f;
-	settings->Solver = solver;
-	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
-	store.SetParent(sheet, group);
-	auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
-	lattice->Columns = lattice->Rows = 30;
-	lattice->Width = lattice->Height = 10;
-	lattice->Elasticity = 0.35f;
-	lattice->Origin = core::CFrame(core::Vector3(0, 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
-	for (const scene::ClothEdge edge :
-		 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
-		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
-		store.SetParent(anchor, sheet);
-		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
-	}
-	struct Brick {
-		ecs::Entity Part;
-		int Number = 0;
-		// Whether it has been over the sheet: one that then goes over the rim
-		// is out of play, and may roll back under the sheet along the floor.
-		bool Over = false;
-	};
-	std::vector<Brick> bricks;
-	int made = 0;
-	auto place = [&](const core::Vector3 &at, const core::Vector3 &velocity) {
-		const ecs::Entity brick = store.CreateInstance(scene::PartClass());
-		REQUIRE(store.SetParent(brick, scene::WorkspaceOf(store)));
-		write(brick, "Size", core::Vector3(0.6f, 0.3f, 0.4f));
-		write(brick, "CFrame", core::CFrame(at));
-		write(brick, "Anchored", false);
-		physics::SetLinearVelocity(store, brick, velocity);
-		bricks.push_back({brick, ++made, false});
-	};
-	auto fire = [&](int k) {
-		const float angle = std::fmod(float(k) * 2.39996f, 6.2831853f);
-		const float lift = 0.4f + 0.5f * std::fmod(float(k) * 0.618f, 1.0f);
-		const core::Vector3 from(
-			std::cos(angle) * 12 * (1 - lift), 5 + 12 * lift, std::sin(angle) * 12 * (1 - lift)
-		);
-		const core::Vector3 aim(
-			(std::fmod(float(k) * 0.37f, 1.0f) - 0.5f) * 6, 5, (std::fmod(float(k) * 0.71f, 1.0f) - 0.5f) * 6
-		);
-		const core::Vector3 d = aim - from;
-		const float speed = float(10 + (k * 53) % 111);
-		place(from, d * (speed / std::sqrt(d.MagnitudeSquared())));
-	};
-	// Left to itself the sheet hangs at its stretch limit, still.
-	for (int tick = 0; tick < hz * 5; ++tick)
-		scheduler.Tick(store, dt);
-	const std::span<const core::Vector3> before = deform::ParticlesOf(store, sheet)->Positions;
-	const std::vector<core::Vector3> hung(before.begin(), before.end());
-	scheduler.Tick(store, dt);
-	const std::span<const core::Vector3> after = deform::ParticlesOf(store, sheet)->Positions;
-	float stirring = 0.0f;
-	for (size_t i = 0; i < hung.size(); ++i)
-		stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * float(hz));
-	CHECK(stirring < 0.05f);
+	const Fired fired = FireAtTrampoline(solver, scene::ClothStretchMode::Fixed, hz);
+	// Left to itself the sheet hangs at its stretch limit, still, and the
+	// firing draws out no link.
+	CHECK(fired.Stirring < 0.05f);
+	CHECK(fired.Worst < 0.05f);
+}
 
-	const int FIRING = hz * 8, SETTLING = hz * 5, HEAP = 12;
-	// The fastest any part of the heap went in the last second.
-	float restless = 0.0f;
-	int through = 0;
-	float worst = 0.0f;
-	const float rest = 10.0f / 29.0f;
-	for (int tick = 0; tick < FIRING + SETTLING; ++tick) {
-		// A brick every quarter second, as the bench's heartbeat fires them.
-		if (tick < FIRING && float(tick) / float(hz) >= float(made) * 0.25f) fire(made + 1);
-		if (tick == FIRING)
-			for (int k = 0; k < HEAP; ++k)
-				place(
-					core::Vector3(
-						float(k % 3 - 1) * 0.7f, 6.0f + float(k / 6) * 0.6f, float(k / 3 % 2) * 0.6f - 0.3f
-					),
-					core::Vector3()
-				);
-		scheduler.Tick(store, dt);
-		const auto particles = deform::ParticlesOf(store, sheet);
-		if (!particles) continue;
-		const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
-		std::erase_if(bricks, [&](Brick &brick) {
-			const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
-			if (std::abs(at.X) >= 5 || std::abs(at.Z) >= 5) {
-				// A brick leaving over the rim goes out above it; one further
-				// down went through the sheet on its way.
-				if (brick.Over && at.Y < 4.0f) ++through;
-				return brick.Over;
-			}
-			float nearest = 1e9f, height = 0.0f;
-			for (const core::Vector3 &q : p) {
-				const float d = (q.X - at.X) * (q.X - at.X) + (q.Z - at.Z) * (q.Z - at.Z);
-				if (d < nearest) nearest = d, height = q.Y;
-			}
-			brick.Over = true;
-			if (at.Y >= height - 0.3f) return false;
-			UNSCOPED_INFO("brick " << brick.Number << " under the sheet at tick " << tick);
-			++through;
-			return true;
-		});
-		for (int r = 0; r < 30; ++r)
-			for (int c = 0; c + 1 < 30; ++c) {
-				const auto length = [&](size_t a, size_t b) {
-					return std::sqrt((p[a] - p[b]).MagnitudeSquared());
-				};
-				worst = std::max(worst, length(size_t(r * 30 + c), size_t(r * 30 + c + 1)) / rest - 1.0f);
-				worst = std::max(worst, length(size_t(c * 30 + r), size_t((c + 1) * 30 + r)) / rest - 1.0f);
-			}
-		if (tick < FIRING + SETTLING - hz) continue;
-		for (const Brick &brick : bricks)
-			if (brick.Number > made - HEAP)
-				restless = std::max(
-					restless, std::sqrt(physics::LinearVelocity(store, brick.Part).MagnitudeSquared())
-				);
-	}
-	INFO("largest stretch " << worst);
-	CHECK(through == 0);
-	CHECK(worst < 0.05f);
-	// The heap lies where it was set down, on the sheet (which sags to it),
-	// still.
-	CHECK(restless < 0.4f);
-	int resting = 0;
-	for (const Brick &brick : bricks) {
-		if (brick.Number <= made - HEAP) continue;
-		const core::Vector3 at = store.Get<scene::Transform>(brick.Part)->Frame.Position;
-		INFO("brick " << brick.Number << " at height " << at.Y);
-		CHECK(std::abs(at.X) < 4.0f);
-		CHECK(std::abs(at.Z) < 4.0f);
-		CHECK(at.Y > 3.0f);
-		CHECK(at.Y < 6.0f);
-		++resting;
-	}
-	CHECK(resting == HEAP);
+// The same on a taut Spring sheet, which carries the bricks through its
+// substeps (cloth-remake.md S12): never through, the heap at rest at last,
+// and every brick that meets it falling thrown back.
+TEST_CASE(
+	"bricks fired into a Spring trampoline from all sides never pass through and are thrown back",
+	"[deform][slow]"
+) {
+	const int hz = GENERATE(60, 30);
+	CheckThrownBack(FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz));
+}
+
+// Expected to fail until S13 (cloth-remake.md): VBD never lets a brick
+// through the Spring sheet, but the heap's fastest brick still goes 3.9
+// studs/s 20 seconds after it is set down at 60 ticks (3.2 at 30), and at 30
+// ticks it throws back 30 of the 32 bricks that meet it falling.
+TEST_CASE(
+	"bricks fired into a Spring trampoline under VBD from all sides never pass through and are thrown back",
+	"[deform][slow][!mayfail]"
+) {
+	const int hz = GENERATE(60, 30);
+	CheckThrownBack(FireAtTrampoline(scene::ClothSolver::VBD, scene::ClothStretchMode::Spring, hz));
 }
 
 TEST_CASE("a device is given cloth only while it offers, and only cloth nothing else needs", "[deform]") {
