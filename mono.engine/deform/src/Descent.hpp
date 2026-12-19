@@ -24,6 +24,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::deform::detail {
@@ -211,13 +212,12 @@ namespace engine::deform::detail {
 		std::vector<uint32_t> CellItems;
 		std::vector<float> CellBoxes;
 		std::vector<uint32_t> CellKeys;
-		// What one share of a search found: the features it saw, the
-		// nearest gap to each face or edge from its own particles or edges,
-		// and its contacts in their order. Shares are fixed runs of the
-		// search's items, so their union is the same at any worker count.
+		// What one share of a search found: each gap under the query it
+		// measured to a face or edge, and its contacts in their order. Shares
+		// are fixed runs of the search's items, so their union is the same at
+		// any worker count.
 		struct SearchShare {
-			std::vector<uint32_t> Seen;
-			std::vector<float> Nearest;
+			std::vector<std::pair<uint32_t, float>> Nearest;
 			std::vector<Touch> Touches;
 		};
 		std::vector<SearchShare> Shares;

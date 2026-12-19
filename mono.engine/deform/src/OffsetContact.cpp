@@ -60,6 +60,35 @@ namespace engine::deform::detail {
 		// work of the size Jobs::For's `minimum` is for, not one cheap row.
 		constexpr size_t SEARCH_MINIMUM = 4;
 
+		// The features one item's walk of the grid has met, kept per thread:
+		// each walk marks with a stamp of its own, so none clears what the
+		// last left. A feature listed in two cells is met once a walk.
+		struct SeenMarks {
+			std::vector<uint32_t> Marks;
+			uint32_t Stamp = 0;
+
+			// Starts the next walk over `features` features.
+			void Next(size_t features) {
+				if (Marks.size() < features) Marks.resize(features, 0);
+				if (++Stamp == 0) {
+					std::fill(Marks.begin(), Marks.end(), 0u);
+					Stamp = 1;
+				}
+			}
+
+			// Whether this walk met `feature` already; marks it met.
+			bool Met(uint32_t feature) {
+				if (Marks[feature] == Stamp) return true;
+				Marks[feature] = Stamp;
+				return false;
+			}
+		};
+
+		SeenMarks &ThreadSeen() {
+			static thread_local SeenMarks seen;
+			return seen;
+		}
+
 		uint64_t SurfaceSignatureOf(const ParticleSystem &system) {
 			uint64_t hash = 1469598103934665603ull;
 			auto mix = [&](uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
@@ -320,21 +349,23 @@ namespace engine::deform::detail {
 				1,
 				[&](size_t begin, size_t end) {
 					std::vector<OffsetCandidate> candidates;
+					SeenMarks &seen = ThreadSeen();
 					for (size_t k = begin; k < end; ++k) {
 						Share &share = state.Shares[k];
-						share.Seen.assign(nearest.size(), 0);
-						share.Nearest.assign(nearest.size(), query);
+						share.Nearest.clear();
 						share.Touches.clear();
-						for (size_t i = k * SEARCH_SHARE; i < std::min(count, (k + 1) * SEARCH_SHARE); ++i)
-							each(uint32_t(i), share, candidates);
+						for (size_t i = k * SEARCH_SHARE; i < std::min(count, (k + 1) * SEARCH_SHARE); ++i) {
+							seen.Next(nearest.size());
+							each(uint32_t(i), share, seen, candidates);
+						}
 					}
 				},
 				SEARCH_MINIMUM
 			);
 			for (size_t k = 0; k < shares; ++k) {
 				const Share &share = state.Shares[k];
-				for (size_t i = 0; i < nearest.size(); ++i)
-					nearest[i] = std::min(nearest[i], share.Nearest[i]);
+				for (const auto &[i, gap] : share.Nearest)
+					nearest[i] = std::min(nearest[i], gap);
 				state.Touches.insert(state.Touches.end(), share.Touches.begin(), share.Touches.end());
 			}
 		};
@@ -344,12 +375,13 @@ namespace engine::deform::detail {
 		grid.Fill(faceCentres, faceBoxes, state.FaceAlive, query, query);
 		auto holds = [&](uint32_t p) { return weights[p] > 0.0f; };
 		inShares(
-			n, state.NearestFace, [&](uint32_t v, Share &share, std::vector<OffsetCandidate> &candidates) {
+			n,
+			state.NearestFace,
+			[&](uint32_t v, Share &share, SeenMarks &seen, std::vector<OffsetCandidate> &candidates) {
 				const Vector3 &x = positions[v];
 				candidates.clear();
 				grid.EachMeeting({x, x}, x, query + faceReach, [&](uint32_t f) {
-					if (share.Seen[f] == v + 1) return;
-					share.Seen[f] = v + 1;
+					if (seen.Met(f)) return;
 					const auto &face = faces[f];
 					if (face[0] == v || face[1] == v || face[2] == v) return;
 					const core::math::Triangle corners{
@@ -368,7 +400,7 @@ namespace engine::deform::detail {
 						) < radius)
 						return;
 					state.NearestParticle[v] = std::min(state.NearestParticle[v], distance);
-					share.Nearest[f] = std::min(share.Nearest[f], distance);
+					share.Nearest.push_back({f, distance});
 					if (distance >= radius) return;
 					OffsetCandidate candidate;
 					uint32_t taken[3];
@@ -459,14 +491,15 @@ namespace engine::deform::detail {
 		grid.Cell = query + 2.0f * edgeReach;
 		grid.Fill(edgeCentres, edgeBoxes, state.EdgeAlive, query, 0.0f);
 		inShares(
-			edges.size(), state.NearestEdge, [&](uint32_t e, Share &share, std::vector<OffsetCandidate> &) {
+			edges.size(),
+			state.NearestEdge,
+			[&](uint32_t e, Share &share, SeenMarks &seen, std::vector<OffsetCandidate> &) {
 				if (!state.EdgeAlive[e]) return;
 				const auto &[a0, a1] = edges[e];
 				const Vector3 &low = edgeBoxes[e].Low;
 				const OffsetBox mine{Vector3(low.X - query, low.Y - query, low.Z - query), edgeBoxes[e].High};
 				grid.EachMeeting(mine, edgeCentres[e], query + 2.0f * edgeReach, [&](uint32_t other) {
-					if (other <= e || share.Seen[other] == e + 1) return;
-					share.Seen[other] = e + 1;
+					if (other <= e || seen.Met(other)) return;
 					const auto &[b0, b1] = edges[other];
 					if (a0 == b0 || a0 == b1 || a1 == b0 || a1 == b1) return;
 					const auto [s, t] = segments::ClosestBetween(
@@ -485,8 +518,8 @@ namespace engine::deform::detail {
 							) < radius)
 							return;
 					}
-					share.Nearest[e] = std::min(share.Nearest[e], distance);
-					share.Nearest[other] = std::min(share.Nearest[other], distance);
+					share.Nearest.push_back({e, distance});
+					share.Nearest.push_back({other, distance});
 					// Where either nearest point is an end, the particle's own
 					// contact with the other edge covers it.
 					if (distance >= radius || s <= 1e-4f || s >= 1.0f - 1e-4f || t <= 1e-4f ||
