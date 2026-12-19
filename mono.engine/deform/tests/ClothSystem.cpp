@@ -39,6 +39,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -972,6 +973,14 @@ namespace {
 		bool Judged = true;
 		// Over every step, the meter's own time and the solves' it was in.
 		uint64_t MeterNanoseconds = 0, SolveNanoseconds = 0;
+		// Over the hit: the remainders of the steps the ball was told or
+		// placed in (contact) and of the others, and the ball's change of
+		// energy between cloth steps (the rigid step's, gravity and floor).
+		double ContactRemainder = 0.0, FreeRemainder = 0.0, Between = 0.0, Springs = 0.0;
+		// The longest a row or column link got against its rest, and whether
+		// the ball's centre ever went past the net's furthest particle.
+		float Stretch = 1.0f;
+		bool Through = false;
 	};
 
 	// How `ThrowIntoNet` throws: the net's solver and the tick rate, and
@@ -985,6 +994,21 @@ namespace {
 		// The group's Damping, WindDrag and Bounciness, when set, over
 		// Closed's.
 		std::optional<float> Damping, WindDrag, Bounciness;
+		// The net's material and solve, when set, over the case's: a Spring
+		// lattice's strengths, the Fixed one's Elasticity, a tear stretch
+		// (which turns the stretch limit off), the net's mass, Friction,
+		// Substeps and Iterations.
+		std::optional<scene::ClothStretchMode> Mode;
+		std::optional<float> StretchStrength, ShearStrength, BendStrength, SpringDamping;
+		std::optional<float> Elasticity, TearStretch, NetMass, Friction;
+		std::optional<int> Substeps, Iterations;
+		// No weight for cloth or ball, and no floor under the net.
+		bool Weightless = false;
+		bool Floor = true;
+		// Hold the bottom edge too, on a bar that collides with nothing.
+		bool HeldBelow = false;
+		// Print a row a step over the hit.
+		bool Trace = false;
 	};
 
 	// ClothBench's net station (`ClothBench.luau`, the Net group) with its
@@ -1014,7 +1038,8 @@ namespace {
 			write(part, "CanCollide", collide);
 			return part;
 		};
-		block({0, -4.5f, 0}, {40, 1, 40}, true);
+		if (how.Weightless) store.SetResource(scene::Gravity{core::Vector3()});
+		if (how.Floor) block({0, -4.5f, 0}, {40, 1, 40}, true);
 		const ecs::Entity left = block({-4.25f, -0.25f, 0}, {0.5f, 7.5f, 0.5f}, true);
 		const ecs::Entity right = block({4.25f, -0.25f, 0}, {0.5f, 7.5f, 0.5f}, true);
 		const ecs::Entity bar = block({0, 3.25f, 0}, {9, 0.3f, 0.3f}, false);
@@ -1036,6 +1061,10 @@ namespace {
 		if (how.Damping) settings->Damping = *how.Damping;
 		if (how.WindDrag) settings->WindDrag = *how.WindDrag;
 		if (how.Bounciness) settings->Bounciness = *how.Bounciness;
+		if (how.Friction) settings->Friction = *how.Friction;
+		if (how.Substeps) settings->Substeps = *how.Substeps;
+		if (how.Iterations) settings->Iterations = *how.Iterations;
+		if (how.Weightless) settings->Gravity = core::Vector3();
 		const ecs::Entity net = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(net, group);
 		auto *lattice = store.GetMutable<scene::ClothLattice>(net);
@@ -1043,8 +1072,18 @@ namespace {
 		lattice->Rows = 24;
 		lattice->Width = 8;
 		lattice->Height = 6;
-		lattice->Elasticity = 0.15f;
+		lattice->Elasticity = how.Elasticity.value_or(0.15f);
 		lattice->Rigidity = 0.02f;
+		if (how.TearStretch) lattice->TearStretch = *how.TearStretch;
+		if (how.NetMass) lattice->Mass = *how.NetMass;
+		if (how.Mode) {
+			auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(net);
+			tuning->StretchMode = *how.Mode;
+			if (how.StretchStrength) tuning->StretchStrength = *how.StretchStrength;
+			if (how.ShearStrength) tuning->ShearStrength = *how.ShearStrength;
+			if (how.BendStrength) tuning->BendStrength = *how.BendStrength;
+			if (how.SpringDamping) tuning->SpringDamping = *how.SpringDamping;
+		}
 		for (const auto &[edge, holder] :
 			 {std::pair(scene::ClothEdge::Left, left),
 			  std::pair(scene::ClothEdge::Right, right),
@@ -1053,6 +1092,13 @@ namespace {
 			store.SetParent(anchor, net);
 			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
 			store.GetMutable<scene::ClothAnchor>(anchor)->Target = holder;
+		}
+		if (how.HeldBelow) {
+			const ecs::Entity under = block({0, -3.25f, 0}, {9, 0.3f, 0.3f}, false);
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, net);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = scene::ClothEdge::Bottom;
+			store.GetMutable<scene::ClothAnchor>(anchor)->Target = under;
 		}
 		// Where the posts and bar hold each edge particle: where it was built.
 		std::vector<std::pair<size_t, core::Vector3>> held;
@@ -1073,6 +1119,7 @@ namespace {
 		// The step the ball first met the net, and how many of the hit's are
 		// left.
 		int hitLeft = -1;
+		double lastBodyEnd = 0.0;
 #endif
 		auto tick = [&] {
 			scheduler.Tick(store, 1.0f / float(how.Rate));
@@ -1093,9 +1140,27 @@ namespace {
 					hitLeft = how.Rate + 1;
 					result.Entry = island.Start.BodyKinetic;
 				}
+				const double bodyStart = island.Start.BodyKinetic + island.Start.BodyPotential,
+							 bodyEnd = island.End.BodyKinetic + island.End.BodyPotential;
+				const bool told = island.End.BodyKinetic != island.Start.BodyKinetic || island.Place != 0.0;
 				if (hitLeft > 0) {
+					if (hitLeft <= how.Rate) result.Between += bodyStart - lastBodyEnd;
+					(told ? result.ContactRemainder : result.FreeRemainder) += island.Remainder();
+					if (how.Trace)
+						std::printf(
+							"fling step %d told %d ball %.4f net kinetic %.4f elastic %.4f R %+.4f between "
+							"%+.4f\n",
+							how.Rate + 1 - hitLeft,
+							int(told),
+							island.End.BodyKinetic / result.Entry,
+							island.End.ParticleKinetic / result.Entry,
+							island.End.ElasticTotal() / result.Entry,
+							island.Remainder() / result.Entry,
+							hitLeft <= how.Rate ? (bodyStart - lastBodyEnd) / result.Entry : 0.0
+						);
 					result.Remainder += island.Remainder();
 					result.Damping += island.Damping;
+					result.Springs += island.Springs;
 					result.Air += island.Air;
 					result.Place += island.Place;
 					result.Ball = island.End.BodyKinetic;
@@ -1103,6 +1168,7 @@ namespace {
 					result.Judged = result.Judged && island.Judged();
 					--hitLeft;
 				}
+				lastBodyEnd = bodyEnd;
 			}
 #endif
 			const auto particles = deform::ParticlesOf(store, net);
@@ -1126,6 +1192,19 @@ namespace {
 			tick();
 			result.Depth = std::max(result.Depth, -store.Get<scene::Transform>(ball)->Frame.Position.Z);
 			result.Rebound = std::max(result.Rebound, physics::LinearVelocity(store, ball).Z);
+			const auto particles = deform::ParticlesOf(store, net);
+			float furthest = 0.0f;
+			for (const core::Vector3 &p : particles->Positions)
+				furthest = std::min(furthest, p.Z);
+			result.Through = result.Through || store.Get<scene::Transform>(ball)->Frame.Position.Z < furthest;
+			for (const deform::Link &link : deform::LinksOf(store, net))
+				if (!link.Torn && link.Kind == deform::LinkKind::Stretch && link.Rest > 0.0f)
+					result.Stretch = std::max(
+						result.Stretch,
+						std::sqrt(
+							(particles->Positions[link.B] - particles->Positions[link.A]).MagnitudeSquared()
+						) / link.Rest
+					);
 		}
 #if ENGINE_TEST_HOOKS
 		if (how.Metered) {
@@ -2530,6 +2609,98 @@ TEST_CASE("bounce sweep: a ball thrown into the net under each Damping and WindD
 				for (const float speed : {15.0f, 40.0f})
 					row("b", name, how, bounciness, speed);
 			}
+		}
+}
+#endif
+
+#if ENGINE_TEST_HOOKS
+// The fling probe (cloth-remake.md, the S12 diagnosis): a ball thrown at 15
+// and 40 studs/s into the catch net and into elastic sheets, with S9's split
+// of its entry energy over the hit. Each sheet runs as the tick steps it and
+// again as one substep a tick at 720 ticks, where the ball is moved between
+// substeps by physics: what a coupling that carries the ball's speed through
+// the substeps would give. `MONO_FLING` names one solver and rate ("XPBD
+// 60"; the 720 tick runs go with 60) so four can run side by side, and
+// `MONO_FLING_TRACE` prints every step of the hit. Hidden: prints a row a
+// throw and judges nothing.
+TEST_CASE("fling probe: a ball thrown into the catch net and into elastic sheets", "[.][fling-probe]") {
+	const char *only = std::getenv("MONO_FLING");
+	struct Probe {
+		std::string Name;
+		NetThrow How;
+	};
+	std::vector<Probe> probes;
+	NetThrow catchNet;
+	catchNet.Closed = true;
+	probes.push_back({"catch", catchNet});
+	catchNet.TearStretch = 50.0f;
+	probes.push_back({"catch, no stretch limit", catchNet});
+	// A Spring sheet held on all four sides, nothing to slow it, no weight
+	// and no floor, at two strengths and two masses (the ball's is 1).
+	for (const float strength : {10.0f, 1.0f})
+		for (const float mass : {1.0f, 0.1f}) {
+			NetThrow sheet;
+			sheet.Closed = true;
+			sheet.Weightless = true;
+			sheet.Floor = false;
+			sheet.HeldBelow = true;
+			sheet.Mode = scene::ClothStretchMode::Spring;
+			sheet.StretchStrength = strength;
+			sheet.SpringDamping = 0.0f;
+			sheet.NetMass = mass;
+			std::ostringstream name;
+			name << "sheet " << strength << ", mass " << mass;
+			probes.push_back({name.str(), sheet});
+			if (strength == 10.0f && mass == 1.0f) {
+				sheet.Damping = 0.0f;
+				probes.push_back({name.str() + ", Damping 0", sheet});
+				sheet.Damping.reset();
+				sheet.SpringDamping = 1000.0f;
+				probes.push_back({name.str() + ", SpringDamping 1000", sheet});
+			}
+		}
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const int rate : {60, 30}) {
+			const char *solverName = solver == scene::ClothSolver::VBD ? "VBD" : "XPBD";
+			if (only != nullptr && std::string(solverName) + " " + std::to_string(rate) != only) continue;
+			for (const Probe &probe : probes)
+				for (const bool exact : {false, true}) {
+					if (exact && rate != 60) continue;
+					NetThrow how = probe.How;
+					how.Solver = solver;
+					how.Rate = exact ? 720 : rate;
+					if (exact) how.Substeps = 1;
+					how.Metered = true;
+					how.Trace = std::getenv("MONO_FLING_TRACE") != nullptr;
+					for (const float speed : {15.0f, 40.0f}) {
+						const NetCatch caught = ThrowIntoNet(speed, how);
+						const double entry = caught.Entry;
+						std::printf(
+							"| %s | %s | %d%s | %g | %.3f | %.2f | %.2f | %s | %.3f | %.3f | %.3f | %.3f | "
+							"%.3f | %.3f "
+							"| %.3f | %.3f |%s\n",
+							probe.Name.c_str(),
+							solverName,
+							how.Rate,
+							exact ? ", 1 substep" : "",
+							double(speed),
+							double(caught.Rebound / speed),
+							double(caught.Stretch),
+							double(caught.Depth),
+							caught.Through ? "through" : "held",
+							caught.Remainder / entry,
+							caught.ContactRemainder / entry,
+							caught.Between / entry,
+							caught.Damping / entry,
+							caught.Springs / entry,
+							caught.Air / entry,
+							caught.Ball / entry,
+							caught.Net / entry,
+							caught.Judged ? "" : " not judged |"
+						);
+						std::fflush(stdout);
+					}
+				}
 		}
 }
 #endif

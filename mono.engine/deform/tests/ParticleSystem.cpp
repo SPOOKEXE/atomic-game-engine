@@ -1272,3 +1272,63 @@ TEST_CASE("the self grid gives every later particle in reach once, where the pas
 		});
 	CHECK(wrong == 0);
 }
+
+// The free sheet above at 1 to 32 substeps and 1 and 4 iterations
+// (cloth-remake.md, the S12 diagnosis): the momentum the ball and sheet carry
+// after 30 steps, against the 50 thrown, and their kinetic energy as shares of
+// the 250 thrown. Hidden: prints a row a run and judges nothing.
+TEST_CASE("fling probe: a ball thrown at a free sheet at each substep count", "[.][fling-probe]") {
+	for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
+		for (const int substeps : {1, 2, 4, 8, 16, 32})
+			for (const int iterations : {1, 4}) {
+				ParticleSystem free;
+				const int across = 17;
+				for (int r = 0; r < across; ++r)
+					for (int c = 0; c < across; ++c)
+						free.AddParticle(Vector3(float(c - 8) * 0.25f, 0, float(r - 8) * 0.25f), 100.0f);
+				for (int r = 0; r < across; ++r)
+					for (int c = 0; c < across; ++c) {
+						const uint32_t p = uint32_t(r * across + c);
+						if (c + 1 < across) free.Connect(p, p + 1, 1e-3f, LinkKind::Stretch);
+						if (r + 1 < across) free.Connect(p, p + uint32_t(across), 1e-3f, LinkKind::Stretch);
+					}
+				Settings still;
+				still.Solver = solver;
+				still.Gravity = Vector3();
+				still.Damping = 1.0f;
+				still.Substeps = substeps;
+				still.Iterations = iterations;
+				const float dt = 1.0f / 60.0f, h = dt / float(still.Substeps);
+				Collider thrown;
+				thrown.Size = Vector3(0.8f, 0, 0);
+				thrown.Frame = CFrame(Vector3(0, 1.0f, 0));
+				thrown.Mass = 5.0f;
+				Vector3 v(0, -10.0f, 0);
+				for (int i = 0; i < 30; ++i) {
+					thrown.From = thrown.Frame;
+					thrown.Frame = CFrame(thrown.Frame.Position + v * dt);
+					free.Step(dt, still, std::span(&thrown, 1));
+					v = v + free.ColliderImpulses[0] / thrown.Mass;
+					thrown.Frame = CFrame(thrown.Frame.Position + free.ColliderShoves[0]);
+				}
+				Vector3 sheet;
+				double sheetKinetic = 0.0;
+				for (size_t p = 0; p < free.Positions.size(); ++p) {
+					const Vector3 u = (free.Positions[p] - free.Previous[p]) * (1.0f / h);
+					sheet = sheet + u * 0.01f;
+					sheetKinetic += 0.5 * 0.01 * double(u.MagnitudeSquared());
+				}
+				std::printf(
+					"| %s | %d | %d | ball %.3f | sheet %.3f | total %.3f | energy ball %.4f sheet %.4f of "
+					"250 |\n",
+					solver == SolverKind::VBD ? "VBD" : "XPBD",
+					substeps,
+					iterations,
+					double(v.Y * thrown.Mass),
+					double(sheet.Y),
+					double(v.Y * thrown.Mass + sheet.Y),
+					0.5 * 5.0 * double(v.MagnitudeSquared()) / 250.0,
+					sheetKinetic / 250.0
+				);
+			}
+}
