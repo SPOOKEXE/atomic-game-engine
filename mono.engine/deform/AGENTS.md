@@ -44,12 +44,13 @@ from the same inputs.
   runs beside the soft bodies (`ClothHandoff.hpp`) only while `ClothMayReach`
   finds no soft body that may meet or read a part it pushes.
 - A find of cloth pieces (`ParticleSystem::FindPieces`, cloth-pieces.md) on a
-  step where no link changed, or a step that reads `Pieces`. Pieces are found
-  as a group is built, at the end of a step that tore, and after a `Mend`,
-  never otherwise (the `cloth piece finds` count, and the Mend case through
-  `test.cloth-islands`). Its `PieceHash` holds them equal on no pool, 1, 3
-  and every worker. The union-find is `UnionFind.hpp`'s, shared with the
-  islands; keep no third copy.
+  step where no link changed, or a solve that reads `Pieces` (only the gather
+  before it does, below). Pieces are found as a group is built, at the end of
+  a step that tore, and after a `Mend`, never otherwise (the
+  `cloth piece finds` count, and the Mend case through `test.cloth-islands`).
+  Its `PieceHash` holds them equal on no pool, 1, 3 and every worker. The
+  union-find is `UnionFind.hpp`'s, shared with the islands; keep no third
+  copy.
 - A wait inside that joint solve for an item not yet taken. Item 0 readies the
   soft bodies on the stepping thread and the body chains wait only for it;
   under a busy pool the caller is one of few threads, so it must not wait on
@@ -59,6 +60,10 @@ from the same inputs.
   index (`physics::CollidersInBox`) plus every part written since it was synced,
   since a script's heartbeat moves come after `SyncBroadphase`. A store walk per
   group is what it replaced; it runs only in a world with no physics index.
+  A cloth group of two or more pieces gathers round each piece's box
+  (`GatherPieces`), so a scrap fallen away does not widen the rim's; one of a
+  single piece keeps its one box and its bits. The `[slow]` case `a scrap torn
+  from a net gathers only the parts near it` holds the count.
 - A meter that writes what a step reads. `ParticleSystem::Profile` and
   `ParticleSystem::Energy` (`StepProfile.hpp`, `StepEnergy.hpp`) and the island
   energy `test.cloth-energy` keeps (`ClothEnergy.hpp`) only read; the case `the

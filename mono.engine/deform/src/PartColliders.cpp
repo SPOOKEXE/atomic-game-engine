@@ -25,9 +25,14 @@ namespace engine::deform::detail {
 		// collider may move in a step and still be swept (Settings::SweepLimit).
 		constexpr float PART_SWEEP_REACH = 20.0f;
 
+		// A box round some particles, a margin out.
+		struct Box {
+			Vector3 Low, High;
+		};
+
 		// The parts that may be in reach or be remembered, by ascending id:
-		// the still parts the physics index finds in the box, the moving ones
-		// within a sweep's reach of it, what was in reach last step, and every
+		// the still parts the physics index finds in a box, the moving ones
+		// within a sweep's reach of one, what was in reach last step, and every
 		// part written since the index was built. That last is a script's
 		// move in the heartbeat, which runs after `SyncBroadphase`, or a push
 		// from a cloth finished this tick. A still part further out than the
@@ -36,8 +41,7 @@ namespace engine::deform::detail {
 		void Candidates(
 			ecs::Store &store,
 			const physics::PhysicsWorld *world,
-			const Vector3 &low,
-			const Vector3 &high,
+			std::span<const Box> boxes,
 			const std::map<uint64_t, CFrame> &last,
 			std::vector<ecs::Entity> &into
 		) {
@@ -46,18 +50,21 @@ namespace engine::deform::detail {
 			// deform alone), has every part as a candidate.
 			if (world == nullptr || world->BroadphaseChangeVersion() == 0) {
 				store.Query<const scene::Transform, const scene::Collider, const scene::Bounds>().Each(
-					[&](ecs::Entity entity, const scene::Transform &, const scene::Collider &, const scene::Bounds &) {
-						into.push_back(entity);
-					}
+					[&](ecs::Entity entity,
+						const scene::Transform &,
+						const scene::Collider &,
+						const scene::Bounds &) { into.push_back(entity); }
 				);
 			} else {
 				static thread_local std::vector<ecs::Entity> found(256);
 				const Vector3 sweep(PART_SWEEP_REACH, PART_SWEEP_REACH, PART_SWEEP_REACH);
-				const core::AABB still{low, high}, moving{low - sweep, high + sweep};
-				spatial::QueryResult reached;
-				while ((reached = physics::CollidersInBox(store, still, moving, found)).Overflowed)
-					found.resize(found.size() * 2);
-				into.assign(found.begin(), found.begin() + reached.Written);
+				for (const Box &box : boxes) {
+					const core::AABB still{box.Low, box.High}, moving{box.Low - sweep, box.High + sweep};
+					spatial::QueryResult reached;
+					while ((reached = physics::CollidersInBox(store, still, moving, found)).Overflowed)
+						found.resize(found.size() * 2);
+					into.insert(into.end(), found.begin(), found.begin() + reached.Written);
+				}
 				for (const auto &[id, frame] : last)
 					into.push_back(ecs::Entity{id});
 				if (store.ChangeVersion() != world->BroadphaseChangeVersion()) {
@@ -75,6 +82,65 @@ namespace engine::deform::detail {
 			return hi.X + r < low.X || lo.X - r > high.X || hi.Y + r < low.Y || lo.Y - r > high.Y ||
 				   hi.Z + r < low.Z || lo.Z - r > high.Z;
 		}
+
+		// Whether the box from `lo` to `hi`, `r` out, meets any of `boxes`.
+		bool Meets(const Vector3 &lo, const Vector3 &hi, float r, std::span<const Box> boxes) {
+			for (const Box &box : boxes)
+				if (!Outside(lo, hi, r, box.Low, box.High)) return true;
+			return false;
+		}
+
+		// One box round all of `positions`, or with `pieces` one a piece in
+		// the order of its lowest particle, each `margin` out. A piece's
+		// label is its lowest particle, so its box is made at that particle
+		// and every later one finds it already made. A lattice's particles
+		// come in runs of one piece, so the box being grown stays in locals
+		// until the label changes: with each particle's box looked up, the
+		// gather ran 8 to 14% more instructions on ClothBench than one box.
+		void BoxesOf(
+			std::span<const Vector3> positions,
+			std::span<const uint32_t> pieces,
+			float margin,
+			std::vector<Box> &boxes
+		) {
+			boxes.clear();
+			const Vector3 out(margin, margin, margin);
+			Vector3 low = positions[0], high = low;
+			auto grow = [&](const Vector3 &p) {
+				low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
+				high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
+			};
+			if (pieces.size() != positions.size()) {
+				for (const Vector3 &p : positions)
+					grow(p);
+				boxes.push_back(Box{low - out, high + out});
+				return;
+			}
+			static thread_local std::vector<uint32_t> slots;
+			slots.resize(positions.size());
+			slots[0] = 0;
+			boxes.push_back(Box{low, high});
+			uint32_t label = 0, open = 0;
+			for (uint32_t i = 0; i < positions.size(); ++i) {
+				if (pieces[i] != label) [[unlikely]] {
+					boxes[open] = Box{low, high};
+					label = pieces[i];
+					if (label == i) {
+						slots[i] = uint32_t(boxes.size());
+						boxes.push_back(Box{positions[i], positions[i]});
+					}
+					open = slots[label];
+					low = boxes[open].Low;
+					high = boxes[open].High;
+				}
+				grow(positions[i]);
+			}
+			boxes[open] = Box{low, high};
+			for (Box &box : boxes) {
+				box.Low = box.Low - out;
+				box.High = box.High + out;
+			}
+		}
 	}
 
 	void CollectPartColliders(
@@ -84,10 +150,11 @@ namespace engine::deform::detail {
 		std::map<uint64_t, CFrame> &last,
 		std::vector<Collider> &out,
 		std::vector<ecs::Entity> &parts,
-		float dt
+		float dt,
+		std::span<const uint32_t> pieces
 	) {
 		std::map<uint64_t, CFrame> seen;
-		GatherPartColliders(store, positions, reach, last, seen, out, parts, dt);
+		GatherPartColliders(store, positions, reach, last, seen, out, parts, dt, pieces);
 		last = std::move(seen);
 	}
 
@@ -100,24 +167,19 @@ namespace engine::deform::detail {
 		std::vector<Collider> &out,
 		std::vector<ecs::Entity> &parts,
 		float dt,
+		std::span<const uint32_t> pieces,
 		std::vector<uint64_t> *moving
 	) {
 		out.clear();
 		parts.clear();
 		seen.clear();
 		if (positions.empty()) return;
-		Vector3 low = positions[0], high = low;
-		for (const Vector3 &p : positions) {
-			low = Vector3(std::min(low.X, p.X), std::min(low.Y, p.Y), std::min(low.Z, p.Z));
-			high = Vector3(std::max(high.X, p.X), std::max(high.Y, p.Y), std::max(high.Z, p.Z));
-		}
-		const float margin = reach.Margin;
-		low = low - Vector3(margin, margin, margin);
-		high = high + Vector3(margin, margin, margin);
+		static thread_local std::vector<Box> boxes;
+		BoxesOf(positions, pieces, reach.Margin, boxes);
 		const physics::PhysicsWorld *world =
 			physics::HasPhysicsWorld(store) ? physics::PhysicsWorldOfRoot(store, ecs::NULL_ENTITY) : nullptr;
 		static thread_local std::vector<ecs::Entity> candidates;
-		Candidates(store, world, low, high, last, candidates);
+		Candidates(store, world, boxes, last, candidates);
 		for (const ecs::Entity entity : candidates) {
 			// Most candidates are only near: where it is and how big, first.
 			const scene::Transform *transform = store.Get<scene::Transform>(entity);
@@ -125,7 +187,7 @@ namespace engine::deform::detail {
 			if (bounds == nullptr || entity == reach.Skip) continue;
 			const Vector3 &c = transform->Frame.Position;
 			const float r = std::sqrt(bounds->HalfExtent.MagnitudeSquared());
-			const bool remembered = !Outside(c, c, r + PART_SWEEP_REACH, low, high);
+			const bool remembered = Meets(c, c, r + PART_SWEEP_REACH, boxes);
 			// A part that was in reach last step is still swept from there.
 			const auto was = last.find(entity.Id);
 			const bool wasNear = was != last.end();
@@ -137,8 +199,8 @@ namespace engine::deform::detail {
 				lo = Vector3(std::min(lo.X, p.X), std::min(lo.Y, p.Y), std::min(lo.Z, p.Z));
 				hi = Vector3(std::max(hi.X, p.X), std::max(hi.Y, p.Y), std::max(hi.Z, p.Z));
 			}
-			const bool near = !Outside(lo, hi, r, low, high);
-			const bool ties = moving != nullptr && !Outside(lo, hi, r + reach.Ties, low, high);
+			const bool near = Meets(lo, hi, r, boxes);
+			const bool ties = moving != nullptr && Meets(lo, hi, r + reach.Ties, boxes);
 			if (!remembered && !near && !ties) continue;
 			const scene::Collider *collider = store.Get<scene::Collider>(entity);
 			if (collider == nullptr || collider->Trigger || store.Has<scene::OutsideWorld>(entity)) continue;
@@ -178,7 +240,8 @@ namespace engine::deform::detail {
 				break;
 			}
 			if (const scene::RigidBody *body = reach.Push ? store.Get<scene::RigidBody>(entity) : nullptr;
-				body != nullptr && body->Kind == scene::BodyKind::Dynamic && store.Has<scene::Simulated>(entity)) {
+				body != nullptr && body->Kind == scene::BodyKind::Dynamic &&
+				store.Has<scene::Simulated>(entity)) {
 				// The mass the physics moves it with, which an impulse is
 				// divided by. An anchored part (no `Simulated`) keeps its
 				// authored kind but never moves, so it has none.

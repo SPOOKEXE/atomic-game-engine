@@ -44,7 +44,10 @@ namespace engine::deform::detail {
 	// ascending entity id. `last` holds each part's frame at the last step
 	// by entity (for those within a sweep's reach) and is replaced by this
 	// step's, so a part that crossed the particles this step is swept from
-	// where it was.
+	// where it was. With `pieces` (each particle's lowest particle, as
+	// `ParticleSystem::Pieces` names them), there is one box a piece, so a
+	// scrap fallen away meets what is near it and the rest what is near
+	// them (cloth-pieces.md PS5); empty, one box round them all.
 	void CollectPartColliders(
 		ecs::Store &store,
 		std::span<const Vector3> positions,
@@ -52,7 +55,8 @@ namespace engine::deform::detail {
 		std::map<uint64_t, CFrame> &last,
 		std::vector<Collider> &out,
 		std::vector<ecs::Entity> &parts,
-		float dt
+		float dt,
+		std::span<const uint32_t> pieces = {}
 	);
 
 	// The same, but `last` is kept and the frames that would replace it go
@@ -68,6 +72,7 @@ namespace engine::deform::detail {
 		std::vector<Collider> &out,
 		std::vector<ecs::Entity> &parts,
 		float dt,
+		std::span<const uint32_t> pieces = {},
 		std::vector<uint64_t> *moving = nullptr
 	);
 

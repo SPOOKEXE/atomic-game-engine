@@ -4,6 +4,7 @@
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -36,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -952,56 +954,72 @@ TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "
 	}
 }
 
-TEST_CASE("a ball shot through a net tears it without throwing its particles", "[deform][slow]") {
+namespace {
 	// ClothBench's net: held along both sides by the posts and by the bar over
-	// it, met with its faces and links. Its held corners lie on the posts'
-	// faces, so contact there falls on faces with one free corner far from it,
-	// and the faces a tear frees swing over points a long way off.
+	// it (a trigger), met with its faces and links, with a ball 4 studs before
+	// it. Its held corners lie on the posts' faces, so contact there falls on
+	// faces with one free corner far from it, and the faces a tear frees swing
+	// over points a long way off.
+	struct TearWall {
+		ecs::Store Store{"net"};
+		ecs::Entity Net, Ball;
+		static constexpr float TEAR = 1.35f;
+
+		explicit TearWall(scene::ClothSolver solver) {
+			scene::EnsureClassTree();
+			const ecs::Entity group = Store.CreateInstance(scene::ClothGroupClass());
+			auto *settings = Store.GetMutable<scene::ClothGroup>(group);
+			settings->CollisionMode = scene::ClothCollisionMode::Edge;
+			settings->Substeps = 12;
+			settings->Iterations = 4;
+			settings->Thickness = 0.05f;
+			settings->Solver = solver;
+			Net = Store.CreateInstance(scene::ClothLatticeClass());
+			Store.SetParent(Net, group);
+			auto *lattice = Store.GetMutable<scene::ClothLattice>(Net);
+			lattice->Columns = 32;
+			lattice->Rows = 24;
+			lattice->Width = 8;
+			lattice->Height = 6;
+			lattice->TearStretch = TEAR;
+			lattice->Elasticity = 0.15f;
+			lattice->Rigidity = 0.02f;
+			const std::array holders{
+				std::pair(scene::ClothEdge::Left, Part({-4.25f, -0.25f, 0}, {0.25f, 3.75f, 0.25f}, true)),
+				std::pair(scene::ClothEdge::Right, Part({4.25f, -0.25f, 0}, {0.25f, 3.75f, 0.25f}, true)),
+				std::pair(scene::ClothEdge::Top, Part({0, 3.25f, 0}, {4.5f, 0.15f, 0.15f}, false)),
+			};
+			for (const auto &[edge, holder] : holders) {
+				const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+				Store.SetParent(anchor, Net);
+				Store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+				Store.GetMutable<scene::ClothAnchor>(anchor)->Target = holder;
+			}
+			Ball = Part({0, 0, 4}, {0.8f, 0.8f, 0.8f}, true);
+			Store.GetMutable<scene::Collider>(Ball)->Shape = scene::ShapeKind::Sphere;
+		}
+
+		// An anchored box part, so the ball is swept however far it is moved
+		// in a tick.
+		ecs::Entity Part(const core::Vector3 &at, const core::Vector3 &half, bool collide) {
+			const ecs::Entity entity = Store.CreateInstance(scene::PartClass());
+			Store.GetMutable<scene::Transform>(entity)->Frame = core::CFrame(at);
+			Store.GetMutable<scene::Bounds>(entity)->HalfExtent = half;
+			Store.GetMutable<scene::Collider>(entity)->Extent = half;
+			Store.GetMutable<scene::Collider>(entity)->Trigger = !collide;
+			Store.Remove<scene::Simulated>(entity);
+			return entity;
+		}
+	};
+}
+
+TEST_CASE("a ball shot through a net tears it without throwing its particles", "[deform][slow]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const float speed = GENERATE(15.0f, 80.0f);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
-	ecs::Store store{"net"};
-	scene::EnsureClassTree();
-	auto part = [&](const core::Vector3 &at, const core::Vector3 &half, bool collide) {
-		const ecs::Entity entity = store.CreateInstance(scene::PartClass());
-		store.GetMutable<scene::Transform>(entity)->Frame = core::CFrame(at);
-		store.GetMutable<scene::Bounds>(entity)->HalfExtent = half;
-		store.GetMutable<scene::Collider>(entity)->Extent = half;
-		store.GetMutable<scene::Collider>(entity)->Trigger = !collide;
-		// Anchored, so the ball is swept however far it is moved in a tick.
-		store.Remove<scene::Simulated>(entity);
-		return entity;
-	};
-	const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
-	auto *settings = store.GetMutable<scene::ClothGroup>(group);
-	settings->CollisionMode = scene::ClothCollisionMode::Edge;
-	settings->Substeps = 12;
-	settings->Iterations = 4;
-	settings->Thickness = 0.05f;
-	settings->Solver = solver;
-	const ecs::Entity net = store.CreateInstance(scene::ClothLatticeClass());
-	store.SetParent(net, group);
-	auto *lattice = store.GetMutable<scene::ClothLattice>(net);
-	lattice->Columns = 32;
-	lattice->Rows = 24;
-	lattice->Width = 8;
-	lattice->Height = 6;
-	lattice->TearStretch = 1.35f;
-	lattice->Elasticity = 0.15f;
-	lattice->Rigidity = 0.02f;
-	const std::array holders{
-		std::pair(scene::ClothEdge::Left, part({-4.25f, -0.25f, 0}, {0.25f, 3.75f, 0.25f}, true)),
-		std::pair(scene::ClothEdge::Right, part({4.25f, -0.25f, 0}, {0.25f, 3.75f, 0.25f}, true)),
-		std::pair(scene::ClothEdge::Top, part({0, 3.25f, 0}, {4.5f, 0.15f, 0.15f}, false)),
-	};
-	for (const auto &[edge, holder] : holders) {
-		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
-		store.SetParent(anchor, net);
-		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
-		store.GetMutable<scene::ClothAnchor>(anchor)->Target = holder;
-	}
-	const ecs::Entity ball = part({0, 0, 4}, {0.8f, 0.8f, 0.8f}, true);
-	store.GetMutable<scene::Collider>(ball)->Shape = scene::ShapeKind::Sphere;
+	TearWall wall(solver);
+	ecs::Store &store = wall.Store;
+	const ecs::Entity net = wall.Net, ball = wall.Ball;
 
 	// Hanging alone, the net holds together.
 	for (int i = 0; i < 10; ++i)
@@ -1018,7 +1036,7 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 					overlong,
 					std::sqrt(
 						(particles->Positions[link.B] - particles->Positions[link.A]).MagnitudeSquared()
-					) / (link.Rest * lattice->TearStretch)
+					) / (link.Rest * TearWall::TEAR)
 				);
 	};
 	// The ball ends 6 studs past the net. Whatever it tears off goes at most
@@ -1114,6 +1132,103 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	}
 	CHECK(std::vector<uint32_t>(particles->Pieces.begin(), particles->Pieces.end()) == lowest);
 	if (speed > 50.0f) CHECK(PieceIds(particles->Pieces).size() > 1);
+}
+
+TEST_CASE("a scrap torn from a net gathers only the parts near it", "[deform][slow]") {
+	// cloth-pieces.md P5: each piece of a torn group gathers the parts round
+	// itself, so a scrap falling away does not stretch the rim's reach down
+	// to everything it passes.
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
+	const float dt = 1.0f / float(rate);
+	TearWall wall(solver);
+	ecs::Store &store = wall.Store;
+	// Shelves under the net 5 studs either side of the ball's path and 3 behind
+	// the net: inside one box round the rim and a scrap fallen past them, and
+	// over the group's reach from the rim.
+	std::vector<ecs::Entity> shelves;
+	for (float y = -8.0f; y >= -60.0f; y -= 4.0f)
+		for (const float x : {-5.0f, 5.0f})
+			shelves.push_back(wall.Part({x, y, -3.0f}, {0.25f, 0.25f, 0.25f}, true));
+	// Each step in a frame of its own, read back by its counter.
+	core::FrameGraph::SetEnabled(true);
+	auto step = [&] {
+		core::FrameGraph::BeginFrame();
+		deform::StepCloth(store, dt, false);
+		core::FrameGraph::EndFrame();
+		for (const core::FrameCount &count : core::FrameGraph::Counts())
+			if (count.Name == "cloth colliders gathered") return size_t(count.Value);
+		return size_t(0);
+	};
+	size_t untorn = 0;
+	for (int i = 0; i < rate / 6; ++i)
+		untorn = step();
+	// The posts. The bar over the net is a trigger.
+	CHECK(untorn == 2);
+	int ticks = 0, tore = -1;
+	for (float z = 4.0f; z > -6.0f; z -= 80.0f * dt) {
+		store.GetMutable<scene::Transform>(wall.Ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
+		step();
+		++ticks;
+		if (tore < 0 && deform::TornLinks(store, wall.Net) > 0) tore = ticks;
+	}
+	REQUIRE(tore > 0);
+	// The shelves within the group's reach (2 studs and its thickness) of the
+	// box round a piece apart from the rim, as the step left them.
+	auto nearScrap = [&] {
+		const auto particles = deform::ParticlesOf(store, wall.Net);
+		const uint32_t held = particles->Pieces[particles->Positions.size() - 1];
+		std::map<uint32_t, std::pair<core::Vector3, core::Vector3>> boxes;
+		for (size_t p = 0; p < particles->Positions.size(); ++p) {
+			if (particles->Pieces[p] == held) continue;
+			const core::Vector3 &at = particles->Positions[p];
+			auto [box, made] = boxes.try_emplace(particles->Pieces[p], at, at);
+			box->second.first = core::Vector3(
+				std::min(box->second.first.X, at.X),
+				std::min(box->second.first.Y, at.Y),
+				std::min(box->second.first.Z, at.Z)
+			);
+			box->second.second = core::Vector3(
+				std::max(box->second.second.X, at.X),
+				std::max(box->second.second.Y, at.Y),
+				std::max(box->second.second.Z, at.Z)
+			);
+		}
+		size_t near = 0;
+		for (const ecs::Entity shelf : shelves) {
+			const core::Vector3 c = store.Get<scene::Transform>(shelf)->Frame.Position;
+			const float r = 0.25f * std::sqrt(3.0f) + 2.05f;
+			near += std::any_of(boxes.begin(), boxes.end(), [&](const auto &box) {
+				const auto &[low, high] = box.second;
+				return c.X + r >= low.X && c.X - r <= high.X && c.Y + r >= low.Y && c.Y - r <= high.Y &&
+					   c.Z + r >= low.Z && c.Z - r <= high.Z;
+			});
+		}
+		return near;
+	};
+	// For 2 s after the tear, each step gathers the posts, the ball, and the
+	// shelves near a scrap where the step before left it, however far the
+	// scrap has fallen.
+	size_t most = 0, over = 0, mostNear = 0;
+	float lowest = 0.0f;
+	for (size_t near = nearScrap(); ticks < tore + 2 * rate; ++ticks) {
+		const size_t gathered = step();
+		most = std::max(most, gathered);
+		if (gathered > untorn + 1 + near) ++over;
+		near = nearScrap();
+		mostNear = std::max(mostNear, near);
+		const auto particles = deform::ParticlesOf(store, wall.Net);
+		for (const core::Vector3 &at : particles->Positions)
+			lowest = std::min(lowest, at.Y);
+	}
+	core::FrameGraph::SetEnabled(false);
+	INFO(
+		"at most " << most << " gathered and " << mostNear << " shelves near a scrap; it fell to " << lowest
+	);
+	CHECK(over == 0);
+	// The scrap fell past every shelf.
+	CHECK(lowest < -60.0f);
 }
 
 namespace {

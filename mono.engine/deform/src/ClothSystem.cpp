@@ -1292,6 +1292,13 @@ namespace engine::deform {
 			return reach;
 		}
 
+		// A group's pieces for its gather, so each gathers round itself; none
+		// for a group of one piece, which keeps the one box it always had.
+		std::span<const uint32_t> GatherPieces(const ParticleSystem &system) {
+			if (system.PieceCount < 2) return {};
+			return system.Pieces;
+		}
+
 		// Whether the physics moves `part`: dynamic and simulated, not anchored.
 		bool Moves(const ecs::Store &store, ecs::Entity part) {
 			const auto *body = store.Get<scene::RigidBody>(part);
@@ -1496,6 +1503,7 @@ namespace engine::deform {
 				entry.Colliders,
 				entry.Parts,
 				dt,
+				GatherPieces(entry.State->System),
 				&ties[k].Bodies
 			);
 		}
@@ -1633,7 +1641,8 @@ namespace engine::deform {
 						state.LastFrames,
 						colliders,
 						colliderParts,
-						dt
+						dt,
+						GatherPieces(state.System)
 					);
 				} else {
 					state.LastFrames = std::move(entry.Seen);
