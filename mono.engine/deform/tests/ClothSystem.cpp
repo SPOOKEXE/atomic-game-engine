@@ -1670,7 +1670,10 @@ TEST_CASE("a part a script moves, frees or makes in the heartbeat is met by clot
 		lattice->Origin =
 			core::CFrame(core::Vector3(20.0f * float(k), 5, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
 		for (const scene::ClothEdge edge :
-			 {scene::ClothEdge::Top, scene::ClothEdge::Bottom, scene::ClothEdge::Left, scene::ClothEdge::Right}) {
+			 {scene::ClothEdge::Top,
+			  scene::ClothEdge::Bottom,
+			  scene::ClothEdge::Left,
+			  scene::ClothEdge::Right}) {
 			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
 			store.SetParent(anchor, sheets[k]);
 			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
@@ -1690,7 +1693,8 @@ TEST_CASE("a part a script moves, frees or makes in the heartbeat is met by clot
 		[&](ecs::Store &) {
 			if (tick != MOVE) return;
 			placed = {
-				core::CFrame(middle), core::CFrame(middle + core::Vector3(20, 0, 0)),
+				core::CFrame(middle),
+				core::CFrame(middle + core::Vector3(20, 0, 0)),
 				core::CFrame(middle + core::Vector3(40, 0, 0))
 			};
 			write(still, "CFrame", placed[0]);
