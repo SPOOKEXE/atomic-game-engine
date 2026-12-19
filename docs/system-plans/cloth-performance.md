@@ -2,11 +2,11 @@
 
 Where a cloth tick goes in `ClothBench.luau` and `Cloth.luau`, which tool
 answers which question, what is done about it and what was tried and refused.
-Figures are from the `bench` preset on a 12 core, 24 thread Ryzen 9 9900X that
-other work kept at a load of 40 to 70, so compare ratios and not milliseconds.
-Frame figures are the mean of five runs, with the least and the most. Solver
-figures are one thread's own CPU time, the least of 20 runs. "Before" is commit
-`a1cf42a85`, whose solver is as it was before any of this.
+Figures are from the `bench` preset on a 12 core, 24 thread Ryzen 9 9900X.
+Tick figures are the mean of five runs, with the least and the most. Solver
+figures are one thread's own CPU time on captured steps. The current figures
+are from commit `d4416fffc` at a load of 2 to 8; the older tables, at a load of
+40 to 70, compare with them only as noted.
 
 ## Who steps the cloth
 
@@ -29,13 +29,51 @@ figures are one thread's own CPU time, the least of 20 runs. "Before" is commit
   clock went on by one tick across the change (`WorldLease.hpp`).
 - The device solves a group only when nothing but the picture depends on it.
   In `Cloth` that is the flag, the stall and the crane's banner. The rest use
-  self collision, tear, or are read by the script. In `ClothBench` it is none:
-  every group draws its particles, and most use edge contact, self collision or
-  pushed parts. `MeshCloth` is never sent.
+  self collision, tear, or are read by the script. In `ClothBench` it is the
+  flag field's 64 flags on a client that draws them: every other group draws
+  its particles, or uses self collision, tear or pushed parts. `MeshCloth` is
+  never sent.
 
 ## Where a tick goes
 
-Server, 300 ticks without pacing, ms a tick:
+Server, 300 ticks without pacing, the first 20 left out, ms a tick:
+
+| ClothBench | 30 ticks a second | 60 ticks a second |
+|---|---|---|
+| tick | 19.53 (19.42 to 19.68) | 10.39 (10.36 to 10.43) |
+| `deform.softbody` | 13.85 (13.76 to 13.99) | 6.16 (6.10 to 6.21) |
+| `deform.cloth` | 2.00 (1.99 to 2.00) | 1.83 (1.81 to 1.84) |
+| `script-heartbeat` | 2.80 (2.78 to 2.81) | 1.86 (1.84 to 1.88) |
+| `deform.strands` | 0.58 (0.58 to 0.59) | 0.31 (0.30 to 0.31) |
+
+| Cloth | 30 ticks a second | 60 ticks a second |
+|---|---|---|
+| tick | 7.54 (7.52 to 7.56) | 3.90 (3.87 to 3.92) |
+| `deform.softbody` | 7.42 (7.39 to 7.44) | 3.79 (3.76 to 3.80) |
+| `deform.cloth` | 0.04 (0.04 to 0.04) | 0.04 (0.04 to 0.04) |
+
+`deform.softbody` holds the cloth's last solve (`ClothHandoff`): in ClothBench
+every island of one group, in Cloth every group. A server ticks 30 times a
+second unless told otherwise.
+
+Substeps count each 1/60 s since `6d44f917b`, so a 30 tick server takes twice
+the substeps a tick it took before and costs about what a 60 tick server costs
+in solver time. The same tool on ClothBench, at a load of 4 to 6:
+
+| ClothBench, ms a tick | `ebeb22504` | `6d44f917b`, substeps each 1/60 s | `d4416fffc`, VBD search in shares |
+|---|---|---|---|
+| tick, 30 ticks a second | 15.41 (15.36 to 15.49) | 23.26 (23.19 to 23.35) | 19.53 (19.42 to 19.68) |
+| `deform.softbody`, 30 | 10.03 (10.00 to 10.10) | 17.76 (17.73 to 17.80) | 13.85 (13.76 to 13.99) |
+| tick, 60 ticks a second | 13.32 (13.28 to 13.35) | 13.31 (13.22 to 13.37) | 10.39 (10.36 to 10.43) |
+| `deform.softbody`, 60 | 9.24 (9.15 to 9.27) | 9.20 (9.16 to 9.26) | 6.16 (6.10 to 6.21) |
+
+### Before the cloth remake
+
+These compare with nothing above. ClothBench's stations were rebuilt since
+(`docs/system-plans/cloth-remake.md`), the server stepped half today's
+substeps a tick, and the load was 40 to 70. "Before" is commit `a1cf42a85`,
+whose solver was as it was before any of this. Frame figures are the mean of
+five runs; solver figures the least of 20.
 
 | ClothBench | before | after |
 |---|---|---|
@@ -103,6 +141,7 @@ Same bits as solving one by one, at any number of workers, unless it says so.
 | `ShowParticles` sheets and bodies move their drawn vertices | `ParticleView` | client: finishing cloth 4.7 to 1.2 ms |
 | Sheets of one group that nothing joins, with no shape near, on a worker each for a whole substep | `LinkOrder` | the Cloth tick 10.2 to 8.9 ms |
 | The VBD search tests boxes four at a time | `OffsetContact` | replay under VBD 0.81 |
+| The VBD offset self contact search in fixed shares of 32 particles or edges side by side, joined in share order | `OffsetContact` | replay: the wring 15.0 to 4.59 ms a step; bench server ClothBench at 30 ticks, five interleaved pairs: tick 23.0 to 19.4 ms, `deform.softbody` 17.6 to 13.8; every captured step of 600 ticks at 30 and 60 the same |
 | A soft body's links in colours, not by corner (`ColourOrder`) | `SoftBodySystem` | the soft ball's step 3.54 to 2.73 ms, its links 1.67 to 0.82 |
 | The cloth step's last solve beside the soft bodies, while none may meet a part it pushes | `ClothHandoff`, `ClothMayReach` | server ClothBench: `deform.cloth` and `deform.softbody` 16.9 to 11.9 ms, `simulation` 20.1 to 15.2 (six pairs, same binary, load 29) |
 | A Studio Play server world that no panel shows draws no cloth, soft bodies or strands | `deform/Presentation.hpp`, `Editor::Simulate` | release studio, headless, ClothBench, play with the server panel closed, 900 frames, three interleaved pairs at a load of 15 to 24: frame 54 to 59 ms became 11 to 19, play links 20 to 23 ms became 0.6 to 0.9, the client world 15 ms became 8 to 9, overlays (`replica.snapshot`) in 56 to 62 frames of the window became none, client cloth builds in 29 to 32 frames became 2 |
@@ -135,20 +174,22 @@ Results that differ from the one by one solver:
 
 ## What limits it now
 
-- ClothBench's cloth waits for the trampoline: 7 ms in one line, 12 substeps
-  against 35 shapes. Of that 28% is the stretch limit (65 passes a substep) and
-  45% faces and links against bricks. No two of its passes may overlap.
-- ClothBench's soft bodies wait for the cover worn on the soft ball, which is
-  solved beside the ball, not after it. On a server the two took 4.4 to 4.8
-  and 3.8 to 5.3 ms. With the ball's links in colours the ball is the shorter,
-  so the tick's `soft body solve` is as it was (4.78 and 4.93 ms, five pairs,
-  not settled) though the run does 0.5% fewer instructions. The cover is links,
-  self contact and its two shapes, each about a third; its particles are all
-  touching the ball, so most of that is real contact.
+Replayed from 600 ticks of a 30 tick server, one thread, ms a step:
+
+- ClothBench's tick waits for the trampoline: 12.4 ms in one line, 24
+  substeps against 19 shapes. Its faces against bricks take 4.1, links
+  against bricks 2.3, particles against shapes 1.3, the stretch limit 2.5
+  (41 passes a substep) and its links 0.8. No two of its passes may overlap.
+  With the trampoline left out (`ClothBenchStations`) the tick is 16.4 ms, not
+  19.4.
+- Next are the soft ball (5.3) and the cover worn on it (5.0), a chain of
+  10.3 on one worker, then the tablecloth (6.6), the strand lengths (5.4) and
+  the wring (4.7, of it 2.2 its search in shares). The cover is links,
+  particles against the ball and self contact; its particles are all touching
+  the ball, so most of that is real contact.
 - `deform.softbody` waits for the cloth more than for its own bodies. Its
   joint solve holds the cloth's last solve, and in ClothBench that is the
-  trampoline's group: on a bench server it took 9 to 11 ms and the solve as
-  long, while the longest body chain (the cover) took 4 to 5. In headless
+  trampoline's group. Before the remake, in headless
   Studio Play, thread CPU over 1,122 ticks, the longest cloth group's p50 was
   5.8 ms and the cover's 4.7; the cover was the longer in 8% of ticks. Faster
   soft bodies only shorten the span in those ticks, or where the cloth is not
@@ -164,9 +205,10 @@ Results that differ from the one by one solver:
   remembered again where the push left it. In ClothBench and Cloth that holds
   every tick and every captured step is the same to the bit. The joint solve
   now waits for the trampoline and the cover together.
-- Cloth waits for the sail pile, 3.8 ms: half of it self contact, and half six
-  shapes against 2,376 particles.
-- A third of the ClothBench tick is the demo's own measuring in Luau.
+- Cloth waits for the sail pile, 6.4 ms a 30 tick step: 3.4 self contact and
+  2.4 two shapes against 2,376 particles.
+- `script-heartbeat`, mostly the demo's own measuring in Luau, is 2.8 ms of
+  ClothBench's 19.5 at 30 ticks.
 
 ## Tried and refused
 
@@ -183,7 +225,7 @@ Results that differ from the one by one solver:
 | MeshCloth links in colours too | On the same captured steps the skirt's mean stretch error goes from 1.69% to 2.13% and its largest from 20% to 34%, and the drapes' mean error 1 to 5% higher: a pass in corner order carries a pin's hold down a hanging sheet. Starting the colours from the pins, ring by ring, was worse still (skirt 43%, cover 86%). The cover alone got better (3.63% to 3.54%) |
 | Batches reordered by how many batches each must follow | Same bits and no faster: a mesh's corner order is a chain, and the trampoline's batches were already in order of depth |
 | A body's volumes read and written as 16 byte places | Same bits and no faster: every tetrahedron waits on the one before through the centre, about 100 cycles each, store forwarding or not |
-| Stretch limit batches passed over while none of their particles moved | 61% of the trampoline's batches pull on every pass and 86% of the idle ones have a moved neighbour, so it would save little |
+| Stretch limit batches passed over while none of their particles moved | 61% of the trampoline's batches pull on every pass and 86% of the idle ones have a moved neighbour, so it would save little. Built with a moved clock a place: same bits, the trampoline's limit 2.59 ms a step for 2.53 |
 | Two icosahedra a drawn particle for its two looks | Twice the corners to send each step: in four client pairs `mesh-residency` went from 1.0 to 1.7 ms to 1.5 to 2.8 and `cloth finish` from 1.1 to 1.5 ms to 1.5 to 2.6. A recolour costs more than a move, but a move of twice the corners costs more again |
 | Drawing a presenting world's soft bodies inside the joint solve, on the stepping thread once their chains were done | Item 0 then waited for the cover and solved chains itself; with Studio's two worlds sharing the pool the caller took nearly every chain, and `deform.softbody` p50 went from 6.3 ms to 12.1 to 12.6 (three headless pairs) |
 

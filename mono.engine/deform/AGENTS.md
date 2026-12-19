@@ -17,7 +17,9 @@ from the same inputs.
 ## What a reviewer should refuse
 
 - Wall-clock time in a step, or an unordered container walked into a result. The
-  solver takes fixed substeps of the tick's delta.
+  solver takes fixed substeps of the tick's delta. `Substeps` count each 1/60 s
+  (`SubstepsForStep`), so a tick at any rate keeps each substep within
+  1/(60 x Substeps) s and a 30 tick server steps as a 60 tick one does.
 - An order that depends on memory layout or on workers. Constraints keep their
   built order, and a parallel pass colours them first so no two in a colour share
   a particle.
@@ -26,8 +28,9 @@ from the same inputs.
 - More compliance to hide an explosion. Look for too few substeps or a
   degenerate rest length.
 - Work done four at a time or on another worker that does not give the answer of
-  one by one, to the bit. `LinkBatches`, `NearLists`, `ShapeCodes` and `SelfGrid`
-  each have a test that holds them to it.
+  one by one, to the bit. `LinkBatches`, `NearLists`, `ShapeCodes`, `SelfGrid`
+  and the VBD search's fixed shares (`OffsetContact.cpp`) each have a test that
+  holds them to it.
 - Two cloths solved side by side that may touch the same part or Body. Each
   step joins cloth groups into islands (`ClothIslands.hpp`): groups whose
   gather reaches one moving part (`SHOVE_REACH` past its margin), whose anchors
