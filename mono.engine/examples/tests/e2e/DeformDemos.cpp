@@ -36,9 +36,9 @@
 #include <spdlog/sinks/callback_sink.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -469,9 +469,11 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	// the deform cases its thresholds come from were measured at, and cloth
 	// not presented, so nothing is on a device. Each station steps in a world
 	// of its own (the script's ClothBenchStations attribute), the worlds side
-	// by side, and a world stops once its station has given the verdicts of
-	// its window, which must come within 30 seconds: none may fail, and each
-	// must pass.
+	// by side, and a world stops at its station's first verdict, which must
+	// come within 30 seconds: none may fail, and each must pass. The
+	// tablecloth has two worlds, one stopping at its slow pull (8 s) and one
+	// started at the cycle's put-back (ClothBenchTableclothYank) stopping at
+	// its yank (2 s), so neither waits 10 s for the other's verdict.
 	const StagedAssets assets;
 	const ScopedJobs jobs;
 	ScriptPrints printed;
@@ -482,25 +484,28 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	};
 	struct World {
 		std::string Station;
+		// The start of the verdict line that stops it: "<station>:" but for
+		// the tablecloth's two. Every world's lines are read, which holds as
+		// the yank world stops before any slow pull and the other before any
+		// yank.
+		std::string Awaits;
+		bool YankFirst = false;
 		ecs::Store Store{"clothbench.demo"};
 		ecs::Scheduler Systems;
 		std::shared_ptr<script::Runtime> Runtime;
 		std::string Error;
 		bool Loaded = false;
 		int Ticks = 0;
+		// Wall seconds its ticks took: the slowest world is the case's time.
+		double Seconds = 0.0;
 	};
-	// A station's window is its first verdict, but for the tablecloth's: its
-	// slow pull at 8 seconds and its yank at 12, whose cups the first alone
-	// never saw.
-	const std::map<std::string, std::ptrdiff_t> WINDOWS{{"tablecloth", 2}};
-	// Whether `station` has printed every verdict of its window yet.
-	auto heard = [&](const std::string &station) {
-		const auto window = WINDOWS.find(station);
+	// Whether `world` has printed the verdict it waits for yet.
+	auto heard = [&](const World &world) {
 		const std::lock_guard guard(printed.Lock);
-		return std::ranges::count_if(printed.Lines, [&](const std::string &line) {
-				   return (line.starts_with("PASS ") || line.starts_with("FAIL ")) &&
-						  line.compare(5, station.size() + 1, station + ":") == 0;
-			   }) >= (window == WINDOWS.end() ? 1 : window->second);
+		return std::ranges::any_of(printed.Lines, [&](const std::string &line) {
+			return (line.starts_with("PASS ") || line.starts_with("FAIL ")) &&
+				   line.compare(5, world.Awaits.size(), world.Awaits) == 0;
+		});
 	};
 	// Builds the bench in `world` with only its station's cloth stepping;
 	// the world has physics before the script runs, which sets the cups'
@@ -516,6 +521,15 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 				world.Store, scene::InstallServices(world.Store), core::Name("ClothBenchStations"), only
 			)) {
 			world.Error = "Workspace refused the ClothBenchStations attribute";
+			return;
+		}
+		ecs::AttributeValue yank;
+		yank.Type = ecs::PropertyType::Bool;
+		yank.Bool = world.YankFirst;
+		if (!ecs::SetAttribute(
+				world.Store, scene::InstallServices(world.Store), core::Name("ClothBenchTableclothYank"), yank
+			)) {
+			world.Error = "Workspace refused the ClothBenchTableclothYank attribute";
 			return;
 		}
 		world.Loaded = examples::LoadScene(
@@ -534,20 +548,27 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	};
 	// No assertions inside a world's thread: Catch2 takes results from one.
 	auto run = [&](World &world) {
-		for (; world.Ticks < 30 * 60 && !heard(world.Station); ++world.Ticks) {
+		const auto started = std::chrono::steady_clock::now();
+		for (; world.Ticks < 30 * 60 && !heard(world); ++world.Ticks) {
 			world.Systems.Tick(world.Store, 1.0f / 60.0f);
 			world.Store.FlushSignals();
 			if (!world.Runtime->LastError().empty()) {
 				world.Error = "tick " + std::to_string(world.Ticks) + ": " + world.Runtime->LastError();
-				return;
+				break;
 			}
 		}
+		world.Seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 	};
 	std::vector<std::unique_ptr<World>> worlds;
 	for (const std::string &station : STATIONS) {
 		worlds.push_back(std::make_unique<World>());
 		worlds.back()->Station = station;
+		worlds.back()->Awaits = station == "tablecloth" ? "tablecloth: slow" : station + ":";
 	}
+	worlds.push_back(std::make_unique<World>());
+	worlds.back()->Station = "tablecloth";
+	worlds.back()->Awaits = "tablecloth: yank";
+	worlds.back()->YankFirst = true;
 	// The first loads alone, so the class trees and services every world
 	// shares are registered before the others load side by side.
 	load(*worlds.front());
@@ -563,7 +584,7 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	}
 
 	std::vector<std::string> listed;
-	std::map<std::string, int> passes;
+	std::vector<std::string> passes;
 	{
 		constexpr std::string_view LISTED = "ClothBench stations: ";
 		const std::lock_guard guard(printed.Lock);
@@ -572,22 +593,27 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 				for (std::string &name : Listed(line, LISTED))
 					listed.push_back(std::move(name));
 			if (line.starts_with("FAIL ")) FAIL_CHECK(line);
-			if (const size_t colon = line.find(':'); line.starts_with("PASS ") && colon != std::string::npos)
-				++passes[line.substr(5, colon - 5)];
+			if (line.starts_with("PASS ")) passes.push_back(line.substr(5));
 		}
 	}
 	for (const auto &world : worlds) {
 		world->Store.BindToCallingThread();
-		INFO(world->Station << " stopped at " << world->Ticks / 60.0f << " seconds: " << world->Error);
+		INFO(
+			world->Awaits << " stopped at " << world->Ticks / 60.0f << " seconds (" << world->Seconds
+						  << " s of wall time): " << world->Error
+		);
 		CHECK(world->Loaded);
 		CHECK(world->Error.empty());
-		CHECK(passes[world->Station] > 0);
+		CHECK(std::ranges::any_of(passes, [&](const std::string &line) {
+			return line.starts_with(world->Awaits);
+		}));
 	}
 	// Each world names only its own station, and every one is named: the
 	// catch net, tear wall, shared ball and flag field, and the fifteen
-	// stations the bench kept.
+	// stations the bench kept, the tablecloth by both its worlds.
 	std::ranges::sort(listed);
 	std::vector<std::string> expected = STATIONS;
+	expected.emplace_back("tablecloth");
 	std::ranges::sort(expected);
 	CHECK(listed == expected);
 }

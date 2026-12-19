@@ -23,7 +23,7 @@
 --             light silk one dropped over two balls side by side, to compare
 --             how weight and stiffness drape
 --   soft ball a soft ball (MeshSoftBody) in a cloth cover sewn at its poles,
---             thrown up with a spin every ten seconds; it bounces, the soft
+--             thrown up with a spin every 8.5 seconds; it bounces, the soft
 --             body wobbles and the cover flaps and settles round it
 --
 -- A second row behind the first:
@@ -672,7 +672,9 @@ for k, pole in { 1, -1 } do
 	pin.Radius = 0.35
 	pin.Parent = coverCloth
 end
-local THROW_PERIOD = 10
+-- The ball bounces to rest at its resting height, to the hundredth, 8.03 s
+-- after a throw (60 ticks a second), so a throw is judged at the next.
+local THROW_PERIOD = 8.5
 -- The spins the ball is thrown with, in turn, so every run throws alike. A
 -- spin about a level axis rolls the ball away as it lands, 3 studs a radian
 -- a second, and with random spins it rolled off the floor's edge, 6 studs
@@ -772,11 +774,17 @@ local function PlaceCups()
 	end
 end
 PlaceCups()
--- A 12 second cycle: settle 1 s, a slow pull of 2.4 studs over 6 s (the near
+-- A 10 second cycle: settle 1 s, a slow pull of 2.4 studs over 6 s (the near
 -- cups stop short of the table's edge), put back at 8 s, then a yank of 9
--- studs in 0.15 s at 9 s.
+-- studs in 0.15 s at 9 s, judged as the cycle ends: the cups are still 0.6 s
+-- after the yank ends (60 ticks a second). Workspace's
+-- ClothBenchTableclothYank starts the cycle at its put-back, so the first
+-- verdict is a yank's, at 2 s; the e2e case judges the slow pull and the
+-- yank in a world each.
+local TABLE_YANK_AT, TABLE_CYCLE = 9, 10
+local TABLE_FROM = if workspace:GetAttribute("ClothBenchTableclothYank") == true then 8 else 0
 local function PullerAt(t: number): Vector3
-	local c = t % 12
+	local c = (t + TABLE_FROM) % TABLE_CYCLE
 	local start = TABLE + Vector3.new(5, TABLE_TOP + 0.1, 0)
 	if c < 1 then
 		return start
@@ -784,10 +792,10 @@ local function PullerAt(t: number): Vector3
 		return start + Vector3.new((c - 1) * 0.4, 0, 0)
 	elseif c < 8 then
 		return start + Vector3.new(2.4, 0, 0)
-	elseif c < 9 then
+	elseif c < TABLE_YANK_AT then
 		return start
 	end
-	return start + Vector3.new(math.min((c - 9) / 0.15, 1) * 9, 0, 0)
+	return start + Vector3.new(math.min((c - TABLE_YANK_AT) / 0.15, 1) * 9, 0, 0)
 end
 local cupStart: { Vector3 } = {}
 local tablePhase = ""
@@ -1990,8 +1998,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 	-- Tablecloth: pull, put back, yank; the cups' travel against the pull's.
 	puller.Position = PullerAt(elapsed)
-	local cycle = elapsed % 12
-	local phase = if cycle < 8 then "slow" elseif cycle < 9 then "back" else "yank"
+	local cycle = (elapsed + TABLE_FROM) % TABLE_CYCLE
+	local phase = if cycle < 8 then "slow" elseif cycle < TABLE_YANK_AT then "back" else "yank"
 	if phase ~= tablePhase then
 		if tablePhase == "slow" or tablePhase == "yank" then
 			TableclothVerdict(tablePhase)
@@ -2018,15 +2026,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 	Turntable(elapsed, dt)
 	Fringe(elapsed)
 
-	-- The cover rides the ball (its pins hold it at the poles); half a second
-	-- in and then every ten seconds the ball is thrown up with a spin, 15
-	-- studs a second: about 11 studs high under the world's 9.8 studs a
-	-- second squared, and down again in three seconds. Each throw is judged
-	-- as the next begins, so the e2e case's first soft ball verdict, at 10.5
-	-- seconds, is of a throw.
+	-- The cover rides the ball (its pins hold it at the poles); a quarter
+	-- second in (the ball rests at 0.13 s) and then every THROW_PERIOD the
+	-- ball is thrown up with a spin, 15 studs a second: about 11 studs high
+	-- under the world's 9.8 studs a second squared, and down again in three
+	-- seconds. Each throw is judged as the next begins, so the e2e case's
+	-- first soft ball verdict, at 8.75 seconds, is of a throw.
 	cover.CFrame = soft.CFrame
 	softHighest = math.max(softHighest, soft.Position.Y)
-	if elapsed - thrown > (if softThrows == 0 then 0.5 else THROW_PERIOD) then
+	if elapsed - thrown > (if softThrows == 0 then 0.25 else THROW_PERIOD) then
 		thrown = elapsed
 		if softThrows > 0 then
 			SoftVerdict()
