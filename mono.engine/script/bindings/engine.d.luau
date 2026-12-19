@@ -3851,6 +3851,7 @@ declare extern type LightEmitter extends Instance with
 end
 
 declare extern type ClothGroup extends Instance with
+	Bounciness: number
 	CentrifugalScale: number
 	CollideWithParts: boolean
 	read ColliderGroup: string

@@ -2921,6 +2921,36 @@ persistent-manifold-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_physics
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.physics.bench.narrowphase --all --samples {{samples}}
 
+# The catch net's rebound and where the ball's energy goes, for each group
+# Damping by WindDrag at 15 and 40 studs/s, XPBD and VBD, 60 and 30 ticks
+# (cloth-remake.md S10), then the rebound each Bounciness gives: the four
+# solver and rate runs side by side, the tables printed and kept beside the
+# build as `bounce-sweep.md`.
+[group('bench')]
+[doc("Sweep the catch net's rebound over Damping, WindDrag and Bounciness.")]
+cloth-bounce-sweep: (build "test_deform")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="{{build}}/bounce-sweep"
+    mkdir -p "$out"
+    pids=()
+    for run in "XPBD 60" "XPBD 30" "VBD 60" "VBD 30"; do
+        MONO_BOUNCE_SWEEP="$run" ./{{build}}/tests/test_deform "[bounce-sweep]" > "$out/${run// /-}.log" &
+        pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid"; done
+    columns="| speed | rebound | R | damping | air | place | ball | net | depth |"
+    rule="|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    {
+        echo "| solver | ticks | WindDrag | Damping $columns"
+        echo "$rule"
+        cat "$out"/*.log | grep '^| ' | sort -t'|' -k2,2r -k3,3nr -k6,6n -k4,4n -k5,5g
+        echo
+        echo "| solver | ticks | WindDrag | Bounciness $columns"
+        echo "$rule"
+        cat "$out"/*.log | grep '^|b ' | sed 's/^|b /| /' | sort -t'|' -k2,2r -k3,3nr -k6,6n -k5,5g
+    } | tee "{{build}}/bounce-sweep.md"
+
 # What a cloth step costs under XPBD and VBD (with and without offset self
 # contact, on the job system and serial) for 32 x 32 and 64 x 64 lattices at 4
 # substeps of 3 iterations, against cloth-contact.md's estimates.

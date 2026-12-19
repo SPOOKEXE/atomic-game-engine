@@ -1,5 +1,6 @@
 // See `engine/deform/ClothSystem.hpp`.
 
+#include "Bounciness.hpp"
 #include "ClothEnergy.hpp"
 #include "ClothHandoff.hpp"
 #include "ClothIslands.hpp"
@@ -1491,7 +1492,11 @@ namespace engine::deform {
 			settings.Gravity = settingsRow.Gravity;
 			settings.Wind = settingsRow.Wind;
 			settings.WindDrag = settingsRow.WindDrag;
-			settings.Damping = settingsRow.Damping;
+			// A set Bounciness replaces Damping; unset (below 0, or NaN
+			// written from C++), the row's Damping steps as typed.
+			settings.Damping = settingsRow.Bounciness >= 0.0f
+								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver)
+								   : settingsRow.Damping;
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;
 			settings.Substeps = SubstepsForStep(settingsRow.Substeps, dt);

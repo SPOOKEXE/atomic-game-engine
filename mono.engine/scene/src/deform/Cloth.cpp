@@ -137,6 +137,7 @@ namespace engine::scene {
 		ecs::Classes::Property<&ClothGroup::Wind>(group, "Wind");
 		ecs::Classes::ClampedProperty<&ClothGroup::WindDrag, 0.0f, 100.0f>(group, "WindDrag");
 		ecs::Classes::ClampedProperty<&ClothGroup::Damping, 0.0f, 1.0f>(group, "Damping");
+		ecs::Classes::ClampedProperty<&ClothGroup::Bounciness, -1.0f, 1.0f>(group, "Bounciness");
 		ecs::Classes::ClampedProperty<&ClothGroup::Thickness, 0.0f, 10.0f>(group, "Thickness");
 		ecs::Classes::ClampedProperty<&ClothGroup::Friction, 0.0f, 1.0f>(group, "Friction");
 		ecs::Classes::Property<&ClothGroup::Substeps>(group, "Substeps");
@@ -164,6 +165,11 @@ namespace engine::scene {
 			{"Wind", "Air velocity, in metres per second, that WindDrag carries the cloth toward."},
 			{"WindDrag", "How strongly cloth is carried toward the wind's speed, per second."},
 			{"Damping", "Share of velocity kept per second, 0 to 1."},
+			{"Bounciness",
+			 "Share of its speed a ball thrown into a catch net at 15 metres per second comes back with, 0 "
+			 "to 1, replacing Damping by a measured table. Damping reaches about 0.03 to 0.17 under XPBD "
+			 "and 0.08 to 0.27 under VBD, and a value past those ends is held to them; low values slow "
+			 "every motion of the cloth. Below 0, unset: Damping is used as typed."},
 			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in metres."},
 			{"Friction", "Friction against what the cloth touches, 0 to 1."},
 			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},

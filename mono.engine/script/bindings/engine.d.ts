@@ -3570,6 +3570,7 @@ declare interface LightEmitter extends Instance {
 }
 
 declare interface ClothGroup extends Instance {
+	Bounciness: number;
 	CentrifugalScale: number;
 	CollideWithParts: boolean;
 	ColliderGroup: string;

@@ -38,6 +38,8 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -980,6 +982,9 @@ namespace {
 		int Rate = 60;
 		bool Closed = false;
 		bool Metered = false;
+		// The group's Damping, WindDrag and Bounciness, when set, over
+		// Closed's.
+		std::optional<float> Damping, WindDrag, Bounciness;
 	};
 
 	// ClothBench's net station (`ClothBench.luau`, the Net group) with its
@@ -1028,6 +1033,9 @@ namespace {
 			settings->WindDrag = 0.0f;
 			settings->Friction = 0.0f;
 		}
+		if (how.Damping) settings->Damping = *how.Damping;
+		if (how.WindDrag) settings->WindDrag = *how.WindDrag;
+		if (how.Bounciness) settings->Bounciness = *how.Bounciness;
 		const ecs::Entity net = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(net, group);
 		auto *lattice = store.GetMutable<scene::ClothLattice>(net);
@@ -2188,6 +2196,81 @@ TEST_CASE("the cloth energy meter changes no bit", "[deform]") {
 	CHECK(hashes(true) == hashes(false));
 }
 
+TEST_CASE("a ClothGroup's Bounciness below 0 leaves its Damping as typed", "[deform]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	INFO("solver " << int(solver));
+	// A held sheet catching a ball for half a second, its group's Damping
+	// typed or Bounciness written as a script would: the hash every tick.
+	auto hashes = [&](float damping, std::optional<float> bounciness) {
+		Watch islands;
+		HeldSheet sheet(solver, 0.1f, true);
+		sheet.Store.GetMutable<scene::ClothGroup>(sheet.Group)->Damping = damping;
+		if (bounciness)
+			REQUIRE(
+				sheet.Store.SetProperty(sheet.Group, core::Name("Bounciness"), &*bounciness, sizeof(float))
+			);
+		std::vector<uint64_t> each;
+		for (int tick = 0; tick < 30; ++tick) {
+			sheet.Tick(60);
+			each.push_back(deform::ClothIslandsOf(sheet.Store)->Hash);
+		}
+		return each;
+	};
+	// Unset, by default or by any value below 0, steps the bits of Damping.
+	const std::vector<uint64_t> typed = hashes(0.5f, std::nullopt);
+	CHECK(hashes(0.5f, -1.0f) == typed);
+	CHECK(hashes(0.5f, -0.25f) == typed);
+	CHECK(hashes(0.5f, 0.2f) != typed);
+	// A sweep cell's own rebound steps as its Damping typed: 0.01 came back
+	// at 0.136 under XPBD and 0.235 under VBD.
+	const float cell = solver == scene::ClothSolver::VBD ? 0.235f : 0.136f;
+	CHECK(hashes(0.5f, cell) == hashes(0.01f, std::nullopt));
+
+	// Script writes are held to -1 to 1, and a NaN is refused.
+	HeldSheet sheet(solver, 0.1f);
+	auto write = [&](float value) {
+		return sheet.Store.SetProperty(sheet.Group, core::Name("Bounciness"), &value, sizeof(value));
+	};
+	auto read = [&] { return sheet.Store.Get<scene::ClothGroup>(sheet.Group)->Bounciness; };
+	CHECK(read() == -1.0f);
+	REQUIRE(write(5.0f));
+	CHECK(read() == 1.0f);
+	REQUIRE(write(-7.0f));
+	CHECK(read() == -1.0f);
+	CHECK_FALSE(write(std::numeric_limits<float>::quiet_NaN()));
+	CHECK(read() == -1.0f);
+}
+
+TEST_CASE("a ClothGroup's Bounciness is how fast a ball thrown into its net comes back", "[deform][slow]") {
+	// cloth-remake.md P11 at 60 ticks: at 15 studs/s the ball comes back
+	// within 0.03 of Bounciness held to the band Damping reaches, the sweep's
+	// ends (S10); a higher Bounciness never brings it back slower at 15 or
+	// 40; and it is caught, not through (P2).
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const bool vbd = solver == scene::ClothSolver::VBD;
+	const float low = vbd ? 0.083f : 0.033f, high = vbd ? 0.269f : 0.172f;
+	float last = 0.0f, lastFast = 0.0f;
+	for (const float bounciness : {0.0f, (low + high) / 2.0f, 1.0f}) {
+		NetThrow how;
+		how.Solver = solver;
+		how.Bounciness = bounciness;
+		const NetCatch slow = ThrowIntoNet(15.0f, how), fast = ThrowIntoNet(40.0f, how);
+		const float rebound = slow.Rebound / 15.0f, reboundFast = fast.Rebound / 40.0f;
+		INFO(
+			"solver " << int(solver) << ", Bounciness " << bounciness << ": back at " << rebound
+					  << " from 15, " << reboundFast << " from 40, depth " << slow.Depth << " and "
+					  << fast.Depth
+		);
+		CHECK(std::abs(rebound - std::clamp(bounciness, low, high)) <= 0.03f);
+		CHECK(rebound >= last);
+		CHECK(reboundFast >= lastFast);
+		CHECK(slow.Depth <= 2.5f);
+		CHECK(fast.Depth <= 2.5f);
+		last = rebound;
+		lastFast = reboundFast;
+	}
+}
+
 TEST_CASE("a closed cloth step makes no energy", "[deform][slow]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
@@ -2387,5 +2470,66 @@ TEST_CASE("energy probe: where a caught ball's energy goes", "[.][energy-probe]"
 						<< double(caught.MeterNanoseconds) / double(caught.SolveNanoseconds)
 						<< " of the solves" << (caught.Judged ? "" : " (not judged)")
 	);
+}
+
+// The bounce sweep (cloth-remake.md S10, U10), run by `just
+// cloth-bounce-sweep`: the catch rebound as a share of the throw's speed, and
+// S9's split of the entry energy over the hit, at 15 and 40 studs/s, the net's
+// other settings its defaults. Rows `| ` sweep Damping by WindDrag, the
+// plan's cells and, at WindDrag 1, the small ones `Bounciness.hpp`'s tables
+// read between 0 and 0.01; rows `|b ` set Bounciness instead.
+// `MONO_BOUNCE_SWEEP` names one solver and tick rate ("XPBD 60") so the job
+// runs the four side by side. Hidden: prints a row a throw and judges nothing.
+TEST_CASE("bounce sweep: a ball thrown into the net under each Damping and WindDrag", "[.][bounce-sweep]") {
+	const char *only = std::getenv("MONO_BOUNCE_SWEEP");
+	auto row = [](const char *kind, const char *name, const NetThrow &how, float knob, float speed) {
+		const NetCatch caught = ThrowIntoNet(speed, how);
+		const double entry = caught.Entry;
+		std::printf(
+			"|%s %s | %d | %g | %g | %g | %.3f | %.3f | %.3f | %.3f | %.4f | %.3f | %.3f | %.2f |%s\n",
+			kind,
+			name,
+			how.Rate,
+			double(how.WindDrag.value_or(1.0f)),
+			double(knob),
+			double(speed),
+			double(caught.Rebound / speed),
+			caught.Remainder / entry,
+			caught.Damping / entry,
+			caught.Air / entry,
+			caught.Place / entry,
+			caught.Ball / entry,
+			caught.Net / entry,
+			double(caught.Depth),
+			caught.Judged ? "" : " not judged |"
+		);
+		std::fflush(stdout);
+	};
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const int rate : {60, 30}) {
+			const char *name = solver == scene::ClothSolver::VBD ? "VBD" : "XPBD";
+			if (only != nullptr && std::string(name) + " " + std::to_string(rate) != only) continue;
+			NetThrow how;
+			how.Solver = solver;
+			how.Rate = rate;
+			how.Metered = true;
+			for (const float windDrag : {0.0f, 1.0f})
+				for (const float damping :
+					 {0.0f, 1.2e-38f, 1e-30f, 1e-20f, 1e-10f, 1e-4f, 0.01f, 0.1f, 0.5f, 0.9f, 0.98f, 1.0f}) {
+					const bool small = damping > 0.0f && damping < 0.01f;
+					if (small && windDrag == 0.0f) continue;
+					how.Damping = damping;
+					how.WindDrag = windDrag;
+					for (const float speed : {15.0f, 40.0f})
+						row("", name, how, damping, speed);
+				}
+			how.Damping.reset();
+			how.WindDrag.reset();
+			for (const float bounciness : {0.0f, 0.05f, 0.1f, 0.15f, 0.2f, 0.25f, 1.0f}) {
+				how.Bounciness = bounciness;
+				for (const float speed : {15.0f, 40.0f})
+					row("b", name, how, bounciness, speed);
+			}
+		}
 }
 #endif

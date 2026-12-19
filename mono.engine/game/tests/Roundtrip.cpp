@@ -25,6 +25,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
@@ -270,6 +271,39 @@ TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][c
 	// The shape it never authored is the class default.
 	REQUIRE(store.Get<engine::scene::CloudCompute>(cloud) != nullptr);
 	CHECK(store.Get<engine::scene::CloudCompute>(cloud)->Steps == engine::scene::CloudCompute{}.Steps);
+}
+
+TEST_CASE("a ClothGroup saved before Bounciness loads it unset", "[game][roundtrip]") {
+	// cloth-remake.md U14: worlds hold properties by name, so a group written
+	// before the row had Bounciness takes the unset -1 and keeps the Damping
+	// it was saved with; a set one is written and read back.
+	engine::game::RegisterGameClasses();
+	Store store("cloth before Bounciness");
+	const std::string old = "<Instance format=\"3\"><Item class=\"ClothGroup\" name=\"Net\" id=\"1\">"
+							"<Property name=\"WindDrag\" type=\"float\">0.5</Property>"
+							"<Property name=\"Damping\" type=\"float\">0.25</Property>"
+							"<Property name=\"PushParts\" type=\"bool\">true</Property>"
+							"</Item></Instance>";
+	std::string error;
+	const Entity group = engine::game::ReadInstanceDocument(store, old, NULL_ENTITY, error);
+	INFO(error);
+	REQUIRE(group != NULL_ENTITY);
+	const auto *row = store.Get<engine::scene::ClothGroup>(group);
+	REQUIRE(row != nullptr);
+	CHECK(row->Bounciness == -1.0f);
+	CHECK(row->Damping == 0.25f);
+	CHECK(row->WindDrag == 0.5f);
+	CHECK(row->PushParts);
+
+	const float bounciness = 0.15f;
+	REQUIRE(store.SetProperty(group, Name("Bounciness"), &bounciness, sizeof(bounciness)));
+	const std::string saved = engine::game::WriteInstanceDocument(store, group);
+	REQUIRE_FALSE(saved.empty());
+	Store again("cloth with Bounciness");
+	const Entity loaded = engine::game::ReadInstanceDocument(again, saved, NULL_ENTITY, error);
+	REQUIRE(loaded != NULL_ENTITY);
+	CHECK(again.Get<engine::scene::ClothGroup>(loaded)->Bounciness == bounciness);
+	CHECK(again.Get<engine::scene::ClothGroup>(loaded)->Damping == 0.25f);
 }
 
 TEST_CASE("world document output limit preserves the source world", "[game][roundtrip]") {

@@ -61,6 +61,12 @@ from the same inputs.
   neither `StepEnergy::Fresh` nor a mark in `ClothSystem.cpp`'s ready (bump
   `GroupState::Edits`). The meter takes the last step's end as the next start,
   and a checked build stops where the two differ.
+- A change that moves the catch net's rebound with `Bounciness.hpp`'s tables
+  left as they were. A set ClothGroup `Bounciness` replaces `Settings::Damping`
+  by those tables, which are `just cloth-bounce-sweep`'s readings: run it again
+  and rewrite them. The `[slow]` case `a ClothGroup's Bounciness is how fast a
+  ball thrown into its net comes back` holds them within 0.03. Below 0 it is
+  unset and the row's `Damping` steps as typed, to the bit.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

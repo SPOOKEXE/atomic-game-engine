@@ -415,11 +415,12 @@ local function CatchNetStation(): (number) -> ()
 	local centre = CATCH + Vector3.new(0, 4, 0)
 	local group, net = PostedNet("CatchNet", CATCH, Color3.fromRGB(235, 235, 225))
 	group.PushParts = true
-	-- Keeps 1% of its speed a second, so the links give back little of what
-	-- the ball stretched them by: at 60 ticks a second the ball comes back at
-	-- 12.7% from 15 studs a second and 3.9% from 40 (16.7% and 5.9% at the
-	-- default 0.98).
-	group.Damping = 0.01
+	-- The deform case's rebound at Damping 0.01, so under XPBD the net steps
+	-- as one typed with Damping 0.01 to the bit: it keeps 1% of its speed a
+	-- second, and the links give back little of what the ball stretched them
+	-- by. Here, on the bench server at 60 ticks a second, the ball comes back
+	-- at 10.8% from 15 studs a second and 3.6% from 40.
+	group.Bounciness = 0.136
 	local SPEEDS, PERIOD, HANG, WINDOW = { 15, 40 }, 4, 0.5, 2
 	local PARK = CATCH + Vector3.new(6, 0.8, 4)
 	local ball = FreeBall("CatchBall", PARK, Color3.fromRGB(200, 40, 40))

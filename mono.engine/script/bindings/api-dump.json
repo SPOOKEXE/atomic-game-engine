@@ -1295,6 +1295,7 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"Bounciness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CentrifugalScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CollideWithParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ColliderGroup","type":"string","writable":true,"valueType":"Name","storage":"field"},

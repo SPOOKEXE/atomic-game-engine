@@ -112,6 +112,11 @@ namespace engine::scene {
 		float WindDrag = 1.0f;
 		// Velocity kept per second.
 		float Damping = 0.98f;
+		// Below 0, unset: Damping steps as typed. 0 to 1, the share of its
+		// speed a ball thrown into a catch net at 15 studs a second comes back
+		// with; it replaces Damping by a measured table, clamped to the band
+		// Damping reaches (deform's `Bounciness.hpp`).
+		float Bounciness = -1.0f;
 		// Distance kept from parts and, with SelfCollision, from itself.
 		float Thickness = 0.05f;
 		float Friction = 0.3f;
