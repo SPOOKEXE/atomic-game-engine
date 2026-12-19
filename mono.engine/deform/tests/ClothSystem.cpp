@@ -649,12 +649,14 @@ namespace {
 		// faces and links too, and the cups are upright cylinders (round to the
 		// cloth), met on a face between particles rather than on particles.
 		// A Spring cloth (StretchStrength 100) carries the cups through its
-		// substeps (cloth-remake.md S12).
+		// substeps (cloth-remake.md S12). `bounciness` is the group's
+		// (below 0 unset).
 		Tablecloth(
 			scene::ClothSolver solver,
 			bool faces,
 			int ticksPerSecond,
-			scene::ClothStretchMode mode = scene::ClothStretchMode::Fixed
+			scene::ClothStretchMode mode = scene::ClothStretchMode::Fixed,
+			float bounciness = -1.0f
 		)
 			: TicksPerSecond(ticksPerSecond), Spring(mode == scene::ClothStretchMode::Spring) {
 			scene::EnsureClassTree();
@@ -672,6 +674,7 @@ namespace {
 			group->Substeps = 10;
 			group->Thickness = 0.05f;
 			group->Solver = solver;
+			group->Bounciness = bounciness;
 			if (faces) group->CollisionMode = scene::ClothCollisionMode::Edge;
 			Cloth = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Cloth, Group);
@@ -839,26 +842,30 @@ TEST_CASE(
 // under them and are never thrown, the yank included. What the yank does to
 // them is not judged: a Spring cloth stretches before it slides, and drags
 // the cups nearest the handle 0.6 to 3.2 studs under XPBD carried, 1.5 to
-// 4.3 under the old coupling and up to 10.8 under VBD (S12 status).
+// 4.3 under the old coupling and up to 10.8 under VBD (S12 status). At every
+// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
 TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "[deform][slow]") {
 	struct Table {
 		scene::ClothSolver Solver;
 		bool Edge;
 		int TicksPerSecond;
+		float Bounciness;
 		std::unique_ptr<Tablecloth> World;
 	};
 	std::vector<Table> tables;
-	for (const int ticksPerSecond : {60, 30})
-		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
-			for (const bool edge : {false, true})
-				tables.push_back(
-					{solver,
-					 edge,
-					 ticksPerSecond,
-					 std::make_unique<Tablecloth>(
-						 solver, edge, ticksPerSecond, scene::ClothStretchMode::Spring
-					 )}
-				);
+	for (const float bounciness : {-1.0f, 0.0f, 0.5f, 1.0f})
+		for (const int ticksPerSecond : {60, 30})
+			for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+				for (const bool edge : {false, true})
+					tables.push_back(
+						{solver,
+						 edge,
+						 ticksPerSecond,
+						 bounciness,
+						 std::make_unique<Tablecloth>(
+							 solver, edge, ticksPerSecond, scene::ClothStretchMode::Spring, bounciness
+						 )}
+					);
 	{
 		std::vector<std::jthread> threads;
 		for (const Table &table : tables)
@@ -873,7 +880,7 @@ TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "
 		const bool vbd = table.Solver == scene::ClothSolver::VBD;
 		INFO(
 			(vbd ? "VBD" : "XPBD") << (table.Edge ? " edge" : " point") << " at " << table.TicksPerSecond
-								   << " ticks a second"
+								   << " ticks a second, Bounciness " << table.Bounciness
 		);
 		CHECK(world.Wild == 0);
 		for (size_t k = 0; k < 4; ++k) {
@@ -1328,8 +1335,11 @@ namespace {
 		float Turning = 0.0f, Moving = 0.0f;
 	};
 
-	// A Spring sheet is a taut one, StretchStrength 100.
-	Dropped DropTippedBrick(scene::ClothSolver solver, scene::ClothStretchMode mode, int rate) {
+	// A Spring sheet is a taut one, StretchStrength 100. `bounciness` is the
+	// group's (below 0 unset).
+	Dropped DropTippedBrick(
+		scene::ClothSolver solver, scene::ClothStretchMode mode, int rate, float bounciness = -1.0f
+	) {
 		ecs::Store store{"turning"};
 		ecs::Scheduler scheduler;
 		scene::EnsureClassTree();
@@ -1347,6 +1357,7 @@ namespace {
 		settings->Iterations = 3;
 		settings->Thickness = 0.08f;
 		settings->Solver = solver;
+		settings->Bounciness = bounciness;
 		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(sheet, group);
 		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
@@ -1419,12 +1430,17 @@ TEST_CASE("a brick dropped tipped and spinning on a sheet comes to lie flat and 
 // substeps (cloth-remake.md S12), at 60 ticks and a server's 30. Carried, it
 // lands tumbling (its spin grows from 12 to 13.3 at 60 ticks and 14.0 at 30
 // as it meets the sheet on a corner) and bounces, so it may come to rest on
-// any face: at 30 ticks under XPBD, its 0.6 by 0.3 one.
+// any face: at 30 ticks under XPBD, its 0.6 by 0.3 one. At every
+// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
 TEST_CASE("a brick dropped tipped and spinning on a Spring sheet comes to rest still on a face", "[deform]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
-	CheckLiesStill(DropTippedBrick(solver, scene::ClothStretchMode::Spring, rate), true);
+	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
+	INFO(
+		(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
+		<< " at " << rate << " ticks, Bounciness " << bounciness
+	);
+	CheckLiesStill(DropTippedBrick(solver, scene::ClothStretchMode::Spring, rate, bounciness), true);
 }
 
 TEST_CASE("sheets that push bricks of their own come out together as each does alone", "[deform]") {
@@ -1595,7 +1611,10 @@ namespace {
 	// Spring sheet is a taut one, StretchStrength 100: at the default 10 the
 	// heap sags below 3 under VBD and both solvers still bounce it 5 seconds
 	// on (S12 status).
-	Heap HeapOnTrampoline(scene::ClothSolver solver, scene::ClothStretchMode mode, int rate) {
+	// `bounciness` is the group's (below 0 unset).
+	Heap HeapOnTrampoline(
+		scene::ClothSolver solver, scene::ClothStretchMode mode, int rate, float bounciness = -1.0f
+	) {
 		ecs::Store store{"heap"};
 		ecs::Scheduler scheduler;
 		scene::EnsureClassTree();
@@ -1613,6 +1632,7 @@ namespace {
 		settings->Iterations = 3;
 		settings->Thickness = 0.08f;
 		settings->Solver = solver;
+		settings->Bounciness = bounciness;
 		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(sheet, group);
 		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
@@ -1679,12 +1699,17 @@ TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]"
 }
 
 // The same on a taut Spring sheet, which carries the bricks through its
-// substeps (cloth-remake.md S12), at 60 ticks and a server's 30.
+// substeps (cloth-remake.md S12), at 60 ticks and a server's 30, at every
+// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
 TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", "[deform][slow]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
-	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
-	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Spring, rate));
+	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
+	INFO(
+		(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
+		<< " at " << rate << " ticks, Bounciness " << bounciness
+	);
+	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Spring, rate, bounciness));
 }
 
 namespace {
@@ -1711,11 +1736,17 @@ namespace {
 	// A Spring sheet is a taut, strong one, StretchStrength 1000, fired at
 	// with bricks at 10 to 60 studs/s, not the bench's 120: faster ones get
 	// through Spring sheets under both solvers (S12 status).
-	Fired FireAtTrampoline(scene::ClothSolver solver, scene::ClothStretchMode mode, int hz) {
+	// `bounciness` is the group's (below 0 unset).
+	Fired FireAtTrampoline(
+		scene::ClothSolver solver, scene::ClothStretchMode mode, int hz, float bounciness = -1.0f
+	) {
 		const bool spring = mode == scene::ClothStretchMode::Spring;
 		const int fastest = spring ? 60 : 120;
 		const float dt = 1.0f / float(hz);
-		INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << hz << " ticks a second");
+		INFO(
+			(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
+			<< " at " << hz << " ticks a second, Bounciness " << bounciness
+		);
 		ecs::Store store{"trampoline"};
 		ecs::Scheduler scheduler;
 		scene::EnsureClassTree();
@@ -1741,6 +1772,7 @@ namespace {
 		settings->Iterations = 3;
 		settings->Thickness = 0.08f;
 		settings->Solver = solver;
+		settings->Bounciness = bounciness;
 		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(sheet, group);
 		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
@@ -1915,8 +1947,10 @@ namespace {
 	}
 
 	// On a Spring sheet: still before the firing, and every brick that met it
-	// falling caught and thrown back by its springs.
-	void CheckThrownBack(const Fired &fired) {
+	// falling caught and thrown back by its springs. A `bounciness` under 0.5
+	// (unset is under 0) is a deader catch, which may keep a brick, so there
+	// only the catching is judged.
+	void CheckThrownBack(const Fired &fired, float bounciness = -1.0f) {
 		INFO(
 			"stirring " << fired.Stirring << ", largest stretch " << fired.Worst << ", heap's fastest "
 						<< fired.Restless << ", " << fired.ThrownBack << " of " << fired.Judged
@@ -1924,7 +1958,7 @@ namespace {
 		);
 		CHECK(fired.Stirring < 0.05f);
 		CHECK(fired.Judged > 0);
-		CHECK(fired.ThrownBack == fired.Judged);
+		if (bounciness < 0.0f || bounciness >= 0.5f) CHECK(fired.ThrownBack == fired.Judged);
 	}
 }
 
@@ -1940,13 +1974,18 @@ TEST_CASE("bricks fired at a trampoline from all sides never pass through it", "
 
 // The same on a taut Spring sheet, which carries the bricks through its
 // substeps (cloth-remake.md S12): never through, the heap at rest at last,
-// and every brick that meets it falling thrown back.
+// and every brick that meets it falling thrown back, at every `Bounciness` a
+// Spring sheet takes (unset, 0, 0.5, 1; S14), 0 judged on catching only.
 TEST_CASE(
 	"bricks fired into a Spring trampoline from all sides never pass through and are thrown back",
 	"[deform][slow]"
 ) {
 	const int hz = GENERATE(60, 30);
-	CheckThrownBack(FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz));
+	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
+	CheckThrownBack(
+		FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz, bounciness),
+		bounciness
+	);
 }
 
 // Expected to fail (cloth-remake.md S13, S19): VBD never lets a brick through
@@ -1958,7 +1997,10 @@ TEST_CASE(
 	"[deform][slow][!mayfail]"
 ) {
 	const int hz = GENERATE(60, 30);
-	CheckThrownBack(FireAtTrampoline(scene::ClothSolver::VBD, scene::ClothStretchMode::Spring, hz));
+	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
+	CheckThrownBack(
+		FireAtTrampoline(scene::ClothSolver::VBD, scene::ClothStretchMode::Spring, hz, bounciness), bounciness
+	);
 }
 
 TEST_CASE("a device is given cloth only while it offers, and only cloth nothing else needs", "[deform]") {
@@ -2770,17 +2812,18 @@ TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", "[def
 	CheckFling(scene::ClothSolver::VBD, true, false);
 }
 
-// P15 and P14 at Bounciness 1 on one solver (cloth-remake.md S14): P14's sheet
-// at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60 and 30 ticks, a ball thrown at
-// 15 and 40 studs/s. Bounciness 1 brings it back at 0.7 of its speed or more,
-// stretching the sheet to twice its rest or more at 15; 0 at 0.05 or less; a
-// higher Bounciness never slower; and at 15 within 0.03 of Bounciness held to
-// what the sheet reaches (the ends of `Bounciness.hpp`'s Spring tables).
-// Every throw is held with its edges within 0.001 and makes no energy (P13).
+// P14 at Bounciness 1 and what P15 is left on one solver (cloth-remake.md
+// S14): P14's sheet at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60 and 30
+// ticks, a ball thrown at 15 and 40 studs/s. Bounciness 1 brings it back at
+// 0.7 of its speed or more, stretching the sheet to twice its rest or more at
+// 15; a higher Bounciness never slower; and at 15 within 0.03 of Bounciness
+// held to what the sheet takes: under VBD `SPRING_FLOOR` (0.5) to its own
+// rebound, under XPBD only its own (`Bounciness.hpp`). Every throw is held
+// with its edges within 0.001 and makes no energy (P13).
 namespace {
 	void CheckSpringBounciness(scene::ClothSolver solver) {
 		const bool vbd = solver == scene::ClothSolver::VBD;
-		const float low = 0.022f, high = vbd ? 0.708f : 0.843f;
+		const float low = vbd ? 0.5f : 0.843f, high = vbd ? 0.708f : 0.843f;
 		for (const int rate : {60, 30})
 			for (const float speed : {15.0f, 40.0f}) {
 				float last = 0.0f;
@@ -2801,7 +2844,6 @@ namespace {
 						CHECK(rebound >= 0.7f);
 						if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
 					}
-					if (bounciness == 0.0f) CHECK(rebound <= 0.05f);
 					if (speed < 20.0f) CHECK(std::abs(rebound - std::clamp(bounciness, low, high)) <= 0.03f);
 					CHECK(rebound >= last);
 					CHECK_FALSE(flung.Through);
@@ -2814,7 +2856,9 @@ namespace {
 	}
 }
 
-TEST_CASE("a Spring sheet's Bounciness is how fast a ball thrown into it comes back", "[deform][slow]") {
+TEST_CASE(
+	"under XPBD a Spring sheet throws a ball back at its own rebound at any Bounciness", "[deform][slow]"
+) {
 	CheckSpringBounciness(scene::ClothSolver::XPBD);
 }
 

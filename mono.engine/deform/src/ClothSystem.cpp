@@ -522,7 +522,7 @@ namespace engine::deform {
 		}
 
 		// Puts a dashpot of damping ratio `ratio` on each link of the group's
-		// Spring lattices (cloth-remake.md S14), or none at 0: its seconds
+		// Spring lattices (cloth-remake.md S14, VBD only), or none at 0: its seconds
 		// twice the ratio times the root of the link's mass (its ends'
 		// reduced) over its stiffness, so a stiff sheet or a light one is as
 		// dead as a soft heavy one at the same Bounciness.
@@ -1534,8 +1534,8 @@ namespace engine::deform {
 					   springLattice = anyLattice(scene::ClothStretchMode::Spring);
 			// Unset (below 0, or NaN written from C++), Bounciness changes
 			// nothing. Set, it replaces Damping where a Fixed lattice is
-			// (S10), and puts a dashpot on each Spring lattice's links
-			// (cloth-remake.md S14), the row's Damping then as typed.
+			// (S10), and under VBD puts a dashpot on each Spring lattice's
+			// links (cloth-remake.md S14), the row's Damping then as typed.
 			const bool bouncy = settingsRow.Bounciness >= 0.0f;
 			Settings settings;
 			settings.Gravity = settingsRow.Gravity;
@@ -1544,11 +1544,11 @@ namespace engine::deform {
 			settings.Damping = bouncy && fixedLattice
 								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver)
 								   : settingsRow.Damping;
+			// Under XPBD a Spring lattice keeps its own rebound (`Bounciness.hpp`).
+			const bool springDamped =
+				bouncy && springLattice && settingsRow.Solver == scene::ClothSolver::VBD;
 			DampSpringLinks(
-				state,
-				bouncy && springLattice
-					? detail::BouncinessDampingRatio(settingsRow.Bounciness, settingsRow.Solver)
-					: 0.0f
+				state, springDamped ? detail::BouncinessDampingRatio(settingsRow.Bounciness) : 0.0f
 			);
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;

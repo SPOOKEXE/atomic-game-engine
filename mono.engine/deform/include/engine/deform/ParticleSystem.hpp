@@ -348,10 +348,11 @@ namespace engine::deform {
 		std::vector<uint8_t> Collides;
 		// Per link, seconds of damping on its stretching speed, solved with
 		// the link (a dashpot beside the spring, its force that many seconds
-		// of the link's stiffness times its speed); empty means none. Set only
-		// by a Spring lattice's `Bounciness` (cloth-remake.md S14). XPBD
-		// solves it in the link's own update (Macklin, Muller and Chentanez
-		// 2016, eq. 26), VBD adds it to its own Rayleigh damping.
+		// of the link's stiffness times its speed); empty means none. Cloth
+		// sets it only from a VBD Spring lattice's `Bounciness`
+		// (cloth-remake.md S14). XPBD solves it in the link's own update
+		// (Macklin, Muller and Chentanez 2016, eq. 26), VBD adds it to its own
+		// Rayleigh damping.
 		std::vector<float> LinkDampings;
 		// When set, each step adds where its time went and what it looked at
 		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.

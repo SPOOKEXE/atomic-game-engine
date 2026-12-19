@@ -168,10 +168,12 @@ namespace engine::scene {
 			{"Bounciness",
 			 "Share of its speed a ball thrown into the cloth at 15 metres per second comes back with, 0 "
 			 "to 1, by measured tables. With a Fixed lattice it replaces Damping, which reaches about 0.03 "
-			 "to 0.17 under XPBD and 0.08 to 0.27 under VBD. On Spring lattices it damps each link's "
-			 "stretching, which reaches about 0.02 to 0.84 under XPBD and 0.02 to 0.71 under VBD; VBD then "
-			 "takes 1.5 times the Substeps. A value past those ends is held to them; low values slow every "
-			 "motion of the cloth. Below 0, unset: Damping is used as typed and links are not damped."},
+			 "to 0.17 under XPBD and 0.08 to 0.27 under VBD. On Spring lattices under VBD it damps each "
+			 "link's stretching, reaching about 0.50 to 0.71, and VBD then takes 1.5 times the Substeps; "
+			 "it goes no lower, since a stronger damping throws cups off a stiff Spring cloth. Under XPBD "
+			 "a Spring lattice keeps its own rebound, since damping it lets bricks through a stiff sheet. "
+			 "A value past those ends is held to them; low values slow every motion of the cloth. Below "
+			 "0, unset: Damping is used as typed and links are not damped."},
 			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in metres."},
 			{"Friction", "Friction against what the cloth touches, 0 to 1."},
 			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},

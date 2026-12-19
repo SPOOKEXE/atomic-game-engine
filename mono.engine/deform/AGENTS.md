@@ -68,16 +68,24 @@ from the same inputs.
   ball thrown into its net comes back` holds them within 0.03. Below 0 it is
   unset and the row's `Damping` steps as typed, to the bit.
 - A change that moves P14's Spring sheet's rebound with `Bounciness.hpp`'s
-  Spring tables left as they were. On Spring lattices a set `Bounciness` puts a
-  dashpot on each link (`ParticleSystem::LinkDampings`, a damping ratio from
-  those tables) and steps a VBD group of only Spring lattices at 1.5 times its
-  substeps; the tables are the hidden `fling probe: P14's sheet by tick rate
-  and speed` readings, and the `[slow]` cases `a Spring sheet's Bounciness is
-  how fast a ball thrown into it comes back` (and `... under VBD`) hold them
-  within 0.03. XPBD solves the dashpot in the link's own update, one by one or
-  in `LinkBatches` alike to the bit; VBD adds it to its Rayleigh damping. Unset,
-  `LinkDampings` is empty and nothing reads it. A step capture appends it only
-  when set, so unset captures keep their bytes.
+  Spring table left as it was, or that lowers `SPRING_FLOOR` or damps an XPBD
+  Spring lattice, without the Spring rest cases (tipped brick, heap,
+  tablecloth, trampolines, each over `Bounciness` unset, 0, 0.5 and 1) run
+  again. Under VBD a set `Bounciness` puts a dashpot on each Spring lattice
+  link (`ParticleSystem::LinkDampings`, a damping ratio from that table, held
+  to 0.5 and up) and steps a group of only Spring lattices at 1.5 times its
+  substeps; a stronger dashpot throws cups off the Spring tablecloth. Under
+  XPBD a Spring lattice keeps its own rebound: a dashpot that changes it lets
+  bricks through the Spring trampoline, and any change to the link pass tips
+  the XPBD Spring heap's walk (0.07 of its 0.08 unset) over. The table is the
+  hidden `fling probe: P14's sheet by tick rate and speed` readings, held by
+  the `[slow]` cases `a Spring sheet's Bounciness is how fast a ball thrown
+  into it comes back under VBD` and `under XPBD a Spring sheet throws a ball
+  back at its own rebound at any Bounciness`. XPBD still solves a set
+  `LinkDampings` in the link's own update, in `LinkBatches` and one by one
+  alike to the bit; VBD adds it to its Rayleigh damping. Unset, it is empty
+  and nothing reads it. A step capture appends it only when set, so unset
+  captures keep their bytes.
 - A pushed part carried through the substeps (`Collider::Carried`) by anything
   but a group whose lattices are all Spring, without the catch, tablecloth and
   heap cases and `just cloth-bounce-sweep` run again. Carried, a part goes on
