@@ -38,7 +38,7 @@ on four edges, which is what the lab and engine trampolines already are.
 
 ## Decisions for you
 
-Taken: D1 to D6 as recommended on 2026-12-19. D7 is open. Build order taken the same day: PS1 and PS2 in the lab now, PS3 to PS9 in the engine once cloth-remake.md S14 lands, before S16.
+Taken: D1 to D6 as recommended on 2026-12-19. D7 as recommended on 2026-12-20 (the tear step drops lone particles; bigger scraps stay with D4). Build order taken the same day: PS1 and PS2 in the lab now, PS3 to PS9 in the engine once cloth-remake.md S14 lands, before S16.
 
 | # | question | recommended | if not |
 |---|---|---|---|
