@@ -63,7 +63,7 @@ position corrections turned into velocities; we leave its rigid integrator.
 
 ## Decisions for you
 
-Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommended on 2026-12-19 (D8 and D9 built in S10; D10 is S11's). D11 to D14 open (S12 to S18).
+Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommended on 2026-12-19 (D8 and D9 built in S10; D10 is S11's). D11, D13 and D14 as recommended on 2026-12-19; D12 the other way on 2026-12-19: the goal asks the fling of both solvers, so VBD promises P14 too, by more substeps on its elastic groups or a less damped step (S13).
 
 | # | question | recommended | if not |
 |---|---|---|---|
