@@ -73,9 +73,13 @@ from the same inputs.
   at the speed its contacts leave it and is told its end speed less its start
   speed, so an elastic sheet gives back what it took instead of making energy
   (cloth-remake.md S12). A Fixed lattice is a stopping net: carried, its catch
-  comes back faster than `Bounciness.hpp`'s tables say. What cloth pressed into
-  a fixed shape gives a carried part is told over the step, never carried, or
-  a yanked tablecloth rams its cups along. MeshCloth keeps the old coupling.
+  comes back faster than `Bounciness.hpp`'s tables say. Under XPBD what cloth
+  pressed into a fixed shape gives a carried part is told over the step, never
+  carried, or a yanked tablecloth rams its cups along; VBD carries it, its
+  descent pushing the part against its inertia, and the Spring tablecloth case
+  holds the cups to it. MeshCloth keeps the old coupling. Both solvers carry
+  (S13): VBD not carried tells a part its contacts' average over the step, not
+  its end speed, and a free sheet then gains momentum.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

@@ -478,7 +478,8 @@ namespace engine::deform {
 			state.ShapeEnd.push_back(Standing(colliders[c], ColliderTurns, c, to));
 		}
 		// A shape goes on as fast as the last substep's solve left it
-		// (`ShoveDrift`, `TurnDrift`, kept by Step).
+		// (`ShoveDrift`, `TurnDrift`, kept by Step). A carried one Step has
+		// already moved there, with its share of `Collider::Gained`.
 		state.StartShoves = SubstepShoves;
 		state.Shoves = ColliderShoves;
 		state.StartShoves.resize(colliders.size());
@@ -486,7 +487,8 @@ namespace engine::deform {
 		state.ShoveAims = state.StartShoves;
 		state.TurnAims.assign(colliders.size(), Vector3());
 		for (size_t c = 0; c < colliders.size() && c < ShoveDrift.size(); ++c) {
-			state.ShoveAims[c] = state.StartShoves[c] + ShoveDrift[c];
+			state.ShoveAims[c] =
+				colliders[c].Carried ? state.Shoves[c] : state.StartShoves[c] + ShoveDrift[c];
 			if (colliders[c].Turns) state.TurnAims[c] = TurnDrift[c];
 		}
 		state.StartTurns = SubstepTurns;

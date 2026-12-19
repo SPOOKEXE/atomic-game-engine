@@ -204,15 +204,16 @@ namespace engine::deform {
 		bool Turns = false;
 		// The friction against this shape; below 0 takes Settings::Friction.
 		float Friction = -1.0f;
-		// For a shape with a Mass under XPBD: carried through the substeps at
-		// the speed its contacts leave it, as it would go between ticks, and
-		// told its speed at the step's end less its speed at the start, so
-		// what a contact gives the cloth it takes from the shape. Otherwise it
-		// keeps its path through the step and is told what its contacts moved
-		// it over the step's length, about 1/Substeps of what they gave the
-		// cloth: an elastic sheet hit by it makes energy. VBD carries every
-		// pushed shape its own way. `ClothSystem` carries the parts a group
-		// whose lattices are all Spring pushes (cloth-remake.md D11).
+		// For a shape with a Mass: carried through the substeps at the speed
+		// its contacts leave it, as it would go between ticks, and told its
+		// speed at the step's end less its speed at the start, so what a
+		// contact gives the cloth it takes from the shape. Otherwise XPBD
+		// keeps it on its path through the step and VBD aims it at the speed
+		// its last substep left, and either tells it what its contacts moved
+		// it over the step's length: under XPBD about 1/Substeps of what they
+		// gave the cloth, under VBD their average over the step, so an elastic
+		// sheet hit by it makes energy. `ClothSystem` carries the parts a
+		// group whose lattices are all Spring pushes (cloth-remake.md D11).
 		bool Carried = false;
 		// For a carried shape, the speed the scene gave it since the cloth
 		// last told it (its weight, a floor), in studs a second. A step meets
@@ -505,7 +506,9 @@ namespace engine::deform {
 		// While a step carries a shape, per collider, what this substep's
 		// contacts through cloth pressed into a fixed shape (`Grounds`) moved
 		// and turned it: told over the step, never carried, or cloth yanked
-		// from under a cup rams it along at the cloth's speed.
+		// from under a cup rams it along at the cloth's speed. XPBD only: VBD
+		// carries it, its descent giving the shape that push as a force
+		// against its inertia (cloth-remake.md S13).
 		std::vector<Vector3> GroundShoves;
 		std::vector<Vector3> GroundTurns;
 		// Adds to `GroundShoves` and `GroundTurns` how far a contact moved and

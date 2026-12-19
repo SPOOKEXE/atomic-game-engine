@@ -1949,10 +1949,10 @@ TEST_CASE(
 	CheckThrownBack(FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz));
 }
 
-// Expected to fail until S13 (cloth-remake.md): VBD never lets a brick
-// through the Spring sheet, but the heap's fastest brick still goes 3.9
-// studs/s 20 seconds after it is set down at 60 ticks (3.2 at 30), and at 30
-// ticks it throws back 30 of the 32 bricks that meet it falling.
+// Expected to fail (cloth-remake.md S13, S19): VBD never lets a brick through
+// the Spring sheet and throws back all 32 that meet it falling, but the
+// heap's fastest brick still goes 3.8 studs/s 20 seconds after it is set down
+// at 60 ticks (2.5 at 30).
 TEST_CASE(
 	"bricks fired into a Spring trampoline under VBD from all sides never pass through and are thrown back",
 	"[deform][slow][!mayfail]"
@@ -2720,15 +2720,32 @@ namespace {
 		return how;
 	}
 
-	// P14 and P13 on one solver at 60 and 30 ticks: a ball thrown at P14's
+	// P14 and P13 on one solver at 60 and 30 ticks. P13 (`energy`): no hit
+	// makes energy, on P14's sheet or on the catch net at its default
+	// material, and the ball never gets past the sheet's furthest particle
+	// while its edges hold within 0.001. P14 (`rebound`): a ball thrown at the
 	// sheet at 15 and 40 studs/s comes back at 0.7 of its speed or more,
-	// stretching it to twice its rest or more at 15, never past its furthest
-	// particle, its edges held within 0.001; and no hit makes energy, on that
-	// sheet or on the catch net at its default material.
-	void CheckFling(scene::ClothSolver solver) {
+	// stretching it to twice its rest or more at 15.
+	void CheckFling(scene::ClothSolver solver, bool energy, bool rebound) {
 		for (const int rate : {60, 30})
 			for (const float speed : {15.0f, 40.0f}) {
 				const NetCatch flung = ThrowIntoNet(speed, FlingSheet(solver, rate));
+				INFO(
+					"solver " << int(solver) << " at " << rate << " ticks, " << speed << " studs/s: back at "
+							  << flung.Rebound / speed << ", stretch " << flung.Stretch << ", depth "
+							  << flung.Depth << (flung.Through ? ", through" : "") << ", anchors "
+							  << flung.AnchorError << ", made " << flung.Remainder / flung.Entry
+							  << " (before the hit " << flung.Before / flung.Entry << ") of the entry"
+				);
+				if (rebound) {
+					CHECK(flung.Rebound >= 0.7f * speed);
+					if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
+				}
+				if (!energy) continue;
+				CHECK_FALSE(flung.Through);
+				CHECK(flung.AnchorError < 0.001f);
+				CHECK(flung.Judged);
+				CHECK(flung.Remainder + flung.Before <= 0.01 * flung.Entry);
 				NetThrow net;
 				net.Solver = solver;
 				net.Rate = rate;
@@ -2736,20 +2753,9 @@ namespace {
 				net.From = 3.2f;
 				const NetCatch caught = ThrowIntoNet(speed, net);
 				INFO(
-					"solver " << int(solver) << " at " << rate << " ticks, " << speed << " studs/s: back at "
-							  << flung.Rebound / speed << ", stretch " << flung.Stretch << ", depth "
-							  << flung.Depth << (flung.Through ? ", through" : "") << ", anchors "
-							  << flung.AnchorError << ", made " << flung.Remainder / flung.Entry
-							  << " (before the hit " << flung.Before / flung.Entry
-							  << ") of the entry; the catch net made " << caught.Remainder / caught.Entry
-							  << " (" << caught.Before / caught.Entry << ")"
+					"the catch net made " << caught.Remainder / caught.Entry << " ("
+										  << caught.Before / caught.Entry << ")"
 				);
-				CHECK(flung.Rebound >= 0.7f * speed);
-				if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
-				CHECK_FALSE(flung.Through);
-				CHECK(flung.AnchorError < 0.001f);
-				CHECK(flung.Judged);
-				CHECK(flung.Remainder + flung.Before <= 0.01 * flung.Entry);
 				CHECK(caught.Judged);
 				CHECK(caught.Remainder + caught.Before <= 0.01 * caught.Entry);
 			}
@@ -2757,17 +2763,54 @@ namespace {
 }
 
 TEST_CASE("a ball thrown into an elastic sheet comes back as its material says", "[deform][slow]") {
-	CheckFling(scene::ClothSolver::XPBD);
+	CheckFling(scene::ClothSolver::XPBD, true, true);
 }
 
-// Expected to fail until S13 (cloth-remake.md): VBD brings the ball back at
-// 0.70 to 0.72 of its speed but makes energy on the sheet at 15 studs/s,
-// 0.45 of the entry at 60 ticks and 0.55 at 30.
+TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", "[deform][slow]") {
+	CheckFling(scene::ClothSolver::VBD, true, false);
+}
+
+// Expected to fail (cloth-remake.md S13): carried, VBD makes no energy on the
+// sheet but brings the ball back at 0.66 of its speed, its stabilisation
+// taking out each substep's lag of the soft links as position only.
 TEST_CASE(
 	"a ball thrown into an elastic sheet comes back as its material says under VBD",
 	"[deform][slow][!mayfail]"
 ) {
-	CheckFling(scene::ClothSolver::VBD);
+	CheckFling(scene::ClothSolver::VBD, false, true);
+}
+
+// S13's probe (cloth-remake.md): the fling case's P14 sheet under one solver
+// (`MONO_FLING_SOLVER` XPBD or VBD, VBD by default), at `MONO_FLING_SUBSTEPS`
+// substeps when set, a row a tick rate and speed. Hidden: it prints and judges
+// nothing.
+TEST_CASE("fling probe: P14's sheet by tick rate and speed", "[.][fling-probe]") {
+	const char *named = std::getenv("MONO_FLING_SOLVER");
+	const scene::ClothSolver solver = named != nullptr && std::string(named) == "XPBD"
+										  ? scene::ClothSolver::XPBD
+										  : scene::ClothSolver::VBD;
+	const char *substeps = std::getenv("MONO_FLING_SUBSTEPS");
+	for (const int rate : {60, 30})
+		for (const float speed : {15.0f, 40.0f}) {
+			NetThrow how = FlingSheet(solver, rate);
+			if (substeps != nullptr) how.Substeps = std::atoi(substeps);
+			const NetCatch flung = ThrowIntoNet(speed, how);
+			std::printf(
+				"| %d | %g | back %.3f | stretch %.2f | depth %.2f | %s | anchors %.1e | R %+.3f (before "
+				"%+.3f) |%s\n",
+				rate,
+				double(speed),
+				double(flung.Rebound / speed),
+				double(flung.Stretch),
+				double(flung.Depth),
+				flung.Through ? "through" : "held",
+				double(flung.AnchorError),
+				(flung.Remainder + flung.Before) / flung.Entry,
+				flung.Before / flung.Entry,
+				flung.Judged ? "" : " not judged |"
+			);
+			std::fflush(stdout);
+		}
 }
 
 // U11's probe (docs/system-plans/cloth-remake.md): the held sheet released

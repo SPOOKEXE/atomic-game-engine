@@ -399,9 +399,7 @@ TEST_CASE("a ball thrown at a free sheet gives it what it loses", "[deform]") {
 	ThrowAtFreeSheet(SolverKind::XPBD);
 }
 
-// Expected to fail until S13 (cloth-remake.md): 30 steps after a 5 kg ball
-// meets the sheet at 10 studs/s (50 of momentum), the two carry 64.1.
-TEST_CASE("a ball thrown at a free sheet under VBD gives it what it loses", "[deform][!mayfail]") {
+TEST_CASE("a ball thrown at a free sheet under VBD gives it what it loses", "[deform]") {
 	ThrowAtFreeSheet(SolverKind::VBD);
 }
 

@@ -360,10 +360,12 @@ namespace engine::deform {
 		const bool pushable =
 			std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) { return c.Mass > 0.0f; });
 		const bool vbd = settings.Solver == SolverKind::VBD;
-		// The pushed shapes XPBD carries through the substeps.
+		// The pushed shapes carried through the substeps and told their end
+		// speed. VBD's descent aims every pushed shape at its drift, but one
+		// not carried is told only what its contacts moved it over the step.
 		std::vector<uint8_t> carries(colliders.size());
 		for (size_t c = 0; c < colliders.size(); ++c)
-			carries[c] = !vbd && colliders[c].Mass > 0.0f && colliders[c].Carried;
+			carries[c] = colliders[c].Mass > 0.0f && colliders[c].Carried;
 		const bool carrying = std::find(carries.begin(), carries.end(), uint8_t(1)) != carries.end();
 		std::vector<Vector3> carried(colliders.size()), carriedTurns(colliders.size()), held;
 		std::vector<Vector3> path(colliders.size()), lag(colliders.size());
@@ -403,9 +405,12 @@ namespace engine::deform {
 					}
 				}
 				// VBD's contacts give, so a particle a few thousandths inside
-				// as a later substep begins is their press, not an overlap.
+				// as a later substep begins is their press, not an overlap;
+				// carried, the step's first is the last step's press too, and
+				// VBD's stabilisation already keeps an old overlap from
+				// becoming speed.
 				for (size_t c = 0; c < moving.size(); ++c)
-					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !vbd)
+					overlaps[c] = moving[c].Mass > 0.0f && (s == 0 || !vbd) && !(vbd && carries[c])
 									  ? Overlap(settings, moving[c], c, from)
 									  : 0.0f;
 			}
