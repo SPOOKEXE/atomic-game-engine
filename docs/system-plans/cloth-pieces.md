@@ -1,6 +1,6 @@
 # Cloth pieces plan
 
-**Status: PS1 done in the lab (U1 equal); PS2 next; PS3 to PS9 wait for S14.** Branch: new (hooks into cloth tearing and islands). Checked
+**Status: PS1 and PS2 done in the lab (U1 equal; U2 a common gap at StretchStrength 20; U4 a far Mend throws cloth); PS3 to PS9 wait for S14; D7 open.** Branch: new (hooks into cloth tearing and islands). Checked
 against `f5de8912f` on 2026-12-19; line numbers are that commit's (the working
 tree holds another agent's uncommitted S14 edits in deform). Tags: [M] measured
 here, [C] read in code, [D] deduced from code, [U] the user said it, [W] from a
@@ -19,7 +19,7 @@ apart where that pays.
 | piece find | 50 us a tearing step at 128 x 128 particles; 0 on a step with no tear or mend | one group, `release`, Ryzen 9 9900X | does not exist; a scratch union-find over a grid's row and column links: 2.5 us at 32 x 32, 10.3 at 64 x 64, 44 at 128 x 128, 175 at 256 x 256 [M] (a scratch uf.cpp outside the repo, g++ -O2, best of 50, one ring torn) |
 | untorn cloth | every captured step and `test.cloth-islands` hash the same bits as before | `just cloth-capture`, island case on 1, 3 and every worker | n/a |
 | memory | 4 bytes a particle, only in a group that has torn | any | 0 |
-| weight ladder | same drop, ball masses 1, 2, 4, 8, 16: only 16 tears, the ball falls through, the rim keeps the flaps | P7, XPBD and VBD, 60 and 30 ticks | lab speed ladder only (U2) |
+| weight ladder | same drop, ball masses 1, 2, 4, 8, 16: only 16 tears, the ball falls through, the rim keeps the flaps | P7, XPBD and VBD, 60 and 30 ticks | lab ladder (PS2): P7 holds under XPBD; under VBD all but the rebound [M] |
 | stress tint | 0 bytes when off; on: one Colour stream write a drawn frame | 30 x 30 lattice: 2 x 900 x 16 B = 28.8 KB a frame [D] | does not exist |
 
 Real uses [U]:
@@ -38,7 +38,7 @@ on four edges, which is what the lab and engine trampolines already are.
 
 ## Decisions for you
 
-Taken: D1 to D6 as recommended on 2026-12-19. Build order taken the same day: PS1 and PS2 in the lab now, PS3 to PS9 in the engine once cloth-remake.md S14 lands, before S16.
+Taken: D1 to D6 as recommended on 2026-12-19. D7 is open. Build order taken the same day: PS1 and PS2 in the lab now, PS3 to PS9 in the engine once cloth-remake.md S14 lands, before S16.
 
 | # | question | recommended | if not |
 |---|---|---|---|
@@ -48,6 +48,7 @@ Taken: D1 to D6 as recommended on 2026-12-19. Build order taken the same day: PS
 | D4 | Who removes scraps | A script method `ClothGroup:DropPiece(id)` (new), no new property | Properties on ClothGroup such as `MaxScraps` (new) and `ScrapLifetime` (new): a schema change, and the engine picks which go |
 | D5 | Stress tint on screen | `ShowStress` (new) debug toggle on ClothGroup in the spare `Reserved` byte (K1), like `ShowParticles`; a component change, so `just components-check` | Bench text only (HUD lines from `lattice:GetStretch()`), no component change |
 | D6 | Where the ladder is judged | A `[slow]` deform case is the gate; the ClothBench station prints PASS or FAIL but stays out of `ClothBench stations pass`, which has no headroom left (K20) | Judged in the e2e too: S17's 50 s budget must be re-earned first |
+| D7 | Specks: a free piece with no whole cell (a single particle, or a string). In the engine it draws nothing (every triangle round it has a torn edge, K11 [D]), but it is still solved and widens the gather box (K14). `tear` leaves 2 to 11, flying off at 79 to 90 studs/s (PS2) | Open, proposed by PS2: the tear step drops them itself, as PS7's `DropPiece` does, so no script has to; bigger scraps stay D4's | D4 only: a script finds them with `GetPieces` and drops them |
 
 Assumed, say if wrong:
 - Pieces are runtime only. Nothing saves or replicates them; a server and a client
@@ -92,9 +93,9 @@ Assumed, say if wrong:
 | # | question | matters because | probe | settles | answer |
 |---|---|---|---|---|---|
 | U1 | Do labels over whole Stretch and Seam links equal labels over `Holds` (adds Shear) on every tear step? | half the links to scan | PS1: both finders on every tear tick of `tear` and `trampoline --tear 1.5`, XPBD and VBD | equal: scan Stretch and Seam only; not equal: use `Holds` | Equal on every tear tick of `tear` and `trampoline --coupling carried --tear 1.5 --speed 30`, XPBD and VBD, 60 and 30 ticks, 1 to 3 tear ticks a run [M] (PS1). Scan Stretch and Seam |
-| U2 | Is peak stretch monotone in ball mass at one drop, and is there a gap of 3% or more between masses 8 and 16? | the ladder needs one `TearStretch` between them | PS2: lab `ladder` with `--ball-mass` 1 to 16, both solvers, 60 and 30 ticks | a gap: pick TearStretch in it; no gap: change StretchStrength, then fall back to a speed ladder | open; in speed it is monotone (K23) |
+| U2 | Is peak stretch monotone in ball mass at one drop, and is there a gap of 3% or more between masses 8 and 16? | the ladder needs one `TearStretch` between them | PS2: lab `ladder` with `--ball-mass` 1 to 16, both solvers, 60 and 30 ticks | a gap: pick TearStretch in it; no gap: change StretchStrength, then fall back to a speed ladder | Monotone in mass on all four runs [M]. At StretchStrength 10 each solver has a gap but no TearStretch fits all four (VBD's 8 at 30 ticks peaks 5.734 x rest, XPBD's 16 5.341). At 20, one gap: 3.329 to 3.824 (14.9%); TearStretch 3.55. At 40 it closes again (PS2) |
 | U3 | What a free scrap costs a group that keeps it: its share of the solve, and how far it widens the gather | decides D3 and PS5's value | PS5 and PS10: `cloth colliders gathered` and a per-piece particle share, before and 2 s after the scrap leaves, ladder and a shredder scene | see PS10's rule | open |
-| U4 | Mend on a scrap far away: what speed does the yank give particles in the step before the link tears again? | a far Mend may throw cloth | lab: tear, wait 1 s, Mend, read the fastest particle next step | over 50 studs/s: PS9 skips links longer than Rest x TearStretch | open |
+| U4 | Mend on a scrap far away: what speed does the yank give particles in the step before the link tears again? | a far Mend may throw cloth | lab: tear, wait 1 s, Mend, read the fastest particle next step | over 50 studs/s: PS9 skips links longer than Rest x TearStretch | Over: mending every link 1 s after `tear` moves particles 77 to 115 studs in one step (2700 to 6600 studs/s) and 23 to 80 links tear again; the ladder's VBD scrap is pulled 11 to 12 studs off the floor in one step, though it ends the step at 11 to 13 studs/s. Skipping links past Rest x TearStretch: no speed changes by over 11.8 studs/s, none tears again [M] (PS2). PS9 skips them |
 | U5 | Does a mended Fixed lattice stay untethered? | a mended flap would sag past its tether slack | engine case: tether count before tear, after tear, after Mend | fewer after Mend: PS9 retethers | [D] yes, from K7 |
 | U6 | With SelfCollision on, does a flap pass through the rim particle it tore from? | decides whether PS6 is built | engine case after PS3: tear a flap, fold it back with a pushed ball, count crossings | none: PS6 dropped and written in Tried and rejected | [G] yes, from K16 |
 
@@ -224,6 +225,7 @@ case under `just test`.
 | id | status | commits | result |
 |---|---|---|---|
 | PS1 | done | `ef7952fd0` | P1. `lab/Pieces.cpp` with `FindPieces`, `ListPieces` and `PieceWatch`, which runs the finder after each tick whose torn count moved, because the lab cannot hook the step. The two rules gave the same labels on every tear tick of 8 runs (U1), two runs gave the same labels, and the finder ran once as built plus once for each tear tick. Pieces at the end [M]: `tear` XPBD 11 (758 held, 10 free single particles) at 60 ticks and 12 at 30; VBD 3 and 4; the trampoline at tear 1.5 and 30 studs/s, XPBD 4 (887 held, an 11 particle scrap, 2 singles) and 7 at 30; VBD 3 and 5. Cost on a ring sheet, best of 50, Stretch and Seam [M]: 3.3 to 3.5, 13.1 to 15.5, 52.4 to 56.6 and 208 to 214 us at 32, 64, 128 and 256 squared, 1.2 to 1.5 x the scratch numbers; `Holds` 5.0 to 5.3, 21.2 to 21.4, 84.8 to 88.4 and 338 to 341. Scanning the 6 links a particle (20 bytes each) alone takes 1.34, 6.15, 23.05 and 85.66 us [M], which is the gap to the scratch's 2 links a particle [D]. 128 x 128 is over P2's 50 us in the lab's -O2 build: PS3 must either scan fewer links or measure `release` first. One find in a run took 4 to 28 us [M]. The viewer gives each piece but the largest its own colour. Shots are in `.cache/complexsims-shots/pieces/` |
+| PS2 | done | `aa3a70d3f` | P7 under XPBD at 60 and 30 ticks; under VBD all but the rebound. `ladder` scenario, `--ball-mass`, `lab/Ladder.cpp` (`RunRung`, `ProbeMend`), carried. The video's 1 to 32 kg map to masses 0.5 to 16 (kg / 2), on the square sheet held on four edges (the lattice builder makes no round sheet). Ball let go at rest 20 studs over the sheet; TearStretch 3.55 at StretchStrength 20 (U2). Peak link stretch, x rest [M], masses 0.5 to 16: XPBD 60 1.279, 1.408, 1.611, 1.995, 2.374, 3.871; XPBD 30 1.278, 1.392, 1.596, 1.995, 2.377, 3.783; VBD 60 1.318, 1.471, 1.729, 2.223, 3.329, 4.338; VBD 30 1.336, 1.456, 1.713, 2.275, 3.075, 4.790. As a share of the tear limit, 36 to 67% under XPBD and 37 to 94% under VBD for 0.5 to 8; as strain past rest over the tear's (which reads 0 at rest, as the video's 8% does [G]) 11 to 54% and 12 to 91%. Only the 16 tears: 17 and 24 links (XPBD 60, 30), 37 and 37 (VBD), 2.4 s after it is let go; the ball is 5 studs under every held particle 0.07 to 0.10 s after the first tear (the sheet plane alone is crossed inside the dip). The rim stays one held piece on every rung. First bounce back to 0.69 to 0.89 of the drop under XPBD, 0.31 to 0.39 under VBD, which fails P7's "most". XPBD's tear is a slit, one piece; VBD's frees one 4 particle scrap; no flap hangs below the rim and no rung leaves a speck. `tear` leaves 10 and 11 specks (XPBD 60, 30) and 2 and 3 (VBD), freed at a median 79.0 to 89.7 studs/s, flying 39 to 61 studs (D7). U4 answered: PS9 skips far links. Lab: no `Cloth::Mend` or `Cloth::DropPiece` hook, so the probe writes links through a `const_cast` and D4's drop is not applied. Tests `tests/Ladder.cpp`; shots in `.cache/complexsims-shots/ladder/` |
 
 Promises: P1 finder agrees and repeats; P2 finder cost; P3 determinism and old
 bits; P4 queries; P5 gather; P6 self contact; P7 the ladder; P8 drop; P9 mend;
