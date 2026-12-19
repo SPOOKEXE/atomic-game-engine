@@ -2,6 +2,7 @@
 // prints the comparison tables against the engine's readings, or opens the
 // viewer. `complexsims_lab --help` lists the flags.
 
+#include "Ladder.hpp"
 #include "Pieces.hpp"
 #include "Scenarios.hpp"
 
@@ -27,7 +28,11 @@ namespace complexsims {
 	namespace {
 		const char *USAGE = R"(complexsims_lab [scenario] [flags]
 
-scenarios: catch fling trampoline slingshot tear free swing
+scenarios: catch fling trampoline ladder slingshot tear free swing
+
+`ladder` alone prints the weight ladder's table (cloth-pieces.md PS2) under
+both solvers at 60 and 30 ticks; with --ball-mass it runs that one rung.
+It takes the carried coupling unless --coupling says otherwise.
 
   --solver xpbd|vbd     --rate 60|30          --ticks N
   --coupling today|carried|subticks
@@ -37,6 +42,7 @@ scenarios: catch fling trampoline slingshot tear free swing
   --strength S          --mass M              --spring-damping R
   --thickness T         --pull P (slingshot)  --mode fixed|spring
   --spawn D             how far in front of the net the ball is made (1.6)
+  --ball-mass M         the ball's mass (trampoline, ladder)
   --closed 0|1          --weightless 0|1      --floor 0|1     --held-below 0|1
   --no-limit            --no-tethers          --unmetered
   --ghost-ball          the ball passes through the cloth
@@ -734,6 +740,216 @@ scenarios: catch fling trampoline slingshot tear free swing
 				}
 		}
 
+		// The median of `values`, 0 for none.
+		float Median(std::vector<float> values) {
+			if (values.empty()) return 0.0f;
+			std::sort(values.begin(), values.end());
+			return values[values.size() / 2];
+		}
+
+		// A rung's pieces: the count, then each one's size and held or free,
+		// largest first, the first six.
+		std::string PiecesText(const Rung &rung) {
+			std::string text = std::to_string(rung.Pieces.size()) + ":";
+			const size_t shown = std::min<size_t>(rung.Pieces.size(), 6);
+			for (size_t k = 0; k < shown; ++k)
+				text += (k == 0 ? " " : ", ") + std::to_string(rung.Pieces[k].Particles) +
+						(rung.Pieces[k].Held ? " held" : " free");
+			if (rung.Pieces.size() > shown) text += ", ...";
+			return text;
+		}
+
+		// A rung's specks: how many, their speed as they came free (median
+		// and most), the fastest any went after, and the furthest one flew.
+		std::string SpecksText(const Rung &rung) {
+			if (rung.Specks.empty()) return "0";
+			std::vector<float> speeds;
+			float most = 0.0f, after = 0.0f, travel = 0.0f;
+			for (const Speck &speck : rung.Specks) {
+				speeds.push_back(speck.Speed);
+				most = std::max(most, speck.Speed);
+				after = std::max(after, speck.MostSpeed);
+				travel = std::max(travel, speck.Travel);
+			}
+			char buffer[160];
+			std::snprintf(
+				buffer,
+				sizeof(buffer),
+				"%zu, freed at %.1f (most %.1f), fastest %.1f, flew %.1f",
+				rung.Specks.size(),
+				double(Median(speeds)),
+				double(most),
+				double(after),
+				double(travel)
+			);
+			return buffer;
+		}
+
+		std::string ApexText(const Rung &rung) {
+			if (rung.Apexes.empty()) return "none";
+			std::string text;
+			const size_t shown = std::min<size_t>(rung.Apexes.size(), 3);
+			for (size_t k = 0; k < shown; ++k) {
+				char buffer[16];
+				std::snprintf(buffer, sizeof(buffer), "%s%.2f", k == 0 ? "" : ", ", double(rung.Apexes[k]));
+				text += buffer;
+			}
+			return text;
+		}
+
+		void PrintRungHeader() {
+			std::printf(
+				"| solver | ticks | mass (video kg) | peak x rest | of tear limit | strain share | apexes "
+				"(share of drop) | torn | first tear | 5 under after | rim whole | pieces | specks "
+				"|\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+			);
+		}
+
+		void PrintRung(const Options &o, const Rung &rung) {
+			char under[32] = "never";
+			if (rung.ThroughAfter >= 0.0f)
+				std::snprintf(under, sizeof(under), "%.2f s", double(rung.ThroughAfter));
+			std::printf(
+				"| %s | %d | %g (%g) | %.3f | %.1f%% | %.1f%% | %s | %zu | %d | %s | %s | %s | %s |\n",
+				SolverName(o.Solver),
+				o.Rate,
+				double(rung.Mass),
+				double(rung.Mass * 2.0f),
+				double(rung.PeakLink),
+				double(rung.Share() * 100.0f),
+				double(rung.StrainShare() * 100.0f),
+				ApexText(rung).c_str(),
+				rung.Torn,
+				rung.FirstTear,
+				under,
+				rung.RimWhole ? "yes" : "no",
+				PiecesText(rung).c_str(),
+				SpecksText(rung).c_str()
+			);
+			std::fflush(stdout);
+		}
+
+		void PrintMend(const Options &o, const char *how, const MendProbe &m) {
+			if (!m.Tore) {
+				std::printf("| %s | %d | %s | no tear |\n", SolverName(o.Solver), o.Rate, how);
+				return;
+			}
+			std::printf(
+				"| %s | %d | %s | %d | %zu (longest %.2f x rest, %.2f after) | %zu | %zu, %zu, %zu | %.1f | "
+				"%.1f | %.1f | %.2f | %zu |\n",
+				SolverName(o.Solver),
+				o.Rate,
+				how,
+				m.MendTick,
+				m.Mended,
+				double(m.LongestMended),
+				double(m.LongestAfter),
+				m.Skipped,
+				m.PiecesBefore,
+				m.PiecesMended,
+				m.PiecesAfter,
+				double(m.FastestBefore),
+				double(m.FastestAfter),
+				double(m.Kick),
+				double(m.Moved),
+				m.Retorn
+			);
+			std::fflush(stdout);
+		}
+
+		// The weight ladder (PS2) under both solvers at 60 and 30 ticks: each
+		// rung, the top rung again untorn (U2's gap), the far Mend probe on
+		// the top rung (U4), and the specks the `tear` scenario leaves.
+		void PrintLadderTable(const Options &base) {
+			using deform::SolverKind;
+			const float top = LadderMasses().back(), below = LadderMasses()[LadderMasses().size() - 2];
+			std::printf(
+				"### Weight ladder: dropped %g studs, TearStretch %g, coupling %s\n\n",
+				double(LADDER_DROP),
+				double(base.TearStretch.value_or(LADDER_TEAR)),
+				CouplingName(base.Coupling)
+			);
+			PrintRungHeader();
+			std::vector<std::string> gaps;
+			for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
+				for (const int rate : {60, 30}) {
+					Options o = base;
+					o.Scenario = "ladder";
+					o.Solver = solver;
+					o.Rate = rate;
+					float peakBelow = 0.0f;
+					for (const float mass : LadderMasses()) {
+						o.BallMass = mass;
+						const Rung rung = RunRung(o);
+						if (mass == below) peakBelow = rung.PeakLink;
+						PrintRung(o, rung);
+					}
+					o.BallMass = top;
+					o.TearStretch = 0.0f;
+					const Rung untorn = RunRung(o);
+					char line[200];
+					std::snprintf(
+						line,
+						sizeof(line),
+						"| %s | %d | %.3f | %.3f | %.1f%% | %s |",
+						SolverName(solver),
+						rate,
+						double(peakBelow),
+						double(untorn.PeakLink),
+						double((untorn.PeakLink / peakBelow - 1.0f) * 100.0f),
+						ApexText(untorn).c_str()
+					);
+					gaps.push_back(line);
+				}
+			std::printf(
+				"\n### U2: untorn peaks of mass %g and %g\n\n| solver | ticks | %g peak | %g untorn peak | "
+				"gap | "
+				"%g untorn apexes |\n|---|---|---|---|---|---|\n",
+				double(below),
+				double(top),
+				double(below),
+				double(top),
+				double(top)
+			);
+			for (const std::string &line : gaps)
+				std::printf("%s\n", line.c_str());
+			std::printf(
+				"\n### U4: Mend 1 s after the first tear (ladder: mass %g), then one step\n\n| solver | "
+				"ticks | mend "
+				"| tick | mended | skipped | pieces before, mended, after | fastest before | fastest after "
+				"| kick | moved | torn again |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+				double(top)
+			);
+			// The ladder's top rung, then the `tear` scenario (run 3 s), whose
+			// specks fly far under either solver.
+			for (const bool ladder : {true, false})
+				for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
+					for (const int rate : {60, 30})
+						for (const bool nearOnly : {false, true}) {
+							Options o = ladder ? base : Options{};
+							o.Scenario = ladder ? "ladder" : "tear";
+							o.Solver = solver;
+							o.Rate = rate;
+							if (ladder) o.BallMass = top;
+							// The tear ends half a second after its ball is through,
+							// too soon for the wait.
+							if (!ladder) o.Ticks = 3 * rate;
+							const char *how = ladder ? (nearOnly ? "ladder, near only" : "ladder, all")
+													 : (nearOnly ? "tear, near only" : "tear, all");
+							PrintMend(o, how, ProbeMend(o, 1.0f, nearOnly));
+						}
+			std::printf("\n### Specks the `tear` scenario leaves (today's coupling, its own settings)\n\n");
+			PrintRungHeader();
+			for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
+				for (const int rate : {60, 30}) {
+					Options o;
+					o.Scenario = "tear";
+					o.Solver = solver;
+					o.Rate = rate;
+					PrintRung(o, RunRung(o));
+				}
+		}
+
 		bool Flag(const char *arg, const char *name) {
 			return std::strcmp(arg, name) == 0;
 		}
@@ -743,7 +959,7 @@ scenarios: catch fling trampoline slingshot tear free swing
 		Options options;
 		int every = 0;
 		const char *csv = nullptr;
-		bool view = false, table = false, slingTable = false;
+		bool view = false, table = false, slingTable = false, couplingGiven = false;
 		std::string shots;
 		std::vector<std::string> shotScenes{"catch", "fling", "slingshot"};
 		for (int i = 1; i < argc; ++i) {
@@ -768,6 +984,7 @@ scenarios: catch fling trampoline slingshot tear free swing
 			else if (Flag(a, "--ticks"))
 				options.Ticks = std::atoi(next());
 			else if (Flag(a, "--coupling")) {
+				couplingGiven = true;
 				const std::string s = next();
 				options.Coupling = s == "carried"	 ? Coupling::Carried
 								   : s == "subticks" ? Coupling::Subticks
@@ -802,6 +1019,8 @@ scenarios: catch fling trampoline slingshot tear free swing
 				options.Spawn = number();
 			else if (Flag(a, "--pull"))
 				options.Pull = number();
+			else if (Flag(a, "--ball-mass"))
+				options.BallMass = number();
 			else if (Flag(a, "--mode"))
 				options.Mode = std::string(next()) == "spring" ? StretchMode::Spring : StretchMode::Fixed;
 			else if (Flag(a, "--closed"))
@@ -847,6 +1066,15 @@ scenarios: catch fling trampoline slingshot tear free swing
 				return 2;
 			}
 		}
+		// The ladder is judged with the ball carried (P7).
+		const bool ladderShots =
+			!shots.empty() && std::find(shotScenes.begin(), shotScenes.end(), "ladder") != shotScenes.end();
+		if ((options.Scenario == "ladder" || ladderShots) && !couplingGiven)
+			options.Coupling = Coupling::Carried;
+		if (options.Scenario == "ladder" && !options.BallMass && !view && shots.empty()) {
+			PrintLadderTable(options);
+			return 0;
+		}
 		if (table) {
 			PrintTables();
 			return 0;
@@ -881,6 +1109,20 @@ scenarios: catch fling trampoline slingshot tear free swing
 			}
 		}
 		PrintSummary(scene);
+		if (scene.Net.Lattice.TearStretch > 1.0f)
+			std::printf(
+				"peak link %.3f x its rest at tick %d: %.1f%% of the tear limit %g\n",
+				double(scene.Result.PeakLink),
+				scene.Result.PeakTick,
+				double(scene.Result.PeakLink / scene.Net.Lattice.TearStretch * 100.0f),
+				double(scene.Net.Lattice.TearStretch)
+			);
+		// A rung of the ladder also prints its row of the ladder's table (a
+		// second run, with the pieces and specks read).
+		if (scene.Name == "ladder") {
+			PrintRungHeader();
+			PrintRung(options, RunRung(options));
+		}
 		if (pieces.Finds > 1) {
 			std::printf("pieces at the end, found %zu times: ", pieces.Finds);
 			PrintPieces(scene.Net.System(), pieces);

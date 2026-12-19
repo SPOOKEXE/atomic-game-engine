@@ -159,11 +159,9 @@ namespace complexsims {
 		}
 
 		// A soft Spring sheet 10 studs square of 30 by 30 particles held on
-		// its four edges 15 studs up, with weight, and a 1.6 stud ball thrown
-		// down at it from 3 studs over its middle after a second's settling.
-		// It is that high so the ball is caught before the ground: at 5 up a
-		// ball at 40 studs/s reached the toy ground, which took its speed.
-		void BuildTrampoline(Scene &scene, const Options &o) {
+		// its four edges 15 studs up, with weight: the trampoline's and the
+		// ladder's. The ground is at 0.
+		void BuildSheet(Scene &scene, const Options &o) {
 			RigidWorld &world = scene.World;
 			world.Ground = 0.0f;
 			Cloth &sheet = scene.Net;
@@ -184,18 +182,55 @@ namespace complexsims {
 				  deform::LatticeEdge::Right})
 				sheet.Anchors.push_back({-1, AnchorRegion::Edge, edge});
 			sheet.Build(world);
-			const float speed = o.Speed.value_or(40.0f);
 			scene.Out = Vector3(0, 1, 0);
 			scene.Plane = TRAMPOLINE;
+		}
+
+		// The sheet above, and a 1.6 stud ball thrown down at it from 3 studs
+		// over its middle after a second's settling. It is that high so the
+		// ball is caught before the ground: at 5 up a ball at 40 studs/s
+		// reached the toy ground, which took its speed.
+		void BuildTrampoline(Scene &scene, const Options &o) {
+			BuildSheet(scene, o);
+			const float speed = o.Speed.value_or(40.0f), mass = o.BallMass.value_or(1.0f);
 			scene.Result.Speed = speed;
-			scene.Scale = 0.5 * double(speed) * double(speed);
+			scene.Scale = 0.5 * double(mass) * double(speed) * double(speed);
 			scene.ScaleName = "the ball's kinetic energy as thrown";
 			const int settle = o.Rate;
 			scene.SplitFrom = settle;
 			scene.Ticks = settle + 3 * o.Rate;
-			scene.Script = [settle, speed](Scene &s) {
+			scene.Script = [settle, speed, mass](Scene &s) {
 				if (s.Tick == settle)
-					s.Ball = AddBall(s.World, {0, TRAMPOLINE + 3.0f, 0}, 1.6f, {0, -speed, 0});
+					s.Ball = AddBall(s.World, {0, TRAMPOLINE + 3.0f, 0}, 1.6f, {0, -speed, 0}, mass);
+			};
+		}
+
+		// The weight ladder's rung: the sheet above over a floor the cloth
+		// meets too (so a torn scrap lands as in the video, not falls for
+		// ever), StretchStrength `LADDER_STRENGTH` and TearStretch
+		// `LADDER_TEAR` unless told, and after a second's settling a 1.6 stud
+		// ball of `BallMass` let go at rest `LADDER_DROP` studs over the
+		// sheet's middle. It runs long enough to fall and bounce twice at the
+		// toy world's 9.81.
+		void BuildLadder(Scene &scene, const Options &o) {
+			Options with = o;
+			if (!with.TearStretch) with.TearStretch = LADDER_TEAR;
+			if (!with.Strength) with.Strength = LADDER_STRENGTH;
+			// Port: the floor is a box the cloth meets, its top the toy world's
+			// ground plane at 0, which is all the ball meets.
+			AddBlock(scene.World, {0, -0.5f, 0}, {40, 1, 40}, true);
+			BuildSheet(scene, with);
+			const float mass = o.BallMass.value_or(1.0f);
+			const float g = std::max(1e-3f, -scene.World.Gravity.Y);
+			const float fall = std::sqrt(2.0f * LADDER_DROP / g);
+			scene.Scale = double(mass) * double(g) * double(LADDER_DROP);
+			scene.ScaleName = "the ball's drop, m g h";
+			const int settle = o.Rate;
+			scene.SplitFrom = settle;
+			scene.Ticks = settle + int(std::ceil(4.5f * fall * float(o.Rate)));
+			scene.Script = [settle, mass](Scene &s) {
+				if (s.Tick == settle)
+					s.Ball = AddBall(s.World, {0, TRAMPOLINE + LADDER_DROP, 0}, 1.6f, {}, mass);
 			};
 		}
 
@@ -361,9 +396,14 @@ namespace complexsims {
 
 	const std::vector<std::string> &ScenarioNames() {
 		static const std::vector<std::string> names{
-			"catch", "fling", "trampoline", "slingshot", "tear", "free", "swing"
+			"catch", "fling", "trampoline", "ladder", "slingshot", "tear", "free", "swing"
 		};
 		return names;
+	}
+
+	const std::vector<float> &LadderMasses() {
+		static const std::vector<float> masses{0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
+		return masses;
 	}
 
 	Scene MakeScene(const Options &options) {
@@ -376,6 +416,8 @@ namespace complexsims {
 			BuildNet(scene, scene.Opt, true);
 		else if (name == "trampoline")
 			BuildTrampoline(scene, scene.Opt);
+		else if (name == "ladder")
+			BuildLadder(scene, scene.Opt);
 		else if (name == "slingshot")
 			BuildSlingshot(scene, scene.Opt);
 		else if (name == "tear")
@@ -501,6 +543,15 @@ namespace complexsims {
 			if (l < built.size() && built[l] > 0.0f)
 				sample.MaxStretchBuilt = std::max(sample.MaxStretchBuilt, length / built[l]);
 		}
+		TornBefore.resize(system.Links.size(), 0);
+		for (size_t l = 0; l < system.Links.size(); ++l) {
+			const deform::Link &link = system.Links[l];
+			const bool counted = !TornBefore[l] && link.Kind != deform::LinkKind::Tether && link.Rest > 0.0f;
+			TornBefore[l] = link.Torn;
+			if (!counted) continue;
+			const float length = (system.Positions[link.B] - system.Positions[link.A]).Magnitude();
+			sample.PeakLink = std::max(sample.PeakLink, length / link.Rest);
+		}
 		for (const auto &[particle, target] : Net.HeldTargets())
 			sample.AnchorDrift =
 				std::max(sample.AnchorDrift, (system.Positions[particle] - target).Magnitude());
@@ -524,6 +575,10 @@ namespace complexsims {
 		Summary &r = Result;
 		r.MaxStretch = std::max(r.MaxStretch, sample.MaxStretch);
 		r.MaxStretchBuilt = std::max(r.MaxStretchBuilt, sample.MaxStretchBuilt);
+		if (sample.PeakLink > r.PeakLink) {
+			r.PeakLink = sample.PeakLink;
+			r.PeakTick = sample.Tick;
+		}
 		r.AnchorDrift = std::max(r.AnchorDrift, sample.AnchorDrift);
 		r.Torn = sample.Torn;
 		if (r.FirstTear < 0 && sample.Torn > 0) r.FirstTear = sample.Tick;

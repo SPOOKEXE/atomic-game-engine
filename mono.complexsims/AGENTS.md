@@ -13,6 +13,8 @@ world. README.md has the scenarios, flags and measured numbers.
   (`Cloth.cpp`), the toy rigid world, the scenarios, the CLI and the viewer.
   `Pieces.cpp` is the cloth pieces plan's finder (PS1). It runs from outside
   the port, after each tick that tore, so it needs no hook in `Cloth.cpp`.
+  `Ladder.cpp` is its weight ladder and Mend probe (PS2). The probe writes
+  torn links whole through a `const_cast`, because the port has no Mend.
 - `tests/`: a Catch2 suite of the scenarios.
 
 ## Rules

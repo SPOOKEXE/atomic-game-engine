@@ -105,6 +105,7 @@ their size, held or free, and id.
 | catch | the engine's catch net (ThrowIntoNet): a ball of mass 1 thrown at 15 (or `--speed`) into a Fixed net |
 | fling | P14's sheet: Spring, strength 1, mass 1, SpringDamping 0, held on four sides, closed, weightless, no floor |
 | trampoline | a 10 x 10 Spring sheet at y = 15, ball thrown down at 40 from y = 18, ground at 0 |
+| ladder | the trampoline's sheet at StretchStrength 20 and TearStretch 3.55, over a floor the cloth meets; a ball of `--ball-mass` (1) let go at rest 20 studs over it; see "Weight ladder" |
 | slingshot | a Spring band 4 x 1.6 (mass 1) held at both ends; a handle pulls the pouch until each side is `--pull` x (default 3) its rest, a 1 stud ball (mass 1) is seated in the V at rest, a quarter second later the pouch lets go |
 | tear | the engine's tear test: TearStretch 1.35, an anchored ball driven at 80 |
 | free | an unanchored Fixed 4 x 4 sheet (mass 2.89), weightless, a ball of mass 5 at 10, 8 substeps; also prints the engine's bare-particle free sheet probe |
@@ -115,6 +116,7 @@ Every scenario has an energy window and a scale for its split:
 | name | window from | scale |
 |---|---|---|
 | catch, fling, trampoline, free | the throw | the ball's kinetic energy as thrown |
+| ladder | the drop | the ball's drop, m x 9.81 x 20 |
 | slingshot | the release | the band's elastic energy at the start of the release step |
 | tear | the drive | what the driven ball put in: the remainders of the steps the meter cannot judge, by difference |
 | swing | tick 0 | the sheet's mass x 196.2 x the 2 studs its centre can fall (392.4) |
@@ -144,7 +146,8 @@ nice -n 19 ionice -c3 cmake --build .cache/build/complexsims -j 4
 - Stage toggles: `--no-limit` (no stretch limit), `--no-tethers`, `--closed`,
   `--weightless`, `--floor`, `--held-below`, `--unmetered`.
 - Ball: `--speed`, `--spawn D` (how far in front of the net it is made),
-  `--pull P` (slingshot), `--ghost-ball` (the ball passes through the cloth).
+  `--pull P` (slingshot), `--ghost-ball` (the ball passes through the cloth),
+  `--ball-mass M` (trampoline, ladder).
 - Output: `--every N` (a row every N ticks, marked "not judged" where the meter
   could not judge it), `--csv FILE` (every tick), `--table` (all the tables
   below, about a minute), `--sling-table` (only the slingshot's, about 5 s).
@@ -178,6 +181,9 @@ anchors in cyan. When a cloth tears into more than one piece, each piece but
 the largest gets its own colour, and the panel shows the piece count and the
 finder's last time ("colour pieces" turns the colours off).
 
+The panel also shows "fabric stretch: % of tear limit" (the video's HUD, from
+`PeakLink`) on a cloth that can tear, and the ball's mass.
+
 `--shots DIR` renders the viewer offscreen into PNGs, one per scene, at the tick
 of most stretch after the throw, and for the slingshot also at its exit tick. A
 scene that tears is also saved as `NAME-pieces`, a sixth of a second after its
@@ -189,10 +195,76 @@ SDL_VIDEODRIVER=offscreen .cache/build/complexsims/complexsims_lab \
   --shots .cache/complexsims-shots --shot-scenes catch,fling,slingshot
 ```
 
+A ladder rung is saved as `ladder-massM` (with `-vbd` or `-30` when so) at its
+peak, `-apex` at the top of its first bounce, and, when it tears, `-through`
+on the tick the ball is 5 studs under every held particle, then `-pieces` and
+`-end` as above.
+
 The window itself has not been opened in testing; only the offscreen path has
 been checked.
 
+## Weight ladder (`lab/Ladder.cpp`)
+
+PS2 of `docs/system-plans/cloth-pieces.md`. `complexsims_lab ladder` prints
+the ladder's table under XPBD and VBD at 60 and 30 ticks (about a minute);
+`complexsims_lab ladder --ball-mass 16` runs one rung and prints its row. The
+ladder takes the carried coupling unless `--coupling` says otherwise (P7 is
+judged carried).
+
+The user's video drops 1, 2, 4, 8, 16 and 32 kg onto a round trampoline and
+only the 32 tears. The plan's ladder is masses 1 to 16 with only the 16
+tearing, so a rung's mass is the video's kg / 2: 0.5, 1, 2, 4, 8, 16. The
+sheet is square and held on all four edges. The lattice builder makes only
+rectangular grids (`Lattice.hpp`), so a round rim is not possible without a
+change to the builder.
+
+`RunRung` runs a scene with a `PieceWatch` on and reads:
+
+- peak: the longest link of any kind a tear reads (all but tethers) over its
+  rest, among links that were whole as the tick began. So the tick that tears
+  still shows the links it tore (`Sample::PeakLink`).
+- of tear limit: peak / TearStretch, the plan's `StretchShare` (K22). A slack
+  sheet reads 1 / TearStretch on this scale.
+- strain share: (peak - 1) / (TearStretch - 1), which reads 0 at rest. The
+  video's HUD shows 8% for its lightest ball, so it most likely uses this
+  form. This is a guess from one number.
+- apexes: each top of the ball's rise after a bounce, as its centre's height
+  over the sheet's plane over the 20 studs it was let go from. A turn inside
+  the dip is not counted.
+- 5 under after: the time from the first tear until the ball's centre is 5
+  studs under every particle of every held piece. The plan's "5 studs below
+  the sheet plane" alone is met inside the dip, because the mass 16 ball
+  sinks 6 studs into an untorn sheet.
+- rim whole: every anchored particle is in one piece, and that piece is held.
+- specks: free single particles (every link round them torn). Each one's
+  speed as it came free, the fastest it went after, and how far it was from
+  where it came free at the end.
+
+`ProbeMend` is U4: it tears, waits, sets every torn link whole as the
+engine's Mend does, steps once, and reads the kick (the most a particle's
+speed changed) and how far a particle moved in that step. With `nearOnly` it
+skips links longer than Rest x TearStretch, as PS9 would. Lab: the port has
+no Mend, so the probe writes the links through a `const_cast`. The proper
+hook is a `Cloth::Mend` in `lab/Cloth.cpp`.
+
 ## Tests
+
+`tests/Ladder.cpp` checks P7 of the pieces plan, XPBD and VBD, 60 and 30
+ticks, carried:
+
+- Peaks rise with mass. Every rung keeps the rim whole and leaves no specks.
+- Rungs 0.5 to 8 never tear and stay one piece. The ball comes back to half
+  its drop or more under XPBD. Under VBD it only has to bounce above the
+  plane: VBD comes back to 0.31 to 0.39, so P7's rebound fails there (see
+  "Weight ladder" under "Measured").
+- The 16 tears, never comes back up, and is 5 studs under every held particle
+  within 2 s of the first tear.
+- U2: the untorn 16 peaks at least 3% past the 8, and `LADDER_TEAR` lies
+  between them.
+- U4 (`[mend]`), on `tear` run for 3 s: a Mend of every link 1 s after the
+  tear moves a particle faster than 50 studs/s over the step and joins one
+  piece. A Mend that skips links past Rest x TearStretch skips some, changes
+  no speed by more than 50 studs/s, and nothing tears again.
 
 `tests/Pieces.cpp` checks P1 of the pieces plan:
 
@@ -549,6 +621,127 @@ deduced from two separate bests. At 128 x 128 it is over the engine's 50 us
 budget (P2, PS3). In the tear and
 trampoline runs above, one find took 4 to 28 us.
 
+### Weight ladder
+
+Measured with this lab at the PS2 commit (RelWithDebInfo). The lab's copies
+of deform and `Cloth.cpp` were HEAD's. Dropped 20 studs, carried, TearStretch
+3.55, StretchStrength 20. Shares are of the tear limit. Apexes are shares of
+the drop.
+
+| solver | ticks | mass (video kg) | peak x rest | of tear limit | strain share | apexes | torn | 5 under after | pieces at the end |
+|---|---|---|---|---|---|---|---|---|---|
+| XPBD | 60 | 0.5 (1) | 1.279 | 36.0% | 10.9% | 0.69, 0.45 | 0 | | 1 |
+| XPBD | 60 | 1 (2) | 1.408 | 39.7% | 16.0% | 0.80, 0.50 | 0 | | 1 |
+| XPBD | 60 | 2 (4) | 1.611 | 45.4% | 24.0% | 0.85, 0.42 | 0 | | 1 |
+| XPBD | 60 | 4 (8) | 1.995 | 56.2% | 39.0% | 0.89, 0.27 | 0 | | 1 |
+| XPBD | 60 | 8 (16) | 2.374 | 66.9% | 53.9% | 0.88 | 0 | | 1 |
+| XPBD | 60 | 16 (32) | 3.871 | 109.0% | 112.6% | none | 17, first at tick 204 | 0.08 s | 1 (a slit) |
+| XPBD | 30 | 0.5 (1) | 1.278 | 36.0% | 10.9% | 0.69, 0.46 | 0 | | 1 |
+| XPBD | 30 | 1 (2) | 1.392 | 39.2% | 15.4% | 0.81, 0.51 | 0 | | 1 |
+| XPBD | 30 | 2 (4) | 1.596 | 45.0% | 23.4% | 0.85, 0.42 | 0 | | 1 |
+| XPBD | 30 | 4 (8) | 1.995 | 56.2% | 39.0% | 0.89, 0.27 | 0 | | 1 |
+| XPBD | 30 | 8 (16) | 2.377 | 67.0% | 54.0% | 0.89 | 0 | | 1 |
+| XPBD | 30 | 16 (32) | 3.783 | 106.6% | 109.1% | none | 24, first at tick 102 | 0.10 s | 1 (a slit) |
+| VBD | 60 | 0.5 (1) | 1.318 | 37.1% | 12.5% | 0.31, 0.09, 0.01 | 0 | | 1 |
+| VBD | 60 | 1 (2) | 1.471 | 41.4% | 18.5% | 0.35, 0.11, 0.01 | 0 | | 1 |
+| VBD | 60 | 2 (4) | 1.729 | 48.7% | 28.6% | 0.35, 0.10, 0.00 | 0 | | 1 |
+| VBD | 60 | 4 (8) | 2.223 | 62.6% | 48.0% | 0.36, 0.10 | 0 | | 1 |
+| VBD | 60 | 8 (16) | 3.329 | 93.8% | 91.3% | 0.36, 0.10 | 0 | | 1 |
+| VBD | 60 | 16 (32) | 4.338 | 122.2% | 130.9% | none | 37, first at tick 202 | 0.07 s | 2: 896 held, 4 free |
+| VBD | 30 | 0.5 (1) | 1.336 | 37.6% | 13.2% | 0.31, 0.09, 0.01 | 0 | | 1 |
+| VBD | 30 | 1 (2) | 1.456 | 41.0% | 17.9% | 0.34, 0.10, 0.01 | 0 | | 1 |
+| VBD | 30 | 2 (4) | 1.713 | 48.3% | 28.0% | 0.34, 0.10, 0.00 | 0 | | 1 |
+| VBD | 30 | 4 (8) | 2.275 | 64.1% | 50.0% | 0.36, 0.10 | 0 | | 1 |
+| VBD | 30 | 8 (16) | 3.075 | 86.6% | 81.4% | 0.39, 0.11 | 0 | | 1 |
+| VBD | 30 | 16 (32) | 4.790 | 134.9% | 148.6% | none | 37, first at tick 102 | 0.07 s | 2: 896 held, 4 free |
+
+The rim stayed whole and no rung left a speck. The ball is let go at tick 60
+(30 at 30 ticks), so the top rung tears 2.4 s after it is let go.
+
+- Peaks rise with mass on every row. The video's HUD read 8, 9, 20, 23 and 73%
+  for 1 to 16 kg. The lab's strain share for the same rungs is 10.9 to 53.9%
+  under XPBD and 12.5 to 91.3% under VBD. The lab was not tuned to the video.
+- XPBD comes back to 0.69 to 0.89 of the drop on the first bounce. VBD comes
+  back to 0.31 to 0.39 on every rung, so P7's "light balls come back to most
+  of their drop" fails under VBD. The README's catch and fling rows show VBD
+  losing more energy in other scenes too (U20).
+- The tear is small: 17 to 37 links. Once a few links tear, the ball slips
+  through and the sheet lets go of its stretch. XPBD leaves a slit and one
+  piece, VBD a hole and one free 4 particle scrap, which lands on the floor.
+  Neither leaves a flap hanging below the rim: in the XPBD 60 shots the sheet
+  springs back up past its plane within 4 ticks of the tear, then settles
+  nearly flat. TearStretch 3.4, 3.0 and
+  2.6 gave 14 to 31 torn links, and no larger hole.
+
+U2, the untorn peaks of the two top rungs:
+
+| solver | ticks | 8 peak | 16 untorn peak | gap |
+|---|---|---|---|---|
+| XPBD | 60 | 2.374 | 3.865 | 62.8% |
+| XPBD | 30 | 2.377 | 3.824 | 60.9% |
+| VBD | 60 | 3.329 | 5.423 | 62.9% |
+| VBD | 30 | 3.075 | 4.245 | 38.0% |
+
+At the trampoline's StretchStrength 10, each solver had a gap (XPBD 3.496 to
+5.341, VBD 5.734 to 7.156), but no TearStretch was in all four, because
+VBD's 8 at 30 ticks (5.734) peaked above XPBD's 16 at 30 ticks (5.341).
+StretchStrength 20 (the first try) gives one common gap, 3.329 (VBD 60, mass
+8) to 3.824 (XPBD 30, mass 16). 3.55 is near its middle, 6.6% over the one
+and 7.7% under the other. StretchStrength 40 closed the gap again (VBD 8 at
+2.747, XPBD 16 at 2.743, 30 ticks).
+
+U4, Mend 1 s after the first tear, then one step. Moved is the furthest a
+particle went in that step; kick is the most its speed changed:
+
+| scene | solver | ticks | mend | mended | longest x rest | moved | kick | torn again |
+|---|---|---|---|---|---|---|---|---|
+| ladder 16 | XPBD | 60 | all | 17 | 1.65 | 0.39 | 19.6 | 0 |
+| ladder 16 | XPBD | 30 | all | 24 | 1.20 | 0.38 | 18.9 | 0 |
+| ladder 16 | VBD | 60 | all | 37 | 38.78 | 11.32 | 12.8 | 0 |
+| ladder 16 | VBD | 60 | near only | 1 (36 skipped) | 0.00 | 0.16 | 2.6 | 0 |
+| ladder 16 | VBD | 30 | all | 37 | 38.84 | 12.07 | 10.7 | 0 |
+| ladder 16 | VBD | 30 | near only | 1 (36 skipped) | 0.00 | 0.35 | 4.3 | 0 |
+| tear (3 s) | XPBD | 60 | all | 166 | 423.51 | 109.38 | 202.3 | 39 |
+| tear (3 s) | XPBD | 60 | near only | 20 (146 skipped) | 1.35 | 2.24 | 11.8 | 0 |
+| tear (3 s) | XPBD | 30 | all | 168 | 445.28 | 115.20 | 140.6 | 29 |
+| tear (3 s) | XPBD | 30 | near only | 14 (154 skipped) | 1.34 | 4.52 | 9.1 | 0 |
+| tear (3 s) | VBD | 60 | all | 154 | 302.82 | 77.34 | 121.8 | 80 |
+| tear (3 s) | VBD | 60 | near only | 63 (91 skipped) | 1.33 | 1.98 | 5.3 | 0 |
+| tear (3 s) | VBD | 30 | all | 120 | 353.72 | 90.61 | 141.8 | 23 |
+| tear (3 s) | VBD | 30 | near only | 69 (51 skipped) | 1.35 | 4.33 | 7.8 | 0 |
+
+XPBD's ladder tear is a slit with no far link, so its two mends are the same.
+A Mend of every link pulls far cloth across in one step: 77 to 115 studs on
+`tear` (2700 to 6600 studs/s over the step) and the VBD scrap 11 to 12 studs
+up off the floor. On `tear` 23 to 80 of the links tear again, and VBD at 60
+ends with 7 pieces where it had 3. The VBD scrap ends its step at only 10.7
+to 12.8 studs/s, so a speed read at the step's end misses the yank. Skipping
+links past Rest x TearStretch changes no speed by more than 11.8 studs/s and
+nothing tears again. The near-only moved column is mostly the specks' own
+fall (135 studs/s x 1/30 s is 4.5 studs). The "0.00 x rest" link is one
+whose two ends lay on top of each other in the scrap on the floor.
+
+Specks the `tear` scenario leaves (its own 48 or 29 ticks, today's coupling):
+
+| solver | ticks | specks | speed as freed, median (most) | fastest after | furthest flown |
+|---|---|---|---|---|---|
+| XPBD | 60 | 10 | 79.0 (119.4) | 119.4 | 57.8 |
+| XPBD | 30 | 11 | 87.1 (134.1) | 134.1 | 61.2 |
+| VBD | 60 | 2 | 89.7 (89.7) | 89.7 | 38.7 |
+| VBD | 30 | 3 | 84.9 (88.4) | 96.0 | 41.4 |
+
+They come free at about the driven ball's 80 studs/s and then fall at the
+cloth's 196.2. The ladder leaves none at TearStretch 3.55. At 3.0 and at 2.6, VBD's
+16 (60 ticks) left 2 specks, freed at a median 13.9 and 16.4 studs/s.
+
+The plan's rule for scraps is D4: a script calls `DropPiece`, and the engine
+has no limits of its own. The lab cannot apply it: a drop needs the
+collision mask that `Cloth::Step` rebuilds each step and inverse masses that
+`ListPieces` would then read as held, both in `lab/Cloth.cpp`. In the
+engine, a speck draws nothing, because every triangle round it has a torn
+edge (K11, deduced). It still costs its solve and widens the gather box
+(K14). The plan's D7 proposes dropping such pieces at the tear.
+
 ### Free sheet
 
 The `free` scenario is ClothSystem's view of a free Fixed sheet: a lattice that
@@ -592,3 +785,8 @@ unanchored sheet, with or without the carried coupling.
 - The between share and the depth once through depend on the toy rigid world.
 - With `CarryPushed`, VBD ends with the carried speed instead of `Told / dt`,
   which also changes its result; that is a choice made here, not the engine's.
+- The ladder under VBD comes back to only 0.31 to 0.39 of its drop (P7).
+- The ladder's tear is a slit or a small hole, and no flap hangs below the
+  rim as in the video.
+- The lab has no `Cloth::Mend` or `Cloth::DropPiece`. The Mend probe writes
+  the links through a `const_cast`, and specks cannot be dropped.

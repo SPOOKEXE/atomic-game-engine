@@ -4,6 +4,7 @@
 // into pieces, every piece but the largest takes a colour of its own. With
 // shots, it renders offscreen and saves PNGs instead of opening a window.
 
+#include "Ladder.hpp"
 #include "Pieces.hpp"
 #include "Scenarios.hpp"
 
@@ -15,6 +16,7 @@
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlrenderer3.h>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -204,6 +206,10 @@ namespace complexsims {
 				camera.Target = Vector3(0, 9, 0);
 				camera.Pitch = 0.35f;
 				camera.Distance = 30.0f;
+			} else if (name == "ladder") {
+				camera.Target = Vector3(0, 8, 0);
+				camera.Pitch = 0.75f;
+				camera.Distance = 26.0f;
 			} else if (name == "slingshot") {
 				camera.Target = Vector3(0, 2.5f, 0);
 				camera.Yaw = 0.25f;
@@ -321,6 +327,17 @@ namespace complexsims {
 					if (s.HasBall) ImGui::Text("ball speed %8.3f", double(s.BallVelocity.Magnitude()));
 					ImGui::Text("stretch    %8.3f  (most %.3f)", double(s.MaxStretch), double(r.MaxStretch));
 					ImGui::Text("drift      %8.1e  torn %zu", double(s.AnchorDrift), s.Torn);
+					// The video's HUD: the most stretched link a tear reads, as a
+					// share of the tear limit, now and at its peak.
+					const float tear = Current.Net.Lattice.TearStretch;
+					if (tear > 1.0f)
+						ImGui::Text(
+							"fabric stretch %5.1f%% of tear limit (peak %.1f%%)",
+							double(s.PeakLink / tear * 100.0f),
+							double(r.PeakLink / tear * 100.0f)
+						);
+					if (s.HasBall && Current.Ball >= 0)
+						ImGui::Text("ball mass  %g", double(Current.World.Bodies[size_t(Current.Ball)].Mass));
 					ImGui::Text("R this tick %+.3e%s", s.R, s.Judged ? "" : " (not judged)");
 					ImGui::Text(
 						"limit      %s", Current.Net.LimitUsed() > 0.0f ? "on" : "none on this sheet"
@@ -443,8 +460,30 @@ namespace complexsims {
 					if (s.Torn != torn) lastTear = s.Tick;
 					torn = s.Torn;
 				}
+				// A ladder rung is named by its mass (and VBD or a rate other
+				// than 60), and is also shown at its first bounce's top and once
+				// the ball is through.
+				std::string stem = name;
+				std::optional<Rung> rung;
+				if (name == "ladder") {
+					char mass[32];
+					std::snprintf(mass, sizeof(mass), "-mass%g", double(viewer.Opt.BallMass.value_or(1.0f)));
+					stem += mass;
+					if (viewer.Opt.Solver == deform::SolverKind::VBD) stem += "-vbd";
+					if (viewer.Opt.Rate != 60) stem += "-" + std::to_string(viewer.Opt.Rate);
+					rung = RunRung(viewer.Opt);
+					// Its peak is the tear's reading, links of every kind.
+					at = rung->PeakTick;
+				}
 				// The slingshot is also shown as the ball leaves the band.
-				std::vector<std::pair<std::string, int>> saves{{name, at}};
+				std::vector<std::pair<std::string, int>> saves{{stem, at}};
+				if (rung && !rung->ApexTicks.empty())
+					saves.emplace_back(stem + "-apex", rung->ApexTicks.front());
+				if (rung && rung->ThroughAfter >= 0.0f)
+					saves.emplace_back(
+						stem + "-through",
+						rung->FirstTear + int(std::lround(rung->ThroughAfter * float(probe.Opt.Rate)))
+					);
 				if (probe.Result.Sling.ExitTick >= 0)
 					saves.emplace_back(name + "-exit", probe.Result.Sling.ExitTick);
 				// A cloth that tore is also shown in pieces, a sixth of a
@@ -452,9 +491,9 @@ namespace complexsims {
 				// under them), and at its last tick.
 				if (lastTear >= 0) {
 					saves.emplace_back(
-						name + "-pieces", std::min(lastTear + probe.Opt.Rate / 6, probe.Ticks - 1)
+						stem + "-pieces", std::min(lastTear + probe.Opt.Rate / 6, probe.Ticks - 1)
 					);
-					saves.emplace_back(name + "-end", probe.Ticks - 1);
+					saves.emplace_back(stem + "-end", probe.Ticks - 1);
 				}
 				for (const auto &[file, tick] : saves) {
 					viewer.Reset();

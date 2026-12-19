@@ -45,6 +45,8 @@ namespace complexsims {
 		std::optional<float> Strength, NetMass, SpringDamping, Pull, Thickness;
 		// How far in front of the net the ball is made (1.6, as the engine's).
 		std::optional<float> Spawn;
+		// The ball's mass on the trampoline and the ladder (1 unless told).
+		std::optional<float> BallMass;
 		std::optional<int> Substeps, Iterations;
 		std::optional<StretchMode> Mode;
 		// ThrowIntoNet's switches: Damping 1, WindDrag 0, Friction 0; no
@@ -60,6 +62,21 @@ namespace complexsims {
 	// The scenarios `MakeScene` knows, in the order a picker lists them.
 	const std::vector<std::string> &ScenarioNames();
 
+	// The weight ladder (cloth-pieces.md PS2): the trampoline's sheet, and a
+	// ball let go at rest `LADDER_DROP` studs over its plane. The user's video
+	// drops 1, 2, 4, 8, 16 and 32 kg and the 32 tears; the plan's ladder is 1
+	// to 16 with only the 16 tearing, so a rung's mass is the video's kg / 2.
+	constexpr float LADDER_DROP = 20.0f;
+	// The ladder's StretchStrength unless told. At the trampoline's 10 each
+	// solver has a gap between masses 8 and 16, but no TearStretch lies in
+	// both (VBD's 8 peaks above XPBD's 16 at 30 ticks); at 20 one does.
+	constexpr float LADDER_STRENGTH = 20.0f;
+	// The ladder's TearStretch unless told: inside the gap between the
+	// untorn peaks of mass 8 and mass 16 under both solvers and both rates,
+	// 3.329 to 3.824 x rest (README, "Weight ladder").
+	constexpr float LADDER_TEAR = 3.55f;
+	const std::vector<float> &LadderMasses();
+
 	// One tick's readings.
 	struct Sample {
 		int Tick = 0;
@@ -70,6 +87,11 @@ namespace complexsims {
 		// it was built with.
 		float MaxStretch = 1.0f;
 		float MaxStretchBuilt = 1.0f;
+		// Longest link of any kind a tear reads (all but tethers) over its
+		// rest, among those whole as the tick began, so the tick that tears
+		// still shows the links it tore. Over the cloth's TearStretch it is
+		// the share of the tear limit the video's HUD prints.
+		float PeakLink = 1.0f;
 		// Furthest a particle held by a strength 1 anchor is from its target.
 		float AnchorDrift = 0.0f;
 		size_t Torn = 0;
@@ -147,6 +169,9 @@ namespace complexsims {
 		bool Through = false;
 		float MaxStretch = 1.0f;
 		float MaxStretchBuilt = 1.0f;
+		// The most `Sample::PeakLink` read, and on which tick.
+		float PeakLink = 1.0f;
+		int PeakTick = -1;
 		float AnchorDrift = 0.0f;
 		size_t Torn = 0;
 		int FirstTear = -1;
@@ -200,6 +225,10 @@ namespace complexsims {
 		float Dt() const {
 			return 1.0f / float(Opt.Rate);
 		}
+		// The last cloth step's substep: a particle's move over it is its speed.
+		float Substep() const {
+			return LastSubstep;
+		}
 		bool Done() const {
 			return Tick >= Ticks;
 		}
@@ -218,6 +247,8 @@ namespace complexsims {
 		void Finish();
 		// The last cloth step's substep, which turns a particle's move into speed.
 		float LastSubstep = 1.0f / 240.0f;
+		// Which links were torn as the last tick ended, for `PeakLink`.
+		std::vector<uint8_t> TornBefore;
 		void Tally(const ClothStep &step, int stepsPerSecond, Sample &sample);
 		void Measure(Sample &sample);
 	};
