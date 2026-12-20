@@ -78,6 +78,15 @@ namespace engine::deform::detail {
 			else
 				hard(link, stretch);
 		}
+		// Lab (S20): a cap past its knee stores its own spring's energy.
+		for (size_t l = 0; l < system.LinkCaps.size(); ++l) {
+			const ParticleSystem::LinkCap &cap = system.LinkCaps[l];
+			const Link &link = system.Links[l];
+			if (!(cap.Knee > 0.0f) || link.Torn) continue;
+			const double past =
+				std::sqrt(Squared(system.Positions[link.B] - system.Positions[link.A])) - double(cap.Knee);
+			if (past > 0.0) sums.Elastic[size_t(link.Kind)] += past * past / (2.0 * double(cap.Compliance));
+		}
 		// A tether only pulls when longer than its rest.
 		for (const Link &tether : system.Tethers) {
 			if (tether.Torn) continue;

@@ -301,6 +301,15 @@ namespace engine::deform {
 		// started within two thicknesses plus their link length.
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
+		// Lab (cloth-remake.md S20): each link's elastic cap, by link, empty
+		// for none. Past `Knee` studs a capped link stiffens by a second
+		// spring of `Compliance` that only pulls, so it stores what a load
+		// puts in past there and gives it back. A `Knee` of 0 is no cap.
+		struct LinkCap {
+			float Knee = 0.0f;
+			float Compliance = 0.0f;
+		};
+		std::vector<LinkCap> LinkCaps;
 		// The cloth's triangles, for `EdgeCollision`'s face test (a shape
 		// smaller than a cell, a brick, is kept off the faces as well as the
 		// links and particles) and VBD's self contact. A triangle with a torn
@@ -374,7 +383,8 @@ namespace engine::deform {
 		Vector3 LabLocal(const Collider &collider, size_t c, float t, const Vector3 &world) const;
 		Vector3 LabWorld(const Collider &collider, size_t c, float t, const Vector3 &local) const;
 		// Lab only: called at each stage of a substep (a probe; must not write).
-		std::function<void(const ParticleSystem &, std::span<const Collider>, const char *stage, float t)> LabStage;
+		std::function<void(const ParticleSystem &, std::span<const Collider>, const char *stage, float t)>
+			LabStage;
 		// Lab only: the contact loss's fastest way in a collider (a substep's
 		// move), whether each is going out, and the step's numbers.
 		std::vector<float> LabApproach;
@@ -442,6 +452,8 @@ namespace engine::deform {
 		);
 		// One XPBD pass over links, then tethers.
 		void PullLinks(float h2);
+		// Lab (S20): one XPBD pass over `LinkCaps`.
+		void PullCaps(float h2);
 		// Every such pass of a substep at once for each share of a system whose
 		// shares nothing joins, or false where there is but one.
 		bool PullApart(const Settings &settings);
@@ -472,6 +484,7 @@ namespace engine::deform {
 		// Each constraint's multiplier, accumulated over one substep's iterations.
 		std::vector<float> LinkLambdas;
 		std::vector<float> TetherLambdas;
+		std::vector<float> CapLambdas;
 		std::vector<float> VolumeLambdas;
 		std::vector<float> GroupLambdas;
 		std::vector<Vector3> GroupGradients;

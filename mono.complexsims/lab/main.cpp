@@ -41,6 +41,10 @@ It takes the carried coupling unless --coupling says otherwise.
   --bounciness B        --tear T              --elasticity E
   --contact-bounce E    --rest-speed V        S19's contact loss (carried only)
   --strength S          --mass M              --spring-damping R
+  --max-stretch M       S20's elastic cap on a Spring lattice's links, its
+  --cap-knee K          knee K of the way from rest to M (0.5) and its spring
+  --cap-ratio R         R times the link's compliance (0.03)
+  --drop-at Z           the ladder's ball let go Z along z from the middle
   --thickness T         --pull P (slingshot)  --mode fixed|spring
   --spawn D             how far in front of the net the ball is made (1.6)
   --ball-mass M         the ball's mass (trampoline, ladder)
@@ -1014,6 +1018,14 @@ It takes the carried coupling unless --coupling says otherwise.
 				options.Elasticity = number();
 			else if (Flag(a, "--strength"))
 				options.Strength = number();
+			else if (Flag(a, "--max-stretch"))
+				options.MaxStretch = number();
+			else if (Flag(a, "--cap-knee"))
+				options.CapKnee = number();
+			else if (Flag(a, "--cap-ratio"))
+				options.CapRatio = number();
+			else if (Flag(a, "--drop-at"))
+				options.DropAt = number();
 			else if (Flag(a, "--mass"))
 				options.NetMass = number();
 			else if (Flag(a, "--spring-damping"))

@@ -1174,6 +1174,22 @@ namespace engine::deform {
 				if (!link.Torn) pull(link, state.LinkDuals[end->Link], link.Kind == LinkKind::Tether);
 				++end;
 			}
+			// Lab (S20): a capped link past its knee is a second spring that
+			// only pulls, an energy of its own beside the link's dual.
+			if (!LinkCaps.empty())
+				for (const LinkEnd *at = state.LinkEnds.data() + state.LinkStart[i]; at < last; ++at) {
+					const LinkCap &cap = LinkCaps[at->Link];
+					if (!(cap.Knee > 0.0f) || Links[at->Link].Torn) continue;
+					const Vector3 d = Positions[at->Other] - x;
+					const float length = ParticleLength(d);
+					if (length <= cap.Knee || length < 1e-9f) continue;
+					const float stiffness = 1.0f / cap.Compliance;
+					const Vector3 along = d / length;
+					const float tension = stiffness * (length - cap.Knee);
+					force = force + along * tension;
+					hessian.AddOuter(along, stiffness);
+					hessian.AddAcross(along, tension / length);
+				}
 			for (uint32_t k = state.TetherStart[i]; k < state.TetherStart[i + 1]; ++k) {
 				const uint32_t l = state.TetherItems[k];
 				pull(Tethers[l], state.TetherDuals[l], true);

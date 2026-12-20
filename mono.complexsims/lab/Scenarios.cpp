@@ -84,6 +84,9 @@ namespace complexsims {
 			if (o.NetMass) l.Mass = *o.NetMass;
 			if (o.Mode) l.Mode = *o.Mode;
 			if (o.Strength) l.StretchStrength = *o.Strength;
+			if (o.MaxStretch) l.MaxStretch = *o.MaxStretch;
+			if (o.CapKnee) l.CapKnee = *o.CapKnee;
+			if (o.CapRatio) l.CapRatio = *o.CapRatio;
 			if (o.SpringDamping) l.SpringDamping = *o.SpringDamping;
 			s.Solver = o.Solver;
 			s.StretchLimit = o.StretchLimit;
@@ -230,9 +233,10 @@ namespace complexsims {
 			const int settle = o.Rate;
 			scene.SplitFrom = settle;
 			scene.Ticks = settle + int(std::ceil(4.5f * fall * float(o.Rate)));
-			scene.Script = [settle, mass](Scene &s) {
+			const float at = o.DropAt.value_or(0.0f);
+			scene.Script = [settle, mass, at](Scene &s) {
 				if (s.Tick == settle)
-					s.Ball = AddBall(s.World, {0, TRAMPOLINE + LADDER_DROP, 0}, 1.6f, {}, mass);
+					s.Ball = AddBall(s.World, {0, TRAMPOLINE + LADDER_DROP, at}, 1.6f, {}, mass);
 			};
 		}
 

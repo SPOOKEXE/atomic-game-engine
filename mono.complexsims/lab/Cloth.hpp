@@ -19,9 +19,9 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <span>
 #include <map>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace engine::deform::detail {
@@ -95,6 +95,12 @@ namespace complexsims {
 		float SpringDamping = 4.0f;
 		StretchMode Mode = StretchMode::Fixed;
 		bool CollideParticles = true;
+		// Lab (S20): above 1, a Spring lattice's links stiffen past `CapKnee`
+		// of the way from rest to this stretch by a second spring of
+		// `CapRatio` times their compliance.
+		float MaxStretch = 0.0f;
+		float CapKnee = 0.5f;
+		float CapRatio = 0.03f;
 	};
 
 	enum class AnchorRegion : uint8_t { Point, Edge, Corner, All };

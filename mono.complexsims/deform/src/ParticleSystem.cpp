@@ -537,8 +537,9 @@ namespace engine::deform {
 					LabOut.resize(colliders.size(), 1);
 				}
 				// The part's own path this substep, which the drift is on top of.
-				const Vector3 path =
-					collider.From ? (collider.Frame.Position - collider.From->Position) * LabShare : Vector3();
+				const Vector3 path = collider.From
+										 ? (collider.Frame.Position - collider.From->Position) * LabShare
+										 : Vector3();
 				if (length > 1e-9f) {
 					const Vector3 n = pushed / length;
 					const float in = -(carried[c] + path).Dot(n);
@@ -660,9 +661,11 @@ namespace engine::deform {
 		if (Order->LinksReady) Order->Links.Begin(h2);
 		if (Order->TethersReady) Order->Tethers.Begin(h2);
 		predicting.reset();
-		const bool apart = colliders.empty() && Volumes.empty() && Clusters.empty() && PullApart(settings);
+		const bool apart = colliders.empty() && Volumes.empty() && Clusters.empty() && LinkCaps.empty() &&
+						   PullApart(settings);
 		for (int iteration = 0; !apart && iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			PullLinks(h2);
+			if (!LinkCaps.empty()) PullCaps(h2);
 			ProjectShapes(h2);
 			if (LabStage) LabStage(*this, colliders, "links", to);
 			// Contact with shapes inside each iteration, so links and the
@@ -790,6 +793,32 @@ namespace engine::deform {
 		}
 	}
 
+	void ParticleSystem::PullCaps(float h2) {
+		const PhaseTimer timer(Profile, StepPhase::Links);
+		for (size_t l = 0; l < LinkCaps.size(); ++l) {
+			const LinkCap &cap = LinkCaps[l];
+			const Link &link = Links[l];
+			if (!(cap.Knee > 0.0f) || link.Torn) continue;
+			const float wa = Weights[link.A], wb = Weights[link.B];
+			const float w = wa + wb;
+			if (w == 0.0f) continue;
+			const Vector3 d = Positions[link.B] - Positions[link.A];
+			const float length = ParticleLength(d);
+			float &lambda = CapLambdas[l];
+			if (length <= cap.Knee && lambda == 0.0f) continue;
+			if (length < 1e-9f) continue;
+			const float alpha = cap.Compliance / h2;
+			// Only pulls, as a tether, but with a compliance: a spring.
+			const float total =
+				std::min(lambda + (-(length - cap.Knee) - alpha * lambda) / (w + alpha), 0.0f);
+			const float dl = total - lambda;
+			lambda = total;
+			const Vector3 correction = d * (dl / length);
+			Positions[link.A] = Positions[link.A] - correction * wa;
+			Positions[link.B] = Positions[link.B] + correction * wb;
+		}
+	}
+
 	uint32_t ParticleSystem::NextLocalPass() {
 		FaceLocal.resize(Positions.size());
 		LocalPasses.resize(Positions.size(), 0);
@@ -867,10 +896,12 @@ namespace engine::deform {
 	}
 
 	// Lab only: see the header.
-	Vector3 ParticleSystem::LabLocal(const Collider &collider, size_t c, float t, const Vector3 &world) const {
+	Vector3
+	ParticleSystem::LabLocal(const Collider &collider, size_t c, float t, const Vector3 &world) const {
 		return Standing(collider, ColliderTurns, c, t).PointToObjectSpace(world - ColliderShoves[c]);
 	}
-	Vector3 ParticleSystem::LabWorld(const Collider &collider, size_t c, float t, const Vector3 &local) const {
+	Vector3
+	ParticleSystem::LabWorld(const Collider &collider, size_t c, float t, const Vector3 &local) const {
 		return Standing(collider, ColliderTurns, c, t).PointToWorldSpace(local) + ColliderShoves[c];
 	}
 
@@ -936,6 +967,7 @@ namespace engine::deform {
 	void ParticleSystem::ResetMultipliers() {
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
+		CapLambdas.assign(LinkCaps.size(), 0.0f);
 		VolumeLambdas.assign(Volumes.size(), 0.0f);
 		GroupLambdas.assign(VolumeGroups.size(), 0.0f);
 		GroupGradients.assign(Positions.size(), Vector3());
@@ -1666,7 +1698,8 @@ namespace engine::deform {
 						if (height * sign >= radius + reach || height * sign < -crossing) continue;
 						const Vector3 v2 = point - p[0];
 						const float d20 = v2.Dot(v0), d21 = v2.Dot(v1);
-						const float v = (d11 * d20 - d01 * d21) / spread, u = (d00 * d21 - d01 * d20) / spread;
+						const float v = (d11 * d20 - d01 * d21) / spread,
+									u = (d00 * d21 - d01 * d20) / spread;
 						if (1.0f - v - u <= 0.0f || v <= 0.0f || u <= 0.0f) continue;
 						const float gap = radius + reach - height * sign;
 						if (gap > most) most = gap, best = pi;

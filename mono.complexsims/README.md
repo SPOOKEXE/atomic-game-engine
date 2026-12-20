@@ -147,7 +147,10 @@ nice -n 19 ionice -c3 cmake --build .cache/build/complexsims -j 4
   `--weightless`, `--floor`, `--held-below`, `--unmetered`.
 - Ball: `--speed`, `--spawn D` (how far in front of the net it is made),
   `--pull P` (slingshot), `--ghost-ball` (the ball passes through the cloth),
-  `--ball-mass M` (trampoline, ladder).
+  `--ball-mass M` (trampoline, ladder), `--drop-at Z` (the ladder's ball let
+  go Z studs along z from the sheet's middle, toward a held edge at 5).
+- S20's elastic cap (see "Elastic cap"): `--max-stretch M`,
+  `--cap-knee K` (0.5), `--cap-ratio R` (0.03).
 - Output: `--every N` (a row every N ticks, marked "not judged" where the meter
   could not judge it), `--csv FILE` (every tick), `--table` (all the tables
   below, about a minute), `--sling-table` (only the slingshot's, about 5 s).
@@ -247,6 +250,43 @@ skips links longer than Rest x TearStretch, as PS9 would. Lab: the port has
 no Mend, so the probe writes the links through a `const_cast`. The proper
 hook is a `Cloth::Mend` in `lab/Cloth.cpp`.
 
+## Elastic cap (S20)
+
+`ParticleSystem::LinkCaps`, as in the engine, where a Spring lattice's
+`MaxStretch` sets it with `K` 0.5 and `R` 0.03 (cloth-remake.md S20): with
+`--max-stretch M` above 1, each Stretch, Shear and Bend link of a Spring
+lattice stiffens past a knee `K` of the way from rest to `M` by a second
+spring of `R` times its compliance that only pulls (a tether with a
+compliance), so the link's energy is piecewise quadratic and what a load puts
+in past the knee is stored and given back. XPBD solves it in a pass of its
+own after the links each iteration (`PullCaps`); VBD adds it to each
+particle's Newton step as an energy beside the link's dual; the meter counts
+it with the link's kind. The tests' pick is `M` 3, `K` 0.5, `R` 0.03.
+
+Ladder, never tearing, `--tear 0`, the 16 at the middle, carried (peak x
+rest, first apex as a share of the drop, R over the window as a share of the
+drop) [M]:
+
+| cap | XPBD 60 | XPBD 30 | VBD 60 | VBD 30 |
+|---|---|---|---|---|
+| none | 3.865, 0.88, -0.101 | 3.824, 0.88, -0.101 | 5.423, 0.44, -0.858 | 4.245, 0.41, -0.844 |
+| M 3, K 0.5, R 0.01 | 2.587, 0.93 | 2.590, 0.93 | 2.074, 0.41 | 2.059, 0.47 |
+| M 3, K 0.5, R 0.03 | 2.606, 0.94, -0.072 | 2.608, 0.94, -0.074 | 2.240, 0.36, -0.616 | 2.247, 0.39, -0.649 |
+| M 3, K 0.5, R 0.1 | 2.666, 0.93 | 2.642, 0.92 | 2.601, 0.36 | 2.571, 0.37 |
+| M 3, K 0.75, R 0.03 | 3.175, 0.89 | 3.168, 0.89 | 2.733, 0.46 | 2.703, 0.45 |
+| M 3, K 0.75, R 0.1 | 3.197, 0.89 | 3.187, 0.89 | 2.956, 0.46 | 2.960, 0.46 |
+
+At K 0.75 XPBD passes `M`. With `R` 0.03 every rung 0.5 to 16 stays under 3
+(XPBD 1.279 to 2.606, VBD 1.318 to 2.247) and XPBD's first apexes are 0.69 to
+0.94 [M]. Off the middle the cap gives less back: dropped 3 studs toward a
+held edge the 16 comes back to 0.54 (XPBD) and 0.22 (VBD) capped against 0.64
+and 0.36 uncapped, 4 studs 0.33 and 0.14 against 0.46 and 0.27 [M]. Dropped on
+the held edge itself (z 5) XPBD throws the ball out at about 500 studs/s with
+`R` +1000 of the drop, capped or not [M]: a fault of the carry against a held
+edge, not the cap's. The cap's one step remainder reaches +0.04 (60 ticks) and
++0.07 (30) of the drop under XPBD where uncapped it reaches +0.03 and +0.014;
+summed over the window it is a loss.
+
 ## Spring trampoline bricks (`lab/Bricks.cpp`, S19)
 
 `complexsims_bricks` fires the engine's `FireAtTrampoline` bricks (0.6 x 0.3
@@ -276,6 +316,9 @@ ticks, carried:
   within 2 s of the first tear.
 - U2: the untorn 16 peaks at least 3% past the 8, and `LADDER_TEAR` lies
   between them.
+- S20 (`[cap]`): the 16 untorn peaks over 3 uncapped and under 3 with the
+  cap at 3 (K 0.5, R 0.03), never tears, keeps the rim, and comes back to
+  half its drop or more under XPBD (above 0.3 under VBD).
 - U4 (`[mend]`), on `tear` run for 3 s: a Mend of every link 1 s after the
   tear moves a particle faster than 50 studs/s over the step and joins one
   piece. A Mend that skips links past Rest x TearStretch skips some, changes

@@ -43,6 +43,11 @@ namespace complexsims {
 		bool Metered = true;
 		std::optional<float> Speed, Damping, WindDrag, Friction, Bounciness, TearStretch, Elasticity;
 		std::optional<float> Strength, NetMass, SpringDamping, Pull, Thickness;
+		// S20's elastic cap (`LatticeSpec::MaxStretch`, `CapKnee`, `CapRatio`).
+		std::optional<float> MaxStretch, CapKnee, CapRatio;
+		// Lab (S20): the ladder's ball let go this far along z from the
+		// sheet's middle (0), toward a held edge at 5.
+		std::optional<float> DropAt;
 		// `ClothSettings::ContactBounce` and `RestSpeed` (S19), carried only.
 		std::optional<float> ContactBounce, RestSpeed;
 		// How far in front of the net the ball is made (1.6, as the engine's).

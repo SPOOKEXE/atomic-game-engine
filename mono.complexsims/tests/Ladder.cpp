@@ -122,3 +122,39 @@ TEST_CASE(
 	CHECK(near.Retorn == 0);
 	CHECK(near.PiecesMended == near.PiecesBefore);
 }
+
+TEST_CASE(
+	"an elastic cap holds the never-tearing ladder under its MaxStretch and gives the heaviest ball back",
+	"[ladder][cap]"
+) {
+	// cloth-remake.md S20: the top rung on a sheet that never tears, with
+	// and without a cap at 3 x rest (knee half way, cap spring 0.03 of each
+	// link's compliance), the lab's pick.
+	const SolverKind solver = GENERATE(SolverKind::XPBD, SolverKind::VBD);
+	const int rate = GENERATE(60, 30);
+	INFO((solver == SolverKind::VBD ? "VBD" : "XPBD") << " at " << rate << " ticks");
+	Options o = OnLadder(solver, rate, LadderMasses().back());
+	o.TearStretch = 0.0f;
+	const Rung open = RunRung(o);
+	o.MaxStretch = 3.0f;
+	o.CapKnee = 0.5f;
+	o.CapRatio = 0.03f;
+	const Rung capped = RunRung(o);
+	INFO(
+		"uncapped peak " << open.PeakLink << ", capped " << capped.PeakLink << ", first apex "
+						 << (capped.Apexes.empty() ? 0.0f : capped.Apexes[0])
+	);
+	// Uncapped it passes 3 (3.82 to 5.42 measured); capped it stays under,
+	// 2.61 (XPBD) and 2.25 (VBD).
+	CHECK(open.PeakLink > 3.0f);
+	CHECK(capped.PeakLink < 3.0f);
+	CHECK(capped.Torn == 0);
+	CHECK(capped.RimWhole);
+	REQUIRE_FALSE(capped.Apexes.empty());
+	// What the cap takes it gives back: XPBD 0.94 of the drop (0.88
+	// uncapped). VBD comes back to 0.36 to 0.39 as it does uncapped.
+	if (solver == SolverKind::XPBD)
+		CHECK(capped.Apexes.front() >= 0.5f);
+	else
+		CHECK(capped.Apexes.front() > 0.3f);
+}

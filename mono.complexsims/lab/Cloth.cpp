@@ -348,6 +348,18 @@ namespace complexsims {
 		const bool retether =
 			!State.Tuned || Lattice.Mode != State.Mode || (resized && Lattice.Mode == StretchMode::Fixed);
 		deform::ApplyMaterial(State.System, grid, material);
+		// Lab (S20): the elastic cap, from each link's new rest and compliance.
+		deform::ParticleSystem &system = State.System;
+		system.LinkCaps.clear();
+		if (Lattice.Mode == StretchMode::Spring && Lattice.MaxStretch > 1.0f) {
+			system.LinkCaps.assign(system.Links.size(), {});
+			const float knee = 1.0f + Lattice.CapKnee * (Lattice.MaxStretch - 1.0f);
+			for (uint32_t l = grid.FirstLink; l < grid.EndLink; ++l) {
+				const deform::Link &link = system.Links[l];
+				if (link.Kind == deform::LinkKind::Tether || link.Kind == deform::LinkKind::Seam) continue;
+				system.LinkCaps[l] = {link.Rest * knee, link.Compliance * Lattice.CapRatio};
+			}
+		}
 		State.Material = material;
 		State.Mode = Lattice.Mode;
 		State.Tuned = true;
@@ -492,7 +504,8 @@ namespace complexsims {
 			if (fastest > 0.0f && state.LastSubstep > 0.0f)
 				for (size_t i = 0; i < system.Positions.size(); ++i)
 					fastest = std::max(
-						fastest, (system.Positions[i] - system.Previous[i]).Magnitude() * (dt / state.LastSubstep)
+						fastest,
+						(system.Positions[i] - system.Previous[i]).Magnitude() * (dt / state.LastSubstep)
 					);
 			const float most = cell * Settings.FastShare;
 			if (fastest > most * float(settings.Substeps))
