@@ -1348,7 +1348,10 @@ TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[de
 		for (size_t p = 0; p < particles->Positions.size(); ++p)
 			if (particles->Pieces[p] != held && particles->Pieces[p] != deform::NO_PIECE)
 				add(particles->Pieces[p], particles->Positions[p]);
-		for (const core::Vector3 &at : deform::ParticlesOf(store, scrap)->Positions)
+		// The span is copied out first: a range-for over a member of the
+		// temporary optional would read it after the optional is gone.
+		const std::span<const core::Vector3> loose = deform::ParticlesOf(store, scrap)->Positions;
+		for (const core::Vector3 &at : loose)
 			add(deform::NO_PIECE, at);
 		size_t near = 0;
 		for (const ecs::Entity shelf : shelves) {
@@ -1373,9 +1376,11 @@ TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[de
 		if (gathered > untorn + 1 + near) ++over;
 		near = nearScrap();
 		mostNear = std::max(mostNear, near);
-		for (const ecs::Entity sheet : {wall.Net, scrap})
-			for (const core::Vector3 &at : deform::ParticlesOf(store, sheet)->Positions)
+		for (const ecs::Entity sheet : {wall.Net, scrap}) {
+			const std::span<const core::Vector3> positions = deform::ParticlesOf(store, sheet)->Positions;
+			for (const core::Vector3 &at : positions)
 				lowest = std::min(lowest, at.Y);
+		}
 	}
 	core::FrameGraph::SetEnabled(false);
 	INFO(
@@ -2315,7 +2320,8 @@ namespace {
 			const auto began = std::chrono::steady_clock::now();
 			scheduler.Tick(store, dt);
 			if (tick < FIRING)
-				fired.Firing += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+				fired.Firing +=
+					std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
 			const auto particles = deform::ParticlesOf(store, sheet);
 			if (!particles) continue;
 			const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
@@ -2463,7 +2469,8 @@ TEST_CASE("trampoline probe: Spring bricks and heaps by solver and rate", "[.][t
 	if (std::getenv("MONO_TRAMPOLINE_HEAP_ONLY") == nullptr) {
 		const Fired fired = FireAtTrampoline(solver, scene::ClothStretchMode::Spring, hz, bounciness);
 		std::printf(
-			"| fired | %s | %d | %g | through %d | stretch %.3f | heap %.3f | back %d of %d | step %.0f us |\n",
+			"| fired | %s | %d | %g | through %d | stretch %.3f | heap %.3f | back %d of %d | step %.0f us "
+			"|\n",
 			named != nullptr ? named : "XPBD",
 			hz,
 			double(bounciness),
