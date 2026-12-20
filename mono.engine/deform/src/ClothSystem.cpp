@@ -629,27 +629,60 @@ namespace engine::deform {
 			return tear;
 		}
 
+		// The stretch a link of `slot` may take before `ShowStress` draws it
+		// red: the group's TearStretch when it tears, else the lattice's
+		// MaxStretch when set, else twice its rest.
+		float TintLimit(const LatticeSlot &slot, float tear) {
+			if (tear > 0.0f) return tear;
+			return slot.MaxStretch > 1.0f ? slot.MaxStretch : 2.0f;
+		}
+
 		// Each particle's most stretched whole link in `state`, as `StretchOf`
 		// reads one: its length over Rest times the group's TearStretch, or
-		// over Rest when none tears.
-		std::vector<float> ParticleStretches(const ecs::Store &store, const GroupState &state) {
+		// over Rest when none tears. With `tints`, each particle's largest
+		// strain past rest over the strain `TintLimit` allows, from the same
+		// links: (length / Rest - 1) / (limit - 1), 0 at rest and under, 1 at
+		// the limit, the share `StressTint` paints.
+		std::vector<float> ParticleStretches(
+			const ecs::Store &store, const GroupState &state, std::vector<float> *tints = nullptr
+		) {
 			const ParticleSystem &system = state.System;
 			const float tear = TearStretchOf(store, state);
 			const float limit = tear > 0.0f ? tear : 1.0f;
 			std::vector<float> most(system.Positions.size(), 0.0f);
+			// Each particle's allowed strain (limit - 1), by its lattice.
+			std::vector<float> allowed;
+			if (tints != nullptr) {
+				tints->assign(system.Positions.size(), 0.0f);
+				allowed.assign(system.Positions.size(), 1.0f);
+				for (const LatticeSlot &slot : state.Lattices) {
+					const uint32_t end = std::min<uint32_t>(
+						slot.Grid.First + slot.Grid.Columns * slot.Grid.Rows, uint32_t(allowed.size())
+					);
+					std::fill(
+						allowed.begin() + slot.Grid.First, allowed.begin() + end, TintLimit(slot, tear) - 1.0f
+					);
+				}
+			}
 			for (const Link &link : system.Links) {
 				if (link.Torn || link.Kind == LinkKind::Tether || !(link.Rest > 0.0f)) continue;
-				const float share =
-					(system.Positions[link.B] - system.Positions[link.A]).Magnitude() / (link.Rest * limit);
+				const float length = (system.Positions[link.B] - system.Positions[link.A]).Magnitude();
+				const float share = length / (link.Rest * limit);
 				most[link.A] = std::max(most[link.A], share);
 				most[link.B] = std::max(most[link.B], share);
+				if (tints == nullptr) continue;
+				// A seam between two lattices takes the stricter of their limits.
+				const float strain = (length / link.Rest - 1.0f) / std::min(allowed[link.A], allowed[link.B]);
+				(*tints)[link.A] = std::max((*tints)[link.A], strain);
+				(*tints)[link.B] = std::max((*tints)[link.B], strain);
 			}
 			return most;
 		}
 
-		// A stretch share's tint for `ShowStress`, as an EditableMesh Colour
-		// record (red, green, blue, transparency): white at 0, ShowParticles'
-		// pinned red at 1 and past it.
+		// A strain share's tint for `ShowStress` (`ParticleStretches`'
+		// `tints`), as an EditableMesh Colour record (red, green, blue,
+		// transparency): white at 0 and under, ShowParticles' pinned red at 1
+		// and past it.
 		std::array<float, 4> StressTint(float share) {
 			const float t = share > 0.0f ? std::min(share, 1.0f) : 0.0f;
 			const core::Color3 red = detail::Colour(detail::ParticleLook::Pinned);
@@ -659,10 +692,11 @@ namespace engine::deform {
 
 		// Draws each lattice; with `particles`, each particle as a sphere of
 		// `thickness` too, and with `stress` its sheets tinted by each
-		// particle's stretch share (`StressTint`). Off, no colour is written
+		// particle's strain share (`StressTint`). Off, no colour is written
 		// but the one white write that clears a tint drawn before.
 		void Publish(ecs::Store &store, GroupState &state, bool particles, float thickness, bool stress) {
-			const std::vector<float> shares = stress ? ParticleStretches(store, state) : std::vector<float>();
+			std::vector<float> shares;
+			if (stress) (void)ParticleStretches(store, state, &shares);
 			std::vector<detail::ParticleLook> looks;
 			if (particles) {
 				const ParticleSystem &system = state.System;

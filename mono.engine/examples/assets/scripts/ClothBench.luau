@@ -1833,8 +1833,8 @@ local function LadderStation(): ((number) -> ())?
 	end
 	local group = Group("Ladder")
 	group.PushParts = true
-	-- Each vertex tinted from white toward red by its most stretched link's
-	-- share of the tear limit, as GetStretch reads it; only the picture changes.
+	-- Each vertex tinted from white at rest toward red as its most stretched
+	-- link nears the tear limit; only the picture changes.
 	group.ShowStress = true
 	group.Substeps = 12
 	group.Iterations = 3

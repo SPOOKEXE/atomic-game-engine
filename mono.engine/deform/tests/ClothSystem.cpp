@@ -270,7 +270,7 @@ TEST_CASE(
 }
 
 namespace {
-	// The ShowStress tint of a stretch share, worked out here: white at 0,
+	// The ShowStress tint of a strain share, worked out here: white at 0,
 	// ShowParticles' pinned red (1, 0.15, 0.15) at 1 and past it.
 	core::Color3 Tint(float share) {
 		const float t = std::clamp(share, 0.0f, 1.0f);
@@ -283,6 +283,23 @@ namespace {
 		return std::max(
 			{std::abs(colour.R - tint.R), std::abs(colour.G - tint.G), std::abs(colour.B - tint.B)}
 		);
+	}
+
+	// Each particle's ShowStress share, worked out here from the links the
+	// last step left: its whole links' largest (length / Rest - 1) /
+	// (`limit` - 1), the stretch the tint reaches red at.
+	std::vector<float> Strains(const ecs::Store &store, ecs::Entity lattice, float limit) {
+		const auto particles = deform::ParticlesOf(store, lattice);
+		REQUIRE(particles);
+		std::vector<float> strains(particles->Positions.size(), 0.0f);
+		for (const deform::Link &link : deform::LinksOf(store, lattice)) {
+			if (link.Torn || link.Kind == deform::LinkKind::Tether || !(link.Rest > 0.0f)) continue;
+			const float length = (particles->Positions[link.B] - particles->Positions[link.A]).Magnitude();
+			const float strain = (length / link.Rest - 1.0f) / (limit - 1.0f);
+			strains[link.A] = std::max(strains[link.A], strain);
+			strains[link.B] = std::max(strains[link.B], strain);
+		}
+		return strains;
 	}
 
 	// Whether a presented step changed the mesh only by patching vertex
@@ -332,11 +349,11 @@ TEST_CASE(
 		return worst;
 	};
 	world.Run(1, true);
-	std::vector<float> shares = deform::StretchOf(world.Store, world.Lattice);
+	std::vector<float> shares = Strains(world.Store, world.Lattice, 1.5f);
 	REQUIRE(shares.size() == 36);
 	CHECK(tinted(shares) < 1e-5f);
-	CHECK(*std::max_element(shares.begin(), shares.end()) > 0.5f);
-	CHECK_FALSE(white());
+	// Hanging at rest, it reads nearly white.
+	CHECK(*std::max_element(shares.begin(), shares.end()) < 0.1f);
 
 	// A particle dragged past the tear limit with tearing off is clamped to
 	// the accent; with its spheres on, they keep their own colours.
@@ -345,9 +362,11 @@ TEST_CASE(
 	REQUIRE(deform::Pin(world.Store, world.Lattice, 2, 0, true));
 	REQUIRE(deform::Place(world.Store, world.Lattice, 2, 0, core::Vector3(0, 0, 0)));
 	world.Run(1, true);
-	shares = deform::StretchOf(world.Store, world.Lattice);
+	// Never tearing and with no MaxStretch, red is at twice the rest.
+	shares = Strains(world.Store, world.Lattice, 2.0f);
 	CHECK(shares[2] > 1.5f);
 	CHECK(tinted(shares) < 1e-5f);
+	CHECK_FALSE(white());
 	CHECK(mesh().Colours[2] == core::Color3(1.0f, 0.15f, 0.15f));
 	const uint32_t pinned = 36 * 2 + 2 * 12;
 	CHECK(mesh().Colours[pinned] == core::Color3(1.0f, 0.15f, 0.15f));
@@ -373,7 +392,7 @@ TEST_CASE(
 	// the sheets alone.
 	group->ShowStress = true;
 	world.Run(1, true);
-	CHECK(tinted(deform::StretchOf(world.Store, world.Lattice)) < 1e-5f);
+	CHECK(tinted(Strains(world.Store, world.Lattice, 2.0f)) < 1e-5f);
 	group->ShowStress = false;
 	world.Run(1, true);
 	CHECK(white());
@@ -1633,12 +1652,22 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 	CHECK_FALSE(PieceIds(particles->Pieces).empty());
 }
 
-// cloth-pieces.md P10. A share reads a link's length over Rest x TearStretch,
-// so this net hangs at about 1 / 1.35 and its tint starts three quarters red;
-// a side the ball tears in one step read 0.79 to 0.85 the tick before
-// (cloth-pieces.md PS12), so the case holds the tint to the shares and the
-// torn edge above the hanging net, not at 1.
-TEST_CASE("ShowStress paints a net's edge redder than the rest the tick before it tears", "[deform]") {
+// cloth-pieces.md P10. The tint's share is a link's strain past rest over
+// the strain its tear allows, so a net at rest is white. A side the ball
+// tears in one step reads 0.79 to 0.85 of the tear limit the tick before
+// (cloth-pieces.md PS12), so it is never drawn red then; the case holds the
+// ends of the sides that tear among the reddest tenth of the net instead.
+TEST_CASE("ShowStress draws a net white at rest and its torn edge among its reddest", "[deform]") {
+	// Never tearing, at rest, it reads white too: red is at twice the rest.
+	{
+		TearWall still(scene::ClothSolver::XPBD);
+		still.Store.GetMutable<scene::ClothLattice>(still.Net)->TearStretch = 0.0f;
+		still.Store.GetMutable<scene::ClothGroup>(still.Group)->ShowStress = true;
+		for (int i = 0; i < 10; ++i)
+			deform::StepCloth(still.Store, 1.0f / 60.0f, true);
+		const std::vector<float> strains = Strains(still.Store, still.Net, 2.0f);
+		CHECK(*std::max_element(strains.begin(), strains.end()) < 0.1f);
+	}
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const float speed = GENERATE(15.0f, 80.0f);
 	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
@@ -1650,20 +1679,21 @@ TEST_CASE("ShowStress paints a net's edge redder than the rest the tick before i
 		deform::StepCloth(store, 1.0f / 60.0f, true);
 	REQUIRE(deform::TornLinks(store, net) == 0);
 
-	// Each tick's links, stretch shares and drawn colours, kept for the
-	// next: a cell side that tears in a step is judged by the tick before.
+	// Each tick's links, tint shares, tear shares and drawn colours, kept
+	// for the next: a cell side that tears in a step is judged by the tick
+	// before.
 	std::vector<deform::Link> links = deform::LinksOf(store, net);
+	std::vector<float> strains = Strains(store, net, TearWall::TEAR);
 	std::vector<float> shares = deform::StretchOf(store, net);
 	std::vector<core::Color3> colours = store.Get<scene::EditableMesh>(net)->Colours;
-	const size_t count = shares.size();
-	std::vector<float> sorted = shares;
-	std::sort(sorted.begin(), sorted.end());
-	const float hanging = sorted[count / 2];
-	// Over the ends of every cell side that tore: the lowest share and the
-	// farthest colour from the accent the tick before, and how many were
-	// within 0.05 of it.
-	float lowest = INFINITY, farthest = 0.0f, tintError = 0.0f;
-	size_t ends = 0, near = 0;
+	const size_t count = strains.size();
+	const float resting = *std::max_element(strains.begin(), strains.end());
+	CHECK(resting < 0.1f);
+	// Over the ends of every cell side that tore, the tick before: the
+	// lowest tint share and tear share, and the largest share of the net's
+	// vertices that read redder.
+	float lowest = INFINITY, lowestShare = INFINITY, rank = 0.0f, tintError = 0.0f;
+	size_t ends = 0, reddest = 0;
 	int ticks = 0;
 	for (float z = 4.0f; z > -6.0f && ticks < 120; z -= speed / 60.0f, ++ticks) {
 		store.GetMutable<scene::Transform>(wall.Ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
@@ -1674,27 +1704,40 @@ TEST_CASE("ShowStress paints a net's edge redder than the rest the tick before i
 			if (!now[l].Torn || links[l].Torn || now[l].Kind != deform::LinkKind::Stretch) continue;
 			for (const uint32_t p : {now[l].A, now[l].B}) {
 				++ends;
-				if (shares[p] >= 0.95f) ++near;
-				lowest = std::min(lowest, shares[p]);
-				farthest = std::max(farthest, FromTint(colours[p], 1.0f));
+				lowest = std::min(lowest, strains[p]);
+				lowestShare = std::min(lowestShare, shares[p]);
+				const size_t redder = size_t(std::count_if(strains.begin(), strains.end(), [&](float s) {
+					return s > strains[p];
+				}));
+				rank = std::max(rank, float(redder) / float(count));
+				if (float(redder) < 0.1f * float(count)) ++reddest;
 			}
 		}
 		links = now;
+		strains = Strains(store, net, TearWall::TEAR);
 		shares = deform::StretchOf(store, net);
 		colours = store.Get<scene::EditableMesh>(net)->Colours;
 		REQUIRE(colours.size() >= count * 2);
 		for (size_t p = 0; p < count; ++p)
 			tintError = std::max(
-				{tintError, FromTint(colours[p], shares[p]), FromTint(colours[p + count], shares[p])}
+				{tintError, FromTint(colours[p], strains[p]), FromTint(colours[p + count], strains[p])}
 			);
 	}
 	INFO(
-		ends << " ends of torn sides, " << near << " at 0.95 or more; lowest " << lowest << " against "
-			 << hanging << " hanging; farthest from the accent " << farthest
+		"at rest " << resting << "; " << ends << " ends of torn sides, " << reddest
+				   << " in the reddest tenth, lowest tint share " << lowest << " (tear share " << lowestShare
+				   << "), at most " << rank << " of the net redder"
 	);
 	CHECK(ends > 0);
 	CHECK(tintError < 1e-5f);
-	CHECK(lowest > hanging + 0.03f);
+	// A slow ball's tears all start among the reddest tenth. A fast one's
+	// second tearing step comes after its first has stretched the whole
+	// net, so some ends there rank lower: 80 of 90 and 62 of 74 ends were in
+	// the reddest tenth, the worst under 0.52 of the net.
+	if (speed < 50.0f)
+		CHECK(rank < 0.1f);
+	else
+		CHECK(float(reddest) >= 0.8f * float(ends));
 }
 
 TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[deform][slow]") {

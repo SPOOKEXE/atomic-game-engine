@@ -236,9 +236,9 @@ namespace engine::scene {
 			 "Push back the unanchored parts it meets with the momentum their contacts give it, so bricks "
 			 "heaped on a sheet rest on it and sag it."},
 			{"ShowStress",
-			 "Tint each vertex by its most stretched link's length over its rest times the TearStretch the "
-			 "group tears by (over its rest alone when none tears): white at 0, red, the pinned colour of "
-			 "ShowParticles, at 1 and past it."},
+			 "Tint each vertex by how far its most stretched link is past its rest: white at rest and under, "
+			 "red, the pinned colour of ShowParticles, at the TearStretch the group tears by, or when none "
+			 "tears at the lattice's MaxStretch, or else at twice its rest, and past it."},
 		};
 		ecs::Classes::Document(group, GROUP_PROPERTY_DOCS);
 
