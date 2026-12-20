@@ -454,6 +454,16 @@ namespace engine::deform {
 		// before, and sets the meter's `Fresh`. Returns how many links tore.
 		size_t Drop(std::span<const uint32_t> particles);
 
+		// Rejoins the torn links with both ends in [first, end) that may hold
+		// again (cloth-pieces.md PS9): none to a dropped particle, and with
+		// `stretch` over 1 none now longer than its rest times `stretch`,
+		// which the next step would yank shut and tear again (U4). A Shear
+		// or Bend link it rejoins whose every way round still crosses a torn
+		// side tears again, as a tear leaves one. Finds the pieces again when
+		// they were found before; the caller retethers and marks the meter.
+		// Returns how many links of any kind it left rejoined.
+		size_t Mend(uint32_t first, uint32_t end, float stretch);
+
 		// Called after each substep with its length and how far through the
 		// step it began and ended (0 to 1), for contact the solver does not
 		// own (a posed body's surface) to act at every substep.

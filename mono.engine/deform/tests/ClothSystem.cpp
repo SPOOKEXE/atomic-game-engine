@@ -378,6 +378,205 @@ TEST_CASE("a lattice pulled past TearStretch tears, and Mend rejoins it", "[defo
 #endif
 }
 
+#if ENGINE_TEST_HOOKS
+namespace {
+	// The case's sheet torn by pinning the bottom row's particles `dragged`
+	// and placing them `drop` studs below where they hung, in worlds
+	// stepped alike at `dt` (cloth-pieces.md PS9).
+	struct MendScene {
+		std::vector<Scene> Worlds;
+		float Delta = 0.0f;
+		// Where each particle hung after the first step.
+		std::vector<core::Vector3> Home;
+
+		MendScene(size_t worlds, scene::ClothSolver solver, float dt) : Worlds(worlds), Delta(dt) {
+			for (Scene &world : Worlds) {
+				world.Store.GetMutable<scene::ClothGroup>(world.Group)->Solver = solver;
+				world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 1.5f;
+			}
+			Run(1);
+			const auto particles = deform::ParticlesOf(Worlds[0].Store, Worlds[0].Lattice);
+			Home.assign(particles->Positions.begin(), particles->Positions.end());
+		}
+
+		void Run(int ticks) {
+			for (int i = 0; i < ticks; ++i)
+				for (Scene &world : Worlds)
+					deform::StepCloth(world.Store, Delta, true);
+		}
+
+		void Drag(std::span<const uint32_t> columns, float drop) {
+			for (Scene &world : Worlds)
+				for (const uint32_t c : columns) {
+					REQUIRE(deform::Pin(world.Store, world.Lattice, c, 0, true));
+					REQUIRE(
+						deform::Place(world.Store, world.Lattice, c, 0, Home[c] - core::Vector3(0, drop, 0))
+					);
+				}
+		}
+
+		void Let(std::span<const uint32_t> columns) {
+			for (Scene &world : Worlds)
+				for (const uint32_t c : columns)
+					REQUIRE(deform::Pin(world.Store, world.Lattice, c, 0, false));
+		}
+
+		// Every particle of the piece `particle` is in, back where it hung.
+		void PlaceBack(uint32_t particle) {
+			for (Scene &world : Worlds) {
+				const auto pieces = deform::ParticlesOf(world.Store, world.Lattice)->Pieces;
+				const uint32_t piece = pieces[particle];
+				for (uint32_t p = 0; p < 36; ++p)
+					if (pieces[p] == piece)
+						REQUIRE(deform::Place(world.Store, world.Lattice, p % 6, p / 6, Home[p]));
+			}
+		}
+	};
+}
+
+TEST_CASE(
+	"a torn Fixed lattice mended with its scrap close by is one piece with its tethers back", "[deform]"
+) {
+	// cloth-pieces.md PS9 (P9, U5): the case's sheet, its bottom row pinned
+	// and dragged 1 stud down for two steps, which tears it off with the
+	// rows it pulls; the scrap placed back where it hung and let go. Mend
+	// rejoins every side, makes it one piece and tethers it as before the
+	// tear, and the step after tears nothing.
+	MendScene scene(
+		1, GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD), GENERATE(1.0f / 60.0f, 1.0f / 30.0f)
+	);
+	ecs::Store &store = scene.Worlds[0].Store;
+	const ecs::Entity lattice = scene.Worlds[0].Lattice;
+	// The top row is held; the other 30 particles are tethered to it.
+	const size_t tethers = deform::TethersOf(store, lattice);
+	CHECK(tethers == 30);
+	const std::array<uint32_t, 6> row{0, 1, 2, 3, 4, 5};
+	scene.Drag(row, 1.0f);
+	scene.Run(2);
+	const size_t torn = deform::TornLinks(store, lattice);
+	REQUIRE(torn > 0);
+	CHECK(PieceIds(deform::ParticlesOf(store, lattice)->Pieces).size() > 1);
+	// The tear retethered the sheet without the rows it lost.
+	const size_t tornTethers = deform::TethersOf(store, lattice);
+	CHECK(tornTethers < tethers);
+	// Every scrap, the bottom row's and any it pulled off with it.
+	for (uint32_t p = 0; p < 30; ++p) {
+		const auto pieces = deform::ParticlesOf(store, lattice)->Pieces;
+		if (pieces[p] != pieces[30]) scene.PlaceBack(p);
+	}
+	scene.Let(row);
+	const size_t mended = deform::Mend(store, lattice);
+	if (std::getenv("MONO_MEND_PROBE") != nullptr)
+		std::printf(
+			"mend near: solver %d dt %.4f tethers %zu, torn %zu with %zu tethers, mended %zu with %zu "
+			"tethers\n",
+			int(store.Get<scene::ClothGroup>(scene.Worlds[0].Group)->Solver),
+			scene.Delta,
+			tethers,
+			torn,
+			tornTethers,
+			mended,
+			deform::TethersOf(store, lattice)
+		);
+	CHECK(mended == torn);
+	CHECK(deform::TornLinks(store, lattice) == 0);
+	CHECK(PieceIds(deform::ParticlesOf(store, lattice)->Pieces) == std::vector<uint32_t>{0});
+	CHECK(deform::TethersOf(store, lattice) == tethers);
+	scene.Run(1);
+	CHECK(deform::TornLinks(store, lattice) == 0);
+	CHECK(deform::TethersOf(store, lattice) == tethers);
+}
+
+TEST_CASE("a scrap mended from far off stays torn and throws nothing", "[deform]") {
+	// cloth-pieces.md PS9 (P9, U4): two worlds stepped alike, the case's
+	// sheet with its bottom corners' pairs pinned and dragged 1 stud down
+	// for two steps, which tears them off. The left scrap is let go and falls for 1 s; the right
+	// one is placed back where it hung. One world then Mends: the right
+	// scrap rejoins, the left one stays torn and its own piece, and in the
+	// step after no particle goes over 50 studs/s faster or slower than in
+	// the world that did not mend, and no link it rejoined tears again.
+	const auto solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const float dt = GENERATE(1.0f / 60.0f, 1.0f / 30.0f);
+	MendScene scene(2, solver, dt);
+	ecs::Store &store = scene.Worlds[0].Store;
+	const ecs::Entity lattice = scene.Worlds[0].Lattice;
+	const std::array<uint32_t, 2> left{0, 1}, right{4, 5};
+	scene.Drag(left, 1.0f);
+	scene.Drag(right, 1.0f);
+	scene.Run(2);
+	// Each pair is a scrap apart from the held top row (particles 30 to 35)
+	// and from the other.
+	{
+		const auto pieces = deform::ParticlesOf(store, lattice)->Pieces;
+		REQUIRE(pieces[0] != pieces[30]);
+		REQUIRE(pieces[4] != pieces[30]);
+		REQUIRE(pieces[0] != pieces[4]);
+	}
+	scene.Let(left);
+	scene.Run(int(std::lround(1.0f / dt)));
+	// Every scrap but the left one, the right pair's and any it pulled off
+	// with it.
+	for (uint32_t p = 0; p < 30; ++p) {
+		const auto pieces = deform::ParticlesOf(store, lattice)->Pieces;
+		if (pieces[p] != pieces[30] && pieces[p] != pieces[0]) scene.PlaceBack(p);
+	}
+	scene.Let(right);
+	const float fell = scene.Home[0].Y - deform::ParticlesOf(store, lattice)->Positions[0].Y;
+	CHECK(fell > 50.0f);
+	const std::vector<deform::Link> before = deform::LinksOf(store, lattice);
+	const size_t torn = deform::TornLinks(store, lattice);
+	const size_t mended = deform::Mend(store, lattice);
+	const std::vector<deform::Link> after = deform::LinksOf(store, lattice);
+	REQUIRE(after.size() == before.size());
+	std::vector<size_t> rejoined;
+	for (size_t l = 0; l < after.size(); ++l)
+		if (before[l].Torn && !after[l].Torn) rejoined.push_back(l);
+	CHECK(mended > 0);
+	CHECK(mended < torn);
+	// The left scrap is still a piece of its own, the right one back in the
+	// held piece, and every particle of the held piece but the top row
+	// tethered to it.
+	const auto pieces = deform::ParticlesOf(store, lattice)->Pieces;
+	const uint32_t held = pieces[30];
+	CHECK((pieces[0] == 0 && pieces[1] == 0 && held != 0));
+	CHECK((pieces[4] == held && pieces[5] == held));
+	size_t reached = 0;
+	for (uint32_t p = 0; p < 30; ++p)
+		reached += pieces[p] == held ? 1 : 0;
+	CHECK(deform::TethersOf(store, lattice) == reached);
+	scene.Run(1);
+	float most = 0.0f, fastest = 0.0f;
+	for (uint32_t r = 0; r < 6; ++r)
+		for (uint32_t c = 0; c < 6; ++c) {
+			const core::Vector3 v = *deform::ParticleVelocity(store, lattice, c, r);
+			const core::Vector3 w =
+				*deform::ParticleVelocity(scene.Worlds[1].Store, scene.Worlds[1].Lattice, c, r);
+			most = std::max(most, (v - w).Magnitude());
+			fastest = std::max(fastest, v.Magnitude());
+		}
+	const std::vector<deform::Link> next = deform::LinksOf(store, lattice);
+	size_t again = 0;
+	for (const size_t l : rejoined)
+		again += next[l].Torn ? 1 : 0;
+	if (std::getenv("MONO_MEND_PROBE") != nullptr)
+		std::printf(
+			"mend far: solver %d dt %.4f fell %.1f, torn %zu, mended %zu (%zu links), torn again %zu, "
+			"speed change at most %.2f, fastest %.2f\n",
+			int(solver),
+			dt,
+			fell,
+			torn,
+			mended,
+			rejoined.size(),
+			again,
+			most,
+			fastest
+		);
+	CHECK(most <= 50.0f);
+	CHECK(again == 0);
+}
+#endif
+
 TEST_CASE(
 	"a dropped piece stays where it was, draws and meets nothing and leaves the meter judged", "[deform]"
 ) {

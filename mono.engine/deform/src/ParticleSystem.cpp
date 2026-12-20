@@ -93,8 +93,10 @@ namespace engine::deform {
 		// tie together cloth its sides have cut apart, and hold a scrap on
 		// whatever carries it. A Shear link goes two ways, by its cell's other
 		// corners, and a Bend link one, over the particle in its middle.
-		// Returns how many tore.
-		size_t TearAcrossCuts(std::vector<Link> &links, size_t particles) {
+		// With `only` set, only the links it marks may tear. Returns how many
+		// tore.
+		size_t
+		TearAcrossCuts(std::vector<Link> &links, size_t particles, std::span<const uint8_t> only = {}) {
 			// Each particle's sides, by the particle at their other end.
 			std::vector<uint32_t> start(particles + 1, 0);
 			for (const Link &link : links)
@@ -114,8 +116,10 @@ namespace engine::deform {
 				return nullptr;
 			};
 			size_t torn = 0;
-			for (Link &link : links) {
+			for (uint32_t l = 0; l < uint32_t(links.size()); ++l) {
+				Link &link = links[l];
 				if (link.Torn || (link.Kind != LinkKind::Shear && link.Kind != LinkKind::Bend)) continue;
+				if (!only.empty() && !only[l]) continue;
 				bool around = false, whole = false;
 				for (uint32_t k = start[link.A]; k < start[link.A + 1]; ++k) {
 					const Link *on = side(ends[k].first, link.B);
@@ -570,6 +574,30 @@ namespace engine::deform {
 		if (!Pieces.empty()) FindPieces();
 		if (Energy != nullptr) Energy->Fresh = true;
 		return torn;
+	}
+
+	size_t ParticleSystem::Mend(uint32_t first, uint32_t end, float stretch) {
+		std::vector<uint8_t> mended;
+		size_t count = 0;
+		for (uint32_t l = 0; l < uint32_t(Links.size()); ++l) {
+			Link &link = Links[l];
+			if (!link.Torn || link.A < first || link.A >= end || link.B < first || link.B >= end) continue;
+			if (!Dropped.empty() && (Dropped[link.A] || Dropped[link.B])) continue;
+			// As `TearLattice` reads it: a link it would tear as the next
+			// step ends stays torn.
+			if (stretch > 1.0f) {
+				const float most = link.Rest * stretch;
+				if ((Positions[link.B] - Positions[link.A]).MagnitudeSquared() > most * most) continue;
+			}
+			link.Torn = false;
+			if (mended.empty()) mended.assign(Links.size(), 0);
+			mended[l] = 1;
+			++count;
+		}
+		if (count == 0) return 0;
+		count -= TearAcrossCuts(Links, Positions.size(), mended);
+		if (!Pieces.empty()) FindPieces();
+		return count;
 	}
 
 	size_t ParticleSystem::Freeze(std::span<const uint32_t> particles) {

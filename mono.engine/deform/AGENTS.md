@@ -64,6 +64,17 @@ from the same inputs.
   that tears drops each free particle it leaves with no whole Stretch or Seam
   link (`DropLoneParticles`, D7); the `[slow]` case `a particle a tear leaves
   alone is dropped where it is, not flung` holds it.
+- A `Mend` that rejoins a link the next step would tear again, or leaves the
+  tethers as the tear left them. It skips links now longer than their rest
+  times the group's TearStretch (`ParticleSystem::Mend`, as `TearLattice`
+  reads them), tears again the Shear and Bend links it rejoined with no
+  whole way round, finds the pieces and retethers through ClothSystem's
+  `Retether`, never `ParticleSystem::Retether` alone, which would tether
+  Spring lattices (cloth-pieces.md PS9). Mending every link of a scrap
+  fallen 73 studs changed particle speeds by 118 to 438 studs/s in the step
+  after; skipping, by 3.1 to 6.4. The cases `a torn Fixed lattice mended with
+  its scrap close by is one piece with its tethers back` and `a scrap
+  mended from far off stays torn and throws nothing` hold it.
 - A wait inside that joint solve for an item not yet taken. Item 0 readies the
   soft bodies on the stepping thread and the body chains wait only for it;
   under a busy pool the caller is one of few threads, so it must not wait on

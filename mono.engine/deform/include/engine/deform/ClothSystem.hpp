@@ -104,9 +104,15 @@ namespace engine::deform {
 	// with their ends counted from its first particle as in `ParticlesOf`.
 	std::vector<Link> LinksOf(const ecs::Store &store, ecs::Entity lattice);
 
-	// Rejoins every torn link inside `lattice` but those to a dropped
-	// particle; each pulls its ends back to its rest length over the next
-	// steps. Returns how many cell sides, as `TornLinks` counts them.
+	// Rejoins the torn links inside `lattice` that may hold
+	// (cloth-pieces.md PS9): not those to a dropped particle, which stays
+	// out of the cloth, nor, while the group tears, those now longer than
+	// their rest times its TearStretch, which the next step would yank shut
+	// and tear again, so a scrap fallen away stays torn and its own piece.
+	// Each link rejoined pulls its ends back to its rest length over the
+	// next steps. Finds the pieces again and retethers the group, so a
+	// scrap rejoined to a held piece is tethered as before it tore. Returns
+	// how many cell sides, as `TornLinks` counts them.
 	size_t Mend(ecs::Store &store, ecs::Entity lattice);
 
 	// One piece of a group's cloth (cloth-pieces.md): particles still held
@@ -332,5 +338,9 @@ namespace engine::deform {
 
 	// The energy of the world's last cloth step while watched, else nullopt.
 	std::optional<ClothEnergyRecord> ClothEnergyOf(const ecs::Store &store);
+
+	// How many tethers the group of `lattice` holds now, 0 when it has not
+	// stepped: free particles held by a path of whole links to a pinned one.
+	size_t TethersOf(const ecs::Store &store, ecs::Entity lattice);
 #endif
 }

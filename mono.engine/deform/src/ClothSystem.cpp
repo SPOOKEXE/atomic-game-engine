@@ -2150,22 +2150,16 @@ namespace engine::deform {
 		GroupState *group = nullptr;
 		LatticeSlot *slot = MutableSlot(store, lattice, group);
 		if (slot == nullptr) return 0;
-		size_t mended = 0;
-		bool any = false;
-		for (Link &link : group->System.Links) {
-			if (!link.Torn || !Inside(slot->Grid, link)) continue;
-			// A dropped particle stays out of the cloth.
-			if (IsDropped(group->System, link.A) || IsDropped(group->System, link.B)) continue;
-			mended += TornSide(link) ? 1 : 0;
-			link.Torn = false;
-			any = true;
-		}
-		if (any) {
-			slot->TornSeen = SIZE_MAX;
-			++group->Edits;
-			group->System.FindPieces();
-		}
-		return mended;
+		const size_t torn = TornLinks(store, lattice);
+		const uint32_t first = slot->Grid.First;
+		const uint32_t end = first + slot->Grid.Columns * slot->Grid.Rows;
+		if (group->System.Mend(first, end, TearStretchOf(store, *group)) == 0) return 0;
+		slot->TornSeen = SIZE_MAX;
+		++group->Edits;
+		// The scraps it joined to a held piece are tethered as they were
+		// before they tore (cloth-pieces.md U5).
+		Retether(store, *group);
+		return torn - TornLinks(store, lattice);
 	}
 
 	namespace {
@@ -2315,6 +2309,13 @@ namespace engine::deform {
 		const WorldState *world = WorldOf(store, false);
 		if (world == nullptr || !detail::EnergyHook.Armed()) return std::nullopt;
 		return world->EnergyRecord;
+	}
+
+	size_t TethersOf(const ecs::Store &store, ecs::Entity lattice) {
+		const WorldState *world = WorldOf(store, false);
+		if (world == nullptr) return 0;
+		const GroupState *group = nullptr;
+		return FindSlot(*world, lattice, group) == nullptr ? 0 : group->System.Tethers.size();
 	}
 #endif
 }

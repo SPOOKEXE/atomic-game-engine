@@ -83,7 +83,12 @@ namespace engine::script {
 	// `body:GetTornCount()` -> number of torn links, segments or edges
 	void DeformGetTornCount(ScriptCall &call);
 
-	// `lattice:Mend()` or `body:Mend()` -> number rejoined
+	// `lattice:Mend()` or `body:Mend()` -> number rejoined. A lattice
+	// rejoins the torn cell sides inside it that may hold: it skips any now
+	// longer than its rest times the TearStretch its group tears by (a
+	// scrap fallen away stays torn, as the next step would tear it again)
+	// and any to a particle DropPiece took out; the pieces are found again
+	// and the scraps it rejoins tethered as before they tore.
 	void DeformMend(ScriptCall &call);
 
 	// `group:GetPieces()` -> { { Id: number, Held: boolean, Particles:
