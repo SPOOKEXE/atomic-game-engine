@@ -1,6 +1,6 @@
 # Cloth remake plan
 
-**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S19 done under XPBD (no brick through the Spring trampoline at up to 120 studs/s by more substeps while a small part moves fast; P15's dead catch by a contact loss, so XPBD Spring `Bounciness` runs 0 to 0.84), VBD's dead catch and the unset heap's ring stopped by two strikes; S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
+**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S19 done under XPBD (no brick through the Spring trampoline at up to 120 studs/s by more substeps while a small part moves fast; P15's dead catch by a contact loss, so XPBD Spring `Bounciness` runs 0 to 0.84), VBD's dead catch and the unset heap's ring stopped by two strikes; S20 done (a Spring lattice's `MaxStretch`, an elastic cap, and `Fabric` presets read through as a part's `Material` is (D15): a RubberMat takes the whole weight ladder under 3 x its rest and gives the 16 kg ball back 0.91 of its drop under XPBD and 0.52 under VBD, a Canvas tears under the 16 alone); S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
 the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 (`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
 `a ball thrown at a free sheet gives it what it loses` in
@@ -64,7 +64,7 @@ position corrections turned into velocities; we leave its rigid integrator.
 
 ## Decisions for you
 
-Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommended on 2026-12-19 (D8 and D9 built in S10; D10 is S11's). D11, D13 and D14 as recommended on 2026-12-19; D12 the other way on 2026-12-19: the goal asks the fling of both solvers, so VBD promises P14 too, by more substeps on its elastic groups or a less damped step (S13).
+Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommended on 2026-12-19 (D8 and D9 built in S10; D10 is S11's). D11, D13 and D14 as recommended on 2026-12-19; D12 the other way on 2026-12-19: the goal asks the fling of both solvers, so VBD promises P14 too, by more substeps on its elastic groups or a less damped step (S13). D15 taken in S20 by the repo's precedent (`PhysicsProperties::Custom`); say if wrong.
 
 | # | question | recommended | if not |
 |---|---|---|---|
@@ -82,6 +82,7 @@ Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommende
 | D13 | At what material is the catch case judged (P3)? | At `Bounciness` 0, the band's bottom (XPBD 0.033, VBD 0.083 at 60 ticks [M]), which is how a catch net is set; the case then drops `[!mayfail]` | At the group defaults (`Damping` 0.98): catching within 15% there means a new default for every cloth, which D8 forbids for an unset `Bounciness` |
 | D14 | Must `Bounciness` 0 catch dead on an elastic sheet? | Yes, by a material term set only by `Bounciness` (S14): no knob today gets under 0.12 on it [M] (U19) | No: `Bounciness` on a Spring sheet has that floor, said in its doc row, and a dead catch is the Fixed net's. S19: under XPBD the yes holds by a contact loss (`Collider::Bounce`), the clamp lifted to 0 up to the sheet's own 0.84; under VBD the fallback stays, floor 0.5 |
 | D10 | How does a restitution target enter the energy projection (S11)? | Restore `Bounciness^2` of what the solver alone lost this step: target = energy at the step's start + counted inputs - counted knob losses - (1 - b^2) x the solver's own loss. Unset or 0: no projection, today's bits. The user's form, energy before x restitution [U], taken each step would drain a swinging sheet by (1 - e) sixty times a second, and restitution scales speed, so energy scales by its square | Apply the user's form only on the step a contact with a pushable part begins: a ball resting in the net would then be judged a new hit each time its contacts flicker |
+| D15 | How does a lattice's `Fabric` meet its typed settings (S20)? | Read through, as a part's `Material` is unless its `PhysicsProperties` are `Custom` (`scene/Components.hpp`): `Custom`, the default, steps by the typed `StretchMode`, `Elasticity`, `Rigidity`, `StretchStrength`, `TearStretch` and `MaxStretch`; any other fabric steps by its own row (`scene::ClothMaterialOf`) in their place and writes none of them, so each value has one home, unset worlds keep their bits, and setting `Custom` again gives back what was typed. The group takes the lowest of its fabrics' `Bounciness` while its own is unset; its own, set, wins | Setting a fabric writes its values into the fields: a saved world then holds the name and the numbers, which drift apart as soon as either is edited, two names for one value |
 
 Assumed, say if wrong:
 - "The cloth wall" is the net station (`ClothBench.luau:281-302`). No station is named wall.
@@ -486,7 +487,7 @@ ticks at the default material.
 | S17 | done | `ded6eab1d` | P met: 47.75 to 50.00 s for 57.05 to 58.27; the tablecloth's yank in a world of its own, the soft ball judged at 8.75 s; the slowest world is the soft ball's |
 | S18 | done | `ae38398ba` | P18 at loads up to 12: XPBD at 60 ticks 1.91 and 1.85% of the solve for 2.81 and 2.73, 2.11 at loads 15 to 20; P10 against a server built on its parent; every reading the same to its printed digit; ClothBench's meter within 5% |
 | S19 | done under XPBD; VBD's dead catch and the unset heap's ring stopped by two strikes | `e5c0a69ac` | none of 32 through at 10 to 120 studs/s, both solvers, 60 and 30 ticks, unset and at `Bounciness` 0 (XPBD 3 and 2 before, VBD 0 and 0) [M]; P15 under XPBD (0.000 at 0) and D14's clamp lifted there; the heap's fastest at 5 s under 0.3 at `Bounciness` 0 and `StretchStrength` 100 under both, at 10 for XPBD at 60 ticks and VBD at 30 only, and unset as before (XPBD 2.47 at 60) [M]; the firing step 1.15 x at 60 ticks and 1.07 x at 30 [M]; 2196 captured steps, 72 island and piece hashes and the verdicts as before [M] |
-| S20 | planned, after S19 and cloth-pieces.md PS2 | | |
+| S20 | done; the capped sheet's step over 1.15 x on a hard throw | lab `eee1d121f`; `417c2097b`, `6c9890ad8` | the ladder on a RubberMat: no tear, none through, the most stretched link 1.28 to 2.60 x rest under `MaxStretch` 3, the 16 kg ball back 0.922 and 0.908 of its drop (XPBD, 60 and 30 ticks) and 0.534 and 0.523 (VBD) [M]; on a Canvas only the 16 tears, under both solvers and rates [M]; P14's sheet at `MaxStretch` 3 held to 2.02 to 2.58 x rest where it went to 9.68, back at 0.76 to 0.85 (XPBD) and 0.63 to 0.67 (VBD), no energy made [M]; P14 and P15 unchanged; 2196 captured steps, 72 state and 72 piece hashes and the verdicts as before [M]; the cap's own work 1.00 to 1.14 x, the capped sheet 1.09 to 1.33 x [M] |
 | S21 | done | `54e5da9d1`, `a1594429a` | ClothBench's demo check 36.8 to 37.3 s at loads under 2 for 41.5 to 41.8 [M]; the client's time is 241 ticks of 155 to 170 ms, mostly the deform step and its stepping thread's drawing work; patching the particle spheres' meshes whole every frame cut 3 s and writing them 1 s; every verdict line as before but the rubbing's second reading, which follows the client's pacing before the cuts as after; the slowest part left is the soft body step's dispatch, 90 to 102 ms a tick, set by the tablecloth, soft ball and trampoline solves |
 
 S9 to S11 order: S9 first, since S10's sweep prints S9's split and S11's gate is S9's number. S10 before S11, since S11's restored share starts where S10's band ends. Guess [G], to be shown by S9 and S10: `Damping` spans about 4 points of rebound (U10's known numbers), and `WindDrag` at its default 1 takes more speed a second than `Damping` 0.98 does (K27), so S10's band is likely narrow and S11's gate likely open.
@@ -949,6 +950,102 @@ of; cloth-pieces.md's to fix). `complexsims_tests` passed at `c6717c47b` and
 the lab is unchanged since; `just typecheck`, `just hooks-check`, `just
 components-check` and `just bindings-check` pass [M].
 
+S20 status: done (lab `eee1d121f`; `417c2097b`, `6c9890ad8`), but for the
+cost on a hard throw. The cap, probed in the lab first (`complexsims_lab
+ladder --tear 0 --max-stretch M --cap-knee K --cap-ratio R`,
+`mono.complexsims/README.md` "Elastic cap"): each link of a Spring lattice
+with `MaxStretch` above 1 gets a second spring that only pulls, from a knee
+`CAP_KNEE` (0.5) of the way from its rest to `MaxStretch`, at `CAP_SHARE`
+(0.03) of the link's compliance (`ElasticCap`, `ParticleSystem::LinkCaps`).
+Its energy is piecewise quadratic, so what a load puts in past the knee is
+stored and given back, and the meter counts it with the link's kind. XPBD
+solves the caps after the links each pass, four at a time in the links' own
+order (`LinkBatches::Cap`), else one by one (`PullCaps`); VBD adds each as an
+energy to its particles' Newton steps; the device does not take a capped
+group (`DeviceMaySolve`). Unset, `LinkCaps` is empty, nothing reads it, and a
+capture writes it only when set. Lab, the never-tearing ladder's 16 kg ball
+at the middle (peak x rest, first apex of the drop) [M]: uncapped XPBD 3.865
+and 0.88, VBD 5.423 and 0.44 (60 ticks); `M` 3, `K` 0.5, `R` 0.03: XPBD 2.606
+and 0.94 (60), 2.608 and 0.94 (30), VBD 2.240 and 0.36, 2.247 and 0.39, every
+rung 0.5 to 16 under 3. The knee at 0.75 let XPBD past 3, and `R` 0.01 and
+0.1 each had a run blow up at 60 ticks (Tried and rejected).
+
+P14's sheet with `MaxStretch` 3 (`a MaxStretch stops a thrown ball short of
+it and gives it back`), both rates [M]: the most stretched link 2.016 to
+2.036 x rest at 15 studs/s and 2.559 to 2.575 at 40, where unset it reaches
+2.365 to 2.926 and 6.826 to 9.677; back at 0.848 and 0.757 under XPBD (0.843
+to 0.844 unset), 0.665 and 0.629 under VBD (0.659 to 0.660 unset); the meter's sum
+over the hit -0.186 to -0.322 (XPBD) and -0.497 to -0.564 (VBD) of the entry;
+never through, the edges within 2.4e-7.
+
+`Fabric` (D15) on `ClothLatticeTuning`, which grows from 32 to 36 bytes (the
+byte `Reserved` becomes `Fabric`, `MaxStretch` a float); XML loads by
+property, and a native snapshot row does not cross the size change, as for
+U14. The rows (`scene::ClothMaterialOf`):
+
+| Fabric | StretchMode | Elasticity | Rigidity | StretchStrength | TearStretch | MaxStretch | Bounciness |
+|---|---|---|---|---|---|---|---|
+| Custom | typed | typed | typed | typed | typed | typed | the group's |
+| RubberMat | Spring | 1.0 | 0.2 | 20 | 0 (never) | 3 | 1 |
+| Net | Fixed | 0.15 | 0.02 | 10 | 0 | 0 | 0 |
+| Canvas | Spring | 0.05 | 0.2 | 120 | 1.75 | 0 | 0.25 |
+| Silk | Fixed | 0.02 | 0 | 10 | 0 | 0 | unset |
+
+Net is ClothBench's catch net at D13's `Bounciness` 0; Silk's numbers are
+chosen, not fit. The ladder on each (`a never-tearing fabric takes every ball
+of the ladder and a Canvas only the heaviest`, the `fabric probe` printing
+every rung) [M]:
+- RubberMat: no tear, none through, the rim whole at every rung. XPBD peaks
+  1.279 to 2.602 x rest (60) and 1.278 to 2.598 (30), first bounces 0.678 to
+  0.922 and 0.665 to 0.908; VBD peaks 1.321 to 2.160 and 1.319 to 2.147,
+  first bounces 0.324 to 0.534 and 0.317 to 0.523. So 0.5 holds under VBD for
+  the 16 kg ball only; the lighter VBD balls come back 0.32 to 0.50. Under
+  XPBD the 16's first bounce drifts sideways (about 1.4 studs a second), lands on
+  the held rim 6.7 s in and falls beside the sheet to the floor (traced at 60
+  ticks), which the ladder reads as a depth of 14.2, not through.
+- Canvas: only the 16 tears, through 0.23 and 0.30 s after the tear (XPBD)
+  and 0.40 and 1.07 (VBD); the 8 peaks at 0.960 and 0.954 of the tear limit
+  (XPBD), 0.872 and 0.868 (VBD). At `TearStretch` 2 VBD tore nothing (the 16
+  at 0.954 and 0.933), hence 1.75. Its bounce at `Bounciness` 0.25: XPBD
+  0.046 to 0.060 of the drop, VBD 0.235 to 0.337 (S14's floor 0.5), and one
+  XPBD rung at 0.748: the 1 kg ball at 60 ticks. Probed on the same sheet
+  typed by hand, the contact loss is not applied to a ball of exactly 1.0 kg
+  at `StretchStrength` 120 and 60 ticks (back at 0.868 of its speed at
+  `Bounciness` 0.25 and 0.5), where 0.9, 0.99, 1.01 and 1.1 kg come back at
+  0.251, and `StretchStrength` 100 and 140 at 0.251 [M]; why is not known
+  (S19's loss, open).
+- Net and Silk: no tear, none through; peaks 1.025 to 1.031 (Net) and 1.013 to
+  1.025 (Silk) x rest, the ball kept: first bounces 0.003 to 0.009 and 0.016
+  to 0.084.
+
+Cost, P14's sheet, the solve a tick over 2 s, three or five runs interleaved
+at loads 8 to 11, by medians [M]: the cap's own work (`MaxStretch` 100, whose
+knee no link reaches, so the same motion to the bit) 1.00 to 1.14 x; the sheet
+at `MaxStretch` 3 1.09 to 1.17 x but for XPBD at 40 studs/s, 1.33 x at both
+rates. One by one the XPBD caps took 1.25 to 1.43 x; batched, 1.12 to 1.33.
+The capped hard throw is the slice's 1.15 x missed; whether its extra is the
+caps' own work on the links past their knee or the different motion is not
+measured [G: both]. Bits: ClothBench, ClothBench with `Bounciness` unset and
+Cloth at 60 and 30 ticks over 600 ticks, a server of `f6f5c46f9` (every bench
+object reading a changed deform, scene or script file compiled from that
+commit) against one of this work: 2196 step files byte for byte, 72 state and
+72 piece hashes and the verdicts (72 and 147 PASS) as before [M]. A Fixed
+lattice retethers when a fabric changes its material without a rebuild, which
+a Custom one never does but by resizing, as before.
+
+Tests [M]: `test_deform "~[slow]~[gpu]"` on `dev`, 145255 assertions in 115
+cases; every `[slow]` deform case on `release-tests` with the caps one by one,
+26 passing and the VBD Spring trampoline failing as `[!mayfail]` allows, and
+with them batched the fabric, cap, ladder, fling and `Bounciness` cases; `a lattice's Fabric steps it
+as its preset's settings typed, writing none of them` (each fabric to the bits
+of its row typed, the group's own `Bounciness` winning, `MaxStretch` on a
+Fixed lattice changing no bit, setting `Fabric` writing no other field);
+`complexsims_tests` (17 cases, `[cap]` among them); `test_scene
+"~[slow]~[gpu]"`; `just typecheck`, `hooks-check`, `components-check`,
+`bindings-check` and `docs-check`. Open: the lab's XPBD carry throws a heavy
+ball out of a held edge it lands on (R +1004 of the drop at z 5, capped or
+not), and the 1 kg contact loss above.
+
 S21 status: done (`54e5da9d1`, `a1594429a`). Where the demo check's time
 went, before, on `dev` (deform at `256b0708a` with S19's work then uncommitted,
 client runs as the check runs them, loads 1.2 to 4): the 120 frames are 239
@@ -1084,3 +1181,7 @@ Per visible slice (S4, S7):
 | Three job workers raised to eight for the e2e case (S17) | 54.59 s with eight, 52.33 with three, one run each at the same load [M] | the slow worlds' ticks are their own thread's work | a world whose station spreads over the pool |
 | The e2e case's worlds on eight threads, slowest first, the light ones in turn (S17) | 55.45 s against 51.51 with a thread each, one run each [M] | the slow worlds do not wait on the light ones | |
 | The bench's particle spheres off in the client (`SHOW_PARTICLES` false) for the demo check (S21) | 35.8 s to the frame budget (load 2.9) for 40.6 (load 1.3), the same 26 verdict lines, one run each [M] | it changes what the demo shows; patching the spheres' meshes faster took most of it (S21) | the user wants the spheres off by default |
+| S20 lab: the cap's knee 0.75 of the way to `MaxStretch` 3 | the never-tearing ladder's 16 kg ball: XPBD 3.175 and 3.168 x rest at `R` 0.03, 3.197 and 3.187 at 0.1 (60, 30 ticks) [M] | it starts too late to stop the heaviest short of the cap | a cap that may be passed |
+| S20 lab: the cap at 0.01 and 0.1 of the link's compliance | the 16 at 0.01: 2.587 and 2.590 x rest (XPBD), 2.074 and 2.059 (VBD), but XPBD at 60 ticks made +772 of the drop over the window as the ball's second bounce came down by a held edge; at 0.1 XPBD at 60 ticks blew up the same way, and VBD peaked at 2.601 and 2.571 for 2.240 and 2.247 at 0.03 [M] | the blowups are the carry's at a held edge (+1004 uncapped there), not a cap's; 0.03 is the tried value whose every run stayed a loss | the held edge's carry is fixed |
+| S20: the XPBD caps one by one after the links | P14's sheet at `MaxStretch` 3: 1.25 to 1.43 x the uncapped solve, loads 8 to 10 [M] | a pass over every link outside the links' four-wide batches | kept as the fallback where the links are not batched |
+| S20 Canvas at `TearStretch` 2 | the 16 tore the sheet under XPBD only; under VBD it peaked at 0.954 and 0.933 of the limit [M] | a tearing fabric must tear under both solvers | |
