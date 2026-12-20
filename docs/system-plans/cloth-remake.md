@@ -487,7 +487,7 @@ ticks at the default material.
 | S18 | done | `ae38398ba` | P18 at loads up to 12: XPBD at 60 ticks 1.91 and 1.85% of the solve for 2.81 and 2.73, 2.11 at loads 15 to 20; P10 against a server built on its parent; every reading the same to its printed digit; ClothBench's meter within 5% |
 | S19 | done under XPBD; VBD's dead catch and the unset heap's ring stopped by two strikes | `e5c0a69ac` | none of 32 through at 10 to 120 studs/s, both solvers, 60 and 30 ticks, unset and at `Bounciness` 0 (XPBD 3 and 2 before, VBD 0 and 0) [M]; P15 under XPBD (0.000 at 0) and D14's clamp lifted there; the heap's fastest at 5 s under 0.3 at `Bounciness` 0 and `StretchStrength` 100 under both, at 10 for XPBD at 60 ticks and VBD at 30 only, and unset as before (XPBD 2.47 at 60) [M]; the firing step 1.15 x at 60 ticks and 1.07 x at 30 [M]; 2196 captured steps, 72 island and piece hashes and the verdicts as before [M] |
 | S20 | planned, after S19 and cloth-pieces.md PS2 | | |
-| S21 | planned | | |
+| S21 | done | `54e5da9d1`, `a1594429a` | ClothBench's demo check 36.8 to 37.3 s at loads under 2 for 41.5 to 41.8 [M]; the client's time is 241 ticks of 155 to 170 ms, mostly the deform step and its stepping thread's drawing work; patching the particle spheres' meshes whole every frame cut 3 s and writing them 1 s; every verdict line as before but the rubbing's second reading, which follows the client's pacing before the cuts as after; the slowest part left is the soft body step's dispatch, 90 to 102 ms a tick, set by the tablecloth, soft ball and trampoline solves |
 
 S9 to S11 order: S9 first, since S10's sweep prints S9's split and S11's gate is S9's number. S10 before S11, since S11's restored share starts where S10's band ends. Guess [G], to be shown by S9 and S10: `Damping` spans about 4 points of rebound (U10's known numbers), and `WindDrag` at its default 1 takes more speed a second than `Damping` 0.98 does (K27), so S10's band is likely narrow and S11's gate likely open.
 
@@ -949,6 +949,72 @@ of; cloth-pieces.md's to fix). `complexsims_tests` passed at `c6717c47b` and
 the lab is unchanged since; `just typecheck`, `just hooks-check`, `just
 components-check` and `just bindings-check` pass [M].
 
+S21 status: done (`54e5da9d1`, `a1594429a`). Where the demo check's time
+went, before, on `dev` (deform at `256b0708a` with S19's work then uncommitted,
+client runs as the check runs them, loads 1.2 to 4): the 120 frames are 239
+update iterations and 241 ticks, each iteration one tick and every other one
+presented [M]; the catch-up budget, a third of a frame, is under one tick, and
+presentation is judged due at an iteration's start, before its tick [D]. The
+script is running 0.5 s in, the first frame takes 2.2 s (a CPU step of 1.07
+s), the process's start and exit 0.3 s of the 42.1 it took, and the frames
+after cost 310 to 340 ms for each two ticks [M, `--frame-timings`]. Of a tick, the soft body
+step's dispatch, with the cloth's last wave beside it, takes 90 to 102 ms,
+each of its items on one thread and the longest the whole of it: the
+tablecloth's group (864 particles, 10 substeps, 2 iterations) 90 to 92 ms, the
+soft ball's run (1,443 particles) 80 to 85, the trampoline's group (900, 12
+substeps, 3 iterations) 47 to 87 by the bricks it meets; then the cloth's
+finish 7 ms and the soft bodies' 4 on the stepping thread; the cloth step up to
+its handoff 13 to 28 ms, its first wave 8 to 15 [M, timers since removed].
+`engine.jobs.occupancy`: `deform::StepSoftBodies#1` 22.9 s of 41.1, its longest
+item 22.9, 7 threads busy on average; 16.3 s in no pooled dispatch [M]. The
+stepping thread (`perf`, 299 Hz, user `cpu-clock`) spent 17.3 s on the CPU:
+`EditableMeshUploader::Refresh` 4.67 s, 3.9 of it `MeshTable::Patch`
+rebuilding every cluster's box and area through a call per index, since the
+particle spheres move every vertex of every drawn mesh each frame; the cloth's
+`Publish` 1.79, strands 1.53, the renderer 1.27, Luau 1.06,
+`BodySurface::Update` 0.99, the soft bodies' `Draw` 0.98 [M]. A scratch copy of
+the bench with `SHOW_PARTICLES` false reached its frame budget in 35.8 s (load
+2.9) for 40.6 (load 1.3), the same 26 verdict lines [M]; not kept, since it changes what the demo
+shows. First try (`54e5da9d1`): a vertex patch bounds each cluster in one pass
+of plain floats, the same arithmetic in the same order, and skips the whole
+mesh's box when the patch brings its fit; `Refresh` 1.77 s, `Patch` 1.20 [M].
+The case `a patched mesh is bounded exactly as the same mesh admitted fresh`
+passes on the old patch and the new and fails when the area drops a term (12 of
+43 assertions) [M]. Second try (`a1594429a`): a position or normal stream
+written, a cloth's normals summed (`core::math::mesh::NormalSums`,
+`RecalculateEditableMeshNormals`) and a patch copied over raw pointers, the
+same arithmetic in the same order; a 1 s gain, under 2, so the rounds ended.
+Measured, `check-demos --only ClothBench` under `nice -n 19`, each run begun at
+a one minute load under 2 [M]: before (the same tree less both cuts) 41.8,
+41.8 and 41.5 s (loads 1.87 to 1.99), and at `256b0708a` one run timed out at
+45 s as the load went from 1.2 to 4.2; after the first try 39.8, 38.3, 38.3,
+38.3 and 39.5 (0.97 to 1.88), and 41.5 in one as other work took the load to
+6.2; after the second 37.3, 37.3, 36.8 and 37.3 (1.90 to 1.98), and 41.3 and
+41.5 in two as other work took it to 7.6 and 5.0; at `d75f536f3`, S19's work
+committed, 37.0, 36.8 and 36.8 s (1.90 to 1.92). Every run printed 26 verdict
+lines, all PASS, the same text in 23 of the 26 client runs taken here [M].
+The other three read the rubbing's second verdict as 1.4% on row 51 for 1.0%
+on row 34: two before either cut, with the timers in (240 ticks each), and one
+after the second try (242 ticks), whose binary read 1.0% in its five other
+runs [M]. So the reading follows the client's pacing, not the cuts. Why [D]: the rubbing lattice is read only in `Measure`
+(`ClothBench.luau:1874`), so until its first read at 2 s it meets
+`DeviceMaySolve` (XPBD, Point, no `PushParts`, not asked) and goes to the
+device with the flag field, whose answers are taken when they land, frames
+late; which tick's answer it holds when first read follows the pacing [G: not
+traced; a run reading `rub` at the start, keeping it off the device, would
+show the reading steady]. A server has no device, and there: a minute of
+ClothBench on `dev` (`--unpaced --wall-clock 0`) prints 443 verdict lines at
+60 ticks and 443 at 30, all PASS, no FAIL and no error [M], as in S17.
+`ClothBench stations pass` passed in 48.20 and 49.78 s at loads 0.94 and 1.91,
+and in 52.77 s as other work took the load from 1.96 to 9.4 [M]; both servers
+and the e2e build held S19's work then uncommitted. `test_core`, `test_scene`
+and `test_render` (`~[slow]~[gpu]`), `test_deform` (`~[slow]~[gpu]`, 114
+cases) and the editable mesh case of `test_game` pass; `just typecheck`
+passes [M]. The slowest part left is the soft body step's dispatch, 90 to 102
+ms of a tick, whose longest items are the tablecloth's, the soft ball's and
+the trampoline's solves at `-O0`; the check has 8 s of its 45 on a quiet
+machine and 3.5 when other work starts during it.
+
 Per visible slice (S16):
 - Actors: server script, headless client, windowed client, free camera.
 - Settings with ranges: `Bounciness` -1 to 1 (below 0 unset), `StretchStrength` above 0 (1e-4 the weakest), `TearStretch` 0 to 100 (0 never tears), shot speed 0 to 200 studs/s.
@@ -1017,3 +1083,4 @@ Per visible slice (S4, S7):
 | S11 second strike: the same with free particles' places too (FEPR's full metric, particle heights and soft links' store in the energy) | catch at `Bounciness` 1, 15 studs/s: XPBD 0.326 and 0.275, VBD 0.324 and 0.490; at 30 ticks the island made up to +2.48 of the entry over the hit (P9 fails); cost up to 32% under XPBD [M] (S11 status) | at the net's material only bend links store energy, so moving places lifts and bends the net and the next solve undoes it [D]; why it made energy at 30 ticks was not probed | as the first strike, and a projection that keeps every hard link and contact as it moves places (FEPR's collision potential, section 3.2, needs contacts and hard links in its energy) |
 | Three job workers raised to eight for the e2e case (S17) | 54.59 s with eight, 52.33 with three, one run each at the same load [M] | the slow worlds' ticks are their own thread's work | a world whose station spreads over the pool |
 | The e2e case's worlds on eight threads, slowest first, the light ones in turn (S17) | 55.45 s against 51.51 with a thread each, one run each [M] | the slow worlds do not wait on the light ones | |
+| The bench's particle spheres off in the client (`SHOW_PARTICLES` false) for the demo check (S21) | 35.8 s to the frame budget (load 2.9) for 40.6 (load 1.3), the same 26 verdict lines, one run each [M] | it changes what the demo shows; patching the spheres' meshes faster took most of it (S21) | the user wants the spheres off by default |
