@@ -361,8 +361,7 @@ TEST_CASE("editable mesh bakes over a tick's share wait for later ticks", "[phys
 }
 
 TEST_CASE(
-	"a static mesh collider resolves its shape again after a bake outside the tick",
-	"[physics][work-budget]"
+	"a static mesh collider resolves its shape again after a bake outside the tick", "[physics][work-budget]"
 ) {
 	// Studio bakes the shapes of the world it shows between ticks. A bake that
 	// grows the shape table moves every row, and the static index held a
@@ -370,7 +369,8 @@ TEST_CASE(
 	ecs::Store store("work.outside-bake");
 	PreparePhysicsWorld(store);
 	scene::EditableMesh mesh;
-	for (const core::Vector3 corner : {core::Vector3{0, 0, 0}, core::Vector3{1, 0, 0}, core::Vector3{0, 0, 1}}) {
+	for (const core::Vector3 corner :
+		 {core::Vector3{0, 0, 0}, core::Vector3{1, 0, 0}, core::Vector3{0, 0, 1}}) {
 		mesh.Indices.push_back(static_cast<uint32_t>(mesh.Positions.size()));
 		mesh.Positions.push_back(corner);
 	}

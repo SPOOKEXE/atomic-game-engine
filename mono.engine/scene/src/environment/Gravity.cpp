@@ -53,8 +53,9 @@ namespace engine::scene {
 					}
 					motion.Linear = motion.Linear + acceleration * delta;
 				};
-				auto world =
-					store.Query<Motion, const RigidBody>().With<Simulated>().Without<OutsideWorld, Suspended>();
+				auto world = store.Query<Motion, const RigidBody>()
+								 .With<Simulated>()
+								 .Without<OutsideWorld, Suspended>();
 				if (parked == nullptr) {
 					world.Each(weigh);
 				} else {
