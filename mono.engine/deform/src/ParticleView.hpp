@@ -6,6 +6,7 @@
 //
 // @tier L9 · shared
 
+#include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 
@@ -34,6 +35,10 @@ namespace engine::deform::detail {
 		// to the centre, so it shows nothing.
 		Gone,
 	};
+
+	// A look's colour: white free, red pinned, yellow touching. Cloth's
+	// `ShowStress` tints toward the pinned red too.
+	core::Color3 Colour(ParticleLook look);
 
 	// Adds two small spheres of `radius` at each position to `geometry`: one
 	// white or red, one yellow, and the one `looks` does not show shrunk to a

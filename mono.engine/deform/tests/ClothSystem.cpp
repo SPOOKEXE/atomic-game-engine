@@ -269,6 +269,162 @@ TEST_CASE(
 	CHECK(touching > 0);
 }
 
+namespace {
+	// The ShowStress tint of a stretch share, worked out here: white at 0,
+	// ShowParticles' pinned red (1, 0.15, 0.15) at 1 and past it.
+	core::Color3 Tint(float share) {
+		const float t = std::clamp(share, 0.0f, 1.0f);
+		return core::Color3(1.0f - t + t, 1.0f - t + 0.15f * t, 1.0f - t + 0.15f * t);
+	}
+
+	// How far a colour is from the tint of a share, channel by channel.
+	float FromTint(const core::Color3 &colour, float share) {
+		const core::Color3 tint = Tint(share);
+		return std::max(
+			{std::abs(colour.R - tint.R), std::abs(colour.G - tint.G), std::abs(colour.B - tint.B)}
+		);
+	}
+
+	// Whether a presented step changed the mesh only by patching vertex
+	// streams other than Colour since revision `seen`.
+	bool OnlyPatched(const scene::EditableMesh &mesh, uint32_t seen) {
+		return mesh.StreamChanges.Covers(seen, mesh.Revision) &&
+			   (mesh.StreamChanges.Streams & scene::EditableStreamBit(scene::EditableVertexStream::Colour)) ==
+				   0;
+	}
+}
+
+TEST_CASE(
+	"ShowStress tints both sheets by each particle's stretch and off leaves the mesh white", "[deform]"
+) {
+	Scene world;
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 1.5f;
+	auto mesh = [&]() -> const scene::EditableMesh & {
+		return *world.Store.Get<scene::EditableMesh>(world.Lattice);
+	};
+	auto white = [&] {
+		const scene::EditableMesh &drawn = mesh();
+		return std::all_of(drawn.Colours.begin(), drawn.Colours.end(), [](const core::Color3 &c) {
+			return c == core::Color3(1, 1, 1);
+		});
+	};
+	// Off: white, and a step patches positions and normals only.
+	world.Run(2, true);
+	CHECK(white());
+	uint32_t seen = mesh().Revision;
+	world.Run(1, true);
+	CHECK(OnlyPatched(mesh(), seen));
+	CHECK(white());
+
+	// On: each vertex of both sheets is its particle's tint, and the
+	// transparency stays opaque.
+	auto *group = world.Store.GetMutable<scene::ClothGroup>(world.Group);
+	group->ShowStress = true;
+	auto tinted = [&](const std::vector<float> &shares) {
+		const scene::EditableMesh &drawn = mesh();
+		REQUIRE(drawn.Colours.size() >= shares.size() * 2);
+		float worst = 0.0f;
+		for (size_t p = 0; p < shares.size(); ++p) {
+			worst = std::max(worst, FromTint(drawn.Colours[p], shares[p]));
+			worst = std::max(worst, FromTint(drawn.Colours[p + shares.size()], shares[p]));
+			CHECK(drawn.Alphas[p] == 0.0f);
+		}
+		return worst;
+	};
+	world.Run(1, true);
+	std::vector<float> shares = deform::StretchOf(world.Store, world.Lattice);
+	REQUIRE(shares.size() == 36);
+	CHECK(tinted(shares) < 1e-5f);
+	CHECK(*std::max_element(shares.begin(), shares.end()) > 0.5f);
+	CHECK_FALSE(white());
+
+	// A particle dragged past the tear limit with tearing off is clamped to
+	// the accent; with its spheres on, they keep their own colours.
+	world.Store.GetMutable<scene::ClothLattice>(world.Lattice)->TearStretch = 0.0f;
+	group->ShowParticles = true;
+	REQUIRE(deform::Pin(world.Store, world.Lattice, 2, 0, true));
+	REQUIRE(deform::Place(world.Store, world.Lattice, 2, 0, core::Vector3(0, 0, 0)));
+	world.Run(1, true);
+	shares = deform::StretchOf(world.Store, world.Lattice);
+	CHECK(shares[2] > 1.5f);
+	CHECK(tinted(shares) < 1e-5f);
+	CHECK(mesh().Colours[2] == core::Color3(1.0f, 0.15f, 0.15f));
+	const uint32_t pinned = 36 * 2 + 2 * 12;
+	CHECK(mesh().Colours[pinned] == core::Color3(1.0f, 0.15f, 0.15f));
+	const scene::EditableMesh &drawn = mesh();
+	CHECK(std::all_of(drawn.Colours.begin() + 36 * 2, drawn.Colours.end(), [](const core::Color3 &c) {
+		return c == core::Color3(1, 1, 1) || c == core::Color3(1.0f, 0.15f, 0.15f) ||
+			   c == core::Color3(1.0f, 0.85f, 0.1f);
+	}));
+
+	// Off again: the next draw puts the white back, and the draw after it
+	// writes no colour.
+	group->ShowStress = false;
+	group->ShowParticles = false;
+	world.Run(1, true);
+	CHECK(white());
+	world.Run(1, true);
+	seen = mesh().Revision;
+	world.Run(1, true);
+	CHECK(OnlyPatched(mesh(), seen));
+	CHECK(white());
+
+	// On and off with nothing else changed: the tint is set and cleared on
+	// the sheets alone.
+	group->ShowStress = true;
+	world.Run(1, true);
+	CHECK(tinted(deform::StretchOf(world.Store, world.Lattice)) < 1e-5f);
+	group->ShowStress = false;
+	world.Run(1, true);
+	CHECK(white());
+}
+
+// cloth-pieces.md PS12's cost: a 30 x 30 lattice swung by its pole and drawn
+// each tick, timed in blocks of ten ticks with ShowStress off and on in
+// turn; prints each's median tick and the difference.
+TEST_CASE("stress probe: a drawn 30 x 30 lattice with ShowStress off and on", "[.][stress-probe]") {
+	Scene world;
+	auto *lattice = world.Store.GetMutable<scene::ClothLattice>(world.Lattice);
+	lattice->Columns = lattice->Rows = 30;
+	lattice->Width = lattice->Height = 6;
+	lattice->TearStretch = 1.5f;
+	auto *group = world.Store.GetMutable<scene::ClothGroup>(world.Group);
+	auto swing = [&](int tick) {
+		const float angle = float(tick) * 0.05f;
+		world.Store.GetMutable<scene::Transform>(world.Pole)->Frame =
+			core::CFrame(core::Vector3(std::cos(angle) * 2.0f, 11.0f, std::sin(angle) * 2.0f));
+	};
+	int tick = 0;
+	for (; tick < 60; ++tick) {
+		swing(tick);
+		deform::StepCloth(world.Store, 1.0f / 60.0f, true);
+	}
+	std::array<std::vector<double>, 2> times;
+	for (int block = 0; block < 400; ++block) {
+		const bool on = block % 2 == 1;
+		group->ShowStress = on;
+		for (int i = 0; i < 10; ++i, ++tick) {
+			swing(tick);
+			const auto start = std::chrono::steady_clock::now();
+			deform::StepCloth(world.Store, 1.0f / 60.0f, true);
+			const double us =
+				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
+			// The first tick of a block writes the white back or the first tint.
+			if (i > 0) times[on].push_back(us);
+		}
+	}
+	for (auto &t : times)
+		std::sort(t.begin(), t.end());
+	const double off = times[0][times[0].size() / 2], on = times[1][times[1].size() / 2];
+	std::printf(
+		"stress probe: %zu ticks each, median off %.1f us, on %.1f us, on - off %.1f us\n",
+		times[0].size(),
+		off,
+		on,
+		on - off
+	);
+}
+
 TEST_CASE("changing an authored row rebuilds the lattice", "[deform]") {
 	Scene world;
 	world.Run(1, false);
@@ -1475,6 +1631,70 @@ TEST_CASE("a ball shot through a net tears it without throwing its particles", "
 		}
 	CHECK(std::vector<uint32_t>(particles->Pieces.begin(), particles->Pieces.end()) == lowest);
 	CHECK_FALSE(PieceIds(particles->Pieces).empty());
+}
+
+// cloth-pieces.md P10. A share reads a link's length over Rest x TearStretch,
+// so this net hangs at about 1 / 1.35 and its tint starts three quarters red;
+// a side the ball tears in one step read 0.79 to 0.85 the tick before
+// (cloth-pieces.md PS12), so the case holds the tint to the shares and the
+// torn edge above the hanging net, not at 1.
+TEST_CASE("ShowStress paints a net's edge redder than the rest the tick before it tears", "[deform]") {
+	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
+	const float speed = GENERATE(15.0f, 80.0f);
+	INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << speed);
+	TearWall wall(solver);
+	ecs::Store &store = wall.Store;
+	const ecs::Entity net = wall.Net;
+	store.GetMutable<scene::ClothGroup>(wall.Group)->ShowStress = true;
+	for (int i = 0; i < 10; ++i)
+		deform::StepCloth(store, 1.0f / 60.0f, true);
+	REQUIRE(deform::TornLinks(store, net) == 0);
+
+	// Each tick's links, stretch shares and drawn colours, kept for the
+	// next: a cell side that tears in a step is judged by the tick before.
+	std::vector<deform::Link> links = deform::LinksOf(store, net);
+	std::vector<float> shares = deform::StretchOf(store, net);
+	std::vector<core::Color3> colours = store.Get<scene::EditableMesh>(net)->Colours;
+	const size_t count = shares.size();
+	std::vector<float> sorted = shares;
+	std::sort(sorted.begin(), sorted.end());
+	const float hanging = sorted[count / 2];
+	// Over the ends of every cell side that tore: the lowest share and the
+	// farthest colour from the accent the tick before, and how many were
+	// within 0.05 of it.
+	float lowest = INFINITY, farthest = 0.0f, tintError = 0.0f;
+	size_t ends = 0, near = 0;
+	int ticks = 0;
+	for (float z = 4.0f; z > -6.0f && ticks < 120; z -= speed / 60.0f, ++ticks) {
+		store.GetMutable<scene::Transform>(wall.Ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
+		deform::StepCloth(store, 1.0f / 60.0f, true);
+		const std::vector<deform::Link> now = deform::LinksOf(store, net);
+		REQUIRE(now.size() == links.size());
+		for (size_t l = 0; l < now.size(); ++l) {
+			if (!now[l].Torn || links[l].Torn || now[l].Kind != deform::LinkKind::Stretch) continue;
+			for (const uint32_t p : {now[l].A, now[l].B}) {
+				++ends;
+				if (shares[p] >= 0.95f) ++near;
+				lowest = std::min(lowest, shares[p]);
+				farthest = std::max(farthest, FromTint(colours[p], 1.0f));
+			}
+		}
+		links = now;
+		shares = deform::StretchOf(store, net);
+		colours = store.Get<scene::EditableMesh>(net)->Colours;
+		REQUIRE(colours.size() >= count * 2);
+		for (size_t p = 0; p < count; ++p)
+			tintError = std::max(
+				{tintError, FromTint(colours[p], shares[p]), FromTint(colours[p + count], shares[p])}
+			);
+	}
+	INFO(
+		ends << " ends of torn sides, " << near << " at 0.95 or more; lowest " << lowest << " against "
+			 << hanging << " hanging; farthest from the accent " << farthest
+	);
+	CHECK(ends > 0);
+	CHECK(tintError < 1e-5f);
+	CHECK(lowest > hanging + 0.03f);
 }
 
 TEST_CASE("a piece falling from a torn net gathers only the parts near it", "[deform][slow]") {

@@ -185,6 +185,13 @@ from the same inputs.
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old
   and serves only the drawn box and the hand back to the CPU.
+- A cloth draw that writes the Colour stream while its group's `ShowStress`
+  is off, but the one white write that clears a tint (cloth-pieces.md PS12).
+  A colour write is no vertex patch: the renderer converts the whole mesh
+  again (`render::BuildMeshData`, 56 to 63 us for a 30 x 30 lattice on
+  `release`). On, the tint is `ParticleStretches`' share, the one `StretchOf`
+  returns; the case `ShowStress tints both sheets by each particle's stretch
+  and off leaves the mesh white` holds both.
 - A drawing write into a mesh the author owns (a soft body in place) without
   `scene::NotePresentedEdit` after it. Replication would send each picture as an
   edit, as it did from a Studio Play server a panel shows. A cloth, strand or

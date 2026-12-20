@@ -50,6 +50,7 @@ TEST_CASE("both languages build cloth and read its particles", "[scripting][clot
 		R"(
 		local group = Instance.new("ClothGroup")
 		group.CollideWithParts = false
+		group.ShowStress = true
 		group.Parent = workspace
 		local lattice = Instance.new("ClothLattice")
 		lattice.Columns = 4
@@ -66,7 +67,9 @@ TEST_CASE("both languages build cloth and read its particles", "[scripting][clot
 		local top = lattice:GetParticle(0, 2)
 		local bottom = lattice:GetParticle(0, 0)
 		local placed = lattice:PlaceParticle(1, 0, Vector3.new(7, 7, 7))
-		workspace.Name = `{#lattice:GetParticles()} {math.round(top.Y)} {bottom.Y < 8} {placed} {lattice:GetParticle(1, 0).X} {lattice:GetParticle(9, 9) == nil}`
+		local stress = lattice.Parent.ShowStress
+		lattice.Parent.ShowStress = false
+		workspace.Name = `{#lattice:GetParticles()} {math.round(top.Y)} {bottom.Y < 8} {placed} {lattice:GetParticle(1, 0).X} {lattice:GetParticle(9, 9) == nil} {stress} {lattice.Parent.ShowStress}`
 	)"
 	);
 	const std::string javascript = Answer(
@@ -74,6 +77,7 @@ TEST_CASE("both languages build cloth and read its particles", "[scripting][clot
 		R"(
 		const group = Instance.new("ClothGroup");
 		group.CollideWithParts = false;
+		group.ShowStress = true;
 		group.Parent = workspace;
 		const lattice = Instance.new("ClothLattice");
 		lattice.Columns = 4;
@@ -90,10 +94,13 @@ TEST_CASE("both languages build cloth and read its particles", "[scripting][clot
 		const top = sheet.GetParticle(0, 2);
 		const bottom = sheet.GetParticle(0, 0);
 		const placed = sheet.PlaceParticle(1, 0, Vector3.new(7, 7, 7));
-		workspace.Name = `${sheet.GetParticles().length} ${Math.round(top.Y)} ${bottom.Y < 8} ${placed} ${sheet.GetParticle(1, 0).X} ${sheet.GetParticle(9, 9) == null}`;
+		const stress = sheet.Parent.ShowStress;
+		sheet.Parent.ShowStress = false;
+		workspace.Name = `${sheet.GetParticles().length} ${Math.round(top.Y)} ${bottom.Y < 8} ${placed} ${sheet.GetParticle(1, 0).X} ${sheet.GetParticle(9, 9) == null} ${stress} ${sheet.Parent.ShowStress}`;
 	)"
 	);
-	CHECK(luau == "12 12 true true 7 true");
+	// ShowStress set from each language, read back and cleared.
+	CHECK(luau == "12 12 true true 7 true true false");
 	CHECK(javascript == luau);
 }
 

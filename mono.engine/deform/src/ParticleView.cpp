@@ -46,19 +46,19 @@ namespace engine::deform::detail {
 			static const Octahedron shape;
 			return shape;
 		}
+	}
 
-		core::Color3 Colour(ParticleLook look) {
-			switch (look) {
-			case ParticleLook::Pinned:
-				return core::Color3(1.0f, 0.15f, 0.15f);
-			case ParticleLook::Touching:
-				return core::Color3(1.0f, 0.85f, 0.1f);
-			case ParticleLook::Free:
-			case ParticleLook::Gone:
-				break;
-			}
-			return core::Color3(1, 1, 1);
+	core::Color3 Colour(ParticleLook look) {
+		switch (look) {
+		case ParticleLook::Pinned:
+			return core::Color3(1.0f, 0.15f, 0.15f);
+		case ParticleLook::Touching:
+			return core::Color3(1.0f, 0.85f, 0.1f);
+		case ParticleLook::Free:
+		case ParticleLook::Gone:
+			break;
 		}
+		return core::Color3(1, 1, 1);
 	}
 
 	namespace {

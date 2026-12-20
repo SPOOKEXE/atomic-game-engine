@@ -39,6 +39,7 @@
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -70,6 +71,8 @@ namespace engine::deform {
 			bool MeshBuilt = false;
 			// Whether the last draw added the particle spheres.
 			bool DrewParticles = false;
+			// Whether the last draw tinted the sheets by stress (`ShowStress`).
+			bool DrewStress = false;
 			// The UV layout the mesh was last drawn with.
 			LatticeUVLayout DrawnUVs = LatticeUVLayout::Rest;
 			// What `Tune` last gave its links; Tuned is false until the first.
@@ -614,9 +617,52 @@ namespace engine::deform {
 					Vector3(std::max(half.X, 1e-3f), std::max(half.Y, 1e-3f), std::max(half.Z, 1e-3f));
 		}
 
+		// The stretch a group's links tear past: the smallest TearStretch over
+		// 1 among its lattices, or 0 when none tears.
+		float TearStretchOf(const ecs::Store &store, const GroupState &state) {
+			float tear = 0.0f;
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (!store.Has<scene::ClothLattice>(slot.Entity)) continue;
+				const float own = MaterialOf(store, slot.Entity).TearStretch;
+				if (own > 1.0f) tear = tear == 0.0f ? own : std::min(tear, own);
+			}
+			return tear;
+		}
+
+		// Each particle's most stretched whole link in `state`, as `StretchOf`
+		// reads one: its length over Rest times the group's TearStretch, or
+		// over Rest when none tears.
+		std::vector<float> ParticleStretches(const ecs::Store &store, const GroupState &state) {
+			const ParticleSystem &system = state.System;
+			const float tear = TearStretchOf(store, state);
+			const float limit = tear > 0.0f ? tear : 1.0f;
+			std::vector<float> most(system.Positions.size(), 0.0f);
+			for (const Link &link : system.Links) {
+				if (link.Torn || link.Kind == LinkKind::Tether || !(link.Rest > 0.0f)) continue;
+				const float share =
+					(system.Positions[link.B] - system.Positions[link.A]).Magnitude() / (link.Rest * limit);
+				most[link.A] = std::max(most[link.A], share);
+				most[link.B] = std::max(most[link.B], share);
+			}
+			return most;
+		}
+
+		// A stretch share's tint for `ShowStress`, as an EditableMesh Colour
+		// record (red, green, blue, transparency): white at 0, ShowParticles'
+		// pinned red at 1 and past it.
+		std::array<float, 4> StressTint(float share) {
+			const float t = share > 0.0f ? std::min(share, 1.0f) : 0.0f;
+			const core::Color3 red = detail::Colour(detail::ParticleLook::Pinned);
+			const float rest = 1.0f - t;
+			return {rest + red.R * t, rest + red.G * t, rest + red.B * t, 0.0f};
+		}
+
 		// Draws each lattice; with `particles`, each particle as a sphere of
-		// `thickness` too.
-		void Publish(ecs::Store &store, GroupState &state, bool particles, float thickness) {
+		// `thickness` too, and with `stress` its sheets tinted by each
+		// particle's stretch share (`StressTint`). Off, no colour is written
+		// but the one white write that clears a tint drawn before.
+		void Publish(ecs::Store &store, GroupState &state, bool particles, float thickness, bool stress) {
+			const std::vector<float> shares = stress ? ParticleStretches(store, state) : std::vector<float>();
 			std::vector<detail::ParticleLook> looks;
 			if (particles) {
 				const ParticleSystem &system = state.System;
@@ -686,6 +732,13 @@ namespace engine::deform {
 					uvs.insert(uvs.end(), sheet.begin(), sheet.end());
 				}
 				slot.DrawnUVs = layout;
+				// Both sheets of a vertex take its particle's tint.
+				std::vector<std::array<float, 4>> tint;
+				if (stress) {
+					tint.resize(size_t(count) * 2);
+					for (uint32_t i = 0; i < count; ++i)
+						tint[i] = tint[i + count] = StressTint(shares[grid.First + i]);
+				}
 				if (indicesChanged) {
 					scene::EditableMeshGeometry geometry;
 					geometry.Positions = doubled;
@@ -696,6 +749,8 @@ namespace engine::deform {
 					// Color, Transparency and texture show through unchanged.
 					geometry.Colours.assign(doubled.size(), core::Color3(1, 1, 1));
 					geometry.Alphas.assign(doubled.size(), 0.0f);
+					for (size_t v = 0; v < tint.size(); ++v)
+						geometry.Colours[v] = core::Color3(tint[v][0], tint[v][1], tint[v][2]);
 					for (size_t i = 0; i < slot.Drawn.size(); i += 3) {
 						const uint32_t a = slot.Drawn[i] - grid.First, b = slot.Drawn[i + 1] - grid.First,
 									   c = slot.Drawn[i + 2] - grid.First;
@@ -738,7 +793,19 @@ namespace engine::deform {
 							0,
 							uint32_t(uvs.size())
 						);
+					// A tint turned off goes back to the white a new mesh has.
+					if (!stress && slot.DrewStress) tint.assign(size_t(count) * 2, {1.0f, 1.0f, 1.0f, 0.0f});
+					if (!tint.empty())
+						(void)scene::SetEditableVertexStream(
+							store,
+							slot.Entity,
+							scene::EditableVertexStream::Colour,
+							std::as_bytes(std::span(tint.data(), tint.size())),
+							0,
+							uint32_t(tint.size())
+						);
 				}
+				slot.DrewStress = stress;
 				// The spheres keep the normals they were made with.
 				(void)scene::RecalculateEditableMeshNormals(store, slot.Entity, 0, count * 2);
 
@@ -761,6 +828,7 @@ namespace engine::deform {
 			std::vector<ecs::Entity> Parts;
 			std::vector<SpringDamper> Dampers;
 			bool ShowParticles = false;
+			bool ShowStress = false;
 			float Thickness = 0.0f;
 			size_t Torn = 0;
 			// Its island in this step's list, and with `test.cloth-islands`
@@ -868,7 +936,7 @@ namespace engine::deform {
 					state.Ways[pending.Parts[c].Id] = {
 						state.System.Approaches[c], state.System.Leavings[c] != 0
 					};
-			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness);
+			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness, pending.ShowStress);
 		}
 
 		// Whether a shape can pass between the group's particles where only the
@@ -925,6 +993,8 @@ namespace engine::deform {
 		) {
 			// A script reads or pins its particles, which must be this tick's.
 			if (state.Asked || !state.Pinned.empty()) return false;
+			// The stress tint reads this tick's particles; the device writes positions only.
+			if (row.ShowStress) return false;
 			// The device never tears a link, so TearLattice is never asked of it.
 			if (state.Torn > 0 || settings.TearStretch > 0.0f) return false;
 			// The device solves XPBD by colour, with no particle against particle.
@@ -962,10 +1032,10 @@ namespace engine::deform {
 			std::map<uint64_t, scene::DeviceClothPart> &parts
 		) {
 			if (std::any_of(state.Lattices.begin(), state.Lattices.end(), [&](const LatticeSlot &slot) {
-					return !slot.MeshBuilt || slot.DrewParticles != particles ||
+					return !slot.MeshBuilt || slot.DrewParticles != particles || slot.DrewStress ||
 						   slot.DrawnUVs != LatticeUVLayout::Rest;
 				}))
-				Publish(store, state, particles, settings.Thickness);
+				Publish(store, state, particles, settings.Thickness, false);
 			const float radius = particles ? std::max(settings.Thickness, 1e-3f) : 0.0f;
 			for (const LatticeSlot &slot : state.Lattices) {
 				if (!store.Alive(slot.Entity)) continue;
@@ -991,18 +1061,6 @@ namespace engine::deform {
 				}
 			}
 			return nullptr;
-		}
-
-		// The stretch a group's links tear past: the smallest TearStretch over
-		// 1 among its lattices, or 0 when none tears.
-		float TearStretchOf(const ecs::Store &store, const GroupState &state) {
-			float tear = 0.0f;
-			for (const LatticeSlot &slot : state.Lattices) {
-				if (!store.Has<scene::ClothLattice>(slot.Entity)) continue;
-				const float own = MaterialOf(store, slot.Entity).TearStretch;
-				if (own > 1.0f) tear = tear == 0.0f ? own : std::min(tear, own);
-			}
-			return tear;
 		}
 
 		// The Bounciness a group steps by: its own when set, else the lowest
@@ -1593,7 +1651,7 @@ namespace engine::deform {
 					held.Thickness = settingsRow.Thickness;
 					PresentDevice(store, state, held, settingsRow.ShowParticles, deviceParts);
 				} else if (state.Device.Sheet != nullptr) {
-					Publish(store, state, false, settingsRow.Thickness);
+					Publish(store, state, false, settingsRow.Thickness, false);
 					state.Device = {};
 				}
 				continue;
@@ -1904,6 +1962,7 @@ namespace engine::deform {
 			step.Parts = std::move(colliderParts);
 			step.Dampers = std::move(dampers);
 			step.ShowParticles = settingsRow.ShowParticles;
+			step.ShowStress = settingsRow.ShowStress;
 			step.Thickness = settingsRow.Thickness;
 			step.Island = island;
 			step.Active = index;
@@ -2160,25 +2219,6 @@ namespace engine::deform {
 		// before they tore (cloth-pieces.md U5).
 		Retether(store, *group);
 		return torn - TornLinks(store, lattice);
-	}
-
-	namespace {
-		// Each particle's most stretched whole link in `state`, as `StretchOf`
-		// reads one.
-		std::vector<float> ParticleStretches(const ecs::Store &store, const GroupState &state) {
-			const ParticleSystem &system = state.System;
-			const float tear = TearStretchOf(store, state);
-			const float limit = tear > 0.0f ? tear : 1.0f;
-			std::vector<float> most(system.Positions.size(), 0.0f);
-			for (const Link &link : system.Links) {
-				if (link.Torn || link.Kind == LinkKind::Tether || !(link.Rest > 0.0f)) continue;
-				const float share =
-					(system.Positions[link.B] - system.Positions[link.A]).Magnitude() / (link.Rest * limit);
-				most[link.A] = std::max(most[link.A], share);
-				most[link.B] = std::max(most[link.B], share);
-			}
-			return most;
-		}
 	}
 
 	namespace {
