@@ -59,13 +59,14 @@ namespace engine::scene {
 
 	ClothMaterial ClothMaterialOf(const ClothLattice &lattice, const ClothLatticeTuning &tuning) {
 		using enum ClothStretchMode;
-		// Measured on cloth-remake.md S20's ladder and S15's catch case; each
-		// row's numbers are in the plan's S20 record.
+		// Each row's readings on the weight ladder are in cloth-remake.md's
+		// S20 record. Net is ClothBench's catch net at Bounciness 0 (D13);
+		// Canvas tears between the ladder's 8 and 16 kg balls.
 		switch (tuning.Fabric) {
 		case ClothFabric::RubberMat:
 			return {Spring, 1.0f, 0.2f, 20.0f, 0.0f, 3.0f, 1.0f};
 		case ClothFabric::Net:
-			return {Fixed, 0.15f, 0.2f, 10.0f, 0.0f, 0.0f, 0.0f};
+			return {Fixed, 0.15f, 0.02f, 10.0f, 0.0f, 0.0f, 0.0f};
 		case ClothFabric::Canvas:
 			return {Spring, 0.05f, 0.2f, 120.0f, 1.75f, 0.0f, 0.25f};
 		case ClothFabric::Silk:
@@ -343,12 +344,13 @@ namespace engine::scene {
 			 "load takes it. Past half way there its links are about 34 times as stiff."},
 			{"Fabric",
 			 "What the cloth is made of. Custom steps by this lattice's own settings. A fabric steps by its "
-			 "own measured StretchMode, Elasticity, Rigidity, StretchStrength, TearStretch and MaxStretch in "
-			 "their place, leaving them as typed, and gives its group a Bounciness while the group's own is "
-			 "unset. RubberMat: Spring, StretchStrength 20, never tears, MaxStretch 3, Bounciness 1. Net: "
-			 "the catch net, Fixed, Elasticity 0.15, never tears, Bounciness 0. Canvas: Spring, "
+			 "own StretchMode, Elasticity, Rigidity, StretchStrength, TearStretch and MaxStretch in their "
+			 "place, leaving them as typed, and gives its group a Bounciness while the group's own is unset. "
+			 "RubberMat: Spring, StretchStrength 20, never tears, MaxStretch 3, Bounciness 1. Net: the catch "
+			 "net, Fixed, Elasticity 0.15, Rigidity 0.02, never tears, Bounciness 0. Canvas: Spring, "
 			 "StretchStrength 120, tears at 1.75, Bounciness 0.25. Silk: Fixed, Elasticity 0.02, Rigidity 0, "
-			 "never tears."},
+			 "never tears. A Fixed fabric stops at its stretch limit, which takes most of what a hit puts in "
+			 "(StretchLimit); only a MaxStretch gives it back."},
 			{"CollideParticles",
 			 "Whether parts push this lattice's particles out; off lets it pass through them."},
 			{"UVMode",

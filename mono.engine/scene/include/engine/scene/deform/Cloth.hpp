@@ -94,9 +94,8 @@ namespace engine::scene {
 	};
 
 	// What a lattice's cloth is made of: its own settings (Custom), or a
-	// preset whose measured settings are read in their place
-	// (`ClothMaterialOf`), as a part's Material is unless its
-	// PhysicalProperties are Custom.
+	// preset whose settings are read in their place (`ClothMaterialOf`), as
+	// a part's Material is unless its PhysicsProperties are Custom.
 	enum class ClothFabric : uint8_t {
 		Custom,
 		// Spring, stretchy and bouncy, never tears; its links stiffen
@@ -105,7 +104,7 @@ namespace engine::scene {
 		// The catch net: Fixed, a little elastic, never tears, and catches
 		// dead (Bounciness 0).
 		Net,
-		// Spring and stiff; tears at 2 x its rest.
+		// Spring and stiff; tears at 1.75 x its rest.
 		Canvas,
 		// Fixed, barely stretches, folds freely, never tears.
 		Silk,
