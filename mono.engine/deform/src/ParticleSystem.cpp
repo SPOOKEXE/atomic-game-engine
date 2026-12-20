@@ -1308,7 +1308,10 @@ namespace engine::deform {
 			read();
 			for (size_t at = 0; at < near->size(); ++at) {
 				const size_t i = (*near)[at];
-				if (InverseMasses[i] == 0.0f || Weights[i] == 0.0f) continue;
+				// A held particle stays where its hold puts it, and pushes only
+				// a carried shape that meets it.
+				const bool pinned = InverseMasses[i] == 0.0f || Weights[i] == 0.0f;
+				if (pinned && !(collider.MeetsHeld && shoveWeight > 0.0f)) continue;
 				if (i < Collides.size() && !Collides[i]) continue;
 				// A path that never comes near the shape is left where it is,
 				// unless this pass rubs what the substep pushed.
@@ -1447,7 +1450,7 @@ namespace engine::deform {
 					if (!ClothHeld)
 						correction = Rub(correction, slide - carried, pushes * Weights[i], friction);
 				}
-				Positions[i] = met.PointToWorldSpace(b + correction) + shove;
+				if (!pinned) Positions[i] = met.PointToWorldSpace(b + correction) + shove;
 				if (shoveWeight > 0.0f) NoteGrounded(ci, shove, turned, {uint32_t(i)});
 				if (shoveWeight == 0.0f && push > 0.0f) Grounds[i] = met.VectorToWorldSpace(pushed / push);
 				Touching[i] = 1;

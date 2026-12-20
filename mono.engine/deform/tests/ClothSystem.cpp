@@ -2592,6 +2592,8 @@ namespace {
 			// sheet, and the fastest it went up after.
 			float Falling = 0.0f, Down = 0.0f, Up = 0.0f;
 			bool Caught = false;
+			// Ticks running it has been under the sheet.
+			int Under = 0;
 		};
 		std::vector<Brick> bricks;
 		int made = 0;
@@ -2720,7 +2722,14 @@ namespace {
 					brick.Up = std::max(brick.Up, vy);
 				else
 					brick.Falling = std::max(0.0f, -vy);
-				if (at.Y >= height - 0.3f) return false;
+				if (at.Y >= height - 0.3f) {
+					brick.Under = 0;
+					return false;
+				}
+				// On the steep wall of a deep dip by the rim the nearest
+				// particle may be one up the wall, over a brick lying on it, for
+				// a tick (S22); one through the sheet stays under it.
+				if (++brick.Under < 2) return false;
 				UNSCOPED_INFO("brick " << brick.Number << " under the sheet at tick " << tick);
 				++through;
 				return true;
@@ -4397,3 +4406,146 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 	CHECK(store.Get<Tuning>(sheet)->StretchMode == scene::ClothStretchMode::Fixed);
 	CHECK(store.Get<Tuning>(sheet)->MaxStretch == 0.0f);
 }
+
+#if ENGINE_TEST_HOOKS
+// cloth-remake.md S22: a carried ball let go over a Spring sheet's held rim.
+namespace {
+	// What one drop on the rim did over its hit, from the step the cloth
+	// first changed the ball's speed to a second after or until the ball
+	// left the cloth's island (rolled off the rim): the island's remainders
+	// summed as a share of the ball's drop (m g h), the steps, whether every
+	// one was judged, and the fastest the ball went across in them.
+	struct RimDrop {
+		double Made = 0.0;
+		bool Judged = true;
+		int HitSteps = 0;
+		float Sideways = 0.0f;
+	};
+
+	// The ladder's sheet (`DropOnLadder`: 10 studs, 30 by 30, held on four
+	// edges 15 studs up, StretchStrength 20, never tearing) with a 16 kg ball
+	// let go 20 studs over the held edge at z 5 (`along` 0) or `along`
+	// studs in from it, metered, at `maxStretch` (0 for none).
+	RimDrop DropOnRim(scene::ClothSolver solver, int rate, float along, float maxStretch) {
+		ecs::Store store{"rim"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+			REQUIRE(store.SetProperty(part, core::Name(property), &value, sizeof(value)));
+		};
+		auto part = [&] {
+			const ecs::Entity made = store.CreateInstance(scene::PartClass());
+			REQUIRE(store.SetParent(made, scene::WorkspaceOf(store)));
+			return made;
+		};
+		const ecs::Entity floor = part();
+		write(floor, "Size", core::Vector3(40, 1, 40));
+		write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
+		write(floor, "Anchored", true);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->PushParts = true;
+		settings->Substeps = 12;
+		settings->Iterations = 3;
+		settings->Thickness = 0.08f;
+		settings->Solver = solver;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = int32_t(LADDER_SIDE);
+		lattice->Width = lattice->Height = LADDER_SIZE;
+		lattice->TearStretch = 0.0f;
+		lattice->Origin =
+			core::CFrame(core::Vector3(0, LADDER_HEIGHT, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(sheet);
+		tuning->StretchMode = scene::ClothStretchMode::Spring;
+		tuning->StretchStrength = 20.0f;
+		tuning->MaxStretch = maxStretch;
+		for (const scene::ClothEdge edge :
+			 {scene::ClothEdge::Top,
+			  scene::ClothEdge::Bottom,
+			  scene::ClothEdge::Left,
+			  scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheet);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+		const float dt = 1.0f / float(rate);
+		for (int tick = 0; tick < rate; ++tick)
+			scheduler.Tick(store, dt);
+		const ecs::Entity ball = part();
+		const float mass = 16.0f;
+		write(ball, "Shape", core::Name("Ball"));
+		write(ball, "Size", core::Vector3(1.6f, 1.6f, 1.6f));
+		write(
+			ball,
+			"CFrame",
+			core::CFrame(core::Vector3(0, LADDER_HEIGHT + LADDER_DROP, LADDER_SIZE / 2 - along))
+		);
+		write(ball, "Anchored", false);
+		store.GetMutable<scene::RigidBody>(ball)->Mass = mass;
+		EnergyWatch watch;
+		const double scale = double(mass) * 9.81 * double(LADDER_DROP);
+		RimDrop drop;
+		int left = -1;
+		// The fall (2.0 s) and the hit.
+		for (int tick = 0; tick < rate * 7 / 2 && left != 0; ++tick) {
+			scheduler.Tick(store, dt);
+			const std::optional<deform::ClothEnergyRecord> record = deform::ClothEnergyOf(store);
+			REQUIRE(record);
+			bool met = false;
+			for (const deform::ClothEnergyIsland &island : record->Islands) {
+				if (island.Bodies.empty()) continue;
+				met = true;
+				if (left < 0 && island.End.BodyKinetic != island.Start.BodyKinetic) left = rate + 1;
+				if (left <= 0) continue;
+				--left;
+				++drop.HitSteps;
+				drop.Judged = drop.Judged && island.Judged();
+				drop.Made += island.Remainder() / scale;
+				const core::Vector3 v = physics::LinearVelocity(store, ball);
+				drop.Sideways = std::max(drop.Sideways, std::sqrt(v.X * v.X + v.Z * v.Z));
+			}
+			if (!met && left > 0) left = 0;
+		}
+		return drop;
+	}
+}
+
+// cloth-remake.md S22: a heavy carried ball dropped on a Spring sheet's held
+// rim, or a tenth of a stud in from it, under XPBD sank into the held
+// particles, which pushed nothing, until a link beside them threw it out
+// across the sheet at 125 studs/s, making 37 times its drop at 60 and 30
+// ticks (11.6 at a tenth in), capped or not. Held particles push a carried
+// part as an edge of the world would, so it stands on the rim or rolls off
+// it: over the hit the island makes no energy (P13; measured -0.90 to -0.96
+// of the drop under XPBD, -0.05 to -0.89 under VBD) and the ball goes
+// across at most half as fast as it fell (0.4 to 6.9 studs/s measured, for
+// 19.8).
+TEST_CASE("a ball dropped on a Spring sheet's held rim stands on it and makes no energy", "[deform][slow]") {
+	const float fell = std::sqrt(2.0f * 9.81f * LADDER_DROP);
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const int rate : {60, 30})
+			for (const float along : {0.0f, 0.1f})
+				for (const float maxStretch : {0.0f, 3.0f}) {
+					const RimDrop drop = DropOnRim(solver, rate, along, maxStretch);
+					INFO(
+						(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
+						<< " at " << rate << " ticks, " << along << " in from the rim, MaxStretch "
+						<< maxStretch << ": made " << drop.Made << " of the drop over " << drop.HitSteps
+						<< " steps, across at most " << drop.Sideways
+					);
+					CHECK(drop.HitSteps > 0);
+					CHECK(drop.Judged);
+					CHECK(drop.Made <= 0.01);
+					CHECK(drop.Sideways <= 0.5f * fell);
+				}
+}
+#endif

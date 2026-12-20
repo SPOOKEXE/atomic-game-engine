@@ -233,6 +233,13 @@ namespace engine::deform {
 		// step's start, as the scene would have, so a ball lying in a sheet
 		// does not land on it each tick with a whole tick's weight.
 		Vector3 Gained;
+		// For a carried shape: the cloth's held particles (pinned, or on an
+		// anchor of strength 1) push it under XPBD as an edge of the world
+		// would, so one dropped on a held rim stands on it instead of sinking
+		// through to be thrown out by the links round it (cloth-remake.md
+		// S22). Off, held particles push nothing: `ClothSystem` leaves it off
+		// where an anchor rides a part, which its own cloth would push.
+		bool MeetsHeld = false;
 		// For a carried shape, its contact loss (cloth-remake.md S19): of the
 		// speed it came into the cloth at, the share the contacts may give
 		// back out the way it came; below 0, none is taken. Only speed the

@@ -1413,6 +1413,20 @@ namespace engine::deform {
 				   store.Has<scene::Simulated>(part);
 		}
 
+		// Whether every particle the group holds hard is held where nothing
+		// moves it: by an anchor with no target or on a part the physics
+		// does not move. Only then do its held particles push the parts it
+		// carries (`Collider::MeetsHeld`), since an anchor riding a part
+		// would push that part with the cloth it holds.
+		bool HeldStill(const ecs::Store &store, const GroupState &state) {
+			for (const AnchorSlot &anchor : state.Anchors) {
+				if (anchor.Strength < 1.0f || anchor.Target == ecs::NULL_ENTITY) continue;
+				if (store.Get<scene::RigidBody>(anchor.Target) == nullptr || Moves(store, anchor.Target))
+					return false;
+			}
+			return true;
+		}
+
 		// Ties a group to what `followed` (an anchor's target, a deform
 		// collider's parent) takes its frame from: the nearest part at or
 		// above it, when the physics moves it, and the group drawing the
@@ -1770,9 +1784,11 @@ namespace engine::deform {
 				std::all_of(state.Lattices.begin(), state.Lattices.end(), [](const LatticeSlot &slot) {
 					return slot.Mode == scene::ClothStretchMode::Spring;
 				});
+			const bool heldStill = springs && HeldStill(store, state);
 			for (size_t c = 0; c < colliderParts.size() && c < colliders.size() && springs; ++c) {
 				if (colliders[c].Mass <= 0.0f) continue;
 				colliders[c].Carried = true;
+				colliders[c].MeetsHeld = heldStill;
 				const uint64_t id = colliderParts[c].Id;
 				// Its contact loss under XPBD: Bounciness set is the share of
 				// its way in the sheet gives back (P15). Under VBD the loss

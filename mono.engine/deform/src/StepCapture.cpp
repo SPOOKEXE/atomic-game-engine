@@ -43,7 +43,7 @@ namespace engine::deform {
 				);
 				// Read after `Mass`, so a shape nothing pushes keeps its bytes.
 				if (value.Mass > 0.0f) archive(value.Carried);
-				if (value.Carried) archive(value.Gained, value.Bounce);
+				if (value.Carried) archive(value.Gained, value.MeetsHeld, value.Bounce);
 				// Read after `Bounce`, so a carried shape with no loss keeps its
 				// bytes as well.
 				if (value.Bounce >= 0.0f) archive(value.Approach, value.Leaving);

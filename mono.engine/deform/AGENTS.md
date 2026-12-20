@@ -153,7 +153,11 @@ from the same inputs.
   substep's move scaled to the new length; without it the links drag a
   stretched cell through a fast brick. Raised for a ball on an elastic sheet,
   or for the sheet's own fast particles, XPBD's carry makes energy, and under
-  VBD more substeps let bricks through, so neither takes it.
+  VBD more substeps let bricks through, so neither takes it. Under XPBD a
+  carried part is pushed by the group's held particles too
+  (`Collider::MeetsHeld`, S22) while every anchor of strength 1 is free or on
+  a part the physics does not move; without it a heavy ball sinks into a held
+  rim and the links beside it throw it out with 37 times its drop.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old
