@@ -33,10 +33,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1457,6 +1459,334 @@ TEST_CASE("a particle a tear leaves alone is dropped where it is, not flung", "[
 	CHECK(fastest == 0.0f);
 	CHECK(still);
 	CHECK(furthest < 10.0f);
+}
+
+namespace {
+	// The weight ladder (cloth-pieces.md P7, the lab's PS2 in the engine):
+	// a Spring sheet 10 studs square of 30 by 30 particles held on its four
+	// edges 15 studs over a floor it meets too, pushing back on what it meets
+	// (all Spring, so carried), and a 1.6 stud ball let go at rest 20 studs
+	// over its middle after a second's settling. The user's video drops balls
+	// of 1 to 32 kg; the ladder takes half of each.
+	constexpr float LADDER_HEIGHT = 15.0f, LADDER_DROP = 20.0f, LADDER_SIZE = 10.0f;
+	// Seconds a rung is watched after the drop: the fall (2.0 s), a bounce
+	// and a second hit, which may stretch the sheet more than the first
+	// (XPBD's 4 kg ball: 0.561 of the tear limit over the lab's two bounces
+	// where its first hit reached 0.522). ClothBench's station watches as
+	// long.
+	constexpr float LADDER_WINDOW = 8.0f;
+	constexpr uint32_t LADDER_SIDE = 30;
+	constexpr std::array<float, 6> LADDER_MASSES{0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 16.0f};
+
+	// How a rung's sheet is made. StretchStrength 20 and TearStretch 3.55
+	// are the lab's (PS2's U2): the one gap between masses 8 and 16 under
+	// both solvers at both tick rates.
+	struct LadderSheet {
+		scene::ClothSolver Solver = scene::ClothSolver::XPBD;
+		int Rate = 60;
+		float StretchStrength = 20.0f;
+		float TearStretch = 3.55f;
+		// The group's, below 0 unset.
+		float Bounciness = -1.0f;
+		// Anything else (a fabric's settings), written after the above.
+		std::function<void(ecs::Store &, ecs::Entity group, ecs::Entity sheet)> Dress;
+	};
+
+	// What one rung did, read after every tick from the ball's drop for
+	// `LADDER_WINDOW` seconds, or until 2 s after the first tear.
+	struct LadderRung {
+		float Mass = 0.0f;
+		// Set when the scene could not be made; nothing else is then.
+		std::string Error;
+		// The most `StretchOf` read on any particle: a share of the tear limit,
+		// or of Rest when the sheet never tears.
+		float Peak = 0.0f;
+		// Each top of the ball's rise after a bounce, as a share of the height
+		// over the sheet's plane it was let go from. A turn inside the sheet's
+		// dip is the sheet, not a bounce.
+		std::vector<float> Apexes;
+		size_t Torn = 0;
+		// Seconds from the drop to the first tear, below 0 if none.
+		float TearAfter = -1.0f;
+		// Seconds from the drop to the ball's centre being over the sheet's
+		// square and 5 studs under every particle of every held piece
+		// (through the sheet and past the flaps on the rim), and from the
+		// first tear to it; below 0 if never. The sheet's plane alone is
+		// crossed inside an untorn dip, and a ball thrown off over the rim
+		// lands beside the sheet, not through it.
+		float ThroughAt = -1.0f, ThroughAfter = -1.0f;
+		// The ball centre's lowest under the sheet's plane.
+		float Depth = 0.0f;
+		// On every tick, every anchored particle was in one piece, and it held.
+		bool RimWhole = true;
+		// The most free pieces of one particle any tick left (D7 drops them).
+		size_t Lone = 0;
+		// Particles a drop took out by the end, and whether each stayed where
+		// it was dropped.
+		size_t Dropped = 0;
+		bool DroppedStill = true;
+		// The pieces at the end, by ascending Id.
+		std::vector<deform::ClothPiece> Pieces;
+		int Ticks = 0;
+
+		float FirstBounce() const {
+			return Apexes.empty() ? 0.0f : Apexes.front();
+		}
+	};
+
+	// Runs one rung of the ladder with a ball of `mass` kg on a sheet made as
+	// `how` says. Asserts nothing, so rungs may run on threads of their own.
+	LadderRung DropOnLadder(float mass, const LadderSheet &how = {}) {
+		LadderRung rung;
+		rung.Mass = mass;
+		ecs::Store store{"ladder"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		auto write = [&](ecs::Entity part, const char *property, const auto &value) {
+			if (!store.SetProperty(part, core::Name(property), &value, sizeof(value)))
+				rung.Error = std::string("a part refused ") + property;
+		};
+		auto part = [&] {
+			const ecs::Entity made = store.CreateInstance(scene::PartClass());
+			if (!store.SetParent(made, scene::WorkspaceOf(store))) rung.Error = "Workspace refused a part";
+			return made;
+		};
+		const ecs::Entity floor = part();
+		write(floor, "Size", core::Vector3(40, 1, 40));
+		write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
+		write(floor, "Anchored", true);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		if (!store.SetParent(group, scene::WorkspaceOf(store))) rung.Error = "Workspace refused the group";
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->PushParts = true;
+		settings->Substeps = 12;
+		settings->Iterations = 3;
+		settings->Thickness = 0.08f;
+		settings->Solver = how.Solver;
+		settings->Bounciness = how.Bounciness;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = int32_t(LADDER_SIDE);
+		lattice->Width = lattice->Height = LADDER_SIZE;
+		lattice->TearStretch = how.TearStretch;
+		lattice->Origin =
+			core::CFrame(core::Vector3(0, LADDER_HEIGHT, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0);
+		auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(sheet);
+		tuning->StretchMode = scene::ClothStretchMode::Spring;
+		tuning->StretchStrength = how.StretchStrength;
+		for (const scene::ClothEdge edge :
+			 {scene::ClothEdge::Top,
+			  scene::ClothEdge::Bottom,
+			  scene::ClothEdge::Left,
+			  scene::ClothEdge::Right}) {
+			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+			store.SetParent(anchor, sheet);
+			store.GetMutable<scene::ClothAnchor>(anchor)->Edge = edge;
+		}
+		if (how.Dress) how.Dress(store, group, sheet);
+
+		const float dt = 1.0f / float(how.Rate);
+		for (int tick = 0; tick < how.Rate; ++tick)
+			scheduler.Tick(store, dt);
+		const ecs::Entity ball = part();
+		write(ball, "Shape", core::Name("Ball"));
+		write(ball, "Size", core::Vector3(1.6f, 1.6f, 1.6f));
+		write(ball, "CFrame", core::CFrame(core::Vector3(0, LADDER_HEIGHT + LADDER_DROP, 0)));
+		write(ball, "Anchored", false);
+		if (auto *body = store.GetMutable<scene::RigidBody>(ball))
+			body->Mass = mass;
+		else
+			rung.Error = "the ball has no rigid body";
+		if (!rung.Error.empty()) return rung;
+
+		const int ticks = int(std::lround(LADDER_WINDOW * float(how.Rate)));
+		float dropFrom = 0.0f, top = 0.0f;
+		bool rising = false;
+		int tore = -1;
+		std::map<uint32_t, core::Vector3> frozen;
+		for (int tick = 1; tick <= ticks; ++tick) {
+			scheduler.Tick(store, dt);
+			rung.Ticks = tick;
+			const core::Vector3 at = store.Get<scene::Transform>(ball)->Frame.Position;
+			const float height = at.Y - LADDER_HEIGHT, up = physics::LinearVelocity(store, ball).Y;
+			if (tick == 1) dropFrom = height;
+			rung.Depth = std::max(rung.Depth, -height);
+			if (!rising && up > 0.0f) {
+				rising = true;
+				top = height;
+			}
+			if (rising) {
+				top = std::max(top, height);
+				if (up <= 0.0f) {
+					if (top > 0.0f) rung.Apexes.push_back(top / dropFrom);
+					rising = false;
+				}
+			}
+
+			const auto particles = deform::ParticlesOf(store, sheet);
+			if (!particles) {
+				rung.Error = "the sheet has no particles";
+				return rung;
+			}
+			for (const float share : deform::StretchOf(store, sheet))
+				rung.Peak = std::max(rung.Peak, share);
+			if (tore < 0 && deform::TornLinks(store, sheet) > 0) {
+				tore = tick;
+				rung.TearAfter = float(tick) * dt;
+			}
+			std::map<uint32_t, bool> held;
+			size_t lone = 0;
+			for (const deform::ClothPiece &piece : deform::PiecesOf(store, group)) {
+				held[piece.Id] = piece.Held;
+				lone += piece.Particles == 1 && !piece.Held;
+			}
+			rung.Lone = std::max(rung.Lone, lone);
+			const std::span<const uint32_t> labels = particles->Pieces;
+			const uint32_t rim = labels[0];
+			for (uint32_t r = 0; r < LADDER_SIDE; ++r)
+				for (uint32_t c = 0; c < LADDER_SIDE; ++c)
+					if (r == 0 || c == 0 || r + 1 == LADDER_SIDE || c + 1 == LADDER_SIDE)
+						rung.RimWhole = rung.RimWhole && labels[r * LADDER_SIDE + c] == rim;
+			rung.RimWhole = rung.RimWhole && rim != deform::NO_PIECE && held[rim];
+			float lowest = std::numeric_limits<float>::max();
+			for (uint32_t p = 0; p < labels.size(); ++p) {
+				if (labels[p] == deform::NO_PIECE) {
+					const auto [was, first] = frozen.try_emplace(p, particles->Positions[p]);
+					rung.DroppedStill = rung.DroppedStill && was->second == particles->Positions[p];
+				} else if (held[labels[p]])
+					lowest = std::min(lowest, particles->Positions[p].Y);
+			}
+			const bool over = std::abs(at.X) < LADDER_SIZE / 2 && std::abs(at.Z) < LADDER_SIZE / 2;
+			if (rung.ThroughAt < 0.0f && over && at.Y <= lowest - 5.0f) {
+				rung.ThroughAt = float(tick) * dt;
+				if (tore >= 0) rung.ThroughAfter = float(tick - tore) * dt;
+			}
+			if (tore >= 0 && tick >= tore + 2 * how.Rate) break;
+		}
+		rung.Torn = deform::TornLinks(store, sheet);
+		rung.Dropped = frozen.size();
+		rung.Pieces = deform::PiecesOf(store, group);
+		return rung;
+	}
+
+	// Every rung of the ladder on each sheet of `sheets`, the rungs shared
+	// out over up to eight threads. The first rung runs alone first, so the
+	// classes and services every store shares are made before the others
+	// make theirs.
+	std::vector<std::vector<LadderRung>> ClimbLadders(const std::vector<LadderSheet> &sheets) {
+		std::vector<std::vector<LadderRung>> rungs(
+			sheets.size(), std::vector<LadderRung>(LADDER_MASSES.size())
+		);
+		if (sheets.empty()) return rungs;
+		rungs[0][0] = DropOnLadder(LADDER_MASSES[0], sheets[0]);
+		const size_t jobs = sheets.size() * LADDER_MASSES.size();
+		std::atomic<size_t> next = 1;
+		{
+			std::vector<std::jthread> threads;
+			for (size_t t = 0; t < std::min<size_t>(8, jobs - 1); ++t)
+				threads.emplace_back([&] {
+					for (size_t job = next++; job < jobs; job = next++) {
+						const size_t k = job / LADDER_MASSES.size(), m = job % LADDER_MASSES.size();
+						rungs[k][m] = DropOnLadder(LADDER_MASSES[m], sheets[k]);
+					}
+				});
+		}
+		return rungs;
+	}
+
+	// The sizes of `pieces`, largest first, held ones marked "h".
+	std::string PieceSizes(const std::vector<deform::ClothPiece> &pieces) {
+		std::vector<std::pair<size_t, bool>> sizes;
+		for (const deform::ClothPiece &piece : pieces)
+			sizes.emplace_back(piece.Particles, piece.Held);
+		std::sort(sizes.begin(), sizes.end(), std::greater<>());
+		std::ostringstream text;
+		for (const auto &[particles, held] : sizes)
+			text << (text.tellp() > 0 ? " " : "") << particles << (held ? "h" : "");
+		return text.str();
+	}
+
+	// One line for a rung.
+	std::string Describe(const LadderSheet &how, const LadderRung &rung) {
+		std::ostringstream text;
+		text << (how.Solver == scene::ClothSolver::VBD ? "VBD" : "XPBD") << " at " << how.Rate << " ticks, "
+			 << rung.Mass << " kg: peak " << rung.Peak << " of the tear limit ("
+			 << rung.Peak * how.TearStretch << " x rest), bounces";
+		for (const float apex : rung.Apexes)
+			text << " " << apex;
+		text << ", depth " << rung.Depth << ", " << rung.Torn << " torn " << rung.TearAfter
+			 << " s after the drop, through " << rung.ThroughAt << " s after it (" << rung.ThroughAfter
+			 << " after the tear), rim whole " << rung.RimWhole << ", lone " << rung.Lone << ", dropped "
+			 << rung.Dropped << " (still " << rung.DroppedStill << "), pieces " << PieceSizes(rung.Pieces)
+			 << ", " << rung.Ticks << " ticks";
+		if (!rung.Error.empty()) text << ", error: " << rung.Error;
+		return text.str();
+	}
+
+	// XPBD, then VBD, each at 60 and 30 ticks.
+	std::vector<LadderSheet> LadderSheets() {
+		std::vector<LadderSheet> sheets;
+		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+			for (const int rate : {60, 30}) {
+				LadderSheet how;
+				how.Solver = solver;
+				how.Rate = rate;
+				sheets.push_back(how);
+			}
+		return sheets;
+	}
+}
+
+// cloth-pieces.md P7, the user's video: balls of doubling mass let go from
+// one height onto a trampoline. Every one but the heaviest bounces, each
+// stretching the sheet more than the last, and only the heaviest tears it and
+// falls through, the rim keeping every anchored particle in one held piece
+// and no torn-off speck flying.
+TEST_CASE("a trampoline takes heavier balls until one tears through", "[deform][slow]") {
+	const std::vector<LadderSheet> sheets = LadderSheets();
+	const auto rungs = ClimbLadders(sheets);
+	for (size_t k = 0; k < sheets.size(); ++k) {
+		const LadderSheet &how = sheets[k];
+		REQUIRE(rungs[k].size() == LADDER_MASSES.size());
+		float last = 0.0f;
+		for (const LadderRung &rung : rungs[k]) {
+			INFO(Describe(how, rung));
+			CHECK(rung.Error.empty());
+			CHECK(rung.RimWhole);
+			CHECK(rung.Lone == 0);
+			CHECK(rung.DroppedStill);
+			if (rung.Mass < LADDER_MASSES.back()) {
+				CHECK(rung.Torn == 0);
+				CHECK(rung.ThroughAt < 0.0f);
+				CHECK(rung.Peak > last);
+				CHECK(rung.Peak < 1.0f);
+				last = rung.Peak;
+				// XPBD gives a light ball back most of its drop (0.66 to 0.88
+				// measured). VBD gives back 0.30 to 0.36, under P7's "most"
+				// (cloth-pieces.md PS2 and PS8), and is held to that band.
+				CHECK(rung.FirstBounce() >= (how.Solver == scene::ClothSolver::XPBD ? 0.5f : 0.25f));
+			} else {
+				CHECK(rung.Torn > 0);
+				CHECK(rung.ThroughAfter >= 0.0f);
+				CHECK(rung.ThroughAfter <= 2.0f);
+			}
+		}
+	}
+}
+
+TEST_CASE("ladder probe: every rung by solver and rate", "[.][ladder-probe]") {
+	const std::vector<LadderSheet> sheets = LadderSheets();
+	const auto rungs = ClimbLadders(sheets);
+	for (size_t k = 0; k < sheets.size(); ++k)
+		for (const LadderRung &rung : rungs[k])
+			std::printf("ladder %s\n", Describe(sheets[k], rung).c_str());
 }
 
 namespace {
