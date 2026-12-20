@@ -88,7 +88,10 @@ from the same inputs.
   `GroupState::Edits`). The meter takes the last step's end as the next start
   and keeps each particle's mass and each link's softness until `Fresh` is set
   or the substep changes (`Weigh`); a checked build reads the start again with
-  nothing kept and stops where the two differ.
+  nothing kept and stops where the two differ. A new substep alone leaves the
+  step unjudged; one `CarriedSubsteps` raised, with the particles' last moves
+  scaled to it, sets `Fresh` and is judged (`ClothEnergyIsland::Rescaled`,
+  cloth-remake.md S22).
 - A change that moves the catch net's rebound with `Bounciness.hpp`'s tables
   left as they were. A set ClothGroup `Bounciness` replaces `Settings::Damping`
   by those tables, one a solver and tick rate, the step's length choosing it,
@@ -103,8 +106,9 @@ from the same inputs.
   0, 0.5 and 1) run again. Under XPBD a set `Bounciness` on a group of only
   Spring lattices gives a carried part back at most that share of the
   velocity it came in at (`Collider::Bounce`, `ParticleSystem::LoseContact`,
-  cloth-remake.md S19), taking only speed its contacts give each substep,
-  never a place; the dead catch (P15) is that loss. XPBD Spring lattices take
+  cloth-remake.md S19; once it went back out, a way in is new only past half
+  the speed it may keep of the last, S22), taking only speed its contacts give
+  each substep, never a place; the dead catch (P15) is that loss. XPBD Spring lattices take
   no dashpot: one that changes the rebound lets bricks through the Spring
   trampoline and walks the XPBD Spring heap. Under VBD a set `Bounciness`
   puts a dashpot on each Spring lattice link (`ParticleSystem::LinkDampings`,

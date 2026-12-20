@@ -1,6 +1,6 @@
 # Cloth remake plan
 
-**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S19 done under XPBD (no brick through the Spring trampoline at up to 120 studs/s by more substeps while a small part moves fast; P15's dead catch by a contact loss, so XPBD Spring `Bounciness` runs 0 to 0.84), VBD's dead catch and the unset heap's ring stopped by two strikes; S20 done (a Spring lattice's `MaxStretch`, an elastic cap, and `Fabric` presets read through as a part's `Material` is (D15): a RubberMat takes the whole weight ladder under 3 x its rest and gives the 16 kg ball back 0.91 of its drop under XPBD and 0.52 under VBD, a Canvas tears under the 16 alone); S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
+**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S19 done under XPBD (no brick through the Spring trampoline at up to 120 studs/s by more substeps while a small part moves fast; P15's dead catch by a contact loss, so XPBD Spring `Bounciness` runs 0 to 0.84), VBD's dead catch and the unset heap's ring stopped by two strikes; S20 done (a Spring lattice's `MaxStretch`, an elastic cap, and `Fabric` presets read through as a part's `Material` is (D15): a RubberMat takes the whole weight ladder under 3 x its rest and gives the 16 kg ball back 0.91 of its drop under XPBD and 0.52 under VBD, a Canvas tears under the 16 alone); S22 done (the meter judges the steps `CarriedSubsteps` raises, a Spring group's held particles push the parts it carries under XPBD so a heavy ball stands on a held rim, and the contact loss keeps a ball's way in through the turn at a dip's bottom); S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
 the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 (`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
 `a ball thrown at a free sheet gives it what it loses` in
@@ -465,6 +465,7 @@ ticks at the default material.
 | S19 | Spring sheets under fast parts and at rest (S12's open faults): bricks over about 60 studs/s pass through a carried Spring trampoline under both solvers (3 and 2 of 32 at `StretchStrength` 1000 under XPBD, 8 and 5 under VBD [M]), and a carried heap still rings at 2.0 studs/s 5 s after it is set down under XPBD [M]. Probe first in `mono.complexsims`, the user's design first: a `Face` collision mode where each lattice cell's quad ABCD, built each substep from its four corners' places and never stored (two triangles ABC and ACD, or the bilinear patch), is tested against a part's shape swept along its carried path that substep, so a cell stretched to any length is still a wall and a cell with a torn side is no face; then (swept contact along the part's carried path each substep, a thickness that grows with stretch, more substeps a step for groups with a fast part in reach; contact damping only on approach for the ring), then build the kept one in the engine. Also reopens S14's dead catch (P15 at `Bounciness` 0, rejected by two strikes in link damping, 1daee19e4): a contact loss scaled by `Bounciness` (an inelastic share of the pushed part's approach speed against the sheet) in place of the links' restoring speed, lifting D14's clamp (VBD floor 0.5, no XPBD dashpot) if it holds every Spring rest case | The S12 Spring trampoline case at the bench's 10 to 120 studs/s, 32 bricks, XPBD and VBD, 60 and 30 ticks: none through; the carried heap's fastest brick under 0.3 studs/s 5 s after it is set down at the default `StretchStrength` 10 and at 100; P14 and the fling case unchanged; every Fixed group's bits as before | `test_deform` on the Spring trampoline, heap and fling cases; `complexsims_tests` | the carried Spring trampoline's step no more than 1.25 x | two strikes on each fault: the fault stays in the S12 record with its numbers and the speed or settle time reached, and its case keeps the measured bound |
 | S20 | Fabric configurations (the user, 2026-12-20: some fabrics never tear). `TearStretch` 0 already never tears and is the default, but a Spring sheet that never tears stretches without bound (9.68 x at 40 studs/s under XPBD, 9.30 x under VBD at `Bounciness` 1 [M, S14]) and the only cap, `StretchLimit`, is an inelastic stop that takes about 0.64 of a ball's entry [M, K37]. Build (1) an elastic cap: a Spring link stiffening toward a `MaxStretch` (new) so it stores what it takes and gives it back, probed in `mono.complexsims` first; (2) `Fabric` (new) on `ClothLattice`, presets that set `Elasticity`, `StretchStrength`, `TearStretch`, `MaxStretch` and the group's `Bounciness` from measured values (rubber mat: stretchy, bouncy, never tears; net; canvas: stiff, tears; silk), `Custom` keeping every hand setting and the default so unset worlds keep their bits | The cloth-pieces.md ladder (PS2's masses and drop) on a never-tear fabric: no link tears, nothing passes through, the most stretched link stays under `MaxStretch`, the heaviest ball comes back to 0.5 or more of its drop at `Bounciness` 1; on a tearing fabric only the heaviest tears; P14 and P15 unchanged; XPBD and VBD, 60 and 30 ticks; every Fixed and unset group's bits as before | `test_deform` ladder and fling cases; `complexsims_tests`; `just components-check`; `just bindings-check` | the capped sheet's step no more than 1.15 x | two strikes on the cap: `StretchLimit` stays the only cap, with its loss written in the preset docs |
 | S21 | Demo check headroom: `check-demos --only ClothBench` passes in 44.0 to 44.8 s of its 45 s limit on `dev` and timed out under load in S14 and S17 [M]; find what the client's first frames and station setup spend (profile the run, the slowest station's world, and the script's start) and cut it without changing a verdict | ClothBench check-demos 40 s or less on `dev`, three runs at load under 2, every station PASS with the same numbers | `scripts/demos/check-demos.py --build .cache/build/dev --frames 120 --only '^ClothBench\.luau$'` | | two tries gaining under 2 s: the measured time and slowest part go in the plan, and the check's limit is not raised without the user |
+| S22 | Coupling faults in S19 and S20's records: (1) under XPBD a Canvas gives a ball of exactly 1.0 kg back 0.868 of its speed at `Bounciness` 0.25 and 0.5 where 0.9, 0.99, 1.01 and 1.1 kg come back at 0.251 [M, S20]; (2) under XPBD a heavy carried ball dropped on a held edge is thrown out with energy made (the lab: `R` +1004 of the drop at z 5 [M, S20]); (3) the meter leaves the steps `CarriedSubsteps` raises unjudged, how many not counted (S19). Reproduce each in `test_deform`, find why, fix | each fault red in a kept case before its fix and green after; the rim drop makes no energy (P13: `R` at most +0.01 of the drop) under both solvers at 60 and 30 ticks, metered; the trampoline's unjudged steps counted before and after; every fling, `Bounciness`, cap, fabric, ladder and Spring rest case as before; Fixed and unset groups' bits as before | `test_deform` cases by name on `release-tests`; servers of HEAD and of the work (S15's `snap.sh`) over ClothBench, ClothBench unset and Cloth | | two strikes on a fault: it is recorded with its numbers and a reopen condition |
 
 | id | status | commits | result |
 |---|---|---|---|
@@ -489,6 +490,7 @@ ticks at the default material.
 | S19 | done under XPBD; VBD's dead catch and the unset heap's ring stopped by two strikes | `e5c0a69ac` | none of 32 through at 10 to 120 studs/s, both solvers, 60 and 30 ticks, unset and at `Bounciness` 0 (XPBD 3 and 2 before, VBD 0 and 0) [M]; P15 under XPBD (0.000 at 0) and D14's clamp lifted there; the heap's fastest at 5 s under 0.3 at `Bounciness` 0 and `StretchStrength` 100 under both, at 10 for XPBD at 60 ticks and VBD at 30 only, and unset as before (XPBD 2.47 at 60) [M]; the firing step 1.15 x at 60 ticks and 1.07 x at 30 [M]; 2196 captured steps, 72 island and piece hashes and the verdicts as before [M] |
 | S20 | done; the capped sheet's step over 1.15 x on a hard throw | lab `eee1d121f`; `417c2097b`, `6c9890ad8` | the ladder on a RubberMat: no tear, none through, the most stretched link 1.28 to 2.60 x rest under `MaxStretch` 3, the 16 kg ball back 0.922 and 0.908 of its drop (XPBD, 60 and 30 ticks) and 0.534 and 0.523 (VBD) [M]; on a Canvas only the 16 tears, under both solvers and rates [M]; P14's sheet at `MaxStretch` 3 held to 2.02 to 2.58 x rest where it went to 9.68, back at 0.76 to 0.85 (XPBD) and 0.63 to 0.67 (VBD), no energy made [M]; P14 and P15 unchanged; 2196 captured steps, 72 state and 72 piece hashes and the verdicts as before [M]; the cap's own work 1.00 to 1.14 x, the capped sheet 1.09 to 1.33 x [M] |
 | S21 | done | `54e5da9d1`, `a1594429a` | ClothBench's demo check 36.8 to 37.3 s at loads under 2 for 41.5 to 41.8 [M]; the client's time is 241 ticks of 155 to 170 ms, mostly the deform step and its stepping thread's drawing work; patching the particle spheres' meshes whole every frame cut 3 s and writing them 1 s; every verdict line as before but the rubbing's second reading, which follows the client's pacing before the cuts as after; the slowest part left is the soft body step's dispatch, 90 to 102 ms a tick, set by the tablecloth, soft ball and trampoline solves |
+| S22 | done | `15b26a019`, `9c1ec96b9`, `520ed691f` | the trampoline's firing steps unjudged 2 to 5 for 69 to 112 [M]; the 16 kg ball on a held rim under XPBD loses 0.947 to 0.961 of its drop where it made +36.74 to +36.99, and 0.902 to 0.930 a tenth in where it made +9.08 to +11.55 [M]; a Canvas gives 0.9 to 1.1 kg back 0.059 to 0.063 of the drop at `Bounciness` 0.25 and 0.244 to 0.246 at 0.5, where 0.999 and 1.0 kg came back at 0.748 to 0.764 [M]; unset and Fixed bits as before, the ladder station's carried steps one byte longer |
 
 S9 to S11 order: S9 first, since S10's sweep prints S9's split and S11's gate is S9's number. S10 before S11, since S11's restored share starts where S10's band ends. Guess [G], to be shown by S9 and S10: `Damping` spans about 4 points of rebound (U10's known numbers), and `WindDrag` at its default 1 takes more speed a second than `Damping` 0.98 does (K27), so S10's band is likely narrow and S11's gate likely open.
 
@@ -904,13 +906,15 @@ particle term (`FastShare`) made the fling ball's carry throw energy
 (radius 0.8 on a 0.258 cell) the fling at 40 went unjudged, hence the gate;
 and under VBD the raise let 3 and 1 through where none passed [M]. The meter
 does not judge a step whose substep length changed [C], so the trampoline's
-raised steps go unjudged; how many was not counted.
+raised steps go unjudged; how many was not counted. S22 counted them (102 to 112
+of 480 firing steps at 60 ticks, 69 to 81 of 240 at 30) and judges them.
 
 The contact loss (`Collider::Bounce`, `ParticleSystem::LoseContact`), XPBD
 only, an all-Spring group with `Bounciness` set: each substep a carried part's
 move out of the cloth, along what its contacts pushed it by, is held to
-`Bounciness` of the fastest it came in on since it last left, its own path
-counted; XPBD takes no Spring dashpot. P14's sheet, both rates, 15 and 40
+`Bounciness` of the fastest it came in on since it last left (S22: a way in
+after it left counts only past half the speed it may keep of the last), its
+own path counted; XPBD takes no Spring dashpot. P14's sheet, both rates, 15 and 40
 studs/s: 0.000, 0.250, 0.500, 0.750 and 0.843 to 0.844 at `Bounciness` 0,
 0.25, 0.5, 0.75 and 1; unset as before to the last digit [M]. So P15 holds
 under XPBD and D14's clamp is lifted there. Under VBD the loss threw cups or
@@ -1013,7 +1017,7 @@ every rung) [M]:
   at `StretchStrength` 120 and 60 ticks (back at 0.868 of its speed at
   `Bounciness` 0.25 and 0.5), where 0.9, 0.99, 1.01 and 1.1 kg come back at
   0.251, and `StretchStrength` 100 and 140 at 0.251 [M]; why is not known
-  (S19's loss, open).
+  (S19's loss; found and closed in S22).
 - Net and Silk: no tear, none through; peaks 1.025 to 1.031 (Net) and 1.013 to
   1.025 (Silk) x rest, the ball kept: first bounces 0.003 to 0.009 and 0.016
   to 0.084.
@@ -1044,7 +1048,7 @@ Fixed lattice changing no bit, setting `Fabric` writing no other field);
 "~[slow]~[gpu]"`; `just typecheck`, `hooks-check`, `components-check`,
 `bindings-check` and `docs-check`. Open: the lab's XPBD carry throws a heavy
 ball out of a held edge it lands on (R +1004 of the drop at z 5, capped or
-not), and the 1 kg contact loss above.
+not), and the 1 kg contact loss above. Both closed in S22.
 
 S21 status: done (`54e5da9d1`, `a1594429a`). Where the demo check's time
 went, before, on `dev` (deform at `256b0708a` with S19's work then uncommitted,
@@ -1111,6 +1115,84 @@ passes [M]. The slowest part left is the soft body step's dispatch, 90 to 102
 ms of a tick, whose longest items are the tablecloth's, the soft ball's and
 the trampoline's solves at `-O0`; the check has 8 s of its 45 on a quiet
 machine and 3.5 when other work starts during it.
+
+S22 status: done (`15b26a019`, `9c1ec96b9`, `520ed691f`). Three coupling faults
+from S19 and S20's records, each red in a kept case before its fix and green
+after.
+
+- The meter (`15b26a019`). A carried XPBD step that `CarriedSubsteps` raises
+  scales its particles' last moves to the new substep, so the meter reads its
+  start afresh at that substep and judges it (`ClothEnergyIsland::Rescaled`
+  counts them). The metered Spring trampoline's firing steps (480 at 60 ticks,
+  240 at 30) at `Bounciness` unset, 0, 0.5 and 1: unjudged 112, 106, 105 and
+  102 at 60 ticks and 79, 69, 81 and 74 at 30 before, 5, 4, 3 and 4 and 3, 2,
+  5 and 3 after, every one for a new substep [M]; that those had no part in
+  reach to scale for is deduced, not traced [D]. The raised steps now judged
+  sum to -0.0099 to -0.0132 of their summed start kinetic energy at 60 ticks
+  and -0.0355 to -0.0606 at 30, though one step alone reaches +0.67 to +0.84 of
+  its own start [M]. The case `bricks fired into a Spring trampoline from all
+  sides never pass through and are thrown back` holds the count.
+- The held rim (`9c1ec96b9`). The ladder's sheet (`StretchStrength` 20, never
+  tearing, 12 substeps) with a 16 kg ball let go 20 studs over its held edge:
+  under XPBD the hit made +36.74 to +36.99 of the drop on the rim and +9.08 to
+  +11.55 a tenth of a stud in, at 60 and 30 ticks, `MaxStretch` 0 or 3, the
+  ball thrown across at about 125 studs/s; VBD made none [M]. Why [M, traced]:
+  `Collide` skipped held particles, so the ball sank into the held row (its
+  overlap 0.385 to 0.708 studs) with nothing pushing it, until one substep's
+  link push of (0, 0.300, -0.832) came; 0.708 of it cleared the overlap and
+  0.177 studs was carried as speed, 127 studs/s. A carried part's
+  `Collider::MeetsHeld` now has held particles push it under XPBD as a fixed
+  edge would, set while every anchor of strength 1 is free or on a part the
+  physics does not move (an anchor riding a part would push that part with
+  its own cloth). After: -0.947 to -0.961 of the drop on the rim and -0.902 to
+  -0.930 a tenth in, across at most 1.96 to 4.25 studs/s; VBD as before,
+  -0.045 to -0.250 and -0.757 to -0.890, across at most 0.42 to 6.94 [M]. The
+  case `a ball dropped on a Spring sheet's held rim stands on it and makes no
+  energy` holds both solvers and rates, on the rim and a tenth in, capped and
+  not. With it the XPBD trampoline at 60 ticks and `Bounciness` 0 counted brick
+  27 (89.6 studs/s down, by a corner) under the sheet: it lay on the dip's steep
+  wall under the nearest particle, one up the wall 0.45 over it, for one tick,
+  then went up and out at about 40 studs/s [M]. The trampoline cases now count
+  a brick through when it is under two ticks running.
+- The 1 kg contact loss (`520ed691f`). The Canvas ladder under XPBD at 60
+  ticks, `Bounciness` 0.25, first bounce as a share of the drop: 0.9 kg 0.063,
+  0.99 0.061, 0.999 0.764, 0.9999 0.751, 1.0 0.748, 1.0001 0.061, 1.001 0.061,
+  1.01 0.061, 1.1 0.059, 2.0 0.057, 0.5 0.061 [M]. Not a test of mass but a
+  hair trigger [M, traced at 1.0 and 1.001 kg]: at the dip's bottom the push
+  sends the ball out (`Leavings` set), and on the next substep gravity's share
+  starts it back in at 0.122 studs/s, which replaced its way in of 19.675; the
+  loss then acted along that hair, mostly sideways, and the rebound up went
+  unchecked. At 1.001 kg the next substep's start went out, so the way in
+  held. Now a way in after the part left replaces the last only past half the
+  speed it may keep of it (0.25 keep squared of its square), and the case `a
+  Canvas gives a ball back its Bounciness at any mass near 1 kg` holds 0.9 to
+  1.1 kg at 0.059 to 0.063 of the drop at 0.25 and 0.244 to 0.246 at the
+  group's 0.5 [M]. The first try is in Tried and rejected. The second was
+  this rule, which by the one-tick count let 1 brick through at `Bounciness`
+  0.5 at a quarter (brick 27, under at tick 398, the brick and tick of the
+  misread above [G: the same misread]), 1 at 0.09, and at 0.01 none at 0.5 but
+  1 at 0.4 [M]. With the two-tick count it passes every Spring trampoline
+  section at a quarter (kept) and at 0.09, and at a quarter lets none through
+  at `Bounciness` 0.25, 0.4, 0.6 and 0.75 at both rates [M]; 0.01 was not run
+  again.
+
+Bits [M]: ClothBench, ClothBench with `Bounciness` unset and Cloth at 60 and
+30 ticks over 600 ticks, a server of `110afafe6` (every bench object reading a
+changed deform file compiled from that commit) against one of the held push:
+of 2220 step files, the 10 of the ladder station's group with its ball carried
+gained the one `MeetsHeld` byte after `Gained`, every other byte the same; 72
+state and 72 piece hashes and the verdicts (73 and 149 PASS) as before. The
+contact loss's change moved no bit of the three games over that.
+
+Tests [M]: every `[slow]` deform case on `release-tests` but `a piece falling
+from a torn net gathers only the parts near it`, which crashes on that build
+before and after, 27 passing and the VBD Spring trampoline failing as
+`[!mayfail]` allows; `test_deform "~[slow]~[gpu]"` on `dev`, 145255
+assertions in 115 cases; `just typecheck` and `just hooks-check`. Open: the 2
+to 5 trampoline steps a new substep leaves unjudged with nothing to scale for;
+under VBD the rim drop's running sum over 8 s peaked at +0.24 to +0.88 of the
+drop in some runs (z 0 among them) though each first hit loses [M], not
+traced.
 
 Per visible slice (S16):
 - Actors: server script, headless client, windowed client, free camera.
@@ -1185,3 +1267,4 @@ Per visible slice (S4, S7):
 | S20 lab: the cap at 0.01 and 0.1 of the link's compliance | the 16 at 0.01: 2.587 and 2.590 x rest (XPBD), 2.074 and 2.059 (VBD), but XPBD at 60 ticks made +772 of the drop over the window as the ball's second bounce came down by a held edge; at 0.1 XPBD at 60 ticks blew up the same way, and VBD peaked at 2.601 and 2.571 for 2.240 and 2.247 at 0.03 [M] | the blowups are the carry's at a held edge (+1004 uncapped there), not a cap's; 0.03 is the tried value whose every run stayed a loss | the held edge's carry is fixed |
 | S20: the XPBD caps one by one after the links | P14's sheet at `MaxStretch` 3: 1.25 to 1.43 x the uncapped solve, loads 8 to 10 [M] | a pass over every link outside the links' four-wide batches | kept as the fallback where the links are not batched |
 | S20 Canvas at `TearStretch` 2 | the 16 tore the sheet under XPBD only; under VBD it peaked at 0.954 and 0.933 of the limit [M] | a tearing fabric must tear under both solvers | |
+| S22: the contact loss reading `Leavings` from the substep's start speed, not its end | the 1 kg Canvas ball given back its share, but the metered Spring trampoline under XPBD at 60 ticks let 3 bricks through at `Bounciness` 0 and 1 at 0.5 by the one-tick count, where the kept rule let none [M] | it changes when every contact counts as leaving, not only at the dip's turn | the two-tick count shows those were misreads |
