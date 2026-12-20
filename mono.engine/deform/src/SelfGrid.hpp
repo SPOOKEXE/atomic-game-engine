@@ -24,7 +24,10 @@ namespace engine::deform::detail {
 
 	class SelfGrid {
 	  public:
-		// Notes the system's links: linked particles never press on each other.
+		// Notes the system's whole links: particles a whole link joins never
+		// press on each other, and a torn link joins nothing (cloth-pieces.md
+		// PS6), so a flap meets the rim it tore from. Read again when a link
+		// tears or is mended.
 		void Follow(const ParticleSystem &system);
 		bool Linked(uint32_t a, uint32_t b) const;
 
@@ -114,8 +117,13 @@ namespace engine::deform::detail {
 
 		float Size = 1.0f;
 		uint32_t Mask = 0;
-		// The links the neighbours were read from, by their ends.
-		std::vector<std::pair<uint32_t, uint32_t>> Ends;
+		// The links the neighbours were read from, by their ends and whether
+		// each was torn.
+		struct End {
+			uint32_t A = 0, B = 0;
+			bool Torn = false;
+		};
+		std::vector<End> Ends;
 		std::vector<uint32_t> NeighbourStart, Neighbours;
 		// Particles by bucket and then index, with each one's column and place,
 		// and where in that order each particle is.

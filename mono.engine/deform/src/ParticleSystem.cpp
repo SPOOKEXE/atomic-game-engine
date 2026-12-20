@@ -1990,8 +1990,12 @@ namespace engine::deform {
 				if (dropped && Dropped[j]) [[unlikely]]
 					return false;
 				if (Grid->Linked(i, j)) return false;
-				// Pairs built close together are a surface's own neighbours.
-				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum) return false;
+				// Pairs built close together are a surface's own neighbours
+				// while one piece holds them; two pieces meet wherever they
+				// were built (cloth-pieces.md PS6).
+				if (ParticleLength(RestPositions[j] - RestPositions[i]) < minimum &&
+					(Pieces.empty() || Pieces[i] == Pieces[j]))
+					return false;
 				const float wi = Weights[i], wj = Weights[j];
 				if (wi + wj == 0.0f) return false;
 				const float distance = ParticleLength(d);

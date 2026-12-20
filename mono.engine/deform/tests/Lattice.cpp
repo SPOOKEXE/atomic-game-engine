@@ -2,6 +2,8 @@
 // without stretching apart, seams that join two sheets, spring sheets that
 // stretch by their strength, and the two UV layouts.
 
+#include "../src/StepProfile.hpp"
+
 #include <engine/deform/Lattice.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 #include <vector>
 
 TEST_SUITE_ID("engine.deform.lattice")
@@ -26,6 +29,10 @@ namespace {
 	// Each case that applies to both solvers runs once under each.
 	SolverKind EachSolver() {
 		return GENERATE(SolverKind::XPBD, SolverKind::VBD);
+	}
+
+	float Length(const Vector3 &v) {
+		return std::sqrt(v.MagnitudeSquared());
 	}
 }
 
@@ -796,4 +803,225 @@ TEST_CASE("under VBD two runs agree, on one thread or on the job system", "[defo
 	engine::parallel::Jobs::Stop();
 	CHECK(pooled == serial);
 	CHECK(again == serial);
+}
+
+namespace {
+	// What folding a torn flap back over its rim did (cloth-pieces.md U6).
+	struct Folded {
+		// Links torn and pieces once the tear was made.
+		size_t Torn = 0;
+		size_t Pieces = 0;
+		// Once the flap was let go: flap particles that crossed a rim face,
+		// and flap and rim particle pairs that came within one thickness of
+		// each other (half the distance self contact keeps them at).
+		size_t Crossed = 0;
+		size_t Passed = 0;
+	};
+
+	// A 16 x 16 sheet 3.75 studs square (cells 0.25) lying on a table, held
+	// at its border but for the flap's. The flap, its lower right quarter
+	// (or, `scrap`, its whole lower half), is held by a hand that drags it
+	// 0.2 studs along the table away from the rest, held flat meanwhile,
+	// tearing the slit between it and the upper half (the rim). The hand
+	// lifts it 0.6 and lays it back on the rim `rows` rows past where it
+	// was, so its torn edge lies over the rim's. A ball pushed down onto the
+	// overlap holds it as the hand lets go, rubs it across and back and
+	// lifts away. Torn apart particles are pressed together.
+	Folded
+	FoldFlap(SolverKind solver, float dt, int rows, bool scrap, detail::StepProfile *profile = nullptr) {
+		constexpr uint32_t SIDE = 16, HALF = SIDE / 2;
+		constexpr float CELL = 0.25f, DRAG = 0.2f;
+		ParticleSystem system;
+		LatticeShape shape;
+		shape.Columns = shape.Rows = SIDE;
+		shape.Width = shape.Height = CELL * float(SIDE - 1);
+		shape.Frame = CFrame(Vector3(0, 5, 0)) * CFrame::FromAxisAngle(Vector3(1, 0, 0), -3.14159265f / 2);
+		const Lattice sheet = BuildLattice(system, shape);
+		system.FindPieces();
+		system.Profile = profile;
+		// Rows go toward -Z: the flap's rows 0 to 7 lie at +Z of the rim's.
+		auto inFlap = [&](uint32_t p) {
+			const uint32_t c = (p - sheet.First) % SIDE, r = (p - sheet.First) / SIDE;
+			return (scrap || c >= HALF) && r < HALF;
+		};
+		auto inRim = [&](uint32_t p) { return (p - sheet.First) / SIDE >= HALF; };
+		std::vector<Anchor> border;
+		for (uint32_t r = 0; r < SIDE; ++r)
+			for (uint32_t c = 0; c < SIDE; ++c) {
+				const uint32_t p = sheet.Particle(c, r);
+				const bool edge =
+					!inFlap(p) && (c == 0 || r == SIDE - 1 || (c == SIDE - 1 && r >= HALF) || r == 0);
+				if (edge) border.push_back({p, system.Positions[p], 1.0f, {}});
+			}
+		std::vector<uint32_t> flap;
+		for (uint32_t p = sheet.First; p < sheet.First + SIDE * SIDE; ++p)
+			if (inFlap(p)) flap.push_back(p);
+		std::vector<size_t> rimFaces;
+		for (size_t t = 0; t + 2 < sheet.Triangles.size(); t += 3)
+			if (inRim(sheet.Triangles[t]) && inRim(sheet.Triangles[t + 1]) && inRim(sheet.Triangles[t + 2]))
+				rimFaces.push_back(t);
+		const std::vector<Vector3> rest = system.Positions;
+
+		Settings settings;
+		settings.Solver = solver;
+		settings.SelfCollision = true;
+		settings.Substeps = SubstepsForStep(8, dt);
+		settings.Iterations = 2;
+		settings.Thickness = 0.1f;
+		settings.Friction = 0.3f;
+		settings.TearStretch = 1.5f;
+		settings.TearLattice = true;
+
+		auto ease = [](float from, float to, float at) {
+			const float s = std::clamp((at - from) / (to - from), 0.0f, 1.0f);
+			return 0.5f - 0.5f * std::cos(s * 3.14159265f);
+		};
+		// Where the hand holds the flap, as an offset from where it was built.
+		const float back = DRAG + CELL * float(rows);
+		auto hand = [&](float t) {
+			const float lift =
+				0.6f * (ease(0.5f, 0.75f, t) - ease(1.0f, 1.25f, t)) + 0.2f * ease(1.0f, 1.25f, t);
+			return Vector3(0, lift, DRAG * ease(0.0f, 0.25f, t) - back * ease(0.75f, 1.0f, t));
+		};
+		// The ball over the overlap: down onto it, across and back, then away.
+		const Vector3 over = rest[sheet.Particle(12, HALF)];
+		auto ballAt = [&](float t) {
+			const float down = ease(1.0f, 1.5f, t) - ease(2.5f, 3.0f, t);
+			const float across = 0.8f * std::sin(6.2831853f * ease(1.5f, 2.5f, t));
+			return over + Vector3(across, 2.6f - 1.7f * down, 0);
+		};
+		Collider table;
+		table.Shape = ColliderShape::Box;
+		table.Size = Vector3(4, 0.5f, 4);
+		table.Frame = CFrame(Vector3(0, 5.0f - settings.Thickness - 0.5f, 0));
+		Collider ball;
+		ball.Shape = ColliderShape::Sphere;
+		ball.Size = Vector3(0.6f, 0, 0);
+		Collider colliders[2] = {table, ball};
+
+		Folded folded;
+		std::map<std::pair<uint32_t, size_t>, bool> sides;
+		std::set<std::pair<uint32_t, uint32_t>> passed;
+		const int frames = int(std::lround(3.25f / dt));
+		for (int frame = 0; frame < frames; ++frame) {
+			const float from = float(frame) * dt, t = float(frame + 1) * dt;
+			system.Anchors = border;
+			if (t <= 0.5f)
+				for (uint32_t p = sheet.First; p < sheet.First + SIDE * SIDE; ++p)
+					if (!inFlap(p)) system.Anchors.push_back({p, rest[p], 1.0f, {}});
+			// Held until the ball holds it on the rim.
+			if (t <= 1.5f)
+				for (const uint32_t p : flap)
+					system.Anchors.push_back({p, rest[p] + hand(t), 1.0f, rest[p] + hand(from)});
+			colliders[1].From = CFrame(ballAt(from));
+			colliders[1].Frame = CFrame(ballAt(t));
+			const size_t torn = system.Step(dt, settings, colliders);
+			folded.Torn += torn;
+			if (t <= 0.5f) folded.Pieces = system.PieceCount;
+			const auto &x = system.Positions;
+			if (t <= 1.25f) continue;
+			// What self contact meets: whole faces and their corners, and no
+			// dropped particle.
+			std::set<std::pair<uint32_t, uint32_t>> cut;
+			for (const Link &link : system.Links)
+				if (link.Torn) cut.insert({std::min(link.A, link.B), std::max(link.A, link.B)});
+			auto whole = [&](size_t f) {
+				for (int k = 0; k < 3; ++k) {
+					const uint32_t a = sheet.Triangles[f + size_t(k)],
+								   b = sheet.Triangles[f + size_t(k + 1) % 3];
+					if (cut.contains({std::min(a, b), std::max(a, b)})) return false;
+				}
+				return true;
+			};
+			std::vector<size_t> faces;
+			std::set<uint32_t> corners;
+			for (const size_t f : rimFaces)
+				if (whole(f)) {
+					faces.push_back(f);
+					corners.insert({sheet.Triangles[f], sheet.Triangles[f + 1], sheet.Triangles[f + 2]});
+				}
+			std::map<std::pair<uint32_t, size_t>, bool> now;
+			for (const uint32_t p : flap) {
+				if (!system.Dropped.empty() && system.Dropped[p]) continue;
+				for (const uint32_t q : corners)
+					if (Length(x[q] - x[p]) < settings.Thickness) passed.insert({p, q});
+				for (const size_t f : faces) {
+					const Vector3 &p0 = x[sheet.Triangles[f]], &p1 = x[sheet.Triangles[f + 1]],
+								  &p2 = x[sheet.Triangles[f + 2]];
+					const Vector3 n = (p1 - p0).Cross(p2 - p0);
+					const float area = n.MagnitudeSquared();
+					if (area < 1e-18f) continue;
+					const float d = (x[p] - p0).Dot(n) / std::sqrt(area);
+					if (std::abs(d) > 4.0f * settings.Thickness) continue;
+					const Vector3 q = x[p] - n * ((x[p] - p0).Dot(n) / area);
+					const float u = (p1 - q).Cross(p2 - q).Dot(n) / area;
+					const float v = (p2 - q).Cross(p0 - q).Dot(n) / area;
+					if (u < 0.0f || v < 0.0f || u + v > 1.0f) continue;
+					now[{p, f}] = d > 0.0f;
+					const auto was = sides.find({p, f});
+					if (was != sides.end() && was->second != (d > 0.0f)) ++folded.Crossed;
+				}
+			}
+			sides = std::move(now);
+		}
+		folded.Passed = passed.size();
+		return folded;
+	}
+}
+
+namespace {
+	// Folds a flap and a scrap at 60 and 30 ticks under `solver`: the slit
+	// tears all the way (8 or 16 Stretch links and the Shear and Bend links
+	// across them), the scrap comes away as a piece of its own, and nothing
+	// laid back over the rim passes through it.
+	void CheckFolded(SolverKind solver) {
+		const float dt = GENERATE(1.0f / 60.0f, 1.0f / 30.0f);
+		const bool scrap = GENERATE(false, true);
+		const Folded folded = FoldFlap(solver, dt, 2, scrap);
+		UNSCOPED_INFO(
+			(scrap ? "scrap" : "flap") << " torn " << folded.Torn << " pieces " << folded.Pieces
+									   << " crossed " << folded.Crossed << " passed " << folded.Passed
+		);
+		CHECK(folded.Torn >= (scrap ? 78u : 38u));
+		CHECK(folded.Pieces == (scrap ? 2u : 1u));
+		CHECK(folded.Crossed == 0);
+		CHECK(folded.Passed == 0);
+	}
+}
+
+TEST_CASE("a torn flap laid back over its rim and pressed by a ball never passes through it", "[deform]") {
+	// cloth-pieces.md U6 and PS6. XPBD's self contact once skipped every pair
+	// a link had joined, torn or whole: laid back two rows over the rim, a
+	// flap crossed a rim face once and came within a thickness of a rim
+	// particle 4 times, and a scrap torn off whole 27 and 32 times, at 60 and
+	// 30 ticks alike. A torn link now joins nothing.
+	CheckFolded(SolverKind::XPBD);
+}
+
+TEST_CASE("under VBD a torn flap laid back over its rim never passes through it", "[deform][slow]") {
+	// VBD reads no links, so it never let a flap through (0 crossings before
+	// PS6 too); it now also meets a pair of two pieces built close.
+	CheckFolded(SolverKind::VBD);
+}
+
+TEST_CASE("fold cost: the self phase on a torn flap and scrap folded back", "[.][fold-cost]") {
+	// cloth-pieces.md PS6's cost bound: the self phase's time over the whole
+	// fold, the least of nine runs, by solver, rate and shape.
+	for (const SolverKind solver : {SolverKind::XPBD, SolverKind::VBD})
+		for (const float dt : {1.0f / 60.0f, 1.0f / 30.0f})
+			for (const bool scrap : {false, true}) {
+				uint64_t self = UINT64_MAX, all = UINT64_MAX, met = 0;
+				for (int run = 0; run < 9; ++run) {
+					detail::StepProfile profile;
+					(void)FoldFlap(solver, dt, 2, scrap, &profile);
+					self = std::min(self, profile.Nanoseconds[size_t(detail::StepPhase::Self)]);
+					all = std::min(all, profile.Total());
+					met = profile.Counts.PairsMet;
+				}
+				WARN(
+					(solver == SolverKind::XPBD ? "XPBD" : "VBD")
+					<< " at " << std::lround(1.0f / dt) << (scrap ? " scrap" : " flap") << ": self "
+					<< self / 1000 << " us of " << all / 1000 << " us, pairs met " << met
+				);
+			}
 }

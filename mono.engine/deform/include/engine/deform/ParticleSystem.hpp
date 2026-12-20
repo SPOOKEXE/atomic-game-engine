@@ -328,8 +328,9 @@ namespace engine::deform {
 		std::vector<Vector3> Positions;
 		std::vector<Vector3> Previous;
 		std::vector<float> InverseMasses;
-		// Where each particle was built; self collision ignores pairs that
-		// started within two thicknesses plus their link length.
+		// Where each particle was built; self collision ignores pairs of one
+		// piece built within two thicknesses of each other (VBD: within its
+		// contact radius of a face or edge).
 		std::vector<Vector3> RestPositions;
 		std::vector<Link> Links;
 		// The cloth's triangles, for `EdgeCollision`'s face test (a shape
@@ -399,7 +400,8 @@ namespace engine::deform {
 		// Per particle, its piece: the lowest particle joined to it through
 		// whole Stretch and Seam links (cloth-pieces.md), or `NO_PIECE` once
 		// dropped. Empty until `FindPieces` first runs; once it has, a step
-		// that tears finds them again, and nothing in a step reads them. Cloth
+		// that tears finds them again, and in a step only self contact reads
+		// them: a pair of two pieces meets however close it was built. Cloth
 		// finds them as built, after a Mend and after a `Drop`; soft bodies
 		// keep none.
 		std::vector<uint32_t> Pieces;

@@ -302,6 +302,10 @@ namespace engine::deform::detail {
 		const auto &faces = system.Faces;
 		const auto &edges = state.Edges;
 		const auto &rests = system.RestPositions;
+		// Pairs of two pieces meet however close they were built
+		// (cloth-pieces.md PS6); with no pieces found, all is one.
+		const auto &pieces = system.Pieces;
+		auto onePiece = [&](uint32_t a, uint32_t b) { return pieces.empty() || pieces[a] == pieces[b]; };
 		state.NearestParticle.assign(n, query);
 		state.NearestFace.assign(faces.size(), query);
 		state.NearestEdge.assign(edges.size(), query);
@@ -396,10 +400,12 @@ namespace engine::deform::detail {
 					const Vector3 on = triangles::Evaluate(corners, nearest.Weights);
 					const float distance = ParticleLength(x - on);
 					if (distance >= query) return;
-					// Built within the radius of each other: the surface's own
-					// neighbours, which its links keep apart, not a contact.
+					// Built within the radius of each other and in one piece:
+					// the surface's own neighbours, which its links keep
+					// apart, not a contact. A whole face is one piece's.
 					const Vector3 &rest = rests[v];
-					if (ParticleLength(
+					if (onePiece(v, face[0]) &&
+						ParticleLength(
 							rest -
 							triangles::ClosestPoint(rest, {rests[face[0]], rests[face[1]], rests[face[2]]})
 						) < radius)
@@ -514,7 +520,7 @@ namespace engine::deform::detail {
 										   ParticleLerp(positions[b0], positions[b1], t);
 					const float distance = ParticleLength(offset);
 					if (distance >= query) return;
-					{
+					if (onePiece(a0, b0)) {
 						const auto [rs, rt] =
 							segments::ClosestBetween({rests[a0], rests[a1]}, {rests[b0], rests[b1]});
 						if (ParticleLength(

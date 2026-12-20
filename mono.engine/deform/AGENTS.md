@@ -44,13 +44,21 @@ from the same inputs.
   runs beside the soft bodies (`ClothHandoff.hpp`) only while `ClothMayReach`
   finds no soft body that may meet or read a part it pushes.
 - A find of cloth pieces (`ParticleSystem::FindPieces`, cloth-pieces.md) on a
-  step where no link changed, or a solve that reads `Pieces` (only the gather
-  before it does, below). Pieces are found as a group is built, at the end of
+  step where no link changed, or a solve that reads `Pieces` but self contact
+  (and the gather before it, below). Pieces are found as a group is built, at the end of
   a step that tore, after a `Mend` and after a drop, never otherwise (the
   `cloth piece finds` count, and the Mend case through `test.cloth-islands`).
   Its `PieceHash` holds them equal on no pool, 1, 3 and every worker. The
   union-find is `UnionFind.hpp`'s, shared with the islands; keep no third
   copy.
+- Self contact that skips a pair a torn link joins, or a pair of two pieces
+  because they were built close (cloth-pieces.md PS6). XPBD's `CollideSelf`
+  skips only a pair a whole link joins (`SelfGrid::Follow` lists those, read
+  again when one tears or is mended) or one of one piece built within two
+  thicknesses; VBD's `FindSelfContacts` skips a feature built within its
+  radius only in one piece. Skipping torn links let a flap laid back over
+  the rim it tore from fall through it; the case `a torn flap laid back over
+  its rim and pressed by a ball never passes through it` holds it.
 - A dropped particle (`ParticleSystem::Dropped`, cloth-pieces.md PS7) that
   anything moves, meets or draws. `Drop` freezes it (inverse mass 0, Previous
   at Positions), tears every link to it and labels it `NO_PIECE`; colliders

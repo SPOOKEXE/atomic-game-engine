@@ -11,12 +11,13 @@ namespace engine::deform::detail {
 		const std::vector<Link> &links = system.Links;
 		bool same = Ends.size() == links.size() && NeighbourStart.size() == n + 1;
 		for (size_t l = 0; same && l < links.size(); ++l)
-			same = Ends[l].first == links[l].A && Ends[l].second == links[l].B;
+			same = Ends[l].A == links[l].A && Ends[l].B == links[l].B && Ends[l].Torn == links[l].Torn;
 		if (same) return;
 		Ends.clear();
 		NeighbourStart.assign(n + 1, 0);
 		for (const Link &link : links) {
-			Ends.push_back({link.A, link.B});
+			Ends.push_back({link.A, link.B, link.Torn});
+			if (link.Torn) continue;
 			++NeighbourStart[link.A + 1];
 			++NeighbourStart[link.B + 1];
 		}
@@ -25,6 +26,7 @@ namespace engine::deform::detail {
 		Neighbours.resize(NeighbourStart[n]);
 		Fill.assign(NeighbourStart.begin(), NeighbourStart.end() - 1);
 		for (const Link &link : links) {
+			if (link.Torn) continue;
 			Neighbours[Fill[link.A]++] = link.B;
 			Neighbours[Fill[link.B]++] = link.A;
 		}
