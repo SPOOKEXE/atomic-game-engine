@@ -60,11 +60,16 @@
 --             leg as segments, so none ends inside it
 --   flag field 64 flags of 32 x 32 on poles in gusting wind, which nothing
 --             but the picture depends on, so a client solves them on the GPU
+--   weight ladder a trampoline and balls of 0.5 to 16 kg dropped on it one
+--             after another from 20 studs: each stretches it more, all but
+--             the heaviest bounce, the heaviest tears it and falls through
 --
 -- Every station checks one promise and prints `PASS <station>: <numbers>` or
 -- `FAIL <station>: <numbers>`; the e2e case `ClothBench stations pass` fails
--- on any FAIL and on a station that says nothing in 30 seconds. Each
--- threshold's comment says where it comes from.
+-- on any FAIL and on a station that says nothing in 30 seconds. It leaves the
+-- weight ladder out, whose first verdict comes 9 seconds in and its tear's
+-- about 50 (cloth-pieces.md D6). Each threshold's comment says where it comes
+-- from.
 --
 -- Run with `client --script examples/scripts/ClothBench.luau`. `VIEW` picks
 -- the camera: "overview" or a station's name; V in the client steps through
@@ -1781,6 +1786,226 @@ local function StretchyStation(): (number) -> ()
 	return StepStretchy
 end
 local StepStretchy = StretchyStation()
+
+BuildStation("weight ladder")
+
+-- Weight ladder (cloth-pieces.md P7, the user's video of balls of doubling
+-- mass dropped on a trampoline): a Spring sheet 10 studs square of 30 by 30
+-- particles held on its four edges 15 studs over a floor of its own,
+-- StretchStrength 20 and TearStretch 3.55, and one ball after another let go
+-- at rest 20 studs over its middle, each twice the last: 0.5 to 16 kg, the
+-- video's 1 to 32 halved. The sheet is put back and left a second before
+-- each drop. A ball is watched for 8 seconds after its drop (two hits), the
+-- heaviest until 2 seconds after its first tear, as in the deform case `a
+-- trampoline takes heavier balls until one tears through`, whose thresholds
+-- these are: every ball but the heaviest leaves the sheet whole, stretches it
+-- more than the ball before (read with GetStretch, as a share of the tear
+-- limit) and comes back up to half its drop under XPBD (0.66 to 0.88
+-- measured) or a quarter under VBD (0.30 to 0.36, under the plan's "most");
+-- the heaviest tears it and is 5 studs under every held particle within 2
+-- seconds of the tear. Every anchored particle stays in one held piece, and a
+-- tear leaves no lone particle. Out of `ClothBench stations pass`, which has
+-- no time left for it (cloth-pieces.md D6). Returns the station's heartbeat,
+-- or nil where the run leaves the station out.
+local LADDER = Vector3.new(66, 0, 40)
+local LADDER_HEIGHT, LADDER_DROP, LADDER_SIZE, LADDER_SIDE = 15, 20, 10, 30
+local LADDER_MASSES = { 0.5, 1, 2, 4, 8, 16 }
+local function LadderStation(): ((number) -> ())?
+	if ONLY and not ONLY["weight ladder"] then
+		return nil
+	end
+	local SETTLE, WINDOW, AFTER_TEAR = 1, 8, 2
+	local BOUNCE = if SOLVER == "VBD" then 0.25 else 0.5
+	local plane = LADDER.Y + LADDER_HEIGHT
+	Block("LadderFloor", LADDER + Vector3.new(0, -0.5, 0), Vector3.new(24, 1, 24), GREY)
+	-- The frame: legs at the corners and a rim along each held edge, which
+	-- nothing meets, as the deform case has none.
+	local frame: { Part } = {}
+	for k, corner in { Vector3.new(-1, 0, -1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, 1) } do
+		table.insert(frame, Block(`LadderLeg{k}`, LADDER + corner * (LADDER_SIZE / 2 + 0.25) + Vector3.new(0, LADDER_HEIGHT / 2, 0), Vector3.new(0.4, LADDER_HEIGHT, 0.4), IRON))
+	end
+	for k, side in { Vector3.new(0, 0, -1), Vector3.new(0, 0, 1), Vector3.new(-1, 0, 0), Vector3.new(1, 0, 0) } do
+		local long = if side.X == 0 then Vector3.new(LADDER_SIZE + 0.9, 0.3, 0.3) else Vector3.new(0.3, 0.3, LADDER_SIZE + 0.9)
+		table.insert(frame, Block(`LadderRim{k}`, LADDER + side * (LADDER_SIZE / 2 + 0.25) + Vector3.new(0, LADDER_HEIGHT, 0), long, IRON))
+	end
+	for _, part in frame do
+		part.CanCollide = false
+	end
+	local group = Group("Ladder")
+	group.PushParts = true
+	group.Substeps = 12
+	group.Iterations = 3
+	group.Thickness = 0.08
+	local sheet = Lattice(group, "LadderSheet", CFrame.new(LADDER + Vector3.new(0, LADDER_HEIGHT, 0)) * FLAT, Vector2.new(LADDER_SIZE, LADDER_SIZE), Vector2.new(LADDER_SIDE, LADDER_SIDE), Color3.fromRGB(70, 120, 200))
+	sheet.StretchMode = Enum.ClothStretchMode.Spring
+	sheet.StretchStrength = 20
+	sheet.TearStretch = 3.55
+	for _, edge in { Enum.ClothEdge.Top, Enum.ClothEdge.Bottom, Enum.ClothEdge.Left, Enum.ClothEdge.Right } do
+		Edge(sheet, edge, nil)
+	end
+	-- The video's readout, over the frame.
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "LadderReadout"
+	billboard.Adornee = frame[#frame]
+	billboard.Size = UDim2.new(0, 320, 0, 40)
+	billboard.StudsOffset = Vector3.new(0, 3, 0)
+	billboard.AlwaysOnTop = true
+	billboard.Parent = frame[#frame]
+	local readout = Instance.new("TextLabel")
+	readout.Name = "Stretch"
+	readout.Size = UDim2.new(1, 0, 1, 0)
+	readout.BackgroundTransparency = 1
+	readout.TextColor3 = Color3.new(1, 1, 1)
+	readout.TextScaled = true
+	readout.Text = ""
+	readout.Parent = billboard
+
+	-- One ball, parked on the floor beside the frame between drops and
+	-- given each rung's mass by its density over a 1.6 stud sphere's volume.
+	-- Made once and moved, as the catch net's is: a body made and destroyed
+	-- each rung moved the rest of the bench's bodies, and the trampoline let
+	-- a brick through at 60 ticks.
+	local VOLUME = 4 / 3 * math.pi * 0.8 ^ 3
+	local PARK = LADDER + Vector3.new(LADDER_SIZE / 2 + 3, 0.8, 0)
+	local ball = FreeBall("LadderBall", PARK, Color3.fromRGB(200, 40, 40))
+	ball.CustomPhysicalProperties = true
+	local function Place(at: Vector3)
+		ball.CFrame = CFrame.new(at)
+		ball:SetLinearVelocity(Vector3.zero)
+		ball:SetAngularVelocity(Vector3.zero)
+	end
+
+	-- The particle labels of the held pieces, and the lowest such particle.
+	local function Held(): ({ [number]: boolean }, number)
+		local held: { [number]: boolean } = {}
+		for _, piece in group:GetPieces() do
+			held[piece.Id] = piece.Held
+		end
+		local lowest = math.huge
+		local labels, points = sheet:GetParticlePieces(), sheet:GetParticles()
+		for i, p in points do
+			if held[labels[i]] then
+				lowest = math.min(lowest, p.Y)
+			end
+		end
+		return held, lowest
+	end
+
+	-- This rung's state: its index into LADDER_MASSES, seconds since the
+	-- sheet was put back, whether the ball is let go, and what was read
+	-- since.
+	local rung, clock, dropped = 0, 0, false
+	local dropFrom, top, rising = 0, 0, false
+	local peak, bounces = 0, {} :: { number }
+	local tore: number?, through: number?, judged = nil, nil, false
+	local shown = -1
+	-- The last rung's peak, which this one must pass.
+	local before = 0
+	return function(dt: number)
+		clock += dt
+		if judged or rung == 0 then
+			rung = rung % #LADDER_MASSES + 1
+			if rung == 1 then
+				before = 0
+			end
+			clock, judged = 0, false
+			dropFrom, top, rising = 0, 0, false
+			peak, bounces = 0, {}
+			tore, through = nil, nil
+			dropped = false
+			Place(PARK)
+			sheet:Reset()
+		end
+		local mass = LADDER_MASSES[rung]
+		if not dropped then
+			if clock >= SETTLE then
+				dropped = true
+				ball.Density = mass / VOLUME
+				Place(LADDER + Vector3.new(0, LADDER_HEIGHT + LADDER_DROP, 0))
+			end
+			return
+		end
+		local since = clock - SETTLE
+		local at = ball.Position
+		local height, up = at.Y - plane, ball:GetLinearVelocity().Y
+		if dropFrom == 0 then
+			dropFrom = height
+		end
+		-- A turn inside the sheet's dip is the sheet, not a bounce.
+		if not rising and up > 0 then
+			rising, top = true, height
+		end
+		if rising then
+			top = math.max(top, height)
+			if up <= 0 then
+				if top > 0 then
+					table.insert(bounces, top / dropFrom)
+				end
+				rising = false
+			end
+		end
+		for _, share in sheet:GetStretch() do
+			peak = math.max(peak, share)
+		end
+		local torn = sheet:GetTornCount()
+		if tore == nil and torn > 0 then
+			tore = since
+		end
+		-- Through: over the sheet's square and 5 studs under every held
+		-- particle, which needs the ball 5 under the plane first.
+		local q = at - LADDER
+		if through == nil and math.abs(q.X) < LADDER_SIZE / 2 and math.abs(q.Z) < LADDER_SIZE / 2 and height <= -5 then
+			local _, lowest = Held()
+			if at.Y <= lowest - 5 then
+				through = since
+			end
+		end
+		local percent = math.floor(peak * 100 + 0.5)
+		if percent ~= shown then
+			shown = percent
+			readout.Text = `{mass * 2} kg ball: fabric stretch {percent}% of tear limit`
+		end
+		local tear = tore
+		local heaviest = rung == #LADDER_MASSES
+		local due = if tear ~= nil then since >= tear + AFTER_TEAR else since >= WINDOW
+		if not due then
+			return
+		end
+		judged = true
+		-- The rim: every anchored particle in one piece, and it held.
+		local held = Held()
+		local labels = sheet:GetParticlePieces()
+		local rim = labels[1]
+		local rimWhole = held[rim] == true
+		for r = 0, LADDER_SIDE - 1 do
+			for c = 0, LADDER_SIDE - 1 do
+				if r == 0 or c == 0 or r == LADDER_SIDE - 1 or c == LADDER_SIDE - 1 then
+					rimWhole = rimWhole and labels[r * LADDER_SIDE + c + 1] == rim
+				end
+			end
+		end
+		local pieces, lone, sizes = group:GetPieces(), 0, {}
+		for _, piece in pieces do
+			lone += if piece.Particles == 1 and not piece.Held then 1 else 0
+			table.insert(sizes, `{piece.Particles}{if piece.Held then " held" else ""}`)
+		end
+		local name = `{mass} kg (the video's {mass * 2})`
+		local stretch = `stretch peaked at {string.format("%.0f", peak * 100)}% of the tear limit`
+		local rimText = if rimWhole then "rim one held piece" else "RIM BROKEN"
+		if heaviest then
+			local after = if tear ~= nil and through ~= nil then through - tear else nil
+			local ok = torn > 0 and after ~= nil and after <= AFTER_TEAR and rimWhole and lone == 0
+			local fell = if after ~= nil then `through {string.format("%.2f", after)} s after the tear` else "NOT THROUGH"
+			Verdict("weight ladder", ok, `{name}: {torn} links torn{if tear ~= nil then ` {string.format("%.2f", tear)} s after the drop` else ""}, {stretch}, {fell}, {rimText}, {#pieces} pieces ({table.concat(sizes, ", ")}), {lone} lone particles`)
+		else
+			local bounce = bounces[1] or 0
+			local ok = torn == 0 and through == nil and peak < 1 and peak > before and bounce >= BOUNCE and rimWhole and lone == 0
+			Verdict("weight ladder", ok, `{name}: {stretch} ({if peak > before then "over" else "NOT OVER"} the last ball's {string.format("%.0f", before * 100)}%), {torn} links torn, back up to {string.format("%.2f", bounce)} of its drop (at least {BOUNCE}), {if through ~= nil then "THROUGH, " else ""}{rimText}`)
+			before = peak
+		end
+	end
+end
+local StepLadder = LadderStation()
 BuildStation(nil)
 
 local function Measure(now: number, dt: number)
@@ -2048,6 +2273,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 	CatchNet(dt)
 	TearWall(dt)
 	SharedBall(dt)
+	if StepLadder then
+		StepLadder(dt)
+	end
 end)
 
 -- The wring, flag storm and flag field stations' own heartbeat and measures.
@@ -2160,9 +2388,10 @@ local VIEWS: { [string]: CFrame } = {
 	turntable = CFrame.lookAt(TURN + Vector3.new(0, 7.5, 7), TURN + Vector3.new(0, 4.5, 0)),
 	fringe = CFrame.lookAt(FRINGE + Vector3.new(0, 6.5, 6), FRINGE + Vector3.new(0, 5.5, 0)),
 	stretchy = CFrame.lookAt(STRETCHY + Vector3.new(0, 9, 24), STRETCHY + Vector3.new(0, 9.5, 0)),
+	["weight ladder"] = CFrame.lookAt(LADDER + Vector3.new(16, 22, 30), LADDER + Vector3.new(0, 14, 0)),
 }
 -- The order V steps through them in the client.
-local VIEW_ORDER = { "overview", "lengths", "glide", "rubbing", "catch net", "tear wall", "shared ball", "metal", "soft", "trampoline", "tablecloth", "layers", "pinch", "spinner", "wring", "flag storm", "turntable", "fringe", "stretchy", "flag field" }
+local VIEW_ORDER = { "overview", "lengths", "glide", "rubbing", "catch net", "tear wall", "shared ball", "metal", "soft", "trampoline", "tablecloth", "layers", "pinch", "spinner", "wring", "flag storm", "turntable", "fringe", "stretchy", "weight ladder", "flag field" }
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "the starter player scripts container is missing")
 local eye = assert(starterPlayerScripts:FindFirstChild("DemoCamera"), "the demo camera companion is missing")
