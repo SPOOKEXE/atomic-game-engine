@@ -1,6 +1,6 @@
 # Cloth remake plan
 
-**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
+**Status: S12 done (the carry in all-Spring groups); S13 done for P13, its VBD rebound stopped by two strikes (0.66 unset); S14 done on D14's fallback (`Bounciness` on VBD Spring lattices by a dashpot on each link, 0.50 to 0.71, P14 under VBD at `Bounciness` 1 by 1.5 times the substeps; XPBD Spring lattices keep their own 0.84; P15's dead catch not met, since a dashpot that strong lets a stiff Spring sheet drop what it holds); S15 done (a `Damping` table a tick rate, so P11 holds at 60 and 30 ticks; the catch case judged at `Bounciness` 0 per D13, no longer `[!mayfail]`); S16 planned; S18 done (the meter 1.9% of the catch case's XPBD solve at 60 ticks, 2.8% before, P18 met at loads up to 12); S19 done under XPBD (no brick through the Spring trampoline at up to 120 studs/s by more substeps while a small part moves fast; P15's dead catch by a contact loss, so XPBD Spring `Bounciness` runs 0 to 0.84), VBD's dead catch and the unset heap's ring stopped by two strikes; S1 to S11 a record.** S1 to S11 are done but for two of S2's promises, the catch's rebound at
 the default net material and a free sheet's momentum, whose `[!mayfail]` cases
 (`ball thrown into an anchored net is caught` in `deform/tests/ClothSystem.cpp`,
 `a ball thrown at a free sheet gives it what it loses` in
@@ -46,7 +46,7 @@ a wall with a `TearStretch` still tears past it; the catch net still catches.
 | energy growth (S9) | no cloth step adds more than 1e-3 x E_scale to its island past what was fed in (P9) | S9's closed scenes, XPBD and VBD, 60 and 30 ticks | not measured | a closed run's remainders summed from its start never rise past 2e-4 x E_scale on the swinging sheet (most: XPBD -0.0040 at 60, -0.0150 at 30; VBD -0.0042 and -0.0229) or 0.016 of the drop on the dropped ball (XPBD 0.0039, VBD 3.6e-4, the net's own reading without the ball) [M]. One step's remainder while the sheet swings: XPBD up to 0.0018, VBD up to 0.065 [M] | as a running sum yes; a step at a time no (S9 status) |
 | bounce map (S10) | catch rebound at 15 studs/s within 0.03 of `Bounciness` over the band the knob reaches (P11) | catch case, 15 (40 reported) studs/s, XPBD and VBD, 60 and 30 ticks | knob is group `Damping`: 12.7% at 0.01, 16.7% at 0.98 in the bench (S4) [M] | 60 ticks, 15 studs/s: XPBD's band 0.033 to 0.172, its ends and middle within 0.003 of `Bounciness` and the sweep's other `Bounciness` rows within 0.005; VBD's 0.083 to 0.269, within 0.005 and 0.007, and 0.017 in its gap (0.1 gives 0.083). At 40 never lower for a higher `Bounciness`. 30 ticks, same tables: up to 0.034 off under XPBD and 0.049 under VBD [M] (S10 status). S15, a table a tick rate: at 30 ticks XPBD's band 0.026 to 0.149, the sweep's rows within 0.003; VBD's 0.075 to 0.220, within 0.002 and 0.025 in its gap (0.1 gives 0.075); at 60 as S10; at 40 every column rises over the sweep's rows [M] (S15 status) | yes at 60 and 30 ticks |
 | energy made by contact (S12, S13) | over a ball's hit, an island's summed `R` +0.01 of the entry or less; a free sheet's ball and sheet carry 50 within 1% (P13) | fling case, free sheet, XPBD and VBD, 60 and 30 ticks | XPBD, sheet of `StretchStrength` 1 and mass 1: +10.4 of the entry at 60 ticks, +16.2 at 30; free sheet 74.7 [M] (S12 diagnosis) | XPBD carried (S12): fling -0.173 to -0.187, catch net -0.936 to -0.984; free sheet 49.90 [M]. VBD carried (S13): fling -0.471 at 15 studs/s and -0.522 at 40, both rates, catch net -0.893 to -0.978; free sheet 49.82 [M] (before S13 +0.451 and +0.554 at 15, 64.12) | yes |
-| fling rebound (S12, S14) | P14's sheet: unset or `Bounciness` 1, 0.7 or more at 15 and 40 studs/s with the most stretched link 2 x its rest or more at 15; `Bounciness` 0, 0.05 or less | fling case, XPBD, 60 and 30 ticks | XPBD at 60 ticks 0.93 and 0.95, all of it made energy above; one substep a tick at 720 ticks 0.84 and 0.84, stretch 2.37 and 6.89, never through [M]. Lowest any knob gives: 0.12 (`Damping` 0) [M] | unset, XPBD carried (S12): 0.843 at 15 and 40 at both rates, stretch 2.37 (60) and 2.36 (30) at 15, never through, anchors within 2.4e-7 [M]; VBD carried (S13): 0.659 and 0.660, stretch 2.93, never through, anchors within 2.4e-7, at 24 substeps 0.740 and 0.744, at 48 0.789 and 0.800 [M]; S14, both rates alike: XPBD 0.843 at every `Bounciness`; VBD at 1 0.708 and 0.711 (1.5 times its substeps, stretch 3.01 at 15), at 0.5 and lower 0.500 and 0.472; never through, anchors within 2.4e-7 [M]. Before the floor the dashpot reached 0.022 (XPBD) and 0.022 (VBD) at `Bounciness` 0 [M] and stiff Spring rest scenes failed (S14 status) | unset under XPBD yes, under VBD no (S13); P14 at `Bounciness` 1 under both; P15's 0 not met (D14's fallback, S14) |
+| fling rebound (S12, S14) | P14's sheet: unset or `Bounciness` 1, 0.7 or more at 15 and 40 studs/s with the most stretched link 2 x its rest or more at 15; `Bounciness` 0, 0.05 or less | fling case, XPBD, 60 and 30 ticks | XPBD at 60 ticks 0.93 and 0.95, all of it made energy above; one substep a tick at 720 ticks 0.84 and 0.84, stretch 2.37 and 6.89, never through [M]. Lowest any knob gives: 0.12 (`Damping` 0) [M] | unset, XPBD carried (S12): 0.843 at 15 and 40 at both rates, stretch 2.37 (60) and 2.36 (30) at 15, never through, anchors within 2.4e-7 [M]; VBD carried (S13): 0.659 and 0.660, stretch 2.93, never through, anchors within 2.4e-7, at 24 substeps 0.740 and 0.744, at 48 0.789 and 0.800 [M]; S14, both rates alike: XPBD 0.843 at every `Bounciness`; VBD at 1 0.708 and 0.711 (1.5 times its substeps, stretch 3.01 at 15), at 0.5 and lower 0.500 and 0.472; never through, anchors within 2.4e-7 [M]. Before the floor the dashpot reached 0.022 (XPBD) and 0.022 (VBD) at `Bounciness` 0 [M] and stiff Spring rest scenes failed (S14 status). S19, the XPBD contact loss, both rates, 15 and 40: 0.000, 0.250, 0.500, 0.750 and 0.843 to 0.844 at `Bounciness` 0, 0.25, 0.5, 0.75 and 1; unset as before to the last digit; VBD as S14 [M] | unset under XPBD yes, under VBD no (S13); P14 at `Bounciness` 1 under both; P15's 0 met under XPBD (S19), not under VBD (D14's fallback) |
 | ClothBench e2e (S17) | `ClothBench stations pass` 50 s or less | `dev`, load under 2 | 57.85 s at load 1.2 [M] | 47.75, 50.00 and 49.01 s against 58.12, 58.27 and 57.05 before, both on deform at `fda955046`, loads 1.38 to 1.49 (S17) [M] | yes, with no headroom on a busy machine |
 | energy projection (S11, if its gate opens) | 10% of its island's solve | catch case and ClothBench's bounce station | does not exist | rejected, not kept. Catch case, `release-tests`, the projection's clock over the island's solve: speeds only XPBD 6.2% and 5.1% at 60 ticks (15, 40 studs/s), 3.6% and 2.8% at 30, VBD 1.0 to 1.9%; places too XPBD 9.5 to 32%, VBD 3.7 to 7.5% [M]. No bounce station (S10) | speeds only yes; places too no under XPBD |
 
@@ -80,7 +80,7 @@ Taken: D1 to D6 as recommended on 2026-12-19, D7 for S8, D8 to D10 as recommende
 | D11 | Which lattices fling? | A Spring lattice: no tethers and no stretch limit, so its springs store what a ball puts in (U17). A Fixed lattice stays a stopping net: its stretch limit is an inelastic stop by design and takes about 0.64 of the entry (U16), so its `Bounciness` stays S10's band and P12 moves to the Spring sheet (P15). S12's fallback carries a pushed part only in groups whose lattices are all Spring | Fixed nets fling too: a high `Bounciness` turns their limit off, and at 40 studs/s the ball then goes through on today's coupling (depth 18.97 [M]); P12 judged on the catch net as written |
 | D12 | Which solver promises the fling? | XPBD. VBD promises no energy made (P13) and reports its rebound: as one substep a tick it keeps 0.59 (12 substeps' length) and 0.74 at 48, its backward Euler damping what the step is long [M] | VBD promises P14 too: its elastic groups take 4 x the substeps (the cost 4 x on those groups), or a new integrator |
 | D13 | At what material is the catch case judged (P3)? | At `Bounciness` 0, the band's bottom (XPBD 0.033, VBD 0.083 at 60 ticks [M]), which is how a catch net is set; the case then drops `[!mayfail]` | At the group defaults (`Damping` 0.98): catching within 15% there means a new default for every cloth, which D8 forbids for an unset `Bounciness` |
-| D14 | Must `Bounciness` 0 catch dead on an elastic sheet? | Yes, by a material term set only by `Bounciness` (S14): no knob today gets under 0.12 on it [M] (U19) | No: `Bounciness` on a Spring sheet has that floor, said in its doc row, and a dead catch is the Fixed net's |
+| D14 | Must `Bounciness` 0 catch dead on an elastic sheet? | Yes, by a material term set only by `Bounciness` (S14): no knob today gets under 0.12 on it [M] (U19) | No: `Bounciness` on a Spring sheet has that floor, said in its doc row, and a dead catch is the Fixed net's. S19: under XPBD the yes holds by a contact loss (`Collider::Bounce`), the clamp lifted to 0 up to the sheet's own 0.84; under VBD the fallback stays, floor 0.5 |
 | D10 | How does a restitution target enter the energy projection (S11)? | Restore `Bounciness^2` of what the solver alone lost this step: target = energy at the step's start + counted inputs - counted knob losses - (1 - b^2) x the solver's own loss. Unset or 0: no projection, today's bits. The user's form, energy before x restitution [U], taken each step would drain a swinging sheet by (1 - e) sixty times a second, and restitution scales speed, so energy scales by its square | Apply the user's form only on the step a contact with a pushable part begins: a ball resting in the net would then be judged a new hit each time its contacts flicker |
 
 Assumed, say if wrong:
@@ -485,7 +485,7 @@ ticks at the default material.
 | S16 | planned | | |
 | S17 | done | `ded6eab1d` | P met: 47.75 to 50.00 s for 57.05 to 58.27; the tablecloth's yank in a world of its own, the soft ball judged at 8.75 s; the slowest world is the soft ball's |
 | S18 | done | `ae38398ba` | P18 at loads up to 12: XPBD at 60 ticks 1.91 and 1.85% of the solve for 2.81 and 2.73, 2.11 at loads 15 to 20; P10 against a server built on its parent; every reading the same to its printed digit; ClothBench's meter within 5% |
-| S19 | planned, after S13 | | |
+| S19 | done under XPBD; VBD's dead catch and the unset heap's ring stopped by two strikes | `e5c0a69ac` | none of 32 through at 10 to 120 studs/s, both solvers, 60 and 30 ticks, unset and at `Bounciness` 0 (XPBD 3 and 2 before, VBD 0 and 0) [M]; P15 under XPBD (0.000 at 0) and D14's clamp lifted there; the heap's fastest at 5 s under 0.3 at `Bounciness` 0 and `StretchStrength` 100 under both, at 10 for XPBD at 60 ticks and VBD at 30 only, and unset as before (XPBD 2.47 at 60) [M]; the firing step 1.15 x at 60 ticks and 1.07 x at 30 [M]; 2196 captured steps, 72 island and piece hashes and the verdicts as before [M] |
 | S20 | planned, after S19 and cloth-pieces.md PS2 | | |
 | S21 | planned | | |
 
@@ -882,6 +882,73 @@ and 0.43, `ContactBounce` 0 0.63 and 0.42; at 100 3.25 and 1.60, 1.24 and
 `FastShare` 0.25 and `RestSpeed` 1: none through, the heap's fastest at 5 s
 0.40 (60) and 0.36 (30) for 2.85 and 1.22, the step 1.14 and 1.22 x [M].
 
+S19 status (`e5c0a69ac`): done under XPBD for the trampoline and P15; the
+unset heap's ring and VBD's dead catch stopped by two strikes each. In the
+engine (S13's VBD carry in, so its VBD trampoline already let none of 32
+through at 120 studs/s [M]) the S12 trampoline at 10 to 120 studs/s let 3
+(60 ticks) and 2 (30) of 32 through under XPBD, the most stretched link 2.87
+and 3.28 x its rest [M], the lab's fault. No `Face` mode is built: the lab
+showed Edge's face pass is already the user's design, and a stronger face
+rule let as many through.
+
+Kept, XPBD only (`CarriedSubsteps`, `ClothSystem.cpp`): a carried group with a
+part under four of its cells across (its smallest half size under two
+shortest Stretch rests) takes as many substeps as keep that part's move to a
+fifth of a cell a substep, up to 64 a 60th of a second, each particle's last
+move scaled to the new substep so its speed holds. None of 32 through at 60
+and 30 ticks, unset and at `Bounciness` 0, the most stretched link 2.02 and
+1.31 x unset [M]. A quarter of a cell let 1 through at 60 ticks; the lab's
+particle term (`FastShare`) made the fling ball's carry throw energy
+(stretch 18 to 28 at 40 studs/s, `R` above 0); raised for the fling ball
+(radius 0.8 on a 0.258 cell) the fling at 40 went unjudged, hence the gate;
+and under VBD the raise let 3 and 1 through where none passed [M]. The meter
+does not judge a step whose substep length changed [C], so the trampoline's
+raised steps go unjudged; how many was not counted.
+
+The contact loss (`Collider::Bounce`, `ParticleSystem::LoseContact`), XPBD
+only, an all-Spring group with `Bounciness` set: each substep a carried part's
+move out of the cloth, along what its contacts pushed it by, is held to
+`Bounciness` of the fastest it came in on since it last left, its own path
+counted; XPBD takes no Spring dashpot. P14's sheet, both rates, 15 and 40
+studs/s: 0.000, 0.250, 0.500, 0.750 and 0.843 to 0.844 at `Bounciness` 0,
+0.25, 0.5, 0.75 and 1; unset as before to the last digit [M]. So P15 holds
+under XPBD and D14's clamp is lifted there. Under VBD the loss threw cups or
+let the ball out (Tried and rejected), so VBD keeps S14's dashpot and its
+floor 0.5: 0.500 and 0.472 at 0.5 and below, 0.708 and 0.711 at 1 [M].
+
+The heap, fastest brick 5 s after it is set down, `StretchStrength` 10 and
+100 [M]: unset as before, XPBD 2.469 and 1.204 (60 ticks), 1.297 and 0.849
+(30), VBD 0.512 and 0.034, 0.465 and 0.053; at `Bounciness` 0, XPBD 0.137 and
+0.074, 0.537 and 0.048, VBD 0.365 and 0.049, 0.187 and 0.054. Traced (XPBD,
+60 ticks), the unset ring is the sheet's own rebound: the bricks fly free
+between hits and come back at about 0.75 of their speed each hit, and at
+strength 10 they also tumble over each other in the sagging bowl [M]. A heap
+that settles takes a `Bounciness` under 1; the Spring heap case judges it at
+0 and strength 100. At strength 10, XPBD at 30 ticks and VBD at 60 miss 0.3,
+after two strikes (Tried and rejected).
+
+Cost: the trampoline's firing step under XPBD, three runs interleaved at
+loads 11 to 16, 1643 to 1681 us before and 1901 to 2026 after at 60 ticks
+(1.15 x by medians), 3229 to 3439 and 3660 to 3676 at 30 (1.07 x) [M]. The
+VBD Spring trampoline case stays `[!mayfail]`: none through, but at 120
+studs/s 28 to 31 of 31 or 32 thrown back, a heap brick still moving 0.42
+(60 ticks, unset) and 2.0 to 2.7 at `Bounciness` 1 [M]. The point cup's 25.01
+studs/s (S14) is VBD at 20 substeps, which S19 does not raise [D]. Bits:
+ClothBench, ClothBench unset and Cloth at 60 and 30 ticks over 600 ticks,
+2196 step files byte for byte, 72 island and piece hashes and the verdicts
+(72 and 147 PASS) as before [M]; a capture's `Collider` grows only for a
+carried part (`Bounce`, then `Approach` and `Leaving` when set). Tests:
+`test_deform "~[slow]~[gpu]"` on `dev` passes, 145135 assertions in 114
+cases; the touched `[slow]` cases pass on `release-tests` but for the VBD
+trampoline (`[!mayfail]`), `under VBD two runs agree, on one thread or on the
+job system`, which failed once under load and passed alone twice, and `a
+piece falling from a torn net gathers only the parts near it`, which crashes
+on `release-tests` before S19 as after and passes on `dev` [M] (a guess: a
+dangling span in the test's own `nearScrap` map, which the compiler warns
+of; cloth-pieces.md's to fix). `complexsims_tests` passed at `c6717c47b` and
+the lab is unchanged since; `just typecheck`, `just hooks-check`, `just
+components-check` and `just bindings-check` pass [M].
+
 Per visible slice (S16):
 - Actors: server script, headless client, windowed client, free camera.
 - Settings with ranges: `Bounciness` -1 to 1 (below 0 unset), `StretchStrength` above 0 (1e-4 the weakest), `TearStretch` 0 to 100 (0 never tears), shot speed 0 to 200 studs/s.
@@ -929,7 +996,13 @@ Per visible slice (S4, S7):
 | S14 fallback search: a floor on XPBD Spring `Bounciness` | floors 0.5, 0.55, 0.6 and 0.65: 1, 1, 2 and 1 bricks through the Spring trampoline at 30 ticks; floors 0.55 to 0.84: the Spring heap moves 0.09 to 0.13 in 5 s (limit 0.08); a dashpot of ratio 1e-6, nothing to the bounce, already moves it 0.123 at 30 ticks against 0.0725 unset (0.050 and 0.041 at 60) [M] | the XPBD Spring heap's walk sits 0.0075 under its limit unset and any change to the link pass tips it [D], so no floor under the sheet's own rebound passes every rest case | the XPBD Spring heap stops walking (S19) and the first or second strike's reopen holds |
 | S19 lab: Edge's face pass made the stronger wall (the user's Face design): each face acting on the deepest of a shape's 27 points, every point on the side the shape's centre began, the faces run again after the particles, and their mixes | 32 bricks at 10 to 120 studs/s on the carried Spring trampoline, XPBD: 3, 3 and 5 through at 60 ticks (the last at 8.4 x stretch and 12.2 ms a step for 2.0), centre and last 1, deepest and centre 6 and 4 (60, 30), all three 5 and 4 [M] | the face pass already is a cell's quad tested on the side it began; bricks pass because the link pass drags a stretched cell through and a cut that outlives a substep stays, which no face rule wins back in three iterations [D] | a link solve that converges a stiff sheet against a heavy part in three iterations |
 | S19 lab: more solve for every Spring group (substeps 16 to 48, iterations 4 to 8, thickness 0.16) | XPBD through at 60 and 30 ticks: 16 substeps 1 and 0, 18 and 20 0 and 0, 24 and 48 0 at 60; 4 iterations 1 and 2, 5 0 and 1, 6 1 and 0, 8 0 at 60; thickness 0.16 1 (VBD 0) [M] | holds only at 18 substeps or more, every step of every Spring sheet paying it, where the speed-scaled substeps pay only while a fast part is near | |
-| S19 lab: substeps raised for a carried group's fastest moving part alone | 1 to 3 through of 32 [M] | the stretched sheet moving after the brick, not the brick, outruns a cell a substep | |
+| S19 lab: substeps raised for a carried group's fastest moving part alone, a quarter of a cell a substep | 1 to 3 through of 32 [M] | the stretched sheet moving after the brick, not the brick, outruns a cell a substep | reopened in the engine: a fifth of a cell for parts under four cells across lets none through under XPBD (S19 status) |
+| S19: the lab's `FastShare` in the engine, particles at their last substep's speed counted with the parts, a quarter of a cell | XPBD fling at 40 studs/s stretched 18 to 28 x with `R` above 0; VBD 3 and 1 of 32 through where none passed [M] | XPBD's carry makes energy on an elastic sheet at more substeps (also at a constant 24 and 48); VBD's more substeps let bricks through | a carry that makes no energy at any substep count |
+| S19: parts only, a quarter of a cell a substep, every carried part | XPBD 1 through at 60 ticks; at a fifth none, but the fling ball's raise left the fling at 40 unjudged [M] | a quarter is too coarse; the fling ball is no brick | kept as a fifth with the four-cell gate |
+| S19 heap ring, first strike: a slow kill, the contact loss taking all of a way in slower than 3.5, 5 or 7 studs/s | the heap creeping 0.1 to 0.25 studs/s, chaotic between settings [M] | the bricks still tumble in the bowl; a kill below a speed leaves the rocking | a heap judged at `Bounciness` unset must settle |
+| S19 heap ring, second strike: the way in taken along the push, not the part's own speed | creeping 0.1 to 0.25 [M] | as the first | as the first |
+| S19 VBD dead catch, first strike: the contact loss in each VBD substep | the Spring tablecloth's cups thrown (Wild 22 and 65), one riding off [M] | a loss in VBD's substeps fights its Newton steps on point contacts | a VBD contact solve that holds cups at a dead cloth |
+| S19 VBD dead catch, second strike: the loss on the speed told only, then with the leaving held by a drift and an epsilon, then leaving judged a contact episode at a time | told only: the ball out at `Bounciness` 0 (0.466 back), a small sideways way in replacing the old one; held leaving: the fling passed, the VBD edge tablecloth at 60 ticks and 0 went Wild 6 and XPBD's readings moved; episodes: 2 bricks through XPBD's trampoline at 0, the heap creeping, the fling off at 0.75 [M] | each leaving rule that held VBD broke another case | as the first |
 | Kinematic ball through the net | 169 to 239 particles carried 18.8 studs; 13 stud snap [M] | infinite mass can only drag or tear | never for a catch |
 | A pushed part carried at its solved speed through each substep (XPBD), told the last substep's speed | catch 12.9% and 6.2%, free-sheet momentum exact, but a ball at rest rang at 0.9 to 1.4 studs/s, cups slid 1.58 to 3.55 studs on the yanked tablecloth against 1.5, and a VBD brick drawn sideways fell 26 studs [M] | rest and friction break before the catch is won | a velocity-level contact solve that rests parts without a carry |
 | S2b: the same carry under both solvers, the stretch limit's stops carried too, and the speed the scene gave the part since the cloth last told it spread over the substeps | catch 1.28 studs/s at 15 (8.5%) and 1.70 at 40 (4.3%); free-sheet momentum 49.9 (XPBD) and 56.9 (VBD, 1 iteration; 51.2 at 2); resting ball still (U3). But a brick let go touching a taut sheet (`StretchLimit` 0.02) lands at 1.85 studs/s and leaves the sheet at 2.15 with its energy kept to 0.1 J, where the committed coupling stops it dead in one tick, and it never settles in 480 ticks; turning off, `Damping` 0.01, it still flies from 0.24 to 1.30 studs, and with `StretchLimit` 0 it settles. Not carrying the limit's stops ends the flights but the catch at 15 comes back at 2.87 (19%). Bricks drawn sideways fell 21 to 70 studs, the tipped brick kept spinning at 1.4 rad/s, and the tablecloth cups passed or slid 5.5 to 16 studs as the variant changed [M] | the carried part keeps the energy the committed coupling throws away, and `KeepStopping`'s estimate of the limit's stop, carried as speed, adds energy | the stretch limit's push on a part is a velocity-level contact against cloth at its limit, and the rest cases' sheets have material damping |
