@@ -4407,6 +4407,29 @@ TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing n
 	CHECK(store.Get<Tuning>(sheet)->MaxStretch == 0.0f);
 }
 
+// cloth-remake.md S22: a Canvas under XPBD at 60 ticks gave a ball back a
+// quarter of its speed at its own Bounciness 0.25 (about 0.06 of its drop) at
+// 0.9 to 0.99 kg and 1.0001 to 1.1, but 0.75 of its drop at 0.999 to 1.0: the
+// turn at the dip's bottom started it a hair back in just after the contacts
+// sent it out, the contact loss took that hair for its way in, and the loss
+// then acted sideways. At the group's Bounciness 0.5 as well, every mass
+// comes back at its share.
+TEST_CASE("a Canvas gives a ball back its Bounciness at any mass near 1 kg", "[deform][slow]") {
+	const float bounciness = GENERATE(-1.0f, 0.5f);
+	const float mass = GENERATE(0.9f, 0.99f, 0.999f, 1.0f, 1.001f, 1.01f, 1.1f);
+	LadderSheet how = FabricLadder(scene::ClothFabric::Canvas, scene::ClothSolver::XPBD, 60);
+	how.Bounciness = bounciness;
+	const LadderRung rung = DropOnLadder(mass, how);
+	INFO("Bounciness " << bounciness << ": " << Describe(how, rung));
+	REQUIRE(rung.Error.empty());
+	REQUIRE_FALSE(rung.Apexes.empty());
+	// Back at its share of the speed (the Canvas's 0.25 when the group's is
+	// unset) is that share squared of the drop; a tenth more of the speed
+	// is allowed.
+	const float keep = (bounciness < 0.0f ? 0.25f : bounciness) + 0.1f;
+	CHECK(rung.FirstBounce() <= keep * keep);
+}
+
 #if ENGINE_TEST_HOOKS
 // cloth-remake.md S22: a carried ball let go over a Spring sheet's held rim.
 namespace {

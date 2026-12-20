@@ -687,18 +687,22 @@ namespace engine::deform {
 		const Vector3 own =
 			(collider.From ? collider.Frame.Position - collider.From->Position : Vector3()) * share + path;
 		// Going against this substep's push as it began: on its way in, the
-		// fastest since it last went back out.
+		// fastest since it last went back out. Once out, a way in is a new
+		// one only past half the speed it may keep of the last: at a dip's
+		// bottom gravity may start it a hair back in just after the push sent
+		// it out, and taken as its way in that hair would leave the loss
+		// acting sideways (cloth-remake.md S22).
 		Vector3 &approach = Approaches[c];
 		const Vector3 in = (carried + own) / h;
-		if (-in.Dot(pushed) > 0.0f &&
-			(Leavings[c] != 0 || in.MagnitudeSquared() > approach.MagnitudeSquared())) {
+		const float keep = std::min(collider.Bounce, 1.0f);
+		const float least = Leavings[c] != 0 ? 0.25f * keep * keep : 1.0f;
+		if (-in.Dot(pushed) > 0.0f && in.MagnitudeSquared() > least * approach.MagnitudeSquared()) {
 			approach = in;
 			Leavings[c] = 0;
 		}
 		const float speed = ParticleLength(approach);
 		if (!(speed > 0.0f)) return;
 		const Vector3 back = approach / -speed;
-		const float keep = std::min(collider.Bounce, 1.0f);
 		// Of its speed back out past what it may keep, only what the contacts
 		// gave this substep is taken.
 		const float over = (moved + own).Dot(back) - keep * speed * h;
