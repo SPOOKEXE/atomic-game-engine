@@ -3,10 +3,13 @@
 // presenting and writes nothing when not, rebuilds when an authored row
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
+#include "../src/StepCapture.hpp"
+
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
+#include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
@@ -38,6 +41,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <map>
@@ -46,6 +51,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1952,6 +1958,9 @@ namespace {
 		float Bounciness = -1.0f;
 		// Anything else (a fabric's settings), written after the above.
 		std::function<void(ecs::Store &, ecs::Entity group, ecs::Entity sheet)> Dress;
+		// Called after each tick from the drop, with the tick and the first
+		// tear's tick (below 0 before it), for a probe that watches the rung.
+		std::function<void(ecs::Store &, ecs::Entity group, int tick, int tore)> Each;
 	};
 
 	// What one rung did, read after every tick from the ball's drop for
@@ -2130,6 +2139,7 @@ namespace {
 				rung.ThroughAt = float(tick) * dt;
 				if (tore >= 0) rung.ThroughAfter = float(tick - tore) * dt;
 			}
+			if (how.Each) how.Each(store, group, tick, tore);
 			if (tore >= 0 && tick >= tore + 2 * how.Rate) break;
 		}
 		rung.Torn = deform::TornLinks(store, sheet);
@@ -5032,5 +5042,463 @@ TEST_CASE("a ball dropped on a Spring sheet's held rim stands on it and makes no
 					CHECK(drop.Made <= 0.01);
 					CHECK(drop.Sideways <= 0.5f * fell);
 				}
+}
+#endif
+
+#if ENGINE_TEST_HOOKS
+namespace {
+	// cloth-pieces.md PS10: what free pieces cost the group that keeps them,
+	// to decide D3 (a free piece split into a ParticleSystem of its own, an
+	// island apart, solved beside the rest and able to sleep). Each scene's
+	// last `SPLIT_WINDOW` steps are captured (`deform::CaptureSteps`) and run
+	// again as `just cloth-replay-bench` runs them: the least of
+	// `SPLIT_REPEATS`, this thread's CPU time, no pool. Each step is run
+	// whole, without its free still pieces (what sleep would save), as its
+	// held pieces alone, and as each free piece alone (what a split would
+	// solve).
+	constexpr int SPLIT_WINDOW = 7, SPLIT_REPEATS = 15;
+	// A free piece is still while its fastest particle moved slower than
+	// this over the tick before the step.
+	constexpr float SPLIT_STILL = 0.5f;
+
+	double ThreadMicroseconds() {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+		timespec now{};
+		clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+		return double(now.tv_sec) * 1e6 + double(now.tv_nsec) * 1e-3;
+#else
+		return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch())
+			.count();
+#endif
+	}
+
+	// The particles of `from` that `keep` marks, with every link, tether,
+	// face and anchor whose particles are all kept. Counts in `cut` the whole
+	// links (not tethers) dropped for joining a kept particle to one left out.
+	deform::ParticleSystem
+	Subset(const deform::ParticleSystem &from, const std::vector<uint8_t> &keep, size_t &cut) {
+		REQUIRE(from.Volumes.empty());
+		REQUIRE(from.VolumeGroups.empty());
+		REQUIRE(from.Clusters.empty());
+		const size_t n = from.Positions.size();
+		std::vector<uint32_t> to(n, deform::NO_PIECE);
+		uint32_t next = 0;
+		for (size_t p = 0; p < n; ++p)
+			if (keep[p]) to[p] = next++;
+		deform::ParticleSystem out;
+		auto particles = [&](const auto &source, auto &target) {
+			if (source.empty()) return;
+			for (size_t p = 0; p < n; ++p)
+				if (keep[p]) target.push_back(source[p]);
+		};
+		particles(from.Positions, out.Positions);
+		particles(from.Previous, out.Previous);
+		particles(from.InverseMasses, out.InverseMasses);
+		particles(from.RestPositions, out.RestPositions);
+		particles(from.Accelerations, out.Accelerations);
+		particles(from.Collides, out.Collides);
+		particles(from.Dropped, out.Dropped);
+		for (size_t l = 0; l < from.Links.size(); ++l) {
+			deform::Link link = from.Links[l];
+			if (!keep[link.A] || !keep[link.B]) {
+				cut += !link.Torn && (keep[link.A] || keep[link.B]);
+				continue;
+			}
+			link.A = to[link.A];
+			link.B = to[link.B];
+			out.Links.push_back(link);
+			if (!from.LinkDampings.empty()) out.LinkDampings.push_back(from.LinkDampings[l]);
+			if (!from.LinkCaps.empty()) out.LinkCaps.push_back(from.LinkCaps[l]);
+		}
+		for (deform::Link tether : from.Tethers) {
+			if (!keep[tether.A] || !keep[tether.B]) continue;
+			tether.A = to[tether.A];
+			tether.B = to[tether.B];
+			out.Tethers.push_back(tether);
+		}
+		for (const std::array<uint32_t, 3> &face : from.Faces)
+			if (keep[face[0]] && keep[face[1]] && keep[face[2]])
+				out.Faces.push_back({to[face[0]], to[face[1]], to[face[2]]});
+		for (deform::Anchor anchor : from.Anchors) {
+			if (!keep[anchor.Particle]) continue;
+			anchor.Particle = to[anchor.Particle];
+			out.Anchors.push_back(anchor);
+		}
+		if (!from.Pieces.empty()) out.FindPieces();
+		return out;
+	}
+
+	// One step of `system` as `input` asks, the least of the repeats.
+	double SolveTime(const deform::StepInput &input, const deform::ParticleSystem &system) {
+		deform::ParticleSystem run;
+		double least = INFINITY;
+		for (int repeat = 0; repeat < SPLIT_REPEATS; ++repeat) {
+			// VBD keeps multipliers from step to step, so it starts afresh.
+			if (input.Solve.Solver == deform::SolverKind::VBD) run = deform::ParticleSystem();
+			deform::CopyInputs(system, run);
+			const double began = ThreadMicroseconds();
+			(void)run.Step(input.Delta, input.Solve, input.Colliders);
+			least = std::min(least, ThreadMicroseconds() - began);
+		}
+		return least;
+	}
+
+	// A scene's captured window, and the free pieces `PiecesOf` listed after
+	// each tick, by the store's tick.
+	struct SplitRun {
+		std::vector<deform::StepInput> Steps;
+		std::map<uint64_t, size_t> Free;
+	};
+
+	// Captures every step from now on into a fresh directory.
+	std::filesystem::path StartCapture(const std::string &name) {
+		const std::filesystem::path directory =
+			std::filesystem::temp_directory_path() / ("split-probe-" + name);
+		std::filesystem::remove_all(directory);
+		deform::CaptureSteps(directory, 1);
+		return directory;
+	}
+
+	std::vector<deform::StepInput> EndCapture(const std::filesystem::path &directory) {
+		deform::detail::CaptureHook.Disarm();
+		std::vector<deform::StepInput> steps = deform::ReadSteps(directory);
+		std::filesystem::remove_all(directory);
+		return steps;
+	}
+
+	size_t FreePieces(const ecs::Store &store, ecs::Entity group) {
+		size_t free = 0;
+		for (const deform::ClothPiece &piece : deform::PiecesOf(store, group))
+			free += !piece.Held;
+		return free;
+	}
+
+	// Drops every free piece of `group`.
+	void DropFree(ecs::Store &store, ecs::Entity group) {
+		for (const deform::ClothPiece &piece : deform::PiecesOf(store, group))
+			if (!piece.Held) CHECK(deform::DropPiece(store, group, piece.Id));
+	}
+
+	// The weight ladder's 16 kg rung, the window ending 2 s after the tear as
+	// the case's does. With `drop`, every free piece is dropped before the
+	// window's last step.
+	SplitRun LadderSplit(scene::ClothSolver solver, int rate, bool drop) {
+		SplitRun run;
+		LadderSheet how;
+		how.Solver = solver;
+		how.Rate = rate;
+		std::filesystem::path directory;
+		how.Each = [&](ecs::Store &store, ecs::Entity group, int tick, int tore) {
+			run.Free[store.Time().Tick] = FreePieces(store, group);
+			if (tore < 0) return;
+			const int end = tore + 2 * rate;
+			if (tick == end - SPLIT_WINDOW) directory = StartCapture("ladder");
+			if (drop && tick == end - 1) DropFree(store, group);
+			if (tick == end) run.Steps = EndCapture(directory);
+		};
+		const LadderRung rung = DropOnLadder(LADDER_MASSES.back(), how);
+		REQUIRE(rung.Error.empty());
+		REQUIRE(rung.TearAfter > 0.0f);
+		return run;
+	}
+
+	// ClothBench's tear wall shot at `speed`, the window ending 2 s after the
+	// first tear.
+	SplitRun WallSplit(scene::ClothSolver solver, int rate, float speed, bool drop) {
+		SplitRun run;
+		TearWall wall(solver);
+		ecs::Store &store = wall.Store;
+		const float dt = 1.0f / float(rate);
+		auto step = [&] {
+			store.AdvanceTick(dt);
+			deform::StepCloth(store, dt, false);
+			run.Free[store.Time().Tick] = FreePieces(store, wall.Group);
+		};
+		for (int i = 0; i < rate / 6; ++i)
+			step();
+		int ticks = 0, tore = -1;
+		for (float z = 4.0f; z > -6.0f; z -= speed * dt) {
+			store.GetMutable<scene::Transform>(wall.Ball)->Frame = core::CFrame(core::Vector3(0, 0, z));
+			step();
+			++ticks;
+			if (tore < 0 && deform::TornLinks(store, wall.Net) > 0) tore = ticks;
+		}
+		REQUIRE(tore > 0);
+		const int end = std::max(tore + 2 * rate, ticks + SPLIT_WINDOW);
+		std::filesystem::path directory;
+		for (; ticks < end; ++ticks) {
+			if (ticks == end - SPLIT_WINDOW) directory = StartCapture("wall");
+			if (drop && ticks == end - 1) DropFree(store, wall.Group);
+			step();
+		}
+		run.Steps = EndCapture(directory);
+		return run;
+	}
+
+	// The shredder: a 64 x 64 sheet 16 studs square hanging from its top
+	// edge over a floor, cut after a second into 4 x 4 squares of 16 x 16 by
+	// pinning each of the lower twelve a stud and a half from its
+	// neighbours for two steps (TearStretch 1.5 tears every link between
+	// two squares and none inside one), then let go. The top four are not
+	// cut apart and stay one held strip of 64 x 16; the twelve scraps fall
+	// and lie on the floor. The window ends 4 s after the cut.
+	SplitRun ShredderSplit(scene::ClothSolver solver, int rate, bool drop) {
+		SplitRun run;
+		ecs::Store store{"shredder"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		scene::PrepareGravity(store);
+		scene::RegisterGravitySystem(scheduler);
+		const ecs::Entity floor = store.CreateInstance(scene::PartClass());
+		REQUIRE(store.SetParent(floor, scene::WorkspaceOf(store)));
+		auto write = [&](const char *property, const auto &value) {
+			REQUIRE(store.SetProperty(floor, core::Name(property), &value, sizeof(value)));
+		};
+		write("Size", core::Vector3(60, 1, 60));
+		write("CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
+		write("Anchored", true);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->CollisionMode = scene::ClothCollisionMode::Edge;
+		settings->Substeps = 12;
+		settings->Iterations = 3;
+		settings->Thickness = 0.08f;
+		settings->Solver = solver;
+		constexpr uint32_t SIDE = 64, SCRAP = 16;
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = int32_t(SIDE);
+		lattice->Width = lattice->Height = 16.0f;
+		lattice->TearStretch = 1.5f;
+		lattice->Origin = core::CFrame(core::Vector3(0, 10, 0));
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, sheet);
+		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = scene::ClothEdge::Top;
+
+		const float dt = 1.0f / float(rate);
+		auto step = [&] {
+			scheduler.Tick(store, dt);
+			run.Free[store.Time().Tick] = FreePieces(store, group);
+		};
+		for (int tick = 0; tick < rate; ++tick)
+			step();
+		const auto particles = deform::ParticlesOf(store, sheet);
+		REQUIRE(particles);
+		// Which end of the rows is held.
+		const bool topFirst = particles->Positions[0].Y > particles->Positions[(SIDE - 1) * SIDE].Y;
+		std::vector<std::pair<uint32_t, uint32_t>> pinned;
+		for (uint32_t r = 0; r < SIDE; ++r)
+			for (uint32_t c = 0; c < SIDE; ++c) {
+				const uint32_t down = (topFirst ? r : SIDE - 1 - r) / SCRAP, across = c / SCRAP;
+				if (down == 0) continue;
+				const core::Vector3 at =
+					particles->Positions[r * SIDE + c] +
+					core::Vector3((float(across) - 1.5f) * 1.5f, 0.0f, float(down) * 1.5f);
+				REQUIRE(deform::Place(store, sheet, c, r, at));
+				REQUIRE(deform::Pin(store, sheet, c, r, true));
+				pinned.emplace_back(c, r);
+			}
+		step();
+		step();
+		for (const auto &[c, r] : pinned)
+			REQUIRE(deform::Pin(store, sheet, c, r, false));
+		REQUIRE(deform::TornLinks(store, sheet) > 0);
+		const int end = 4 * rate;
+		std::filesystem::path directory;
+		for (int tick = 0; tick < end; ++tick) {
+			if (tick == end - SPLIT_WINDOW) directory = StartCapture("shredder");
+			if (drop && tick == end - 1) DropFree(store, group);
+			step();
+		}
+		run.Steps = EndCapture(directory);
+		// XPBD leaves the strip and 12 scraps; VBD has left two scraps on
+		// the strip.
+		CHECK(deform::PiecesOf(store, group).size() > (drop ? 0u : 1u));
+		return run;
+	}
+
+	// What a window's steps say about splitting their free pieces off.
+	struct SplitShares {
+		size_t Steps = 0, Particles = 0, Pieces = 0, Free = 0, FreeStill = 0;
+		size_t FreeParticles = 0, StillParticles = 0, Cut = 0;
+		float FastestFree = 0.0f;
+		// Mean us a step: whole, less its free still pieces, its held pieces
+		// alone, its largest free piece alone, and the split's largest island
+		// (the held pieces or a free piece, whichever is longer).
+		double Whole = 0.0, Unstill = 0.0, Held = 0.0, LargestFree = 0.0, Split = 0.0;
+		// The colliders of the window's last step, and of the same step
+		// with every free piece dropped first (`DropPiece`), and that step's
+		// us either way.
+		size_t Colliders = 0, HeldColliders = 0;
+		double LastKept = 0.0, LastDropped = 0.0;
+	};
+
+	uint64_t TickOf(const std::string &name) {
+		return std::stoull(name.substr(name.rfind('.') + 1));
+	}
+
+	SplitShares Shares(const SplitRun &kept, const SplitRun &dropped) {
+		SplitShares out;
+		REQUIRE(kept.Steps.size() == size_t(SPLIT_WINDOW));
+		REQUIRE(dropped.Steps.size() == size_t(SPLIT_WINDOW));
+		out.Colliders = kept.Steps.back().Colliders.size();
+		out.HeldColliders = dropped.Steps.back().Colliders.size();
+		const PoolOf single(std::nullopt);
+		out.LastKept = SolveTime(kept.Steps.back(), kept.Steps.back().System);
+		out.LastDropped = SolveTime(dropped.Steps.back(), dropped.Steps.back().System);
+		for (size_t k = 1; k < kept.Steps.size(); ++k) {
+			const deform::StepInput &input = kept.Steps[k];
+			REQUIRE(TickOf(input.Name) == TickOf(kept.Steps[k - 1].Name) + 1);
+			deform::ParticleSystem system;
+			deform::CopyInputs(input.System, system);
+			if (system.Pieces.empty()) system.FindPieces();
+			const size_t n = system.Positions.size();
+			std::vector<uint8_t> anchored(n, 0);
+			for (const deform::Anchor &anchor : system.Anchors)
+				anchored[anchor.Particle] = 1;
+			std::map<uint32_t, std::vector<uint32_t>> members;
+			std::map<uint32_t, bool> held;
+			std::map<uint32_t, float> fastest;
+			for (uint32_t p = 0; p < n; ++p) {
+				const uint32_t piece = system.Pieces[p];
+				if (piece == deform::NO_PIECE) continue;
+				members[piece].push_back(p);
+				held[piece] = held[piece] || anchored[p] || system.InverseMasses[p] == 0.0f;
+				const float speed =
+					(system.Positions[p] - kept.Steps[k - 1].System.Positions[p]).Magnitude() / input.Delta;
+				fastest[piece] = std::max(fastest[piece], speed);
+			}
+			// The same free pieces as `PiecesOf` listed after the tick before.
+			size_t free = 0, still = 0, freeParticles = 0, stillParticles = 0;
+			std::vector<uint8_t> unstill(n, 1), heldOnly(n, 1);
+			std::vector<std::vector<uint8_t>> each;
+			for (const auto &[piece, list] : members) {
+				if (held[piece]) continue;
+				++free;
+				freeParticles += list.size();
+				out.FastestFree = std::max(out.FastestFree, fastest[piece]);
+				std::vector<uint8_t> &alone = each.emplace_back(n, 0);
+				for (const uint32_t p : list) {
+					alone[p] = 1;
+					heldOnly[p] = 0;
+				}
+				if (fastest[piece] < SPLIT_STILL) {
+					++still;
+					stillParticles += list.size();
+					for (const uint32_t p : list)
+						unstill[p] = 0;
+				}
+			}
+			CHECK(free == kept.Free.at(TickOf(input.Name) - 1));
+			size_t cut = 0;
+			const double whole = SolveTime(input, system);
+			const double unstillTime = still ? SolveTime(input, Subset(system, unstill, cut)) : whole;
+			const double heldTime = free ? SolveTime(input, Subset(system, heldOnly, cut)) : whole;
+			double largest = 0.0;
+			for (const std::vector<uint8_t> &alone : each)
+				largest = std::max(largest, SolveTime(input, Subset(system, alone, cut)));
+			++out.Steps;
+			out.Particles = n;
+			out.Pieces = std::max(out.Pieces, members.size());
+			out.Free = std::max(out.Free, free);
+			out.FreeStill = std::max(out.FreeStill, still);
+			out.FreeParticles = std::max(out.FreeParticles, freeParticles);
+			out.StillParticles = std::max(out.StillParticles, stillParticles);
+			out.Cut += cut;
+			out.Whole += whole;
+			out.Unstill += unstillTime;
+			out.Held += heldTime;
+			out.LargestFree += largest;
+			out.Split += std::max(heldTime, largest);
+		}
+		const double steps = double(out.Steps);
+		out.Whole /= steps;
+		out.Unstill /= steps;
+		out.Held /= steps;
+		out.LargestFree /= steps;
+		out.Split /= steps;
+		return out;
+	}
+
+	void PrintShares(const char *scene, scene::ClothSolver solver, int rate, const SplitShares &s) {
+		auto share = [](double part, double whole) { return whole > 0.0 ? 100.0 * part / whole : 0.0; };
+		std::printf(
+			"split probe: %s %s %d ticks: %zu particles, %zu pieces, "
+			"%zu free (%zu particles), %zu free still (%zu particles), "
+			"fastest free %.2f studs/s | us a step: whole %.1f, "
+			"less free still %.1f (still share %.1f%%), "
+			"held alone %.1f (free share %.1f%%), largest free piece %.1f, "
+			"split's largest island %.1f (cut %.1f%%) | "
+			"colliders %zu, free dropped %zu (free share %.1f%%) | "
+			"last step %.1f, free dropped %.1f (saves %.1f%%) | "
+			"whole links cut %zu over %zu steps\n",
+			scene,
+			solver == scene::ClothSolver::VBD ? "VBD" : "XPBD",
+			rate,
+			s.Particles,
+			s.Pieces,
+			s.Free,
+			s.FreeParticles,
+			s.FreeStill,
+			s.StillParticles,
+			s.FastestFree,
+			s.Whole,
+			s.Unstill,
+			share(s.Whole - s.Unstill, s.Whole),
+			s.Held,
+			share(s.Whole - s.Held, s.Whole),
+			s.LargestFree,
+			s.Split,
+			share(s.Whole - s.Split, s.Whole),
+			s.Colliders,
+			s.HeldColliders,
+			share(double(s.Colliders - std::min(s.Colliders, s.HeldColliders)), double(s.Colliders)),
+			s.LastKept,
+			s.LastDropped,
+			share(s.LastKept - s.LastDropped, s.LastKept),
+			s.Cut,
+			s.Steps
+		);
+	}
+}
+
+TEST_CASE("split probe: free pieces' share of a torn group's solve and gather", "[.][split-probe]") {
+	// cloth-pieces.md PS10. `MONO_SPLIT_PROBE` picks one scene (ladder, wall
+	// or shredder); unset, all three.
+	const char *only = std::getenv("MONO_SPLIT_PROBE");
+	auto wants = [&](const char *scene) { return only == nullptr || std::string_view(only) == scene; };
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const int rate : {60, 30}) {
+			if (wants("ladder"))
+				PrintShares(
+					"ladder 16 kg",
+					solver,
+					rate,
+					Shares(LadderSplit(solver, rate, false), LadderSplit(solver, rate, true))
+				);
+			if (wants("wall"))
+				for (const float speed : {15.0f, 80.0f}) {
+					const std::string name = "tear wall " + std::to_string(int(speed)) + " studs/s";
+					PrintShares(
+						name.c_str(),
+						solver,
+						rate,
+						Shares(WallSplit(solver, rate, speed, false), WallSplit(solver, rate, speed, true))
+					);
+				}
+			if (wants("shredder"))
+				PrintShares(
+					"shredder",
+					solver,
+					rate,
+					Shares(ShredderSplit(solver, rate, false), ShredderSplit(solver, rate, true))
+				);
+			std::fflush(stdout);
+		}
 }
 #endif
