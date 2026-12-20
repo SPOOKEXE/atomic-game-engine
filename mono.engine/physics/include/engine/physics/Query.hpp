@@ -323,7 +323,10 @@ namespace engine::physics {
 	// @return How many were written, and whether there were more.
 	// @threadsafe
 	spatial::QueryResult CollidersInBox(
-		const ecs::Store &store, const core::AABB &still, const core::AABB &moving, std::span<ecs::Entity> found
+		const ecs::Store &store,
+		const core::AABB &still,
+		const core::AABB &moving,
+		std::span<ecs::Entity> found
 	);
 
 	// Tests up to a caller-bounded batch of world-space AABBs. Contact includes

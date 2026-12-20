@@ -883,13 +883,16 @@ TEST_CASE("an overlap box finds what it encloses", "[physics][query]") {
 	CHECK_FALSE(result.Overflowed);
 }
 
-TEST_CASE("colliders in a box are found by their bounds, still and moving each in its own box", "[physics][query]") {
+TEST_CASE(
+	"colliders in a box are found by their bounds, still and moving each in its own box", "[physics][query]"
+) {
 	// What cloth meets parts through: every row whatever queries may report,
 	// a moving collider farther out than a still one, and the bounds as the
 	// last sync left them.
 	Store store("query.collidersinbox");
 	PreparePhysicsWorld(store, 2.0f);
-	const Entity hidden = Place(store, Placed{.Position = Vector3{1.0f, 0.0f, 0.0f}, .Moving = false, .CanQuery = false});
+	const Entity hidden =
+		Place(store, Placed{.Position = Vector3{1.0f, 0.0f, 0.0f}, .Moving = false, .CanQuery = false});
 	const Entity corner = Place(store, Placed{.Position = Vector3{1.0f, 1.3f, 1.3f}, .Moving = false});
 	const Entity farStill = Place(store, Placed{.Position = Vector3{6.0f, 0.0f, 0.0f}, .Moving = false});
 	const Entity farMoving = Place(store, Placed{.Position = Vector3{-6.0f, 0.0f, 0.0f}});
@@ -906,7 +909,10 @@ TEST_CASE("colliders in a box are found by their bounds, still and moving each i
 	// it; the still one at 6 is past `box`, the moving one at -6 inside `reach`.
 	REQUIRE(result.Written == 4);
 	CHECK_FALSE(result.Overflowed);
-	CHECK(std::vector<Entity>(found.begin(), found.begin() + 4) == std::vector<Entity>{hidden, corner, farMoving, zone});
+	CHECK(
+		std::vector<Entity>(found.begin(), found.begin() + 4) ==
+		std::vector<Entity>{hidden, corner, farMoving, zone}
+	);
 	CHECK(std::is_sorted(found.begin(), found.begin() + 4, [](Entity a, Entity b) { return a.Id < b.Id; }));
 
 	// Both boxes wide: the still one at 6 too. A span too short says so.

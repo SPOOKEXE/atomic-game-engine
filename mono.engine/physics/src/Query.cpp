@@ -938,7 +938,10 @@ namespace engine::physics {
 	}
 
 	spatial::QueryResult CollidersInBox(
-		const ecs::Store &store, const core::AABB &still, const core::AABB &moving, std::span<ecs::Entity> found
+		const ecs::Store &store,
+		const core::AABB &still,
+		const core::AABB &moving,
+		std::span<ecs::Entity> found
 	) {
 		static thread_local std::vector<uint64_t> candidates(QUERY_CANDIDATE_LIMIT);
 		static thread_local std::vector<ecs::Entity> rows;

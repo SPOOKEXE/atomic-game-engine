@@ -478,9 +478,25 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	const ScopedJobs jobs;
 	ScriptPrints printed;
 	const std::vector<std::string> STATIONS{
-		"lengths",	  "glide",		"rubbing", "catch net", "tear wall", "shared ball", "metal",
-		"soft ball",  "trampoline", "tablecloth", "layers",	"pinch",	 "spinner",		"wring",
-		"flag storm", "turntable",	"fringe",  "stretchy",	"flag field"
+		"lengths",
+		"glide",
+		"rubbing",
+		"catch net",
+		"tear wall",
+		"shared ball",
+		"metal",
+		"soft ball",
+		"trampoline",
+		"tablecloth",
+		"layers",
+		"pinch",
+		"spinner",
+		"wring",
+		"flag storm",
+		"turntable",
+		"fringe",
+		"stretchy",
+		"flag field"
 	};
 	struct World {
 		std::string Station;
@@ -533,11 +549,7 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 			return;
 		}
 		world.Loaded = examples::LoadScene(
-			world.Store,
-			world.Systems,
-			examples::ExamplePath("ClothBench.luau"),
-			world.Error,
-			&world.Runtime
+			world.Store, world.Systems, examples::ExamplePath("ClothBench.luau"), world.Error, &world.Runtime
 		);
 		if (!world.Loaded) return;
 		physics::RegisterPhysicsSystems(world.Systems);
