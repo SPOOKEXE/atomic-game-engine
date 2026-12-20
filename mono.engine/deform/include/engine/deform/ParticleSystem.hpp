@@ -83,6 +83,11 @@ namespace engine::deform {
 	// The piece `ParticleSystem::Pieces` names a dropped particle by: none.
 	constexpr uint32_t NO_PIECE = UINT32_MAX;
 
+	// Studs a second under which a particle counts as still, for sleep
+	// (`ParticleSystem::SleepAfter`): the bound cloth-pieces.md PS10 read
+	// still scraps by.
+	constexpr float STILL_SPEED = 0.5f;
+
 	// A distance constraint holding particles A and B at `Rest`.
 	struct Link {
 		uint32_t A = 0;
@@ -419,6 +424,34 @@ namespace engine::deform {
 		// it was with inverse mass 0, every link to it torn, in no piece, out
 		// of `Collides` and met by no self contact. Empty for none.
 		std::vector<uint8_t> Dropped;
+		// Seconds a free piece of a torn cloth stays under `STILL_SPEED`
+		// before it sleeps (cloth-pieces.md PS13); 0 never sleeps, as a
+		// soft body and a system nobody set it on do. Cloth sets it.
+		float SleepAfter = 0.0f;
+		// Per particle, whether it sleeps: its piece is free (no anchor, no
+		// zero inverse mass), the system has torn and holds two pieces or
+		// more, and every particle of it stayed still `SleepAfter` seconds.
+		// It keeps its place with no speed, its label and its links, and the
+		// step neither moves, links, meets nor self contacts it, until a step
+		// finds a pushable or moving shape within reach of its piece, a still
+		// shape come or gone there, another piece's particles within self
+		// contact, or other settings or step length; or until `Wake`, `Drop`,
+		// `Mend` or a find that gives a sleeper another piece. VBD keeps its
+		// contacts aside meanwhile (`Descent::Dormant`). Empty for none.
+		std::vector<uint8_t> Asleep;
+		// Per particle of a torn system with a free piece, seconds it has
+		// moved under `STILL_SPEED` at each step's end; empty before.
+		std::vector<float> StillFor;
+		// The settings and step length the sleepers went to sleep under, as
+		// `SleepKey` reads them.
+		uint64_t SleptUnder = 0;
+		// Each sleeping piece by its label, ascending; the still shapes
+		// within its reach at the last step, summed by `ShapeKey`; and the
+		// box round its particles, lowest then highest corner, which nothing
+		// moves while it sleeps.
+		std::vector<uint32_t> SleepPieces;
+		std::vector<uint64_t> SleepShapes;
+		std::vector<Vector3> SleepBoxes;
 		// When set, each step adds where its time went and what it looked at
 		// (`src/StepProfile.hpp`). The caller keeps it; the solver never reads it.
 		detail::StepProfile *Profile = nullptr;
@@ -465,6 +498,14 @@ namespace engine::deform {
 		// they were found before; the caller retethers and marks the meter.
 		// Returns how many links of any kind it left rejoined.
 		size_t Mend(uint32_t first, uint32_t end, float stretch);
+
+		// Wakes every sleeping particle (`Asleep`) where it lies, at rest,
+		// its still time restarted. For a write between steps that may move
+		// or hold a sleeper; sets the meter's `Fresh` when one slept.
+		void Wake();
+
+		// How many particles sleep.
+		size_t SleepingCount() const;
 
 		// Called after each substep with its length and how far through the
 		// step it began and ended (0 to 1), for contact the solver does not
@@ -547,6 +588,40 @@ namespace engine::deform {
 		// mass holds either, so a torn-off speck freezes instead of flying
 		// (cloth-pieces.md D7). Returns how many links that tore.
 		size_t DropLoneParticles();
+		// As a step begins: wakes each sleeping piece a shape or another
+		// piece may meet in it, or every one under other settings.
+		void WakeTouched(float dt, const Settings &settings, std::span<const Collider> colliders);
+		// As a step ends: counts each free particle's still time and puts
+		// to sleep each free piece still for `SleepAfter` that no shape or
+		// piece may meet in the next step.
+		void Settle(float dt, const Settings &settings, std::span<const Collider> colliders);
+		// For each piece `labels` names (ascending), whether a shape or
+		// another piece may meet it in the next step (`touched`): a pushable
+		// or moving shape within reach, or with self contact the particles of
+		// a piece not named; and the still shapes within its reach summed
+		// by `ShapeKey` (`shapes`). One entry a label, and two corners a
+		// label of the box round its particles (`corners`).
+		void QuietReach(
+			std::span<const uint32_t> labels,
+			float dt,
+			const Settings &settings,
+			std::span<const Collider> colliders,
+			std::vector<uint8_t> &touched,
+			std::vector<uint64_t> &shapes,
+			std::vector<Vector3> &corners
+		);
+		// Wakes the sleeping pieces `wake` marks, one entry a `SleepPieces`
+		// slot, where they lie, at rest.
+		void WakePieces(const std::vector<uint8_t> &wake);
+		// Whether any particle sleeps this step, and `Collides` as the caller
+		// left it while the step masks the sleepers out of it.
+		bool Sleeping = false;
+		std::vector<uint8_t> CollidesKept;
+		// Scratch, one entry a particle: per label, a piece's flags, its box
+		// and its still time.
+		std::vector<uint8_t> PieceFlags;
+		std::vector<uint32_t> PieceSlots;
+		std::vector<float> PieceStill;
 		// Ends a substep with no link past `StretchLimit` and every pushable
 		// shape clear of the cloth, which stays where the limit left it.
 		void HoldLimits(const Settings &settings, std::span<const Collider> colliders, float from, float to);
@@ -565,6 +640,9 @@ namespace engine::deform {
 		bool ClothHeld = false;
 		// Fills `FaceWhole`.
 		void MarkWholeFaces();
+		// Whether a link had torn as the step began, which `MarkWholeFaces`
+		// finds.
+		bool AnyTorn = false;
 		// Per face, whether no link along its edges has torn; empty when no
 		// link has.
 		std::vector<uint8_t> FaceWhole;

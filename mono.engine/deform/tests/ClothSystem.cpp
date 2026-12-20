@@ -4,6 +4,7 @@
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
 #include "../src/StepCapture.hpp"
+#include "../src/StepProfile.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
@@ -5144,10 +5145,16 @@ namespace {
 	}
 
 	// A scene's captured window, and the free pieces `PiecesOf` listed after
-	// each tick, by the store's tick.
+	// each tick, by the store's tick. The shredder also keeps, by tick, its
+	// sleeping particles and whether every free piece was still over it,
+	// and the tick it was cut on.
 	struct SplitRun {
 		std::vector<deform::StepInput> Steps;
 		std::map<uint64_t, size_t> Free;
+		std::map<uint64_t, size_t> Sleeping;
+		std::map<uint64_t, size_t> FreeParticles;
+		std::map<uint64_t, bool> Still;
+		uint64_t Cut = 0;
 	};
 
 	// Captures every step from now on into a fresh directory.
@@ -5281,9 +5288,30 @@ namespace {
 		store.GetMutable<scene::ClothAnchor>(anchor)->Edge = scene::ClothEdge::Top;
 
 		const float dt = 1.0f / float(rate);
+		std::vector<core::Vector3> before;
 		auto step = [&] {
 			scheduler.Tick(store, dt);
-			run.Free[store.Time().Tick] = FreePieces(store, group);
+			const uint64_t tick = store.Time().Tick;
+			run.Free[tick] = FreePieces(store, group);
+			run.Sleeping[tick] = deform::SleepingOf(store, group);
+			// Still as PS10 reads it: each free piece's fastest particle
+			// under SPLIT_STILL over the tick.
+			const auto now = deform::ParticlesOf(store, sheet);
+			std::map<uint32_t, bool> held;
+			for (const deform::ClothPiece &piece : deform::PiecesOf(store, group))
+				held[piece.Id] = piece.Held;
+			bool still = true;
+			size_t free = 0;
+			for (size_t p = 0; now && p < now->Positions.size(); ++p) {
+				const uint32_t piece = now->Pieces[p];
+				if (piece == deform::NO_PIECE || held[piece]) continue;
+				++free;
+				if (before.size() == now->Positions.size())
+					still = still && (now->Positions[p] - before[p]).Magnitude() / dt < SPLIT_STILL;
+			}
+			run.Still[tick] = still && free > 0;
+			run.FreeParticles[tick] = free;
+			if (now) before.assign(now->Positions.begin(), now->Positions.end());
 		};
 		for (int tick = 0; tick < rate; ++tick)
 			step();
@@ -5308,6 +5336,7 @@ namespace {
 		for (const auto &[c, r] : pinned)
 			REQUIRE(deform::Pin(store, sheet, c, r, false));
 		REQUIRE(deform::TornLinks(store, sheet) > 0);
+		run.Cut = store.Time().Tick;
 		const int end = 4 * rate;
 		std::filesystem::path directory;
 		for (int tick = 0; tick < end; ++tick) {
@@ -5465,40 +5494,519 @@ namespace {
 			s.Steps
 		);
 	}
+
+	// A window's steps with sleep off and on (cloth-pieces.md PS13), each
+	// pair timed in turn so load falls on both alike: the mean us a step,
+	// the share of the slept steps' time the sleep phase took, and the
+	// particles asleep on the last.
+	struct SleepShares {
+		double Off = 0.0, On = 0.0, SleepPhase = 0.0;
+		size_t Sleeping = 0;
+	};
+
+	SleepShares SleepTimes(const SplitRun &off, const SplitRun &on) {
+		SleepShares out;
+		REQUIRE(off.Steps.size() == on.Steps.size());
+		const PoolOf single(std::nullopt);
+		double sleep = 0.0, total = 0.0;
+		for (size_t k = 1; k < on.Steps.size(); ++k) {
+			out.Off += SolveTime(off.Steps[k], off.Steps[k].System);
+			out.On += SolveTime(on.Steps[k], on.Steps[k].System);
+			deform::ParticleSystem run;
+			deform::CopyInputs(on.Steps[k].System, run);
+			deform::detail::StepProfile profile;
+			run.Profile = &profile;
+			(void)run.Step(on.Steps[k].Delta, on.Steps[k].Solve, on.Steps[k].Colliders);
+			sleep += double(profile.Nanoseconds[size_t(deform::detail::StepPhase::Sleep)]);
+			total += double(profile.Total());
+		}
+		out.Off /= double(on.Steps.size() - 1);
+		out.On /= double(on.Steps.size() - 1);
+		out.SleepPhase = total > 0.0 ? 100.0 * sleep / total : 0.0;
+		out.Sleeping = on.Steps.back().System.SleepingCount();
+		return out;
+	}
+
+	void PrintSleep(
+		const char *scene,
+		scene::ClothSolver solver,
+		int rate,
+		const SplitShares &shares,
+		const SleepShares &s,
+		const SplitRun &on
+	) {
+		// The first tick from which every free piece stays still, and the
+		// first from which every free particle sleeps, to the window's end.
+		uint64_t rest = 0, slept = 0;
+		for (auto at = on.Still.rbegin(); at != on.Still.rend() && at->second; ++at)
+			rest = at->first;
+		for (auto at = on.Sleeping.rbegin();
+			 at != on.Sleeping.rend() && at->second > 0 && at->second == on.FreeParticles.at(at->first);
+			 ++at)
+			slept = at->first;
+		auto seconds = [&](uint64_t tick) {
+			return tick > 0 && on.Cut > 0 ? double(tick) / rate - double(on.Cut) / rate : -1.0;
+		};
+		std::printf(
+			"sleep probe: %s %s %d ticks: us a step off %.1f, on %.1f (cut %.1f%%, still share %.1f%%), "
+			"DropPiece saves %.1f%% | %zu asleep | sleep phase %.2f%% of the step | "
+			"still from %.2f s after the cut, all asleep from %.2f s\n",
+			scene,
+			solver == scene::ClothSolver::VBD ? "VBD" : "XPBD",
+			rate,
+			s.Off,
+			s.On,
+			s.Off > 0.0 ? 100.0 * (s.Off - s.On) / s.Off : 0.0,
+			shares.Whole > 0.0 ? 100.0 * (shares.Whole - shares.Unstill) / shares.Whole : 0.0,
+			shares.LastKept > 0.0 ? 100.0 * (shares.LastKept - shares.LastDropped) / shares.LastKept : 0.0,
+			s.Sleeping,
+			s.SleepPhase,
+			seconds(rest),
+			seconds(slept)
+		);
+	}
 }
 
 TEST_CASE("split probe: free pieces' share of a torn group's solve and gather", "[.][split-probe]") {
 	// cloth-pieces.md PS10. `MONO_SPLIT_PROBE` picks one scene (ladder, wall
 	// or shredder); unset, all three.
+	// PS13: the PS10 readings with sleep off, then each window again with
+	// sleep on, timed against them.
 	const char *only = std::getenv("MONO_SPLIT_PROBE");
 	auto wants = [&](const char *scene) { return only == nullptr || std::string_view(only) == scene; };
+	struct SleepOn {
+		~SleepOn() {
+			deform::SetClothSleep(true);
+		}
+	} restore;
+	auto measure = [&](const char *name, scene::ClothSolver solver, int rate, auto &&run) {
+		deform::SetClothSleep(false);
+		const SplitRun kept = run(false), dropped = run(true);
+		deform::SetClothSleep(true);
+		const SplitRun on = run(false);
+		const SplitShares shares = Shares(kept, dropped);
+		PrintShares(name, solver, rate, shares);
+		PrintSleep(name, solver, rate, shares, SleepTimes(kept, on), on);
+		std::fflush(stdout);
+	};
 	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
 		for (const int rate : {60, 30}) {
 			if (wants("ladder"))
-				PrintShares(
-					"ladder 16 kg",
-					solver,
-					rate,
-					Shares(LadderSplit(solver, rate, false), LadderSplit(solver, rate, true))
-				);
+				measure("ladder 16 kg", solver, rate, [&](bool drop) {
+					return LadderSplit(solver, rate, drop);
+				});
 			if (wants("wall"))
 				for (const float speed : {15.0f, 80.0f}) {
 					const std::string name = "tear wall " + std::to_string(int(speed)) + " studs/s";
-					PrintShares(
-						name.c_str(),
-						solver,
-						rate,
-						Shares(WallSplit(solver, rate, speed, false), WallSplit(solver, rate, speed, true))
-					);
+					measure(name.c_str(), solver, rate, [&](bool drop) {
+						return WallSplit(solver, rate, speed, drop);
+					});
 				}
 			if (wants("shredder"))
-				PrintShares(
-					"shredder",
-					solver,
-					rate,
-					Shares(ShredderSplit(solver, rate, false), ShredderSplit(solver, rate, true))
-				);
-			std::fflush(stdout);
+				measure("shredder", solver, rate, [&](bool drop) {
+					return ShredderSplit(solver, rate, drop);
+				});
 		}
+}
+
+namespace {
+	// cloth-pieces.md PS13: a 12 x 12 sheet 4 studs square hanging from its
+	// top edge over a floor, its bottom half cut off (pinned 1.5 studs off
+	// for two steps, as the shredder cuts) to fall a stud and lie on the
+	// floor as a free scrap. With `second`, a free 6 x 6 sheet 2 studs
+	// square lies flat on a shelf 2 studs over where the scrap lies, until
+	// the shelf is moved out from under it (`Pull`) and it falls on the
+	// scrap. Self contact is on, so the two meet.
+	struct SleepWorld {
+		ecs::Store Store{"sleep"};
+		ecs::Scheduler Scheduler;
+		ecs::Entity Group, Sheet, Second, Shelf, Ball;
+		int Rate = 60;
+		static constexpr uint32_t SIDE = 12;
+		static constexpr core::Vector3 SHELF{0, 4.0f, 1.8f};
+		// The scrap's particles in the sheet, by column and row.
+		std::vector<std::pair<uint32_t, uint32_t>> Scrap;
+
+		SleepWorld(scene::ClothSolver solver, int rate, bool second) : Rate(rate) {
+			scene::EnsureClassTree();
+			physics::PreparePhysicsWorld(Store);
+			physics::RegisterPhysicsSystems(Scheduler);
+			deform::RegisterClothSystem(Scheduler, false);
+			scene::PrepareGravity(Store);
+			scene::RegisterGravitySystem(Scheduler);
+			Part(core::Vector3(30, 1, 30), core::Vector3(0, -0.5f, 0), true);
+			Group = Store.CreateInstance(scene::ClothGroupClass());
+			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
+			auto *settings = Store.GetMutable<scene::ClothGroup>(Group);
+			settings->CollisionMode = scene::ClothCollisionMode::Edge;
+			settings->Substeps = 12;
+			settings->Iterations = 3;
+			settings->Thickness = 0.08f;
+			settings->SelfCollision = true;
+			settings->Solver = solver;
+			Sheet = Lattice(SIDE, 4.0f, core::CFrame(core::Vector3(0, 3.2f, 0)));
+			Anchor(Sheet, ecs::NULL_ENTITY);
+			if (!second) return;
+			Shelf = Part(core::Vector3(2.4f, 0.2f, 2.4f), SHELF, true);
+			Second = Lattice(
+				6,
+				2.0f,
+				core::CFrame(SHELF + core::Vector3(0, 0.25f, 0)) * core::CFrame::Angles(-1.5707963f, 0, 0)
+			);
+		}
+
+		ecs::Entity Part(const core::Vector3 &size, const core::Vector3 &at, bool collide) {
+			const ecs::Entity part = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(part, scene::WorkspaceOf(Store)));
+			REQUIRE(Store.SetProperty(part, core::Name("Size"), &size, sizeof(size)));
+			Move(part, at);
+			const bool anchored = true;
+			REQUIRE(Store.SetProperty(part, core::Name("Anchored"), &anchored, sizeof(anchored)));
+			REQUIRE(Store.SetProperty(part, core::Name("CanCollide"), &collide, sizeof(collide)));
+			return part;
+		}
+
+		void Move(ecs::Entity part, const core::Vector3 &at) {
+			const core::CFrame frame(at);
+			REQUIRE(Store.SetProperty(part, core::Name("CFrame"), &frame, sizeof(frame)));
+		}
+
+		ecs::Entity Lattice(uint32_t side, float size, const core::CFrame &origin) {
+			const ecs::Entity lattice = Store.CreateInstance(scene::ClothLatticeClass());
+			REQUIRE(Store.SetParent(lattice, Group));
+			auto *row = Store.GetMutable<scene::ClothLattice>(lattice);
+			row->Columns = row->Rows = int32_t(side);
+			row->Width = row->Height = size;
+			row->TearStretch = 1.5f;
+			row->Origin = origin;
+			return lattice;
+		}
+
+		void Anchor(ecs::Entity lattice, ecs::Entity target) {
+			const ecs::Entity anchor = Store.CreateInstance(scene::ClothAnchorClass());
+			REQUIRE(Store.SetParent(anchor, lattice));
+			Store.GetMutable<scene::ClothAnchor>(anchor)->Edge = scene::ClothEdge::Top;
+			Store.GetMutable<scene::ClothAnchor>(anchor)->Target = target;
+		}
+
+		void Tick() {
+			Scheduler.Tick(Store, 1.0f / float(Rate));
+		}
+
+		// Half a second, then the cut: the scrap's rows pinned 1.5 studs
+		// toward +z for two steps and let go.
+		void Cut() {
+			for (int tick = 0; tick < Rate / 2; ++tick)
+				Tick();
+			const auto particles = deform::ParticlesOf(Store, Sheet);
+			REQUIRE(particles);
+			const bool topFirst = particles->Positions[0].Y > particles->Positions[(SIDE - 1) * SIDE].Y;
+			for (uint32_t r = 0; r < SIDE; ++r)
+				for (uint32_t c = 0; c < SIDE; ++c) {
+					if ((topFirst ? r : SIDE - 1 - r) < SIDE / 2) continue;
+					const core::Vector3 at = particles->Positions[r * SIDE + c] + core::Vector3(0, 0, 1.5f);
+					REQUIRE(deform::Place(Store, Sheet, c, r, at));
+					REQUIRE(deform::Pin(Store, Sheet, c, r, true));
+					Scrap.emplace_back(c, r);
+				}
+			Tick();
+			Tick();
+			for (const auto &[c, r] : Scrap)
+				REQUIRE(deform::Pin(Store, Sheet, c, r, false));
+		}
+
+		std::vector<core::Vector3> ScrapPlaces() const {
+			const auto particles = deform::ParticlesOf(Store, Sheet);
+			REQUIRE(particles);
+			std::vector<core::Vector3> places;
+			for (const auto &[c, r] : Scrap)
+				places.push_back(particles->Positions[r * SIDE + c]);
+			return places;
+		}
+
+		// Moves the shelf 40 studs aside in one tick, far over the scrap.
+		void Pull() {
+			Move(Shelf, SHELF + core::Vector3(40, 0, 0));
+		}
+
+		// The scrap's middle as it lies.
+		core::Vector3 Middle() const {
+			core::Vector3 middle;
+			const std::vector<core::Vector3> places = ScrapPlaces();
+			for (const core::Vector3 &p : places)
+				middle = middle + p / float(places.size());
+			return middle;
+		}
+
+		// A free ball 1 stud across, dropped from `from`.
+		void Drop(const core::Vector3 &from) {
+			Ball = Store.CreateInstance(scene::PartClass());
+			REQUIRE(Store.SetParent(Ball, scene::WorkspaceOf(Store)));
+			auto write = [&](const char *property, const auto &value) {
+				REQUIRE(Store.SetProperty(Ball, core::Name(property), &value, sizeof(value)));
+			};
+			write("Shape", core::Name("Ball"));
+			write("Size", core::Vector3(1, 1, 1));
+			write("CFrame", core::CFrame(from));
+			write("Anchored", false);
+		}
+
+		uint64_t Hash() const {
+			uint64_t hash = 1469598103934665603ull;
+			for (const ecs::Entity lattice : {Sheet, Second}) {
+				if (lattice == ecs::NULL_ENTITY) continue;
+				const auto particles = deform::ParticlesOf(Store, lattice);
+				REQUIRE(particles);
+				for (const core::Vector3 &p : particles->Positions)
+					for (const float v : {p.X, p.Y, p.Z})
+						hash = (hash ^ std::bit_cast<uint32_t>(v)) * 1099511628211ull;
+			}
+			return hash;
+		}
+	};
+
+	// One run of `SleepWorld`: the scrap cut, then at tick `at` after the
+	// cut the ball dropped 2.5 studs over the scrap's middle (`ball`) or the
+	// shelf pulled, then a second and a half more. With `base`, the ball
+	// drops where it did there, so a scrap that crept a hair does not move
+	// it. With `twin` too (and sleep off), the twin of that run: on each
+	// tick the scrap or the second sheet woke there, it is placed, at rest,
+	// where it slept, so from then on the two start from the same places
+	// and speeds, or with the scrap `nudge` off them.
+	struct SleepRun {
+		// Per tick after the cut: the scrap's and the second sheet's sleeping
+		// particles and their places.
+		std::vector<size_t> Sleeping, SecondSleeping;
+		std::vector<std::vector<core::Vector3>> Places, SecondPlaces;
+		// Per tick while the meter watches: whether the group's island was
+		// judged, and what its step made (`Remainder`).
+		std::vector<uint8_t> Judged;
+		std::vector<double> Made;
+		core::Vector3 DroppedFrom;
+		uint64_t Hash = 0;
+	};
+
+	SleepRun RunSleep(
+		scene::ClothSolver solver,
+		int rate,
+		bool ball,
+		int at,
+		const SleepRun *base = nullptr,
+		bool twin = false,
+		const core::Vector3 &nudge = core::Vector3()
+	) {
+		SleepWorld world(solver, rate, !ball);
+		world.Cut();
+		SleepRun run;
+		const uint32_t side = ball ? 0 : 6;
+		auto secondPlaces = [&] {
+			std::vector<core::Vector3> places;
+			if (side == 0) return places;
+			const auto particles = deform::ParticlesOf(world.Store, world.Second);
+			REQUIRE(particles);
+			places.assign(particles->Positions.begin(), particles->Positions.end());
+			return places;
+		};
+		auto woke = [&](const std::vector<size_t> &sleeping, int tick) {
+			return tick > 0 && sleeping[size_t(tick) - 1] > 0 && sleeping[size_t(tick)] == 0;
+		};
+		const int end = at + 3 * rate / 2;
+		for (int tick = 0; tick < end; ++tick) {
+			if (tick == at && ball) {
+				run.DroppedFrom =
+					base != nullptr ? base->DroppedFrom : world.Middle() + core::Vector3(0, 2.5f, 0);
+				world.Drop(run.DroppedFrom);
+			}
+			if (tick == at && !ball) world.Pull();
+			const SleepRun *woken = twin ? base : nullptr;
+			if (woken != nullptr && woke(woken->Sleeping, tick))
+				for (size_t k = 0; k < world.Scrap.size(); ++k) {
+					const auto &[c, r] = world.Scrap[k];
+					REQUIRE(
+						deform::Place(
+							world.Store, world.Sheet, c, r, woken->Places[size_t(tick) - 1][k] + nudge
+						)
+					);
+				}
+			if (woken != nullptr && side > 0 && woke(woken->SecondSleeping, tick))
+				for (uint32_t k = 0; k < side * side; ++k)
+					REQUIRE(
+						deform::Place(
+							world.Store,
+							world.Second,
+							k % side,
+							k / side,
+							woken->SecondPlaces[size_t(tick) - 1][k]
+						)
+					);
+			world.Tick();
+			run.Sleeping.push_back(deform::SleepingOf(world.Store, world.Sheet));
+			run.SecondSleeping.push_back(side > 0 ? deform::SleepingOf(world.Store, world.Second) : 0);
+			run.Places.push_back(world.ScrapPlaces());
+			run.SecondPlaces.push_back(secondPlaces());
+			if (const auto record = deform::ClothEnergyOf(world.Store)) {
+				REQUIRE(record->Islands.size() == 1);
+				run.Judged.push_back(record->Islands[0].Judged() ? 1 : 0);
+				run.Made.push_back(record->Islands[0].Remainder());
+			}
+		}
+		run.Hash = world.Hash();
+		return run;
+	}
+
+	// The most any scrap particle of `a` is from its place in `b` over
+	// ticks [from, to).
+	float Apart(const SleepRun &a, const SleepRun &b, size_t from, size_t to) {
+		float most = 0.0f;
+		for (size_t t = from; t < to && t < a.Places.size(); ++t)
+			for (size_t k = 0; k < a.Places[t].size(); ++k)
+				most = std::max(most, (a.Places[t][k] - b.Places[t][k]).Magnitude());
+		return most;
+	}
+}
+
+namespace {
+	// cloth-pieces.md PS13: the scrap of `SleepWorld` falls asleep, the ball
+	// or the second sheet comes, and the woken scrap is held to its twin.
+	void CheckSleepWake(scene::ClothSolver solver, int rate, bool ball) {
+		INFO(
+			(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
+			<< " at " << rate << (ball ? ", ball" : ", piece")
+		);
+		struct SleepOn {
+			~SleepOn() {
+				deform::SetClothSleep(true);
+			}
+		} restore;
+		// The ball or the falling sheet comes 1.2 s after the cut, by when the
+		// still scrap has long slept.
+		deform::SetClothSleep(true);
+		const int at = rate * 6 / 5;
+		deform::WatchClothEnergy();
+		const SleepRun on = RunSleep(solver, rate, ball, at);
+		deform::SetClothSleep(false);
+		const SleepRun off = RunSleep(solver, rate, ball, at, &on);
+		deform::UnwatchClothEnergy();
+		const SleepRun twin = RunSleep(solver, rate, ball, at, &on, true);
+		deform::SetClothSleep(true);
+		const size_t scrap = on.Places[0].size();
+		size_t slept = 0;
+		while (slept < size_t(at) && on.Sleeping[slept] != scrap)
+			++slept;
+		REQUIRE(slept + size_t(rate) / 4 < size_t(at));
+		for (size_t t = slept; t < size_t(at); ++t)
+			CHECK(on.Sleeping[t] == scrap);
+		for (const std::optional<unsigned> workers :
+			 {std::optional<unsigned>(), std::optional<unsigned>(1u), std::optional<unsigned>(3u)}) {
+			const PoolOf pool(workers);
+			CHECK(RunSleep(solver, rate, ball, at).Hash == on.Hash);
+		}
+		// It wakes no later than the tick the never slept scrap first moves
+		// faster than STILL_SPEED, which is when it is met.
+		size_t woke = size_t(at), moved = size_t(at);
+		while (woke < on.Sleeping.size() && on.Sleeping[woke] == scrap)
+			++woke;
+		auto fastest = [&](const SleepRun &run, size_t t) {
+			float most = 0.0f;
+			for (size_t k = 0; k < scrap; ++k)
+				most = std::max(most, (run.Places[t][k] - run.Places[t - 1][k]).Magnitude() * float(rate));
+			return most;
+		};
+		while (moved < off.Places.size() && fastest(off, moved) < deform::STILL_SPEED)
+			++moved;
+		REQUIRE(moved < off.Places.size());
+		CHECK(woke <= moved);
+		CHECK(on.Sleeping[moved] == 0);
+		// From the wake on, for a second, the woken scrap moves as its twin that
+		// never slept but started from the same places and speeds.
+		const size_t to = woke + size_t(rate);
+		// XPBD keeps nothing from step to step but places and speeds, which the
+		// twin is given, so the two run the same sums: not a bit apart.
+		// VBD also keeps what its links and contacts learned (warm start),
+		// which no script can give the twin: the woken scrap starts within
+		// 1e-4 studs of it, an eight hundredth of its thickness. Contact then
+		// grows any such gap, so for the rest of the second it is held to what
+		// three twins nudged that far grow to.
+		const size_t met = std::max(moved, woke) + 1;
+		const float sameStart = Apart(on, twin, woke, to), untilMet = Apart(on, twin, woke, met);
+		float nudged = 0.0f;
+		if (solver == scene::ClothSolver::VBD) {
+			CHECK(untilMet <= 1e-4f);
+			deform::SetClothSleep(false);
+			for (const core::Vector3 nudge :
+				 {core::Vector3(1e-4f, 0, 0), core::Vector3(0, 1e-4f, 0), core::Vector3(0, 0, 1e-4f)})
+				nudged = std::max(
+					nudged, Apart(RunSleep(solver, rate, ball, at, &on, true, nudge), twin, woke, to)
+				);
+			deform::SetClothSleep(true);
+			CHECK(sameStart <= nudged);
+		} else {
+			CHECK(sameStart == 0.0f);
+		}
+		float went = 0.0f;
+		for (size_t t = woke; t < to; ++t)
+			for (size_t k = 0; k < scrap; ++k)
+				went = std::max(went, (on.Places[t][k] - on.Places[woke - 1][k]).Magnitude());
+		std::printf(
+			"sleep wake: %s %d ticks %s: asleep %.3f s after the cut, woke %d ticks before it moved, moved "
+			"%.3f studs "
+			"in the second after; from its twin %.7f studs until met and %.7f over the second (nudged twins "
+			"%.5f); "
+			"%.5f from the scrap never slept\n",
+			solver == scene::ClothSolver::VBD ? "VBD" : "XPBD",
+			rate,
+			ball ? "ball" : "piece",
+			double(slept + 1) / rate,
+			int(moved) - int(woke),
+			double(went),
+			double(untilMet),
+			double(sameStart),
+			double(nudged),
+			double(Apart(on, off, woke, to))
+		);
+		CHECK(went > 0.1f);
+		// The meter judges every step the scrap never slept had judged, the
+		// sleeper counted as held, and no step while it sleeps makes energy.
+		CHECK(on.Judged == off.Judged);
+		for (size_t t = slept; t < size_t(at); ++t)
+			CHECK(on.Made[t] <= 0.0);
+		// Captured, each XPBD step after the cut runs again from its file to
+		// the next one's bits, falling asleep and waking among them. VBD's
+		// multipliers are not captured, so its steps do not replay so.
+		if (solver != scene::ClothSolver::XPBD) return;
+		const std::filesystem::path directory = StartCapture("sleep-wake");
+		const SleepRun captured = RunSleep(solver, rate, ball, at);
+		const std::vector<deform::StepInput> steps = EndCapture(directory);
+		CHECK(captured.Hash == on.Hash);
+		const size_t first = steps.size() - on.Places.size();
+		size_t sleeping = 0, same = 0;
+		for (size_t k = first; k + 1 < steps.size(); ++k) {
+			deform::ParticleSystem run;
+			deform::CopyInputs(steps[k].System, run);
+			(void)run.Step(steps[k].Delta, steps[k].Solve, steps[k].Colliders);
+			const deform::ParticleSystem &next = steps[k + 1].System;
+			sleeping += run.Asleep.empty() ? 0 : 1;
+			same +=
+				run.Positions == next.Positions && run.Previous == next.Previous && run.Asleep == next.Asleep;
+		}
+		CHECK(sleeping >= size_t(at) - slept);
+		CHECK(same + first + 1 == steps.size());
+	}
+}
+
+TEST_CASE(
+	"a still scrap of torn cloth sleeps, wakes the step a ball or a falling piece reaches it and moves as "
+	"one never slept",
+	"[deform]"
+) {
+	CheckSleepWake(scene::ClothSolver::XPBD, GENERATE(60, 30), GENERATE(true, false));
+}
+
+TEST_CASE(
+	"a still scrap of VBD cloth sleeps, wakes the step a ball or a falling piece reaches it and moves as "
+	"one never slept",
+	"[deform][slow]"
+) {
+	CheckSleepWake(scene::ClothSolver::VBD, GENERATE(60, 30), GENERATE(true, false));
 }
 #endif

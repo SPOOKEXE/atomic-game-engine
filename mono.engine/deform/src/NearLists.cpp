@@ -73,14 +73,20 @@ namespace engine::deform::detail {
 		const size_t n = system.Positions.size();
 		Pairs.clear();
 		Corners.clear();
+		// A sleeping particle meets no shape (cloth-pieces.md PS13), nor do
+		// its links and faces.
+		const std::vector<uint8_t> &asleep = system.Asleep;
+		auto awake = [&](uint32_t p) { return asleep.empty() || !asleep[p]; };
 		if (surface) {
 			for (uint32_t l = 0; l < system.Links.size(); ++l) {
 				const Link &link = system.Links[l];
-				if (!link.Torn && link.Kind == LinkKind::Stretch) Pairs.push_back({l, link.A, link.B});
+				if (!link.Torn && link.Kind == LinkKind::Stretch && awake(link.A) && awake(link.B))
+					Pairs.push_back({l, link.A, link.B});
 			}
 			for (uint32_t f = 0; f < system.Faces.size(); ++f) {
 				const auto &face = system.Faces[f];
-				if (std::max({face[0], face[1], face[2]}) < n)
+				if (std::max({face[0], face[1], face[2]}) < n && awake(face[0]) && awake(face[1]) &&
+					awake(face[2]))
 					Corners.push_back({f, face[0], face[1], face[2]});
 			}
 		}
@@ -336,6 +342,10 @@ namespace engine::deform::detail {
 		}
 		lists.Particles.resize(n);
 		size_t count = 0;
+		const std::vector<uint8_t> &asleep = System->Asleep;
+		if (asleep.size() == n) [[unlikely]]
+			for (uint32_t i = 0; i < n; ++i)
+				ParticleCodes[i] |= asleep[i] ? 0x80 : 0;
 		for (uint32_t i = 0; i < n; ++i) {
 			lists.Particles[count] = i;
 			count += ParticleCodes[i] == 0 ? 1 : 0;

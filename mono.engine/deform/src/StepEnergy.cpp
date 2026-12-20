@@ -35,10 +35,16 @@ namespace engine::deform::detail {
 			return reciprocals;
 		}
 
-		// Zeroes the masses of the particles an anchor of strength 1 holds.
+		// Zeroes the masses of the particles an anchor of strength 1 holds,
+		// and of the sleeping ones (cloth-pieces.md PS13): a sleeper keeps
+		// its place and its links' lengths, so it is boundary as a pin is,
+		// and a wake or a sleep between steps sets `Fresh`.
 		void Unanchored(const ParticleSystem &system, std::vector<double> &masses) {
 			for (const Anchor &anchor : system.Anchors)
 				if (anchor.Particle < masses.size() && anchor.Strength >= 1.0f) masses[anchor.Particle] = 0.0;
+			if (system.Asleep.size() == masses.size()) [[unlikely]]
+				for (size_t i = 0; i < masses.size(); ++i)
+					if (system.Asleep[i]) masses[i] = 0.0;
 		}
 
 		// How far link `link` is past its rest, in double.

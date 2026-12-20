@@ -404,6 +404,10 @@ namespace engine::deform {
 		Weights.assign(InverseMasses.begin(), InverseMasses.end());
 		for (const Anchor &anchor : Anchors)
 			if (anchor.Particle < n && anchor.Strength >= 1.0f) Weights[anchor.Particle] = 0.0f;
+		// A sleeper weighs nothing, so no link, contact or Newton step moves it.
+		if (Sleeping)
+			for (size_t i = 0; i < n; ++i)
+				if (Asleep[i]) Weights[i] = 0.0f;
 
 		// Inertia, and the first guess: where the particle would go keeping
 		// only as much of gravity as it actually accelerated by last substep
@@ -574,8 +578,10 @@ namespace engine::deform {
 				dual.Error.X = ParticleLength(d) - link.Rest - dual.Lambda.X * dual.Compliance;
 			}
 		};
+		// A link between two sleepers keeps what it learned until they wake.
+		auto sleeps = [&](const Link &link) { return Sleeping && Asleep[link.A] && Asleep[link.B]; };
 		for (size_t l = 0; l < Links.size(); ++l)
-			warm(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+			if (!sleeps(Links[l])) warm(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
 		for (size_t l = 0; l < Tethers.size(); ++l)
 			warm(Tethers[l], state.TetherDuals[l], true);
 		state.LinkEnds.resize(state.LinkItems.size());
@@ -603,6 +609,23 @@ namespace engine::deform {
 			std::optional<PhaseTimer> searching(std::in_place, Profile, StepPhase::Search);
 			state.Kept.swap(state.Touches);
 			state.Touches.clear();
+			if (Sleeping || !state.Dormant.empty()) [[unlikely]] {
+				// A sleeper's contacts wait; a woken one's are kept again.
+				auto dormant = [&](const Touch &touch) {
+					for (int k = 0; k < touch.Count; ++k)
+						if (!Sleeping || touch.Particles[k] >= n || !Asleep[touch.Particles[k]]) return false;
+					return true;
+				};
+				std::vector<Touch> waiting;
+				for (const Touch &touch : state.Dormant)
+					(dormant(touch) ? waiting : state.Kept).push_back(touch);
+				std::erase_if(state.Kept, [&](const Touch &touch) {
+					if (!dormant(touch)) return false;
+					waiting.push_back(touch);
+					return true;
+				});
+				state.Dormant.swap(waiting);
+			}
 			std::sort(state.Kept.begin(), state.Kept.end(), [](const Touch &a, const Touch &b) {
 				return KeyOf(a) < KeyOf(b);
 			});
@@ -1301,11 +1324,14 @@ namespace engine::deform {
 			for (size_t l = 0; l < Links.size();) {
 				if (l + 4 <= Links.size() && IsPlain(Links[l]) && IsPlain(Links[l + 1]) &&
 					IsPlain(Links[l + 2]) && IsPlain(Links[l + 3])) {
-					stepFour(l);
+					if (!(sleeps(Links[l]) && sleeps(Links[l + 1]) && sleeps(Links[l + 2]) &&
+						  sleeps(Links[l + 3])))
+						stepFour(l);
 					l += 4;
 					continue;
 				}
-				if (!Links[l].Torn) step(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
+				if (!Links[l].Torn && !sleeps(Links[l]))
+					step(Links[l], state.LinkDuals[l], Links[l].Kind == LinkKind::Tether);
 				++l;
 			}
 			for (size_t l = 0; l < Tethers.size(); ++l)

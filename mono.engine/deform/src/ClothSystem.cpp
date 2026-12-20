@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -58,6 +59,17 @@ namespace engine::deform {
 		// How far in a step one cloth may shove a part toward another that is
 		// solved beside it. One shoved further is met a step late.
 		constexpr float SHOVE_REACH = 4.0f;
+
+		// Seconds a free piece of torn cloth lies under `STILL_SPEED` before
+		// it sleeps (cloth-pieces.md PS13).
+		constexpr float CLOTH_SLEEP_AFTER = 0.5f;
+
+		// Off only while a test compares a world against one that sleeps
+		// (`SetClothSleep`).
+		std::atomic<bool> &SleepOn() {
+			static std::atomic<bool> on{true};
+			return on;
+		}
 
 		struct LatticeSlot {
 			ecs::Entity Entity;
@@ -132,6 +144,8 @@ namespace engine::deform {
 			// particles, and the count its last metered step saw.
 			uint64_t Edits = 0;
 			uint64_t EditsSeen = 0;
+			// `Edits` as its sleepers last saw it: a write since wakes them.
+			uint64_t SleepEdits = 0;
 			// Its step's energy while `test.cloth-energy` is armed, else null.
 			std::unique_ptr<detail::StepEnergy> Energy;
 		};
@@ -1427,11 +1441,12 @@ namespace engine::deform {
 			world.Solvable = run.Solvable;
 			world.LeftSpeeds = std::move(run.Left);
 			scene::SetDeviceCloth(store, std::move(run.DeviceParts));
-			size_t particles = 0, links = 0, pieces = 0;
+			size_t particles = 0, links = 0, pieces = 0, sleeping = 0;
 			for (const PendingStep &step : run.Pending) {
 				particles += step.State->System.Count();
 				links += step.State->System.Links.size();
 				pieces += step.State->System.PieceCount;
+				if (!step.State->System.Asleep.empty()) sleeping += step.State->System.SleepingCount();
 			}
 			// A group not stepped (disabled, or built empty) keeps its finds
 			// for the step it next takes part in.
@@ -1457,6 +1472,9 @@ namespace engine::deform {
 			);
 			core::FrameGraph::Count(
 				"cloth piece finds", core::ProfileCategory::Cloth, static_cast<double>(run.PieceFinds)
+			);
+			core::FrameGraph::Count(
+				"cloth sleeping particles", core::ProfileCategory::Cloth, static_cast<double>(sleeping)
 			);
 			size_t largest = 0;
 			for (size_t i = 0; i < run.Islands.Count(); ++i) {
@@ -1757,6 +1775,13 @@ namespace engine::deform {
 			const uint64_t tuned = state.Tuned;
 #endif
 
+			// A script's write may move or hold a sleeper: every one wakes.
+			state.System.SleepAfter = SleepOn().load(std::memory_order_relaxed) ? CLOTH_SLEEP_AFTER : 0.0f;
+			if (state.Edits != state.SleepEdits) {
+				state.SleepEdits = state.Edits;
+				state.System.Wake();
+			}
+
 			// Anchors follow their targets, from where they were last step.
 			state.System.Anchors.clear();
 			for (AnchorSlot &anchor : state.Anchors) {
@@ -1934,6 +1959,8 @@ namespace engine::deform {
 						written = true;
 					}
 #endif
+					// It moves every particle, sleepers too.
+					if (InertiaActs(*inertia)) state.System.Wake();
 					const detail::InertiaOutcome outcome = detail::ApplyInertia(
 						state.System, *inertia, state.Reference, *reference, dt, {}, settings
 					);
@@ -2357,6 +2384,20 @@ namespace engine::deform {
 	}
 
 #if ENGINE_TEST_HOOKS
+	void SetClothSleep(bool on) {
+		SleepOn().store(on, std::memory_order_relaxed);
+	}
+
+	size_t SleepingOf(const ecs::Store &store, ecs::Entity entity) {
+		if (const GroupState *found = GroupOf(store, entity)) return found->System.SleepingCount();
+		const WorldState *world = WorldOf(store, false);
+		const GroupState *group = nullptr;
+		const LatticeSlot *slot = world != nullptr ? FindSlot(*world, entity, group) : nullptr;
+		if (slot == nullptr || group->System.Asleep.empty()) return 0;
+		const auto asleep = group->System.Asleep.begin() + slot->Grid.First;
+		return size_t(std::count(asleep, asleep + slot->Grid.Columns * slot->Grid.Rows, uint8_t(1)));
+	}
+
 	void WatchClothIslands(int logEvery) {
 		detail::IslandHook.Arm(std::max(logEvery, 0));
 	}

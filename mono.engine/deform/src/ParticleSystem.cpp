@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -151,6 +152,89 @@ namespace engine::deform {
 			}
 			return sides ? torn + TearAcrossCuts(links, positions.size()) : torn;
 		}
+
+		// How far round a sleeping piece, in thicknesses, a shape or another
+		// piece's particles wake it: XPBD meets at one thickness and two
+		// between particles, VBD looks twice its contact radius ahead.
+		constexpr float SLEEP_REACH = 4.0f;
+
+		// Folds `value` into `key` (splitmix64's finaliser on the sum).
+		uint64_t Fold(uint64_t key, uint64_t value) {
+			uint64_t z = key + value + 0x9e3779b97f4a7c15ull;
+			z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+			z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+			return z ^ (z >> 31);
+		}
+		uint64_t Fold(uint64_t key, float value) {
+			return Fold(key, uint64_t(std::bit_cast<uint32_t>(value)));
+		}
+		uint64_t Fold(uint64_t key, const Vector3 &v) {
+			return Fold(Fold(Fold(key, v.X), v.Y), v.Z);
+		}
+
+		// What a step's sleepers depend on: its settings and length. One
+		// under any other wakes them.
+		uint64_t SleepKey(const Settings &settings, float dt) {
+			uint64_t key = Fold(Fold(Fold(0, dt), settings.Gravity), settings.Wind);
+			for (const float value :
+				 {settings.WindDrag,
+				  settings.Damping,
+				  settings.Thickness,
+				  settings.Friction,
+				  settings.TearStretch,
+				  settings.SweepLimit,
+				  settings.StretchLimit,
+				  settings.MaxSpeed})
+				key = Fold(key, value);
+			for (const int value : {settings.Substeps, settings.Iterations})
+				key = Fold(key, uint64_t(uint32_t(value)));
+			const uint64_t flags = uint64_t(settings.TearLattice) | uint64_t(settings.SelfCollision) << 1 |
+								   uint64_t(settings.EdgeCollision) << 2 | uint64_t(settings.PullFirst) << 3 |
+								   uint64_t(settings.Solver) << 4;
+			return Fold(key, flags);
+		}
+
+		// A still shape as a sleeping piece remembers it: one that comes,
+		// goes or changes changes the sum of these round the piece.
+		uint64_t ShapeKey(const Collider &collider) {
+			const CFrame &frame = collider.Frame;
+			uint64_t key = Fold(Fold(Fold(0, uint64_t(collider.Shape)), collider.Size), frame.Position);
+			for (const float value :
+				 {frame.QuaternionX,
+				  frame.QuaternionY,
+				  frame.QuaternionZ,
+				  frame.QuaternionW,
+				  collider.Friction})
+				key = Fold(key, value);
+			return key;
+		}
+
+		bool SameFrame(const CFrame &a, const CFrame &b) {
+			return a.Position == b.Position && a.QuaternionX == b.QuaternionX &&
+				   a.QuaternionY == b.QuaternionY && a.QuaternionZ == b.QuaternionZ &&
+				   a.QuaternionW == b.QuaternionW;
+		}
+
+		// A box round some particles.
+		struct SleepBox {
+			Vector3 Low{INFINITY, INFINITY, INFINITY};
+			Vector3 High{-INFINITY, -INFINITY, -INFINITY};
+			// For a piece that moves, the square of its fastest particle's
+			// last substep.
+			float Moved = 0.0f;
+
+			void Grow(const Vector3 &p) {
+				Low = Vector3(std::min(Low.X, p.X), std::min(Low.Y, p.Y), std::min(Low.Z, p.Z));
+				High = Vector3(std::max(High.X, p.X), std::max(High.Y, p.Y), std::max(High.Z, p.Z));
+			}
+			// Whether the box from `low` to `high` comes within `reach` of it.
+			bool Meets(const Vector3 &low, const Vector3 &high, float reach) const {
+				return !(
+					high.X + reach < Low.X || low.X - reach > High.X || high.Y + reach < Low.Y ||
+					low.Y - reach > High.Y || high.Z + reach < Low.Z || low.Z - reach > High.Z
+				);
+			}
+		};
 	}
 
 	void ExtractRotation(const glm::mat3 &fit, glm::quat &rotation, int iterations) {
@@ -299,6 +383,21 @@ namespace engine::deform {
 	) {
 		if (!(dt > 0.0f) || Positions.empty()) return 0;
 		ENGINE_ASSERT(LinkDampings.empty() || LinkDampings.size() == Links.size());
+		// Sleepers a shape or a piece may meet wake first, so the meter
+		// reads them awake and the masks below leave them in.
+		{
+			const PhaseTimer timer(Profile, StepPhase::Sleep);
+			WakeTouched(dt, settings, colliders);
+		}
+		// The rest the step leaves where they are: out of the colliders'
+		// mask for the substeps, and of the weights each substep sets.
+		Sleeping = !Asleep.empty();
+		if (Sleeping) {
+			CollidesKept = Collides;
+			if (Collides.empty()) Collides.assign(Positions.size(), 1);
+			for (size_t i = 0; i < Positions.size(); ++i)
+				if (Asleep[i]) Collides[i] = 0;
+		}
 		const int substeps =
 			std::clamp(settings.Substeps, 1, MAX_SUBSTEPS_PER_SIXTIETH * MAX_SIXTIETHS_PER_STEP);
 		const float h = dt / float(substeps);
@@ -477,6 +576,11 @@ namespace engine::deform {
 			Profile->Counts.Substeps += uint64_t(substeps);
 			Profile->Counts.ListsMade += Near->Builds - listsBefore;
 		}
+		// Before a tear's drop marks the mask, which it keeps.
+		if (Sleeping) {
+			Collides.swap(CollidesKept);
+			Sleeping = false;
+		}
 
 		// What each pushable shape was told over the step, as momentum, and
 		// its spin on its inertia as it stands at the end. A carried one is
@@ -543,7 +647,255 @@ namespace engine::deform {
 			FindPieces();
 		}
 		if (torn > 0 && !TetherHeld.empty()) Retether();
+		{
+			const PhaseTimer timer(Profile, StepPhase::Sleep);
+			Settle(dt, settings, colliders);
+		}
 		return torn;
+	}
+
+	size_t ParticleSystem::SleepingCount() const {
+		return size_t(std::count(Asleep.begin(), Asleep.end(), uint8_t(1)));
+	}
+
+	void ParticleSystem::Wake() {
+		if (Asleep.empty()) return;
+		for (size_t i = 0; i < Asleep.size(); ++i)
+			if (Asleep[i] && i < StillFor.size()) StillFor[i] = 0.0f;
+		Asleep.clear();
+		SleepPieces.clear();
+		SleepShapes.clear();
+		SleepBoxes.clear();
+		if (Energy != nullptr) Energy->Fresh = true;
+	}
+
+	void ParticleSystem::WakePieces(const std::vector<uint8_t> &wake) {
+		if (std::find(wake.begin(), wake.end(), uint8_t(1)) == wake.end()) return;
+		const size_t n = Positions.size();
+		PieceFlags.assign(n, 0);
+		size_t kept = 0;
+		for (size_t k = 0; k < SleepPieces.size(); ++k) {
+			if (wake[k]) {
+				PieceFlags[SleepPieces[k]] = 1;
+				continue;
+			}
+			SleepPieces[kept] = SleepPieces[k];
+			SleepShapes[kept] = SleepShapes[k];
+			SleepBoxes[2 * kept] = SleepBoxes[2 * k];
+			SleepBoxes[2 * kept + 1] = SleepBoxes[2 * k + 1];
+			++kept;
+		}
+		SleepPieces.resize(kept);
+		SleepShapes.resize(kept);
+		SleepBoxes.resize(2 * kept);
+		for (size_t i = 0; i < n; ++i) {
+			if (!Asleep[i] || !PieceFlags[Pieces[i]]) continue;
+			Asleep[i] = 0;
+			if (i < StillFor.size()) StillFor[i] = 0.0f;
+		}
+		if (kept == 0) Asleep.clear();
+		if (Energy != nullptr) Energy->Fresh = true;
+	}
+
+	void ParticleSystem::QuietReach(
+		std::span<const uint32_t> labels,
+		float dt,
+		const Settings &settings,
+		std::span<const Collider> colliders,
+		std::vector<uint8_t> &touched,
+		std::vector<uint64_t> &shapes,
+		std::vector<Vector3> &corners
+	) {
+		const size_t n = Positions.size(), count = labels.size();
+		const bool self = settings.SelfCollision;
+		touched.assign(count, 0);
+		shapes.assign(count, 0);
+		// A sleeping piece's box is kept, since nothing moves it; another's
+		// is grown from its particles, and with self contact each piece's
+		// not named too, by the slot its label is given as its lowest
+		// particle comes.
+		std::vector<SleepBox> boxes(count);
+		std::vector<uint8_t> known(count, 0);
+		bool grow = self;
+		for (size_t k = 0; k < count; ++k) {
+			const auto at = std::lower_bound(SleepPieces.begin(), SleepPieces.end(), labels[k]);
+			if (at != SleepPieces.end() && *at == labels[k]) {
+				const size_t slot = size_t(at - SleepPieces.begin());
+				boxes[k].Low = SleepBoxes[2 * slot];
+				boxes[k].High = SleepBoxes[2 * slot + 1];
+				known[k] = 1;
+			} else {
+				grow = true;
+			}
+		}
+		if (grow) {
+			PieceSlots.assign(n, UINT32_MAX);
+			for (uint32_t k = 0; k < count; ++k)
+				PieceSlots[labels[k]] = k;
+			for (size_t i = 0; i < n; ++i) {
+				const uint32_t label = Pieces[i];
+				if (label == NO_PIECE) continue;
+				uint32_t &slot = PieceSlots[label];
+				if (slot == UINT32_MAX) {
+					if (!self) continue;
+					slot = uint32_t(boxes.size());
+					boxes.emplace_back();
+				}
+				if (slot < count && known[slot]) continue;
+				SleepBox &box = boxes[slot];
+				box.Grow(Positions[i]);
+				if (slot >= count)
+					box.Moved = std::max(box.Moved, (Positions[i] - Previous[i]).MagnitudeSquared());
+			}
+		}
+		corners.resize(2 * count);
+		for (size_t k = 0; k < count; ++k) {
+			corners[2 * k] = boxes[k].Low;
+			corners[2 * k + 1] = boxes[k].High;
+		}
+		const float reach = SLEEP_REACH * std::max(settings.Thickness, 0.0f);
+		for (const Collider &collider : colliders) {
+			const bool moving = collider.From && !SameFrame(*collider.From, collider.Frame);
+			const bool pushed = collider.Mass > 0.0f;
+			// Its bound round where it was and where it is, and for a shape
+			// the cloth pushes, as far again and what the scene gave it.
+			const Vector3 &at = collider.Frame.Position;
+			const Vector3 was = collider.From ? collider.From->Position : at;
+			float round = detail::ShapeReach(collider.Shape, collider.Size, 0.0f);
+			if (pushed) round += ParticleLength(at - was) + ParticleLength(collider.Gained) * dt;
+			const Vector3 out(round, round, round);
+			const Vector3 low(std::min(at.X, was.X), std::min(at.Y, was.Y), std::min(at.Z, was.Z));
+			const Vector3 high(std::max(at.X, was.X), std::max(at.Y, was.Y), std::max(at.Z, was.Z));
+			const uint64_t key = moving || pushed ? 0 : ShapeKey(collider);
+			for (size_t k = 0; k < count; ++k) {
+				if (!boxes[k].Meets(low - out, high + out, reach)) continue;
+				if (moving || pushed)
+					touched[k] = 1;
+				else
+					shapes[k] += key;
+			}
+		}
+		if (!self) return;
+		// Another piece reaches as far as its fastest particle goes in a
+		// step at its last substep's speed, gravity's gain on top.
+		const int substeps =
+			std::clamp(settings.Substeps, 1, MAX_SUBSTEPS_PER_SIXTIETH * MAX_SIXTIETHS_PER_STEP);
+		const float fall = ParticleLength(settings.Gravity) * dt * dt;
+		for (size_t o = count; o < boxes.size(); ++o) {
+			const float far = reach + std::sqrt(boxes[o].Moved) * float(substeps) + fall;
+			for (size_t k = 0; k < count; ++k)
+				if (!touched[k] && boxes[k].Meets(boxes[o].Low, boxes[o].High, far)) touched[k] = 1;
+		}
+		// A named piece met moves too, and may reach the next.
+		std::vector<uint32_t> spreading;
+		for (uint32_t k = 0; k < count; ++k)
+			if (touched[k]) spreading.push_back(k);
+		while (!spreading.empty()) {
+			const SleepBox &from = boxes[spreading.back()];
+			spreading.pop_back();
+			for (uint32_t k = 0; k < count; ++k)
+				if (!touched[k] && boxes[k].Meets(from.Low, from.High, reach + fall)) {
+					touched[k] = 1;
+					spreading.push_back(k);
+				}
+		}
+	}
+
+	void
+	ParticleSystem::WakeTouched(float dt, const Settings &settings, std::span<const Collider> colliders) {
+		if (Asleep.empty()) return;
+		const size_t n = Positions.size();
+		if (!(SleepAfter > 0.0f) || Pieces.size() != n || Asleep.size() != n ||
+			SleepBoxes.size() != 2 * SleepPieces.size() || SleepKey(settings, dt) != SleptUnder) {
+			Wake();
+			return;
+		}
+		std::vector<uint8_t> touched;
+		std::vector<uint64_t> shapes;
+		std::vector<Vector3> corners;
+		QuietReach(SleepPieces, dt, settings, colliders, touched, shapes, corners);
+		for (size_t k = 0; k < SleepPieces.size(); ++k)
+			touched[k] = touched[k] || shapes[k] != SleepShapes[k];
+		WakePieces(touched);
+	}
+
+	void ParticleSystem::Settle(float dt, const Settings &settings, std::span<const Collider> colliders) {
+		const size_t n = Positions.size();
+		if (!(SleepAfter > 0.0f) || Pieces.size() != n || PieceCount < 2 || !AnyTorn) return;
+		// Which pieces an anchor or a zero inverse mass holds, by label.
+		constexpr uint8_t HELD = 1;
+		PieceFlags.assign(n, 0);
+		for (const Anchor &anchor : Anchors)
+			if (anchor.Particle < n && anchor.Strength > 0.0f && Pieces[anchor.Particle] != NO_PIECE)
+				PieceFlags[Pieces[anchor.Particle]] = HELD;
+		for (size_t i = 0; i < n; ++i)
+			if (InverseMasses[i] == 0.0f && Pieces[i] != NO_PIECE) PieceFlags[Pieces[i]] = HELD;
+		// Each awake free particle's still time, and each such piece's least.
+		const int substeps =
+			std::clamp(settings.Substeps, 1, MAX_SUBSTEPS_PER_SIXTIETH * MAX_SIXTIETHS_PER_STEP);
+		const float most = STILL_SPEED * dt / float(substeps);
+		const bool asleep = !Asleep.empty();
+		PieceStill.resize(n);
+		std::vector<uint32_t> candidates;
+		for (uint32_t i = 0; i < uint32_t(n); ++i) {
+			const uint32_t label = Pieces[i];
+			if (label == NO_PIECE || PieceFlags[label] == HELD || (asleep && Asleep[i])) continue;
+			if (StillFor.size() != n) StillFor.assign(n, 0.0f);
+			float &still = StillFor[i];
+			still = (Positions[i] - Previous[i]).MagnitudeSquared() <= most * most ? still + dt : 0.0f;
+			// A piece's lowest particle is its label, so it comes first.
+			if (label == i) candidates.push_back(i);
+			PieceStill[label] = label == i ? still : std::min(PieceStill[label], still);
+		}
+		std::erase_if(candidates, [&](uint32_t label) { return !(PieceStill[label] >= SleepAfter); });
+		if (candidates.empty()) return;
+		// Those no shape or piece may meet in the next step sleep, the
+		// sleepers beside them counted as still.
+		std::vector<uint32_t> quiet;
+		std::merge(
+			candidates.begin(),
+			candidates.end(),
+			SleepPieces.begin(),
+			SleepPieces.end(),
+			std::back_inserter(quiet)
+		);
+		std::vector<uint8_t> touched;
+		std::vector<uint64_t> shapes;
+		std::vector<Vector3> corners;
+		QuietReach(quiet, dt, settings, colliders, touched, shapes, corners);
+		PieceFlags.assign(n, 0);
+		std::vector<uint32_t> pieces;
+		std::vector<uint64_t> keys;
+		std::vector<Vector3> boxes;
+		bool slept = false;
+		for (size_t k = 0; k < quiet.size(); ++k) {
+			const uint32_t label = quiet[k];
+			const auto at = std::lower_bound(SleepPieces.begin(), SleepPieces.end(), label);
+			const bool already = at != SleepPieces.end() && *at == label;
+			if (!already && touched[k]) continue;
+			if (!already) {
+				PieceFlags[label] = 1;
+				slept = true;
+			}
+			pieces.push_back(label);
+			keys.push_back(already ? SleepShapes[size_t(at - SleepPieces.begin())] : shapes[k]);
+			boxes.push_back(corners[2 * k]);
+			boxes.push_back(corners[2 * k + 1]);
+		}
+		if (!slept) return;
+		if (Asleep.empty()) Asleep.assign(n, 0);
+		for (size_t i = 0; i < n; ++i) {
+			const uint32_t label = Pieces[i];
+			if (label == NO_PIECE || !PieceFlags[label]) continue;
+			Asleep[i] = 1;
+			Previous[i] = Positions[i];
+		}
+		SleepPieces = std::move(pieces);
+		SleepShapes = std::move(keys);
+		SleepBoxes = std::move(boxes);
+		SleptUnder = SleepKey(settings, dt);
+		// Their last moves are gone, so the next start is read again.
+		if (Energy != nullptr) Energy->Fresh = true;
 	}
 
 	void ParticleSystem::FindPieces() {
@@ -567,9 +919,24 @@ namespace engine::deform {
 		for (uint32_t i = 0; i < count; ++i)
 			PieceCount += Pieces[i] == i ? 1 : 0;
 		++PieceFinds;
+		// A tear leaves a sleeping piece as it was, since none of its links
+		// moves; should one not be a piece of its own, every sleeper wakes.
+		if (!Asleep.empty()) [[unlikely]] {
+			PieceFlags.assign(count, 0);
+			for (const uint32_t label : SleepPieces)
+				if (label < count && Pieces[label] == label) PieceFlags[label] = 1;
+			for (uint32_t i = 0; i < count; ++i)
+				if (Asleep.size() != count ||
+					Asleep[i] != (Pieces[i] != NO_PIECE && PieceFlags[Pieces[i]] != 0)) {
+					Wake();
+					break;
+				}
+		}
 	}
 
 	size_t ParticleSystem::Drop(std::span<const uint32_t> particles) {
+		// Its labels change, and a sleeper's piece with them.
+		Wake();
 		const size_t torn = Freeze(particles);
 		if (!Pieces.empty()) FindPieces();
 		if (Energy != nullptr) Energy->Fresh = true;
@@ -595,6 +962,7 @@ namespace engine::deform {
 			++count;
 		}
 		if (count == 0) return 0;
+		Wake();
 		count -= TearAcrossCuts(Links, Positions.size(), mended);
 		if (!Pieces.empty()) FindPieces();
 		return count;
@@ -803,7 +1171,7 @@ namespace engine::deform {
 
 		// Predict.
 		for (size_t i = 0; i < n; ++i) {
-			if (InverseMasses[i] == 0.0f) {
+			if (InverseMasses[i] == 0.0f || (Sleeping && Asleep[i])) {
 				Previous[i] = Positions[i];
 				continue;
 			}
@@ -822,6 +1190,10 @@ namespace engine::deform {
 		// constraints, so links pull the cloth toward a pin instead of the pin
 		// toward the cloth.
 		Weights.assign(InverseMasses.begin(), InverseMasses.end());
+		// A sleeper weighs nothing, so no link or contact moves it.
+		if (Sleeping)
+			for (size_t i = 0; i < n; ++i)
+				if (Asleep[i]) Weights[i] = 0.0f;
 		for (const Anchor &anchor : Anchors) {
 			if (anchor.Particle >= n || anchor.Strength < 1.0f) continue;
 			Positions[anchor.Particle] = targetAt(anchor, to);
@@ -1032,6 +1404,7 @@ namespace engine::deform {
 		auto key = [](uint32_t a, uint32_t b) { return uint64_t(std::min(a, b)) << 32 | std::max(a, b); };
 		for (const Link &link : Links)
 			if (link.Torn) torn.push_back(key(link.A, link.B));
+		AnyTorn = !torn.empty();
 		if (torn.empty()) return;
 		std::sort(torn.begin(), torn.end());
 		FaceWhole.resize(Faces.size());
@@ -1980,14 +2353,15 @@ namespace engine::deform {
 		const float mu = std::max(0.0f, friction);
 		// Past this squared distance a pair is surely at least `minimum` apart.
 		const float reject = minimum * minimum * 1.001f;
-		// A dropped particle is out of the cloth, not an immovable obstacle.
-		const bool dropped = !Dropped.empty();
+		// A dropped particle is out of the cloth, not an immovable obstacle,
+		// and a sleeping one is out until a step finds a piece near it.
+		const bool dropped = !Dropped.empty(), asleep = Sleeping;
 		for (uint32_t i = 0; i < n; ++i) {
-			if (dropped && Dropped[i]) [[unlikely]]
+			if ((dropped && Dropped[i]) || (asleep && Asleep[i])) [[unlikely]]
 				continue;
 			Grid->Each(i, Positions, reject, [&](uint32_t j) {
 				const Vector3 d = Positions[j] - Positions[i];
-				if (dropped && Dropped[j]) [[unlikely]]
+				if ((dropped && Dropped[j]) || (asleep && Asleep[j])) [[unlikely]]
 					return false;
 				if (Grid->Linked(i, j)) return false;
 				// Pairs built close together are a surface's own neighbours

@@ -72,6 +72,23 @@ from the same inputs.
   that tears drops each free particle it leaves with no whole Stretch or Seam
   link (`DropLoneParticles`, D7); the `[slow]` case `a particle a tear leaves
   alone is dropped where it is, not flung` holds it.
+- A sleeping particle (`ParticleSystem::Asleep`, cloth-pieces.md PS13) that a
+  step moves, or one left asleep when something can reach it. Only a free
+  piece of a torn group of two or more pieces sleeps, once each of its
+  particles stayed under `STILL_SPEED` for `SleepAfter` (`Settle`, at a
+  step's end); held pieces and untorn groups never do, and keep their bits.
+  `WakeTouched`, as a step begins, wakes a piece a moving or pushable shape
+  or another piece's particles may reach in the step, or whose still shapes
+  changed, and every sleeper under other settings or step length; a write
+  that bumps `Edits`, the inertia frame, a drop, a Mend and a find that
+  relabels a sleeper wake every one. Sleepers are out of `Collides`, weigh 0
+  in both solvers and are skipped by `CollideSelf`, `FindSelfContacts`,
+  `NearLists` and VBD's link duals; VBD keeps their contacts in
+  `Descent::Dormant`, so a woken one starts warm. The meter counts them as
+  held and each sleep or wake sets `Fresh`. Captures append the sleep fields
+  only when a particle was still or asleep. The cases `a still scrap of torn
+  cloth sleeps, ...` (XPBD, not a bit from a twin never slept) and `a still
+  scrap of VBD cloth sleeps, ...` (`[slow]`) hold it.
 - A `Mend` that rejoins a link the next step would tear again, or leaves the
   tethers as the tear left them. It skips links now longer than their rest
   times the group's TearStretch (`ParticleSystem::Mend`, as `TearLattice`

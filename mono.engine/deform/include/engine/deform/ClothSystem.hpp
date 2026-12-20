@@ -193,6 +193,15 @@ namespace engine::deform {
 		size_t PieceFinds = 0;
 	};
 
+	// Whether free pieces of torn cloth sleep when still (cloth-pieces.md
+	// PS13), in every world; on unless a test turns it off to compare a
+	// world with one that sleeps. Off, each sleeper wakes on its next step.
+	void SetClothSleep(bool on);
+
+	// How many particles of `entity` (a ClothGroup or a ClothLattice) sleep
+	// as the last step left them.
+	size_t SleepingOf(const ecs::Store &store, ecs::Entity entity);
+
 	// Arms `test.cloth-islands`: each world's cloth step keeps its islands,
 	// and with `logEvery` above 0 logs a summary every that many ticks.
 	void WatchClothIslands(int logEvery = 0);

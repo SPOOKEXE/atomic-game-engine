@@ -379,13 +379,15 @@ namespace engine::deform::detail {
 		grid.Fill(faceCentres, faceBoxes, state.FaceAlive, query, query);
 		auto holds = [&](uint32_t p) { return weights[p] > 0.0f; };
 		// A dropped particle is out of the cloth, not an immovable obstacle;
-		// its faces and edges, all torn, are none.
+		// its faces and edges, all torn, are none. A sleeping one meets
+		// nothing until a step finds a piece near it, which wakes it.
 		const std::vector<uint8_t> &dropped = system.Dropped;
+		const std::vector<uint8_t> &asleep = system.Asleep;
 		inShares(
 			n,
 			state.NearestFace,
 			[&](uint32_t v, Share &share, SeenMarks &seen, std::vector<OffsetCandidate> &candidates) {
-				if (!dropped.empty() && dropped[v]) [[unlikely]]
+				if ((!dropped.empty() && dropped[v]) || (!asleep.empty() && asleep[v])) [[unlikely]]
 					return;
 				const Vector3 &x = positions[v];
 				candidates.clear();

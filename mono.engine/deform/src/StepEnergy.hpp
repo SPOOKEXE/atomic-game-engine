@@ -121,10 +121,12 @@ namespace engine::deform::detail {
 		return uint64_t((std::chrono::steady_clock::now() - began) / std::chrono::nanoseconds(1));
 	}
 
-	// Whether particle `i` holds energy: movable, and not pinned by `pinned`
-	// (one byte a particle, set for those an anchor of strength 1 holds).
+	// Whether particle `i` holds energy: movable, not pinned by `pinned`
+	// (one byte a particle, set for those an anchor of strength 1 holds) and
+	// not asleep.
 	inline bool Free(const ParticleSystem &system, std::span<const uint8_t> pinned, size_t i) {
-		return system.InverseMasses[i] != 0.0f && (i >= pinned.size() || pinned[i] == 0);
+		return system.InverseMasses[i] != 0.0f && (i >= pinned.size() || pinned[i] == 0) &&
+			   (i >= system.Asleep.size() || system.Asleep[i] == 0);
 	}
 
 	// One byte a particle, set for those an anchor of strength 1 holds.

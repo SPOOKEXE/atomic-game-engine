@@ -155,6 +155,13 @@ namespace engine::deform {
 		to.LinkDampings = from.LinkDampings;
 		to.LinkCaps = from.LinkCaps;
 		to.Dropped = from.Dropped;
+		to.SleepAfter = from.SleepAfter;
+		to.Asleep = from.Asleep;
+		to.StillFor = from.StillFor;
+		to.SleptUnder = from.SleptUnder;
+		to.SleepPieces = from.SleepPieces;
+		to.SleepShapes = from.SleepShapes;
+		to.SleepBoxes = from.SleepBoxes;
 		to.Pieces = from.Pieces;
 		to.PieceCount = from.PieceCount;
 		to.PieceLinks = from.PieceLinks;
@@ -173,10 +180,16 @@ namespace engine::deform {
 			StepReader read(path);
 			read(input.Delta, input.Solve, input.Colliders, input.System);
 			// Last and only when set, so a step without them keeps its bytes:
-			// the dampings, then the dropped particles, then the caps.
+			// the dampings, then the dropped particles, then the caps, then
+			// the still times and the sleepers (cloth-pieces.md PS13).
 			if (read.More()) read(input.System.LinkDampings);
 			if (read.More()) read(input.System.Dropped);
 			if (read.More()) read(input.System.LinkCaps);
+			if (read.More()) {
+				ParticleSystem &system = input.System;
+				read(system.SleepAfter, system.StillFor, system.Asleep, system.SleptUnder);
+				read(system.SleepPieces, system.SleepShapes, system.SleepBoxes);
+			}
 			// Pieces are not archived: a cloth's are found again from its
 			// links, so a replayed tear finds them as the step did.
 			if (input.Solve.TearLattice) input.System.FindPieces();
@@ -222,10 +235,22 @@ namespace engine::deform::detail {
 			CaptureDirectory() / (name + "." + std::to_string(owner.Id) + "." + place + ".step")
 		);
 		write(dt, settings, std::vector<Collider>(colliders.begin(), colliders.end()), system);
-		const bool capped = !system.LinkCaps.empty(), dropped = capped || !system.Dropped.empty();
+		// Sleep is written only when a particle sleeps or may fall asleep in
+		// this step: read without it, the still times start at 0 and nothing
+		// sleeps in the step, as nothing did when it was captured.
+		const bool slept = !system.Asleep.empty() ||
+						   system.SleepAfter > 0.0f &&
+							   std::any_of(system.StillFor.begin(), system.StillFor.end(), [&](float still) {
+								   return still + dt >= system.SleepAfter;
+							   });
+		const bool capped = slept || !system.LinkCaps.empty(), dropped = capped || !system.Dropped.empty();
 		if (dropped || !system.LinkDampings.empty()) write(system.LinkDampings);
 		if (dropped) write(system.Dropped);
 		if (capped) write(system.LinkCaps);
+		if (slept) {
+			write(system.SleepAfter, system.StillFor, system.Asleep, system.SleptUnder);
+			write(system.SleepPieces, system.SleepShapes, system.SleepBoxes);
+		}
 	}
 #else
 	void WriteStep(

@@ -191,6 +191,10 @@ namespace engine::deform::detail {
 		// Contacts, and each particle's (in the same layout as links).
 		std::vector<Touch> Touches;
 		std::vector<Touch> Kept;
+		// The contacts sleepers had as they fell asleep (cloth-pieces.md
+		// PS13), unsolved until they wake, when the search that finds them
+		// again starts from what they had learned.
+		std::vector<Touch> Dormant;
 		std::vector<uint32_t> TouchStart;
 		std::vector<uint32_t> TouchItems;
 		// Those that press each collider with a mass.
