@@ -2498,6 +2498,15 @@ namespace {
 		int Judged = 0, ThrownBack = 0, Through = 0;
 		// Seconds of the firing's ticks, for a probe's step cost.
 		double Firing = 0.0;
+		// Metered (`test.cloth-energy`), over the firing: the sheet's steps,
+		// those the meter could not judge and those of them for a new
+		// substep alone. Of the judged steps that took a new substep with
+		// the particles scaled to it (`ClothEnergyIsland::Rescaled`), their
+		// count, their remainders and the kinetic energy each began with
+		// (the sheet's and its bricks') summed, and the most one step's
+		// remainder was of its own.
+		int Steps = 0, Unjudged = 0, NewSubsteps = 0, Rescaled = 0;
+		double RescaledMade = 0.0, RescaledMoving = 0.0, RescaledMost = -INFINITY;
 	};
 
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
@@ -2513,7 +2522,11 @@ namespace {
 	// XPBD takes more substeps while a brick moves fast (cloth-remake.md S19).
 	// `bounciness` is the group's (below 0 unset).
 	Fired FireAtTrampoline(
-		scene::ClothSolver solver, scene::ClothStretchMode mode, int hz, float bounciness = -1.0f
+		scene::ClothSolver solver,
+		scene::ClothStretchMode mode,
+		int hz,
+		float bounciness = -1.0f,
+		bool metered = false
 	) {
 		const bool spring = mode == scene::ClothStretchMode::Spring;
 		const int fastest = 120;
@@ -2635,6 +2648,17 @@ namespace {
 			if (brick.Up >= 0.2f * brick.Down) ++fired.ThrownBack;
 		};
 		const float rest = 10.0f / 29.0f;
+#if ENGINE_TEST_HOOKS
+		struct Meter {
+			bool On;
+			explicit Meter(bool on) : On(on) {
+				if (On) deform::WatchClothEnergy();
+			}
+			~Meter() {
+				if (On) deform::UnwatchClothEnergy();
+			}
+		} meter(metered);
+#endif
 		for (int tick = 0; tick < FIRING + SETTLING; ++tick) {
 			// A brick every quarter second, as the bench's heartbeat fires them.
 			if (tick < FIRING && float(tick) / float(hz) >= float(made) * 0.25f) fire(made + 1);
@@ -2653,6 +2677,25 @@ namespace {
 			if (tick < FIRING)
 				fired.Firing +=
 					std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+#if ENGINE_TEST_HOOKS
+			if (const auto record = metered ? deform::ClothEnergyOf(store) : std::nullopt;
+				record && tick < FIRING)
+				for (const deform::ClothEnergyIsland &island : record->Islands) {
+					++fired.Steps;
+					if (!island.Judged()) {
+						++fired.Unjudged;
+						fired.NewSubsteps += island.Has(deform::ClothEnergyInput::NewSubstep);
+						continue;
+					}
+					if (island.Rescaled == 0) continue;
+					const double moving = island.Start.ParticleKinetic + island.Start.BodyKinetic;
+					++fired.Rescaled;
+					fired.RescaledMade += island.Remainder();
+					fired.RescaledMoving += moving;
+					if (moving > 0.0)
+						fired.RescaledMost = std::max(fired.RescaledMost, island.Remainder() / moving);
+				}
+#endif
 			const auto particles = deform::ParticlesOf(store, sheet);
 			if (!particles) continue;
 			const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
@@ -2762,10 +2805,26 @@ TEST_CASE(
 ) {
 	const int hz = GENERATE(60, 30);
 	const float bounciness = GENERATE(-1.0f, 0.0f, 0.5f, 1.0f);
-	CheckThrownBack(
-		FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz, bounciness),
-		bounciness
+	const Fired fired =
+		FireAtTrampoline(scene::ClothSolver::XPBD, scene::ClothStretchMode::Spring, hz, bounciness, true);
+	CheckThrownBack(fired, bounciness);
+#if ENGINE_TEST_HOOKS
+	// The steps that take more substeps for a fast brick are judged at
+	// their own substep (cloth-remake.md S22; 98 to 107 of 480 firing steps
+	// at 60 ticks, 67 to 76 of 240 at 30), and P13 holds over them: they
+	// make no energy, summed. Unjudged are only the few whose substep
+	// changed with no brick in reach to scale it for (2 to 5; before S22,
+	// 102 to 112 at 60 ticks and 69 to 81 at 30).
+	INFO(
+		fired.Unjudged << " of " << fired.Steps << " firing steps unjudged, " << fired.NewSubsteps
+					   << " for a new substep; " << fired.Rescaled << " rescaled, made " << fired.RescaledMade
+					   << " of " << fired.RescaledMoving << ", one step at most " << fired.RescaledMost
 	);
+	CHECK(fired.Rescaled > 0);
+	CHECK(fired.Unjudged == fired.NewSubsteps);
+	CHECK(fired.Unjudged * 20 < fired.Steps);
+	CHECK(fired.RescaledMade <= 0.01 * fired.RescaledMoving);
+#endif
 }
 
 // Expected to fail (cloth-remake.md S13, S19): VBD never lets a brick through

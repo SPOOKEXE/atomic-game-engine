@@ -1793,6 +1793,8 @@ namespace engine::deform {
 			}
 			const bool carrying =
 				std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) { return c.Carried; });
+			// Whether the particles' last moves were scaled to a new substep.
+			[[maybe_unused]] bool rescaled = false;
 			if (carrying && settings.Solver == SolverKind::XPBD) {
 				settings.Substeps = CarriedSubsteps(state.System, colliders, settings.Substeps, dt);
 				// The solver reads a particle's speed as its last substep's
@@ -1804,6 +1806,7 @@ namespace engine::deform {
 					for (size_t i = 0; i < system.Positions.size() && i < system.Previous.size(); ++i)
 						system.Previous[i] =
 							system.Positions[i] - (system.Positions[i] - system.Previous[i]) * scale;
+					rescaled = true;
 				}
 			}
 			detail::AppendDeformColliders(
@@ -1857,6 +1860,14 @@ namespace engine::deform {
 #if ENGINE_TEST_HOOKS
 			if (metered != nullptr && !state.Energy) state.Energy = std::make_unique<detail::StepEnergy>();
 			if (metered != nullptr && written) state.Energy->Fresh = true;
+			// Scaled to this step's substep, the particles keep their speeds:
+			// the meter reads the start afresh at it and judges the step
+			// (cloth-remake.md S22), where a new substep alone is unjudged.
+			if (metered != nullptr && rescaled) {
+				state.Energy->Fresh = true;
+				state.Energy->LastSubstep = dt / float(settings.Substeps);
+				++metered->Rescaled;
+			}
 			if (metered == nullptr) state.Energy.reset();
 			state.System.Energy = state.Energy.get();
 #endif

@@ -287,6 +287,10 @@ namespace engine::deform {
 		// Bits of `ClothEnergyInput` and of `ClothEnergyTerm`.
 		uint32_t Uncounted = 0;
 		uint32_t Available = 0;
+		// Its groups that took a new substep this step with their particles'
+		// last moves scaled to it (`CarriedSubsteps`), each judged at its
+		// own substep.
+		uint32_t Rescaled = 0;
 
 		bool Has(ClothEnergyInput input) const {
 			return (Uncounted >> uint32_t(input)) & 1u;
