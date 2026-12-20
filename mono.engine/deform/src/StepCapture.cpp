@@ -107,9 +107,10 @@ namespace engine::deform {
 			bool Whole() const {
 				return bool(File);
 			}
-			// Whether the file goes on past what was read.
+			// Whether the file goes on past what was read. A peek at the end
+			// sets eof, and one more would fail the file, so it is not tried.
 			bool More() {
-				return File && File.peek() != std::char_traits<char>::eof();
+				return File && !File.eof() && File.peek() != std::char_traits<char>::eof();
 			}
 
 		  private:
