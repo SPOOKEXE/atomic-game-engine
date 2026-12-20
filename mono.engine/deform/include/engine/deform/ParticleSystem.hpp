@@ -224,6 +224,18 @@ namespace engine::deform {
 		// step's start, as the scene would have, so a ball lying in a sheet
 		// does not land on it each tick with a whole tick's weight.
 		Vector3 Gained;
+		// For a carried shape, its contact loss (cloth-remake.md S19): of the
+		// speed it came into the cloth at, the share the contacts may give
+		// back out the way it came; below 0, none is taken. Only speed the
+		// contacts give is taken: the shape is still put out of the cloth,
+		// and its own path is its own.
+		float Bounce = -1.0f;
+		// For a carried shape, its way into the cloth so far, as the last
+		// step left it (`ParticleSystem::Approaches`): the fastest velocity
+		// it came in at since it last went back out, and whether it is going
+		// back out.
+		Vector3 Approach;
+		bool Leaving = true;
 	};
 
 	// Forces, damping, substeps and contact rules for one ParticleSystem::Step.
@@ -329,6 +341,11 @@ namespace engine::deform {
 		// stretched by a brick throws it back as its links do, and not as its
 		// stretch limit does.
 		std::vector<Vector3> ColliderImpulses;
+		// Per collider of the last step, its `Collider::Approach` and
+		// `Leaving` as the step left them, for the caller to hand on to the
+		// next; for a shape with no contact loss, as it came.
+		std::vector<Vector3> Approaches;
+		std::vector<uint8_t> Leavings;
 		// Per collider of the last step, how far its contacts (and for a
 		// carried one, the speed they left it and `Collider::Gained`'s
 		// spread) moved it inside the solver from its path (world space);
@@ -578,14 +595,35 @@ namespace engine::deform {
 		// `Collider::Gained`'s spread moved it, and adds them to `Told` for a
 		// shape `carries` leaves out (a carried one adds its `GroundShoves`).
 		// Of what the contacts added, as much as `overlaps` says the shape was
-		// inside the cloth as the substep began only cleared that.
+		// inside the cloth as the substep began only cleared that. A carried
+		// shape then takes its contact loss (`LoseContact`), `h` being the
+		// substep's length and `share` the step's share a substep.
 		void CarryShapes(
 			std::span<const Collider> colliders,
 			std::span<const Vector3> carried,
 			std::span<const Vector3> carriedTurns,
 			std::span<const Vector3> path,
 			std::span<const float> overlaps,
-			std::span<const uint8_t> carries
+			std::span<const uint8_t> carries,
+			float h,
+			float share
+		);
+		// A carried shape's contact loss (`Collider::Bounce`, XPBD only) on
+		// `moved`, how far it goes on past its path from substep `h`:
+		// `carried` is what it began the substep with, `path`
+		// `Collider::Gained`'s spread, `pushed` what this substep's contacts
+		// added and `share` the step's share a substep. Its way in is its
+		// velocity as it began a substep against the push; the way out is
+		// back along that.
+		void LoseContact(
+			const Collider &collider,
+			size_t c,
+			const Vector3 &carried,
+			const Vector3 &path,
+			const Vector3 &pushed,
+			Vector3 &moved,
+			float h,
+			float share
 		);
 		// After a stretch limit's pass, which moved the pushable shapes from
 		// `before` and turned them from `turnsBefore`, and the particles from

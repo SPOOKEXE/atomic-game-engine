@@ -115,9 +115,10 @@ namespace engine::scene {
 		// Below 0, unset: Damping steps as typed. 0 to 1, the share of its
 		// speed a ball thrown into the cloth at 15 studs a second comes back
 		// with, by measured tables clamped to the band each reaches (deform's
-		// `Bounciness.hpp`): with a Fixed lattice it replaces Damping, on
-		// Spring lattices under VBD it damps each link's stretching, from 0.5
-		// up; under XPBD a Spring lattice keeps its own rebound.
+		// `Bounciness.hpp`): with a Fixed lattice it replaces Damping. Under
+		// XPBD a group of only Spring lattices gives a part it pushes back at
+		// most that share of the speed it came in at (its contact loss); under
+		// VBD it damps each Spring link's stretching, from 0.5 up.
 		float Bounciness = -1.0f;
 		// Distance kept from parts and, with SelfCollision, from itself.
 		float Thickness = 0.05f;

@@ -110,6 +110,9 @@ namespace engine::deform {
 			std::map<uint64_t, CFrame> LastFrames;
 			// The same for the DeformColliders of its ColliderGroup.
 			std::map<uint64_t, CFrame> LastColliderFrames;
+			// Each carried part's way into the cloth as the last step left it
+			// (`Collider::Approach` and `Leaving`), by entity.
+			std::map<uint64_t, std::pair<Vector3, bool>> Ways;
 			// The inertia block's reference frame at the last step.
 			std::optional<CFrame> Reference;
 			// While the device solves the group, `System` holds where its
@@ -821,6 +824,13 @@ namespace engine::deform {
 			for (size_t c = 0; c < pending.Parts.size() && c < colliders.size(); ++c)
 				if (colliders[c].Mass > 0.0f)
 					left[pending.Parts[c].Id] = physics::LinearVelocity(store, pending.Parts[c]);
+			// A part gone out of reach has left.
+			state.Ways.clear();
+			for (size_t c = 0; c < pending.Parts.size() && c < colliders.size(); ++c)
+				if (colliders[c].Bounce >= 0.0f && c < state.System.Approaches.size())
+					state.Ways[pending.Parts[c].Id] = {
+						state.System.Approaches[c], state.System.Leavings[c] != 0
+					};
 			if (present) Publish(store, state, pending.ShowParticles, pending.Thickness);
 		}
 
@@ -1004,6 +1014,36 @@ namespace engine::deform {
 	}
 
 	namespace {
+		// Substeps for a group that carries what it pushes, under XPBD
+		// (cloth-remake.md S19): enough that its fastest carried part under
+		// four Stretch links across goes at most a fifth of the shortest link
+		// along its path a substep, at most 64 a 1/60 s and never fewer than
+		// `substeps`. Three iterations of a stiff sheet against a brick of its
+		// own mass do not converge: the links drag a stretched cell into the
+		// brick, and a cut a substep leaves stays, so a cell stretched to 3.5
+		// times its rest slides over it. A wider part needs wider stretch. More
+		// substeps for a ball on an elastic sheet make energy, and for the
+		// sheet's own fast particles too (Tried and rejected).
+		int CarriedSubsteps(const ParticleSystem &system, std::span<const Collider> colliders, int substeps, float dt) {
+			float cell = INFINITY;
+			for (const Link &link : system.Links)
+				if (link.Kind == LinkKind::Stretch) cell = std::min(cell, link.Rest);
+			if (!(cell > 0.0f) || cell == INFINITY) return substeps;
+			float fastest = 0.0f;
+			for (const Collider &collider : colliders) {
+				if (!collider.Carried || !collider.From) continue;
+				const float half = collider.Shape == ColliderShape::Box
+									   ? std::min({collider.Size.X, collider.Size.Y, collider.Size.Z})
+									   : collider.Size.X;
+				if (half < cell * 2.0f)
+					fastest = std::max(fastest, (collider.Frame.Position - collider.From->Position).Magnitude());
+			}
+			const float most = cell * 0.2f;
+			if (!(fastest > most * float(substeps))) return substeps;
+			const int cap = 64 * std::max(1, int(std::lround(dt * 60.0f)));
+			return std::max(substeps, std::min(int(std::ceil(fastest / most)), cap));
+		}
+
 		// A group stepped this tick, in ascending entity id.
 		struct ActiveGroup {
 			ecs::Entity Group;
@@ -1605,7 +1645,8 @@ namespace engine::deform {
 			settings.Damping = bouncy && fixedLattice
 								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver, dt)
 								   : settingsRow.Damping;
-			// Under XPBD a Spring lattice keeps its own rebound (`Bounciness.hpp`).
+			// Under XPBD a Spring lattice takes no dashpot (`Bounciness.hpp`);
+			// its contact loss is set with the carried parts below.
 			const bool springDamped =
 				bouncy && springLattice && settingsRow.Solver == scene::ClothSolver::VBD;
 			DampSpringLinks(
@@ -1676,10 +1717,38 @@ namespace engine::deform {
 				if (colliders[c].Mass <= 0.0f) continue;
 				colliders[c].Carried = true;
 				const uint64_t id = colliderParts[c].Id;
+				// Its contact loss under XPBD: Bounciness set is the share of
+				// its way in the sheet gives back (P15). Under VBD the loss
+				// threw cups off the Spring tablecloth, in the substeps or on
+				// the speed told alone (cloth-remake.md S19), so VBD keeps its
+				// dashpot's floor.
+				if (bouncy && settings.Solver == SolverKind::XPBD) {
+					colliders[c].Bounce = std::clamp(settingsRow.Bounciness, 0.0f, 1.0f);
+					if (const auto way = state.Ways.find(id); way != state.Ways.end()) {
+						colliders[c].Approach = way->second.first;
+						colliders[c].Leaving = way->second.second;
+					}
+				}
 				auto found = run->Left.find(id);
 				if (found == run->Left.end() && (found = world.LeftSpeeds.find(id)) == world.LeftSpeeds.end())
 					continue;
 				colliders[c].Gained = physics::LinearVelocity(store, colliderParts[c]) - found->second;
+			}
+			const bool carrying = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
+				return c.Carried;
+			});
+			if (carrying && settings.Solver == SolverKind::XPBD) {
+				settings.Substeps = CarriedSubsteps(state.System, colliders, settings.Substeps, dt);
+				// The solver reads a particle's speed as its last substep's
+				// move, so a new substep length keeps the speed.
+				const float h = dt / float(settings.Substeps);
+				if (state.Substep > 0.0f && h != state.Substep) {
+					const float scale = h / state.Substep;
+					ParticleSystem &system = state.System;
+					for (size_t i = 0; i < system.Positions.size() && i < system.Previous.size(); ++i)
+						system.Previous[i] =
+							system.Positions[i] - (system.Positions[i] - system.Previous[i]) * scale;
+				}
 			}
 			detail::AppendDeformColliders(
 				store, group, entry.ColliderGroup, state.LastColliderFrames, colliders

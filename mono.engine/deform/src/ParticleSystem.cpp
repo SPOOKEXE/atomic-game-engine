@@ -361,6 +361,12 @@ namespace engine::deform {
 		if (settings.StretchLimit > 0.0f) StepStart = Positions;
 		ShoveDrift.assign(colliders.size(), Vector3());
 		TurnDrift.assign(colliders.size(), Vector3());
+		Approaches.resize(colliders.size());
+		Leavings.resize(colliders.size());
+		for (size_t c = 0; c < colliders.size(); ++c) {
+			Approaches[c] = colliders[c].Approach;
+			Leavings[c] = colliders[c].Leaving ? 1 : 0;
+		}
 		Told.assign(colliders.size(), Vector3());
 		ToldTurns.assign(colliders.size(), Vector3());
 		GroundShoves.clear();
@@ -432,7 +438,10 @@ namespace engine::deform {
 				SubstepDescent(h, settings, moving, from, to, planes);
 			else
 				Substep(h, settings, moving, from, to);
-			if (pushable) CarryShapes(moving, carried, carriedTurns, path, overlaps, carries);
+			if (pushable)
+				CarryShapes(
+					moving, carried, carriedTurns, path, overlaps, carries, h, 1.0f / float(substeps)
+				);
 			if (settings.StretchLimit > 0.0f) {
 				if (pushable) {
 					held = ColliderShoves;
@@ -615,7 +624,9 @@ namespace engine::deform {
 		std::span<const Vector3> carriedTurns,
 		std::span<const Vector3> path,
 		std::span<const float> overlaps,
-		std::span<const uint8_t> carries
+		std::span<const uint8_t> carries,
+		float h,
+		float share
 	) {
 		for (size_t c = 0; c < colliders.size(); ++c) {
 			const Collider &collider = colliders[c];
@@ -638,12 +649,49 @@ namespace engine::deform {
 				if (collider.Turns)
 					turned = carriedTurns[c] + (turned - carriedTurns[c]) * (1.0f - cleared / length);
 			}
+			if (carries[c] && collider.Bounce >= 0.0f)
+				LoseContact(collider, c, carried[c], path[c], pushed, moved, h, share);
 			ShoveDrift[c] = moved;
 			TurnDrift[c] = turned;
 			if (carries[c]) continue;
 			Told[c] = Told[c] + moved;
 			ToldTurns[c] = ToldTurns[c] + turned;
 		}
+	}
+
+	void ParticleSystem::LoseContact(
+		const Collider &collider,
+		size_t c,
+		const Vector3 &carried,
+		const Vector3 &path,
+		const Vector3 &pushed,
+		Vector3 &moved,
+		float h,
+		float share
+	) {
+		if (!(ParticleLength(pushed) > 1e-9f) || !(h > 0.0f)) return;
+		// Its own path this substep, which the drift is on top of.
+		const Vector3 own =
+			(collider.From ? collider.Frame.Position - collider.From->Position : Vector3()) * share + path;
+		// Going against this substep's push as it began: on its way in, the
+		// fastest since it last went back out.
+		Vector3 &approach = Approaches[c];
+		const Vector3 in = (carried + own) / h;
+		if (-in.Dot(pushed) > 0.0f && (Leavings[c] != 0 || in.MagnitudeSquared() > approach.MagnitudeSquared())) {
+			approach = in;
+			Leavings[c] = 0;
+		}
+		const float speed = ParticleLength(approach);
+		if (!(speed > 0.0f)) return;
+		const Vector3 back = approach / -speed;
+		const float keep = std::min(collider.Bounce, 1.0f);
+		// Of its speed back out past what it may keep, only what the contacts
+		// gave this substep is taken.
+		const float over = (moved + own).Dot(back) - keep * speed * h;
+		const float take = std::min(over, pushed.Dot(back));
+		if (take > 0.0f) moved = moved - back * take;
+		// Going back out, it is leaving: its next way in is a new one.
+		if ((moved + own).Dot(back) > 0.0f) Leavings[c] = 1;
 	}
 
 	void ParticleSystem::KeepStopping(

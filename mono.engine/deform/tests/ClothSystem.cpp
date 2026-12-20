@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -2026,6 +2027,8 @@ namespace {
 	// and where it lies 5 seconds later.
 	struct Heap {
 		std::array<core::Vector3, 6> Lay, At;
+		// The fastest brick 5 seconds after the heap was set down.
+		float Settled = 0.0f;
 	};
 
 	// Six bricks set down on a 6.5 stud sheet held on all four sides. A
@@ -2034,7 +2037,11 @@ namespace {
 	// on (S12 status).
 	// `bounciness` is the group's (below 0 unset).
 	Heap HeapOnTrampoline(
-		scene::ClothSolver solver, scene::ClothStretchMode mode, int rate, float bounciness = -1.0f
+		scene::ClothSolver solver,
+		scene::ClothStretchMode mode,
+		int rate,
+		float bounciness = -1.0f,
+		float strength = 100.0f
 	) {
 		ecs::Store store{"heap"};
 		ecs::Scheduler scheduler;
@@ -2064,7 +2071,7 @@ namespace {
 		if (mode == scene::ClothStretchMode::Spring) {
 			auto *tuning = store.GetMutable<scene::ClothLatticeTuning>(sheet);
 			tuning->StretchMode = mode;
-			tuning->StretchStrength = 100.0f;
+			tuning->StretchStrength = strength;
 		}
 		for (const scene::ClothEdge edge :
 			 {scene::ClothEdge::Top,
@@ -2091,8 +2098,12 @@ namespace {
 		for (int tick = 0; tick < rate * 5; ++tick)
 			scheduler.Tick(store, 1.0f / float(rate));
 		Heap heap;
-		for (size_t k = 0; k < 6; ++k)
+		for (size_t k = 0; k < 6; ++k) {
 			heap.Lay[k] = store.Get<scene::Transform>(bricks[k])->Frame.Position;
+			heap.Settled = std::max(
+				heap.Settled, std::sqrt(physics::LinearVelocity(store, bricks[k]).MagnitudeSquared())
+			);
+		}
 		for (int tick = 0; tick < rate * 5; ++tick)
 			scheduler.Tick(store, 1.0f / float(rate));
 		for (size_t k = 0; k < 6; ++k)
@@ -2121,7 +2132,10 @@ TEST_CASE("a heap at rest on a trampoline stays where it lies", "[deform][slow]"
 
 // The same on a taut Spring sheet, which carries the bricks through its
 // substeps (cloth-remake.md S12), at 60 ticks and a server's 30, at every
-// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14).
+// `Bounciness` a Spring sheet takes (unset, 0, 0.5, 1; S14). At 0 the heap is
+// still 5 seconds after it is set down (S19): under XPBD by the contact loss,
+// under VBD by its dashpot. Unset, the sheet bounces it at its own rebound
+// for longer.
 TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", "[deform][slow]") {
 	const scene::ClothSolver solver = GENERATE(scene::ClothSolver::XPBD, scene::ClothSolver::VBD);
 	const int rate = GENERATE(60, 30);
@@ -2130,7 +2144,10 @@ TEST_CASE("a heap at rest on a Spring trampoline stays where it lies", "[deform]
 		(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
 		<< " at " << rate << " ticks, Bounciness " << bounciness
 	);
-	CheckHeapStays(HeapOnTrampoline(solver, scene::ClothStretchMode::Spring, rate, bounciness));
+	const Heap heap = HeapOnTrampoline(solver, scene::ClothStretchMode::Spring, rate, bounciness);
+	CheckHeapStays(heap);
+	INFO("fastest brick 5 seconds on " << heap.Settled);
+	if (bounciness == 0.0f) CHECK(heap.Settled < 0.3f);
 }
 
 namespace {
@@ -2141,8 +2158,10 @@ namespace {
 		// heap's fastest brick in its last second.
 		float Stirring = 0.0f, Worst = 0.0f, Restless = 0.0f;
 		// Bricks that met the sheet falling at 5 studs/s or more, and those it
-		// threw back up at a fifth of that or more.
-		int Judged = 0, ThrownBack = 0;
+		// threw back up at a fifth of that or more; bricks that went through.
+		int Judged = 0, ThrownBack = 0, Through = 0;
+		// Seconds of the firing's ticks, for a probe's step cost.
+		double Firing = 0.0;
 	};
 
 	// ClothBench's trampoline: a 10 stud sheet of 30 by 30 particles held on
@@ -2154,15 +2173,14 @@ namespace {
 	// 60 ticks a second, and at a server's 30, where a brick falls twice as
 	// far into the sheet in a tick and the bench once read Brick28 1.07 under
 	// it before cloth had met it that tick.
-	// A Spring sheet is a taut, strong one, StretchStrength 1000, fired at
-	// with bricks at 10 to 60 studs/s, not the bench's 120: faster ones get
-	// through Spring sheets under both solvers (S12 status).
+	// A Spring sheet is a taut, strong one, StretchStrength 1000, which under
+	// XPBD takes more substeps while a brick moves fast (cloth-remake.md S19).
 	// `bounciness` is the group's (below 0 unset).
 	Fired FireAtTrampoline(
 		scene::ClothSolver solver, scene::ClothStretchMode mode, int hz, float bounciness = -1.0f
 	) {
 		const bool spring = mode == scene::ClothStretchMode::Spring;
-		const int fastest = spring ? 60 : 120;
+		const int fastest = 120;
 		const float dt = 1.0f / float(hz);
 		INFO(
 			(solver == scene::ClothSolver::VBD ? "VBD" : "XPBD")
@@ -2263,9 +2281,9 @@ namespace {
 		for (size_t i = 0; i < hung.size(); ++i)
 			stirring = std::max(stirring, std::sqrt((after[i] - hung[i]).MagnitudeSquared()) * float(hz));
 
-		// A carried heap rings on a Spring sheet under XPBD: fired at with the
-		// bench's bricks, its fastest still goes 2.0 studs/s 5 seconds after it
-		// is set down at 60 ticks, 1.0 after 10 and 0.46 after 15 (S12 status).
+		// A Spring sheet bounces a heap set down on it at its own rebound,
+		// which a lower Bounciness takes out (S19); it is judged after 20
+		// seconds.
 		const int FIRING = hz * 8, SETTLING = hz * (spring ? 20 : 5), HEAP = 12;
 		// The fastest any part of the heap went in the last second.
 		float restless = 0.0f;
@@ -2294,7 +2312,10 @@ namespace {
 						),
 						core::Vector3()
 					);
+			const auto began = std::chrono::steady_clock::now();
 			scheduler.Tick(store, dt);
+			if (tick < FIRING)
+				fired.Firing += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
 			const auto particles = deform::ParticlesOf(store, sheet);
 			if (!particles) continue;
 			const std::vector<core::Vector3> p(particles->Positions.begin(), particles->Positions.end());
@@ -2344,6 +2365,7 @@ namespace {
 			if (brick.Number <= made - HEAP) tally(brick);
 		fired.Worst = worst;
 		fired.Restless = restless;
+		fired.Through = through;
 		INFO(
 			"largest stretch " << worst << ", heap's fastest " << restless << ", " << fired.ThrownBack
 							   << " of " << fired.Judged << " thrown back"
@@ -2410,9 +2432,10 @@ TEST_CASE(
 }
 
 // Expected to fail (cloth-remake.md S13, S19): VBD never lets a brick through
-// the Spring sheet and throws back all 32 that meet it falling, but the
-// heap's fastest brick still goes 3.8 studs/s 20 seconds after it is set down
-// at 60 ticks (2.5 at 30).
+// the Spring sheet at 10 to 120 studs/s, but throws back 28 to 31 of the 31
+// or 32 that meet it falling, and 20 seconds after the heap is set down its
+// fastest brick goes 0.42 studs/s at 60 ticks unset and 2.0 to 2.7 at
+// Bounciness 1.
 TEST_CASE(
 	"bricks fired into a Spring trampoline under VBD from all sides never pass through and are thrown back",
 	"[deform][slow][!mayfail]"
@@ -2422,6 +2445,56 @@ TEST_CASE(
 	CheckThrownBack(
 		FireAtTrampoline(scene::ClothSolver::VBD, scene::ClothStretchMode::Spring, hz, bounciness), bounciness
 	);
+}
+
+// S19's probe (cloth-remake.md): the Spring trampoline under one solver
+// (`MONO_TRAMPOLINE_SOLVER` XPBD or VBD, XPBD by default) at one rate
+// (`MONO_TRAMPOLINE_RATE`, 60 by default) and `MONO_TRAMPOLINE_BOUNCINESS`
+// when set, then the Spring heap at StretchStrength 10 and 100. Hidden: it
+// prints readings; its checks are the kept cases'.
+TEST_CASE("trampoline probe: Spring bricks and heaps by solver and rate", "[.][trampoline-probe]") {
+	const char *named = std::getenv("MONO_TRAMPOLINE_SOLVER");
+	const scene::ClothSolver solver =
+		named != nullptr && std::string(named) == "VBD" ? scene::ClothSolver::VBD : scene::ClothSolver::XPBD;
+	const char *rated = std::getenv("MONO_TRAMPOLINE_RATE");
+	const int hz = rated != nullptr ? std::atoi(rated) : 60;
+	const char *bouncy = std::getenv("MONO_TRAMPOLINE_BOUNCINESS");
+	const float bounciness = bouncy != nullptr ? float(std::atof(bouncy)) : -1.0f;
+	if (std::getenv("MONO_TRAMPOLINE_HEAP_ONLY") == nullptr) {
+		const Fired fired = FireAtTrampoline(solver, scene::ClothStretchMode::Spring, hz, bounciness);
+		std::printf(
+			"| fired | %s | %d | %g | through %d | stretch %.3f | heap %.3f | back %d of %d | step %.0f us |\n",
+			named != nullptr ? named : "XPBD",
+			hz,
+			double(bounciness),
+			fired.Through,
+			double(fired.Worst),
+			double(fired.Restless),
+			fired.ThrownBack,
+			fired.Judged,
+			fired.Firing / double(hz * 8) * 1e6
+		);
+		std::fflush(stdout);
+	}
+	for (const float strength : {10.0f, 100.0f}) {
+		const Heap heap = HeapOnTrampoline(solver, scene::ClothStretchMode::Spring, hz, bounciness, strength);
+		float moved = 0.0f, lowest = INFINITY;
+		for (size_t k = 0; k < 6; ++k) {
+			moved = std::max(moved, std::sqrt((heap.At[k] - heap.Lay[k]).MagnitudeSquared()));
+			lowest = std::min(lowest, heap.At[k].Y);
+		}
+		std::printf(
+			"| heap | %s | %d | %g | strength %g | fastest at 5 s %.3f | moved %.4f | lowest %.2f |\n",
+			named != nullptr ? named : "XPBD",
+			hz,
+			double(bounciness),
+			double(strength),
+			double(heap.Settled),
+			double(moved),
+			double(lowest)
+		);
+		std::fflush(stdout);
+	}
 }
 
 TEST_CASE("a device is given cloth only while it offers, and only cloth nothing else needs", "[deform]") {
@@ -3271,18 +3344,19 @@ TEST_CASE("a ball thrown into an elastic sheet makes no energy under VBD", "[def
 	CheckFling(scene::ClothSolver::VBD, true, false);
 }
 
-// P14 at Bounciness 1 and what P15 is left on one solver (cloth-remake.md
-// S14): P14's sheet at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60 and 30
-// ticks, a ball thrown at 15 and 40 studs/s. Bounciness 1 brings it back at
-// 0.7 of its speed or more, stretching the sheet to twice its rest or more at
-// 15; a higher Bounciness never slower; and at 15 within 0.03 of Bounciness
-// held to what the sheet takes: under VBD `SPRING_FLOOR` (0.5) to its own
-// rebound, under XPBD only its own (`Bounciness.hpp`). Every throw is held
-// with its edges within 0.001 and makes no energy (P13).
+// P14 and what P15 is on one solver (cloth-remake.md S14, S19): P14's sheet
+// at Bounciness 0, 0.25, 0.5, 0.75 and 1, at 60 and 30 ticks, a ball thrown
+// at 15 and 40 studs/s. Bounciness 1 brings it back at 0.7 of its speed or
+// more, stretching the sheet to twice its rest or more at 15; a higher
+// Bounciness never slower; and at 15 within 0.03 of Bounciness held to what
+// the sheet takes: under XPBD its contact loss, from 0 (P15, 0.05 or less at
+// both speeds) to its own rebound; under VBD its dashpot, `SPRING_FLOOR`
+// (0.5) to its own rebound. Every throw is held with its edges within 0.001
+// and makes no energy (P13).
 namespace {
 	void CheckSpringBounciness(scene::ClothSolver solver) {
 		const bool vbd = solver == scene::ClothSolver::VBD;
-		const float low = vbd ? 0.5f : 0.843f, high = vbd ? 0.708f : 0.843f;
+		const float low = vbd ? 0.5f : 0.0f, high = vbd ? 0.708f : 0.843f;
 		for (const int rate : {60, 30})
 			for (const float speed : {15.0f, 40.0f}) {
 				float last = 0.0f;
@@ -3303,6 +3377,7 @@ namespace {
 						CHECK(rebound >= 0.7f);
 						if (speed < 20.0f) CHECK(flung.Stretch >= 2.0f);
 					}
+					if (bounciness == 0.0f && !vbd) CHECK(rebound <= 0.05f);
 					if (speed < 20.0f) CHECK(std::abs(rebound - std::clamp(bounciness, low, high)) <= 0.03f);
 					CHECK(rebound >= last);
 					CHECK_FALSE(flung.Through);
@@ -3316,7 +3391,7 @@ namespace {
 }
 
 TEST_CASE(
-	"under XPBD a Spring sheet throws a ball back at its own rebound at any Bounciness", "[deform][slow]"
+	"a Spring sheet's Bounciness is how fast a ball thrown into it comes back under XPBD", "[deform][slow]"
 ) {
 	CheckSpringBounciness(scene::ClothSolver::XPBD);
 }

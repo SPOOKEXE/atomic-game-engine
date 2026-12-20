@@ -6,9 +6,12 @@
 // on ClothBench's catch net (S10); on a Spring lattice under VBD, the damping
 // ratio of a dashpot on each link that gives it on P14's elastic sheet (S14),
 // since no `Damping` stops that sheet's springs throwing the ball back (U19).
-// Under XPBD a Spring lattice keeps its own rebound: a dashpot strong enough
-// to change it slows XPBD's links taking back their stretch, so bricks pass
-// through a stiff sheet and a heap walks on it (S14).
+// Under XPBD a Spring lattice takes no dashpot: one strong enough to change
+// its rebound slows XPBD's links taking back their stretch, so bricks pass
+// through a stiff sheet and a heap walks on it (S14). Its contact loss
+// (`Collider::Bounce`, S19) gives a part it pushes back at most `Bounciness`
+// of the speed it came in at instead. Under VBD that loss threw cups off the
+// Spring tablecloth, so VBD keeps the dashpot and its floor.
 //
 // The `Damping` tables are `just cloth-bounce-sweep`'s readings at `WindDrag` 1
 // and the net's other settings, read backwards: one a solver, since VBD comes
@@ -143,7 +146,8 @@ namespace engine::deform::detail {
 		{0.708f, 0.0f},
 	};
 
-	// The lowest `Bounciness` a Spring lattice takes: any lower is held to it.
+	// The lowest `Bounciness` a Spring lattice takes under VBD: any lower is
+	// held to it.
 	inline constexpr float SPRING_FLOOR = 0.5f;
 
 	// The damping ratio of a VBD Spring lattice's link dashpots that gives

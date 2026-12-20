@@ -97,20 +97,24 @@ from the same inputs.
   into its net comes back` holds them within 0.03 at 60 and 30 ticks. Below 0
   it is unset and the row's `Damping` steps as typed, to the bit.
 - A change that moves P14's Spring sheet's rebound with `Bounciness.hpp`'s
-  Spring table left as it was, or that lowers `SPRING_FLOOR` or damps an XPBD
-  Spring lattice, without the Spring rest cases (tipped brick, heap,
-  tablecloth, trampolines, each over `Bounciness` unset, 0, 0.5 and 1) run
-  again. Under VBD a set `Bounciness` puts a dashpot on each Spring lattice
-  link (`ParticleSystem::LinkDampings`, a damping ratio from that table, held
-  to 0.5 and up) and steps a group of only Spring lattices at 1.5 times its
-  substeps; a stronger dashpot throws cups off the Spring tablecloth. Under
-  XPBD a Spring lattice keeps its own rebound: a dashpot that changes it lets
-  bricks through the Spring trampoline, and any change to the link pass tips
-  the XPBD Spring heap's walk (0.07 of its 0.08 unset) over. The table is the
-  hidden `fling probe: P14's sheet by tick rate and speed` readings, held by
-  the `[slow]` cases `a Spring sheet's Bounciness is how fast a ball thrown
-  into it comes back under VBD` and `under XPBD a Spring sheet throws a ball
-  back at its own rebound at any Bounciness`. XPBD still solves a set
+  Spring table left as it was, or that lowers `SPRING_FLOOR`, damps an XPBD
+  Spring lattice or changes the contact loss, without the Spring rest cases
+  (tipped brick, heap, tablecloth, trampolines, each over `Bounciness` unset,
+  0, 0.5 and 1) run again. Under XPBD a set `Bounciness` on a group of only
+  Spring lattices gives a carried part back at most that share of the
+  velocity it came in at (`Collider::Bounce`, `ParticleSystem::LoseContact`,
+  cloth-remake.md S19), taking only speed its contacts give each substep,
+  never a place; the dead catch (P15) is that loss. XPBD Spring lattices take
+  no dashpot: one that changes the rebound lets bricks through the Spring
+  trampoline and walks the XPBD Spring heap. Under VBD a set `Bounciness`
+  puts a dashpot on each Spring lattice link (`ParticleSystem::LinkDampings`,
+  a damping ratio from that table, held to 0.5 and up) and steps a group of
+  only Spring lattices at 1.5 times its substeps; a stronger dashpot, or the
+  contact loss in its substeps or on the speed told, throws cups off the
+  Spring tablecloth. The table is
+  the hidden `fling probe: P14's sheet by tick rate and speed` readings, held
+  by the `[slow]` cases `a Spring sheet's Bounciness is how fast a ball thrown
+  into it comes back under VBD` and `... under XPBD`. XPBD still solves a set
   `LinkDampings` in the link's own update, in `LinkBatches` and one by one
   alike to the bit; VBD adds it to its Rayleigh damping. Unset, it is empty
   and nothing reads it. A step capture appends it only when set, so unset
@@ -127,7 +131,13 @@ from the same inputs.
   descent pushing the part against its inertia, and the Spring tablecloth case
   holds the cups to it. MeshCloth keeps the old coupling. Both solvers carry
   (S13): VBD not carried tells a part its contacts' average over the step, not
-  its end speed, and a free sheet then gains momentum.
+  its end speed, and a free sheet then gains momentum. Under XPBD a carried
+  group takes more substeps while a part under four cells across moves over a
+  fifth of a cell a substep (`CarriedSubsteps`, S19), its particles' last
+  substep's move scaled to the new length; without it the links drag a
+  stretched cell through a fast brick. Raised for a ball on an elastic sheet,
+  or for the sheet's own fast particles, XPBD's carry makes energy, and under
+  VBD more substeps let bricks through, so neither takes it.
 - A setting the device's solver lacks, with no line for it in `DeviceMaySolve`
   (`ClothSystem.cpp`). The GPU would draw that cloth as if the setting were off.
 - Anything in the simulation that reads what a device returned. It is frames old

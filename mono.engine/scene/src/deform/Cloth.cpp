@@ -169,12 +169,13 @@ namespace engine::scene {
 			 "Share of its speed a ball thrown into the cloth at 15 metres per second comes back with, 0 "
 			 "to 1, by measured tables. With a Fixed lattice it replaces Damping, which reaches about 0.03 "
 			 "to 0.17 under XPBD and 0.08 to 0.27 under VBD at 60 ticks a second, 0.03 to 0.15 and 0.08 "
-			 "to 0.22 at 30. On Spring lattices under VBD it damps each "
-			 "link's stretching, reaching about 0.50 to 0.71, and VBD then takes 1.5 times the Substeps; "
-			 "it goes no lower, since a stronger damping throws cups off a stiff Spring cloth. Under XPBD "
-			 "a Spring lattice keeps its own rebound, since damping it lets bricks through a stiff sheet. "
-			 "A value past those ends is held to them; low values slow every motion of the cloth. Below "
-			 "0, unset: Damping is used as typed and links are not damped."},
+			 "to 0.22 at 30. Under XPBD a group of only Spring lattices that pushes parts gives a part "
+			 "back at most this share of the speed it came in at, from 0 up to the sheet's own rebound "
+			 "(about 0.84). On Spring lattices under VBD it damps each link's stretching, reaching about "
+			 "0.50 to 0.71, and VBD then takes 1.5 times the Substeps; it goes no lower, since a deader "
+			 "Spring cloth throws cups off it under VBD. A value past those ends is held to them; low "
+			 "values slow every motion of a Fixed cloth. Below 0, unset: Damping is used as typed, links "
+			 "are not damped and a Spring sheet gives back what its springs do."},
 			{"Thickness", "Distance kept from parts and, with SelfCollision, from itself, in metres."},
 			{"Friction", "Friction against what the cloth touches, 0 to 1."},
 			{"Substeps", "Solver substeps each 1/60 s, 1 to 64, whatever the tick rate."},
