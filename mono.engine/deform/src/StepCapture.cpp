@@ -19,6 +19,8 @@ namespace engine::deform {
 			using Plain = std::remove_cvref_t<Value>;
 			if constexpr (std::is_same_v<Plain, Link>) {
 				archive(value.A, value.B, value.Rest, value.Compliance, value.Kind, value.Torn);
+			} else if constexpr (std::is_same_v<Plain, LinkCap>) {
+				archive(value.Knee, value.Compliance);
 			} else if constexpr (std::is_same_v<Plain, Anchor>) {
 				archive(value.Particle, value.Target, value.Strength, value.From);
 			} else if constexpr (std::is_same_v<Plain, Volume>) {
@@ -150,6 +152,7 @@ namespace engine::deform {
 		to.Accelerations = from.Accelerations;
 		to.Collides = from.Collides;
 		to.LinkDampings = from.LinkDampings;
+		to.LinkCaps = from.LinkCaps;
 		to.Dropped = from.Dropped;
 		to.Pieces = from.Pieces;
 		to.PieceCount = from.PieceCount;
@@ -169,9 +172,10 @@ namespace engine::deform {
 			StepReader read(path);
 			read(input.Delta, input.Solve, input.Colliders, input.System);
 			// Last and only when set, so a step without them keeps its bytes:
-			// the dampings, then the dropped particles after them.
+			// the dampings, then the dropped particles, then the caps.
 			if (read.More()) read(input.System.LinkDampings);
 			if (read.More()) read(input.System.Dropped);
+			if (read.More()) read(input.System.LinkCaps);
 			// Pieces are not archived: a cloth's are found again from its
 			// links, so a replayed tear finds them as the step did.
 			if (input.Solve.TearLattice) input.System.FindPieces();
@@ -217,8 +221,10 @@ namespace engine::deform::detail {
 			CaptureDirectory() / (name + "." + std::to_string(owner.Id) + "." + place + ".step")
 		);
 		write(dt, settings, std::vector<Collider>(colliders.begin(), colliders.end()), system);
-		if (!system.LinkDampings.empty() || !system.Dropped.empty()) write(system.LinkDampings);
-		if (!system.Dropped.empty()) write(system.Dropped);
+		const bool capped = !system.LinkCaps.empty(), dropped = capped || !system.Dropped.empty();
+		if (dropped || !system.LinkDampings.empty()) write(system.LinkDampings);
+		if (dropped) write(system.Dropped);
+		if (capped) write(system.LinkCaps);
 	}
 #else
 	void WriteStep(

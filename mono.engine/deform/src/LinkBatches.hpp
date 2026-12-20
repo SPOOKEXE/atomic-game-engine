@@ -88,6 +88,12 @@ namespace engine::deform::detail {
 		void Tether(std::vector<Place4> &places, uint32_t share) {
 			Tether(places, Of(share));
 		}
+		// One pass over links that only pull, past their rest, with a
+		// compliance: the elastic caps (`ParticleSystem::LinkCaps`), followed
+		// as tethers with each cap's knee for rest. `Begin` readies them.
+		void Cap(std::vector<Place4> &places) {
+			Cap(places, Batches);
+		}
 
 		// Zeroes every pull, for passes that hold links within `1 + limit` of
 		// their rest.
@@ -121,6 +127,7 @@ namespace engine::deform::detail {
 			std::span<const Lanes> gammas
 		);
 		static void Tether(std::vector<Place4> &places, std::span<Batch> batches);
+		static void Cap(std::vector<Place4> &places, std::span<Batch> batches);
 		std::span<Batch> Of(uint32_t share) {
 			return std::span(Batches).subspan(ShareStart[share], ShareStart[share + 1] - ShareStart[share]);
 		}
@@ -156,8 +163,8 @@ namespace engine::deform::detail {
 		// that no link or tether joins and that are each worth a worker's while.
 		void Ready(const ParticleSystem &system, std::span<const float> weights);
 
-		LinkBatches Links, Tethers, Limited;
-		bool LinksReady = false, TethersReady = false;
+		LinkBatches Links, Tethers, Limited, Caps;
+		bool LinksReady = false, TethersReady = false, CapsReady = false;
 		std::vector<Place4> Places;
 		// Each particle's place as the substep began, for damped links.
 		std::vector<Place4> Before;

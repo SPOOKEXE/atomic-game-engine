@@ -75,6 +75,8 @@ namespace engine::deform {
 			// What `Tune` last gave its links; Tuned is false until the first.
 			LatticeMaterial Material;
 			scene::ClothStretchMode Mode = scene::ClothStretchMode::Fixed;
+			// The MaxStretch its links' caps were last set from.
+			float MaxStretch = 0.0f;
 			bool Tuned = false;
 		};
 
@@ -213,6 +215,16 @@ namespace engine::deform {
 			return scene::TargetFrameOf(store, target);
 		}
 
+		// What a lattice steps with: its own settings or its fabric's
+		// (`scene::ClothMaterialOf`), the defaults for a missing row.
+		scene::ClothMaterial MaterialOf(const ecs::Store &store, ecs::Entity lattice) {
+			const auto *row = store.Get<scene::ClothLattice>(lattice);
+			const auto *tuning = store.Get<scene::ClothLatticeTuning>(lattice);
+			return scene::ClothMaterialOf(
+				row ? *row : scene::ClothLattice{}, tuning ? *tuning : scene::ClothLatticeTuning{}
+			);
+		}
+
 		// What a group's cloth is built from. With `moved`, what it will be
 		// once every lattice has moved that far.
 		uint64_t SignatureOf(
@@ -269,8 +281,9 @@ namespace engine::deform {
 				shape.Height = authored.Height;
 				shape.Frame = authored.Origin;
 				shape.Mass = authored.Mass;
-				shape.Elasticity = authored.Elasticity;
-				shape.Rigidity = authored.Rigidity;
+				const scene::ClothMaterial material = MaterialOf(store, e);
+				shape.Elasticity = material.Elasticity;
+				shape.Rigidity = material.Rigidity;
 				const size_t firstLink = state.System.Links.size();
 				LatticeSlot slot;
 				slot.Entity = e;
@@ -389,9 +402,9 @@ namespace engine::deform {
 			held.erase(std::unique(held.begin(), held.end()), held.end());
 			float slack = 0.0f;
 			for (const LatticeSlot &slot : state.Lattices)
-				if (slot.Mode == scene::ClothStretchMode::Fixed)
-					if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity))
-						slack = std::max(slack, TetherSlack(row->Elasticity));
+				if (slot.Mode == scene::ClothStretchMode::Fixed &&
+					store.Has<scene::ClothLattice>(slot.Entity))
+					slack = std::max(slack, TetherSlack(MaterialOf(store, slot.Entity).Elasticity));
 			state.System.Tether(held, slack, state.Sewn);
 			UntetherSprings(state);
 		}
@@ -405,6 +418,21 @@ namespace engine::deform {
 			for (const auto &[particle, mass] : state.Pinned)
 				pins.push_back({particle, state.System.Positions[particle]});
 			return pins;
+		}
+
+		// Gives each link of a lattice with a MaxStretch its elastic cap
+		// (`ElasticCap`) from its rest and compliance as `Tune` left them,
+		// or leaves `LinkCaps` empty when no lattice has one, so a group
+		// without steps to the same bits.
+		void CapSpringLinks(GroupState &state) {
+			ParticleSystem &system = state.System;
+			system.LinkCaps.clear();
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (!(slot.MaxStretch > 1.0f)) continue;
+				if (system.LinkCaps.empty()) system.LinkCaps.assign(system.Links.size(), {});
+				for (uint32_t l = slot.Grid.FirstLink; l < slot.Grid.EndLink; ++l)
+					system.LinkCaps[l] = ElasticCap(system.Links[l], slot.MaxStretch);
+			}
 		}
 
 		// Gives each lattice's links the rest lengths and compliances its
@@ -423,46 +451,55 @@ namespace engine::deform {
 		// the sheet back to its own size when its pins come back.
 		void Tune(const ecs::Store &store, GroupState &state) {
 			const std::vector<LatticePin> pins = PinsOf(state);
-			bool retether = false;
+			bool retether = false, recap = false;
 			for (LatticeSlot &slot : state.Lattices) {
 				const scene::ClothLattice *row = store.Get<scene::ClothLattice>(slot.Entity);
 				if (row == nullptr) continue;
 				const scene::ClothLatticeTuning *found = store.Get<scene::ClothLatticeTuning>(slot.Entity);
 				const scene::ClothLatticeTuning tuning = found ? *found : scene::ClothLatticeTuning{};
+				const scene::ClothMaterial authored = scene::ClothMaterialOf(*row, tuning);
+				const scene::ClothStretchMode mode = authored.StretchMode;
 				const deform::Lattice &grid = slot.Grid;
 				const float width =
 					tuning.CellWidth > 0.0f ? tuning.CellWidth : row->Width / float(grid.Columns - 1);
 				const float height =
 					tuning.CellHeight > 0.0f ? tuning.CellHeight : row->Height / float(grid.Rows - 1);
 				const size_t count = size_t(grid.Columns) * grid.Rows;
-				const core::Vector2 stretch = tuning.StretchMode == scene::ClothStretchMode::Spring
+				const core::Vector2 stretch = mode == scene::ClothStretchMode::Spring
 												  ? PinnedStretch(grid, pins, width, height)
 												  : core::Vector2(1.0f, 1.0f);
 				const LatticeMaterial material =
-					tuning.StretchMode == scene::ClothStretchMode::Spring
+					mode == scene::ClothStretchMode::Spring
 						? SpringMaterial(
 							  width * stretch.X,
 							  height * stretch.Y,
 							  count,
 							  row->Mass,
-							  tuning.StretchStrength,
+							  authored.StretchStrength,
 							  tuning.ShearStrength,
 							  tuning.BendStrength
 						  )
-						: FixedMaterial(width, height, count, row->Mass, row->Elasticity, row->Rigidity);
-				if (slot.Tuned && material == slot.Material && tuning.StretchMode == slot.Mode) continue;
-				const bool resized = material.CellWidth != slot.Material.CellWidth ||
-									 material.CellHeight != slot.Material.CellHeight;
-				if (!slot.Tuned || tuning.StretchMode != slot.Mode ||
-					(resized && tuning.StretchMode == scene::ClothStretchMode::Fixed))
+						: FixedMaterial(
+							  width, height, count, row->Mass, authored.Elasticity, authored.Rigidity
+						  );
+				const float most = mode == scene::ClothStretchMode::Spring ? authored.MaxStretch : 0.0f;
+				if (slot.Tuned && material == slot.Material && mode == slot.Mode && most == slot.MaxStretch)
+					continue;
+				// A Fixed lattice's tethers are loose by its Elasticity, which
+				// only a fabric changes without a rebuild.
+				if (!slot.Tuned || mode != slot.Mode ||
+					(mode == scene::ClothStretchMode::Fixed && !(material == slot.Material)))
 					retether = true;
 				ApplyMaterial(state.System, grid, material);
 				++state.Tuned;
 				slot.Material = material;
-				slot.Mode = tuning.StretchMode;
+				slot.Mode = mode;
+				slot.MaxStretch = most;
 				slot.Tuned = true;
+				recap = true;
 			}
 			if (retether) Retether(store, state);
+			if (recap) CapSpringLinks(state);
 		}
 
 		// Which particles colliders push: empty (all of them) unless a lattice
@@ -902,6 +939,8 @@ namespace engine::deform {
 				return false;
 			// The device has no dashpot on links (a Spring lattice's Bounciness).
 			if (!state.System.LinkDampings.empty()) return false;
+			// The device has no elastic cap (a Spring lattice's MaxStretch).
+			if (!state.System.LinkCaps.empty()) return false;
 			// The device draws every particle's sphere; a dropped one shows none.
 			if (!state.System.Dropped.empty()) return false;
 			// Unrolled UVs follow the particles each draw; the device writes positions only.
@@ -958,11 +997,25 @@ namespace engine::deform {
 		// 1 among its lattices, or 0 when none tears.
 		float TearStretchOf(const ecs::Store &store, const GroupState &state) {
 			float tear = 0.0f;
-			for (const LatticeSlot &slot : state.Lattices)
-				if (const auto *row = store.Get<scene::ClothLattice>(slot.Entity);
-					row && row->TearStretch > 1.0f)
-					tear = tear == 0.0f ? row->TearStretch : std::min(tear, row->TearStretch);
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (!store.Has<scene::ClothLattice>(slot.Entity)) continue;
+				const float own = MaterialOf(store, slot.Entity).TearStretch;
+				if (own > 1.0f) tear = tear == 0.0f ? own : std::min(tear, own);
+			}
 			return tear;
+		}
+
+		// The Bounciness a group steps by: its own when set, else the lowest
+		// its lattices' fabrics give, else unset (below 0).
+		float BouncinessOf(const ecs::Store &store, const GroupState &state, const scene::ClothGroup &row) {
+			if (row.Bounciness >= 0.0f) return row.Bounciness;
+			float bounciness = -1.0f;
+			for (const LatticeSlot &slot : state.Lattices) {
+				if (!store.Has<scene::ClothLatticeTuning>(slot.Entity)) continue;
+				const float fabric = MaterialOf(store, slot.Entity).Bounciness;
+				if (fabric >= 0.0f) bounciness = bounciness < 0.0f ? fabric : std::min(bounciness, fabric);
+			}
+			return bounciness;
 		}
 	}
 
@@ -1024,7 +1077,9 @@ namespace engine::deform {
 		// times its rest slides over it. A wider part needs wider stretch. More
 		// substeps for a ball on an elastic sheet make energy, and for the
 		// sheet's own fast particles too (Tried and rejected).
-		int CarriedSubsteps(const ParticleSystem &system, std::span<const Collider> colliders, int substeps, float dt) {
+		int CarriedSubsteps(
+			const ParticleSystem &system, std::span<const Collider> colliders, int substeps, float dt
+		) {
 			float cell = INFINITY;
 			for (const Link &link : system.Links)
 				if (link.Kind == LinkKind::Stretch) cell = std::min(cell, link.Rest);
@@ -1036,7 +1091,8 @@ namespace engine::deform {
 									   ? std::min({collider.Size.X, collider.Size.Y, collider.Size.Z})
 									   : collider.Size.X;
 				if (half < cell * 2.0f)
-					fastest = std::max(fastest, (collider.Frame.Position - collider.From->Position).Magnitude());
+					fastest =
+						std::max(fastest, (collider.Frame.Position - collider.From->Position).Magnitude());
 			}
 			const float most = cell * 0.2f;
 			if (!(fastest > most * float(substeps))) return substeps;
@@ -1637,21 +1693,20 @@ namespace engine::deform {
 			// the table for the step's rate (S10, S15), and under VBD puts a
 			// dashpot on each Spring lattice's links (cloth-remake.md S14),
 			// the row's Damping then as typed.
-			const bool bouncy = settingsRow.Bounciness >= 0.0f;
+			const float bounciness = BouncinessOf(store, state, settingsRow);
+			const bool bouncy = bounciness >= 0.0f;
 			Settings settings;
 			settings.Gravity = settingsRow.Gravity;
 			settings.Wind = settingsRow.Wind;
 			settings.WindDrag = settingsRow.WindDrag;
 			settings.Damping = bouncy && fixedLattice
-								   ? detail::BouncinessDamping(settingsRow.Bounciness, settingsRow.Solver, dt)
+								   ? detail::BouncinessDamping(bounciness, settingsRow.Solver, dt)
 								   : settingsRow.Damping;
 			// Under XPBD a Spring lattice takes no dashpot (`Bounciness.hpp`);
 			// its contact loss is set with the carried parts below.
 			const bool springDamped =
 				bouncy && springLattice && settingsRow.Solver == scene::ClothSolver::VBD;
-			DampSpringLinks(
-				state, springDamped ? detail::BouncinessDampingRatio(settingsRow.Bounciness) : 0.0f
-			);
+			DampSpringLinks(state, springDamped ? detail::BouncinessDampingRatio(bounciness) : 0.0f);
 			settings.Thickness = settingsRow.Thickness;
 			settings.Friction = settingsRow.Friction;
 			// VBD's step damps an elastic sheet by its length (U20), so a set
@@ -1673,12 +1728,14 @@ namespace engine::deform {
 			// Cloth that tears must get past it, and Spring cloth is its springs.
 			if (settingsRow.PushParts && tear == 0.0f)
 				for (const LatticeSlot &slot : state.Lattices) {
-					const auto *row = store.Get<scene::ClothLattice>(slot.Entity);
-					if (row == nullptr || slot.Mode == scene::ClothStretchMode::Spring) {
+					if (!store.Has<scene::ClothLattice>(slot.Entity) ||
+						slot.Mode == scene::ClothStretchMode::Spring) {
 						settings.StretchLimit = 0.0f;
 						break;
 					}
-					settings.StretchLimit = std::max(settings.StretchLimit, StretchLimit(row->Elasticity));
+					settings.StretchLimit = std::max(
+						settings.StretchLimit, StretchLimit(MaterialOf(store, slot.Entity).Elasticity)
+					);
 				}
 
 			std::vector<Collider> colliders;
@@ -1723,7 +1780,7 @@ namespace engine::deform {
 				// the speed told alone (cloth-remake.md S19), so VBD keeps its
 				// dashpot's floor.
 				if (bouncy && settings.Solver == SolverKind::XPBD) {
-					colliders[c].Bounce = std::clamp(settingsRow.Bounciness, 0.0f, 1.0f);
+					colliders[c].Bounce = std::clamp(bounciness, 0.0f, 1.0f);
 					if (const auto way = state.Ways.find(id); way != state.Ways.end()) {
 						colliders[c].Approach = way->second.first;
 						colliders[c].Leaving = way->second.second;
@@ -1734,9 +1791,8 @@ namespace engine::deform {
 					continue;
 				colliders[c].Gained = physics::LinearVelocity(store, colliderParts[c]) - found->second;
 			}
-			const bool carrying = std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) {
-				return c.Carried;
-			});
+			const bool carrying =
+				std::any_of(colliders.begin(), colliders.end(), [](const Collider &c) { return c.Carried; });
 			if (carrying && settings.Solver == SolverKind::XPBD) {
 				settings.Substeps = CarriedSubsteps(state.System, colliders, settings.Substeps, dt);
 				// The solver reads a particle's speed as its last substep's

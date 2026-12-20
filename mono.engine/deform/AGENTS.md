@@ -119,6 +119,22 @@ from the same inputs.
   alike to the bit; VBD adds it to its Rayleigh damping. Unset, it is empty
   and nothing reads it. A step capture appends it only when set, so unset
   captures keep their bytes.
+- A change to the elastic cap (`ParticleSystem::LinkCaps`, `ElasticCap`) or to
+  a fabric's row (`scene::ClothMaterialOf`) without the `[slow]` cases `a
+  MaxStretch stops a thrown ball short of it and gives it back` and `a
+  never-tearing fabric takes every ball of the ladder and a Canvas only the
+  heaviest` run again. A Spring lattice's `MaxStretch` above 1 gives each of
+  its links a one-sided compliant pull from half way to it (`CAP_KNEE`), at
+  `CAP_SHARE` of the link's own compliance: XPBD solves it after the links as
+  a tether with a compliance, VBD adds it as an energy, and the meter counts
+  it in the link's elastic store. A stiffer cap (`CAP_SHARE` 0.1) blew up
+  under XPBD at 60 ticks in the lab, and a later knee (0.75) let links past
+  `MaxStretch`. Unset, `LinkCaps` is empty, nothing reads it and a capture
+  does not write it. A `Fabric` other than `Custom` is read through, as a
+  part's `Material` is unless its `PhysicsProperties` are `Custom`: the
+  lattice steps by the fabric's row in place of its own typed settings,
+  writing none of them, and gives its group a `Bounciness` while the group's
+  own is unset (the lowest of its fabrics').
 - A pushed part carried through the substeps (`Collider::Carried`) by anything
   but a group whose lattices are all Spring, without the catch, tablecloth and
   heap cases and `just cloth-bounce-sweep` run again. Carried, a part goes on

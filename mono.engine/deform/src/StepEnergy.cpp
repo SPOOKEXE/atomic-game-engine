@@ -164,6 +164,34 @@ namespace engine::deform::detail {
 				break;
 			}
 		}
+		// An elastic cap past its knee holds its own spring's energy, counted
+		// with its link's kind.
+		for (size_t l = 0; l < system.LinkCaps.size(); ++l) {
+			const LinkCap &cap = system.LinkCaps[l];
+			const Link &link = system.Links[l];
+			if (!(cap.Knee > 0.0f) || link.Torn) continue;
+			const double past =
+				std::sqrt(Squared(system.Positions[link.B] - system.Positions[link.A])) - double(cap.Knee);
+			if (!(past > 0.0)) continue;
+			const double stored = past * past / (2.0 * double(cap.Compliance));
+			switch (link.Kind) {
+			case LinkKind::Stretch:
+				stretchSum += stored;
+				break;
+			case LinkKind::Shear:
+				shearSum += stored;
+				break;
+			case LinkKind::Bend:
+				bendSum += stored;
+				break;
+			case LinkKind::Seam:
+				seamSum += stored;
+				break;
+			case LinkKind::Tether:
+				tetherSum += stored;
+				break;
+			}
+		}
 		// A tether only pulls when longer than its rest.
 		for (size_t t = 0; t < system.Tethers.size(); ++t) {
 			const Link &tether = system.Tethers[t];

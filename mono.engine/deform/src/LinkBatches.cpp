@@ -167,6 +167,8 @@ namespace engine::deform::detail {
 		}
 		LinksReady = Links.Ready(weights, ShareOf, Shares);
 		TethersReady = Tethers.Ready(weights, ShareOf, Shares);
+		// A cap joins what its link joins, so the shares hold for it.
+		CapsReady = !system.LinkCaps.empty() && Caps.Ready(weights, ShareOf, Shares);
 	}
 
 	void
@@ -333,6 +335,36 @@ namespace engine::deform::detail {
 			const Four length = Four::Sqrt(squared);
 			const Four c = length - rest;
 			const Four total = AtMost(lambda + c * back / Four::Load(batch.Weight), zero);
+			const Four change = Four::WhereOver(least, length, zero, total - lambda);
+			(lambda + change).Store(batch.Lambda);
+			const Four scale = Four::WhereOver(least, length, zero, change / length);
+			ends.Draw(
+				places.data(),
+				batch.A,
+				batch.B,
+				scale * back,
+				Four::Load(batch.WeightA),
+				Four::Load(batch.WeightB)
+			);
+		}
+	}
+
+	void LinkBatches::Cap(std::vector<Place4> &places, std::span<Batch> batches) {
+		const Four zero = Four::Of(0.0f), least = Four::Of(1e-9f), back = Four::Of(-1.0f);
+		for (Batch &batch : batches) {
+			const Gather ends(places.data(), batch.A, batch.B);
+			const Four squared = ends.Squared(), rest = Four::Load(batch.Rest);
+			const Four lambda = Four::Load(batch.Lambda);
+			// As `Tether`: most are short of their knee and have not pulled.
+			if ((Four::MaskUpTo(squared * Four::Of(1.00001f), rest * rest) & Four::MaskUpTo(zero, lambda)) ==
+				15u)
+				continue;
+			const Four length = Four::Sqrt(squared);
+			const Four c = length - rest;
+			const Four alpha = Four::Load(batch.Alpha);
+			// As `ParticleSystem::PullCaps` one by one.
+			const Four total =
+				AtMost(lambda + (c * back - alpha * lambda) / (Four::Load(batch.Weight) + alpha), zero);
 			const Four change = Four::WhereOver(least, length, zero, total - lambda);
 			(lambda + change).Store(batch.Lambda);
 			const Four scale = Four::WhereOver(least, length, zero, change / length);

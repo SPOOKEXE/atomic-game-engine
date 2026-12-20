@@ -1341,9 +1341,11 @@
 				{"kind":"property","name":"Columns","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Elasticity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"EmissiveStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Fabric","type":"Enum.ClothFabric","writable":true,"valueType":"Enum.ClothFabric","storage":"field"},
 				{"kind":"property","name":"Height","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Mass","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaterialInstance","type":"Material?","writable":true,"valueType":"Material","storage":"structural"},
+				{"kind":"property","name":"MaxStretch","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Rigidity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Rows","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"ShearStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -5314,6 +5316,16 @@
 				{"name":"Top","value":1},
 				{"name":"Left","value":2},
 				{"name":"Right","value":3}
+			]
+		},
+		{
+			"name": "ClothFabric",
+			"items": [
+				{"name":"Custom","value":0},
+				{"name":"RubberMat","value":1},
+				{"name":"Net","value":2},
+				{"name":"Canvas","value":3},
+				{"name":"Silk","value":4}
 			]
 		},
 		{

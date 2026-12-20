@@ -317,6 +317,19 @@ namespace engine::deform {
 		if (settings.Solver != SolverKind::VBD) {
 			Order->Links.Follow(Links, false, LinkDampings);
 			Order->Tethers.Follow(Tethers, false);
+			if (!LinkCaps.empty()) [[unlikely]] {
+				// Each cap as a tether with its knee for rest.
+				ENGINE_ASSERT(LinkCaps.size() == Links.size());
+				CapLinks.resize(Links.size());
+				for (size_t l = 0; l < Links.size(); ++l) {
+					Link &cap = CapLinks[l] = Links[l];
+					cap.Rest = LinkCaps[l].Knee;
+					cap.Compliance = LinkCaps[l].Compliance;
+					cap.Kind = LinkKind::Tether;
+					cap.Torn = cap.Torn || !(LinkCaps[l].Knee > 0.0f);
+				}
+				Order->Caps.Follow(CapLinks, false);
+			}
 		}
 		if (settings.StretchLimit > 0.0f) Order->Limited.Follow(Links, true);
 
@@ -677,7 +690,8 @@ namespace engine::deform {
 		// fastest since it last went back out.
 		Vector3 &approach = Approaches[c];
 		const Vector3 in = (carried + own) / h;
-		if (-in.Dot(pushed) > 0.0f && (Leavings[c] != 0 || in.MagnitudeSquared() > approach.MagnitudeSquared())) {
+		if (-in.Dot(pushed) > 0.0f &&
+			(Leavings[c] != 0 || in.MagnitudeSquared() > approach.MagnitudeSquared())) {
 			approach = in;
 			Leavings[c] = 0;
 		}
@@ -794,10 +808,12 @@ namespace engine::deform {
 		Order->Ready(*this, Weights);
 		if (Order->LinksReady) Order->Links.Begin(h);
 		if (Order->TethersReady) Order->Tethers.Begin(h);
+		if (Order->CapsReady) Order->Caps.Begin(h);
 		if (Order->LinksReady && Order->Links.Damped())
 			detail::ToPlaces(Previous, Order->Before, Order->Shares);
 		predicting.reset();
-		const bool apart = colliders.empty() && Volumes.empty() && Clusters.empty() && PullApart(settings);
+		const bool apart = colliders.empty() && Volumes.empty() && Clusters.empty() && LinkCaps.empty() &&
+						   PullApart(settings);
 		for (int iteration = 0; !apart && iteration < std::clamp(settings.Iterations, 1, 64); ++iteration) {
 			PullLinks(h);
 			ProjectShapes(h2);
@@ -869,6 +885,15 @@ namespace engine::deform {
 		if (together) {
 			detail::ToPlaces(Positions, places, Order->Shares);
 			Order->Links.Pull(places, Order->Before);
+			if (!LinkCaps.empty()) [[unlikely]] {
+				if (Order->CapsReady)
+					Order->Caps.Cap(places);
+				else {
+					detail::FromPlaces(places, Positions);
+					PullCaps(h2);
+					detail::ToPlaces(Positions, places, Order->Shares);
+				}
+			}
 		} else {
 			for (size_t l = 0; l < Links.size(); ++l) {
 				const Link &link = Links[l];
@@ -902,6 +927,8 @@ namespace engine::deform {
 				Positions[link.A] = Positions[link.A] - correction * wa;
 				Positions[link.B] = Positions[link.B] + correction * wb;
 			}
+			if (!LinkCaps.empty()) [[unlikely]]
+				PullCaps(h2);
 		}
 		pulling.emplace(Profile, StepPhase::Tethers);
 		if (tethered) {
@@ -926,6 +953,34 @@ namespace engine::deform {
 			const Vector3 correction = d * (dl / length);
 			Positions[tether.A] = Positions[tether.A] - correction * wa;
 			Positions[tether.B] = Positions[tether.B] + correction * wb;
+		}
+	}
+
+	void ParticleSystem::PullCaps(float h2) {
+		ENGINE_ASSERT(LinkCaps.size() == Links.size());
+		for (size_t l = 0; l < LinkCaps.size(); ++l) {
+			const LinkCap &cap = LinkCaps[l];
+			if (!(cap.Knee > 0.0f)) continue;
+			// Most links sit under their knee: turned back on the squared
+			// length before anything else is read.
+			const Link &link = Links[l];
+			const Vector3 d = Positions[link.B] - Positions[link.A];
+			const float squared = d.MagnitudeSquared();
+			float &lambda = CapLambdas[l];
+			if (squared <= cap.Knee * cap.Knee && lambda == 0.0f) continue;
+			if (link.Torn) continue;
+			const float wa = Weights[link.A], wb = Weights[link.B];
+			const float w = wa + wb;
+			const float length = std::sqrt(squared);
+			if (w == 0.0f || length < 1e-9f) continue;
+			// A tether with a compliance: its multiplier only ever pulls.
+			const float alpha = cap.Compliance / h2;
+			const float total = std::min(lambda + (cap.Knee - length - alpha * lambda) / (w + alpha), 0.0f);
+			const float dl = total - lambda;
+			lambda = total;
+			const Vector3 correction = d * (dl / length);
+			Positions[link.A] = Positions[link.A] - correction * wa;
+			Positions[link.B] = Positions[link.B] + correction * wb;
 		}
 	}
 
@@ -1082,6 +1137,7 @@ namespace engine::deform {
 	void ParticleSystem::ResetMultipliers() {
 		LinkLambdas.assign(Links.size(), 0.0f);
 		TetherLambdas.assign(Tethers.size(), 0.0f);
+		CapLambdas.assign(LinkCaps.size(), 0.0f);
 		VolumeLambdas.assign(Volumes.size(), 0.0f);
 		GroupLambdas.assign(VolumeGroups.size(), 0.0f);
 		GroupGradients.assign(Positions.size(), Vector3());

@@ -1838,7 +1838,7 @@ namespace {
 		// (which turns the stretch limit off), the net's mass, Friction,
 		// Substeps and Iterations.
 		std::optional<scene::ClothStretchMode> Mode;
-		std::optional<float> StretchStrength, ShearStrength, BendStrength, SpringDamping;
+		std::optional<float> StretchStrength, ShearStrength, BendStrength, SpringDamping, MaxStretch;
 		std::optional<float> Elasticity, TearStretch, NetMass, Friction;
 		std::optional<int> Substeps, Iterations;
 		// No weight for cloth or ball, and no floor under the net.
@@ -1924,6 +1924,7 @@ namespace {
 			if (how.ShearStrength) tuning->ShearStrength = *how.ShearStrength;
 			if (how.BendStrength) tuning->BendStrength = *how.BendStrength;
 			if (how.SpringDamping) tuning->SpringDamping = *how.SpringDamping;
+			if (how.MaxStretch) tuning->MaxStretch = *how.MaxStretch;
 		}
 		for (const auto &[edge, holder] :
 			 {std::pair(scene::ClothEdge::Left, left),
@@ -4063,3 +4064,277 @@ TEST_CASE("fling probe: a ball thrown into the catch net and into elastic sheets
 		}
 }
 #endif
+
+// cloth-remake.md S20: fabrics on the weight ladder.
+namespace {
+	// The ladder's sheet as `fabric`, every other setting the ladder's.
+	LadderSheet FabricLadder(scene::ClothFabric fabric, scene::ClothSolver solver, int rate) {
+		LadderSheet how;
+		how.Solver = solver;
+		how.Rate = rate;
+		how.Dress = [fabric](ecs::Store &store, ecs::Entity, ecs::Entity sheet) {
+			store.GetMutable<scene::ClothLatticeTuning>(sheet)->Fabric = fabric;
+		};
+		// The lattice's own TearStretch is not read under a fabric; set to
+		// the fabric's, or 1 when it never tears, so `Describe`'s "x rest"
+		// reads true.
+		scene::ClothLatticeTuning named;
+		named.Fabric = fabric;
+		const float tear = scene::ClothMaterialOf(scene::ClothLattice{}, named).TearStretch;
+		how.TearStretch = tear > 0.0f ? tear : 1.0f;
+		return how;
+	}
+
+	// The ladder's four sheets (XPBD and VBD, 60 and 30 ticks) as `fabric`.
+	std::vector<LadderSheet> FabricLadders(scene::ClothFabric fabric) {
+		std::vector<LadderSheet> sheets;
+		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+			for (const int rate : {60, 30})
+				sheets.push_back(FabricLadder(fabric, solver, rate));
+		return sheets;
+	}
+}
+
+// cloth-remake.md S20, the user's "some fabrics won't tear": the weight
+// ladder on each fabric. A RubberMat takes every ball, none through, its
+// links short of MaxStretch 3, and gives the heaviest back at least half its
+// drop (XPBD 0.91 to 0.92 measured, VBD 0.52 to 0.53); a Net and Silk take
+// every ball and keep it; a Canvas tears under the heaviest alone.
+TEST_CASE(
+	"a never-tearing fabric takes every ball of the ladder and a Canvas only the heaviest", "[deform][slow]"
+) {
+	for (const scene::ClothFabric fabric :
+		 {scene::ClothFabric::RubberMat,
+		  scene::ClothFabric::Net,
+		  scene::ClothFabric::Silk,
+		  scene::ClothFabric::Canvas}) {
+		const std::vector<LadderSheet> sheets = FabricLadders(fabric);
+		const auto rungs = ClimbLadders(sheets);
+		for (size_t k = 0; k < sheets.size(); ++k) {
+			const LadderSheet &how = sheets[k];
+			REQUIRE(rungs[k].size() == LADDER_MASSES.size());
+			for (const LadderRung &rung : rungs[k]) {
+				INFO("fabric " << int(fabric) << ", " << Describe(how, rung));
+				CHECK(rung.Error.empty());
+				CHECK(rung.RimWhole);
+				CHECK(rung.Lone == 0);
+				CHECK(rung.DroppedStill);
+				const bool heaviest = rung.Mass == LADDER_MASSES.back();
+				if (fabric == scene::ClothFabric::Canvas && heaviest) {
+					CHECK(rung.Torn > 0);
+					CHECK(rung.ThroughAfter >= 0.0f);
+					CHECK(rung.ThroughAfter <= 2.0f);
+					continue;
+				}
+				CHECK(rung.Torn == 0);
+				CHECK(rung.ThroughAt < 0.0f);
+				if (fabric == scene::ClothFabric::Canvas) CHECK(rung.Peak < 1.0f);
+				if (fabric == scene::ClothFabric::RubberMat) {
+					CHECK(rung.Peak < 3.0f);
+					if (heaviest) CHECK(rung.FirstBounce() >= 0.5f);
+				}
+				// A Net or Silk keeps the ball: it rises under 0.1 of its drop.
+				if (fabric == scene::ClothFabric::Net || fabric == scene::ClothFabric::Silk) {
+					CHECK(rung.Peak < 1.1f);
+					CHECK(rung.FirstBounce() < 0.1f);
+				}
+			}
+		}
+	}
+}
+
+TEST_CASE("fabric probe: every fabric on the weight ladder", "[.][fabric-probe]") {
+	const char *only = std::getenv("MONO_FABRIC");
+	const std::pair<scene::ClothFabric, const char *> fabrics[] = {
+		{scene::ClothFabric::RubberMat, "RubberMat"},
+		{scene::ClothFabric::Net, "Net"},
+		{scene::ClothFabric::Canvas, "Canvas"},
+		{scene::ClothFabric::Silk, "Silk"},
+	};
+	for (const auto &[fabric, name] : fabrics) {
+		if (only != nullptr && std::string_view(only) != name) continue;
+		for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+			for (const int rate : {60, 30})
+				for (const float mass : LADDER_MASSES) {
+					const LadderRung rung = DropOnLadder(mass, FabricLadder(fabric, solver, rate));
+					std::string apexes;
+					for (const float apex : rung.Apexes)
+						apexes += (apexes.empty() ? "" : " ") + std::to_string(apex).substr(0, 5);
+					std::printf(
+						"fabric %s %s %d mass %5.2f peak %.3f apexes [%s] depth %.2f torn %zu through %.2f "
+						"rim %d pieces %s\n",
+						name,
+						solver == scene::ClothSolver::VBD ? "VBD " : "XPBD",
+						rate,
+						mass,
+						rung.Peak,
+						apexes.c_str(),
+						rung.Depth,
+						rung.Torn,
+						rung.ThroughAfter,
+						int(rung.RimWhole),
+						PieceSizes(rung.Pieces).c_str()
+					);
+					std::fflush(stdout);
+				}
+	}
+}
+
+// cloth-remake.md S20's elastic cap on P14's sheet, which stretches to 9.68
+// times its rest (XPBD) and 9.30 (VBD) under a ball at 40 studs/s with none:
+// with MaxStretch 3, a ball at 15 and 40 studs/s, at 60 and 30 ticks, stops
+// short of 3, never passes, the edges hold within 0.001, no hit makes energy
+// (P13), and the sheet gives the ball back at 0.7 of its speed or more under
+// XPBD (0.757 to 0.848 measured) and 0.6 under VBD (0.629 to 0.665).
+TEST_CASE("a MaxStretch stops a thrown ball short of it and gives it back", "[deform][slow]") {
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const int rate : {60, 30})
+			for (const float speed : {15.0f, 40.0f}) {
+				NetThrow how = FlingSheet(solver, rate);
+				how.MaxStretch = 3.0f;
+				const NetCatch flung = ThrowIntoNet(speed, how);
+				INFO(
+					"solver " << int(solver) << " at " << rate << " ticks, " << speed << " studs/s: back at "
+							  << flung.Rebound / speed << ", stretch " << flung.Stretch << ", depth "
+							  << flung.Depth << (flung.Through ? ", through" : "") << ", anchors "
+							  << flung.AnchorError << ", made "
+							  << (flung.Remainder + flung.Before) / flung.Entry << " of the entry"
+				);
+				CHECK(flung.Stretch < 3.0f);
+				CHECK_FALSE(flung.Through);
+				CHECK(flung.AnchorError < 0.001f);
+				CHECK(flung.Judged);
+				CHECK(flung.Remainder + flung.Before <= 0.01 * flung.Entry);
+				CHECK(flung.Rebound >= (solver == scene::ClothSolver::XPBD ? 0.7f : 0.6f) * speed);
+			}
+}
+
+TEST_CASE("cap probe: P14's sheet with a MaxStretch", "[.][cap-probe]") {
+	const char *most = std::getenv("MONO_CAP");
+	const char *bouncy = std::getenv("MONO_CAP_BOUNCINESS");
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD})
+		for (const int rate : {60, 30})
+			for (const float speed : {15.0f, 40.0f}) {
+				NetThrow how = FlingSheet(solver, rate);
+				how.MaxStretch = most != nullptr ? float(std::atof(most)) : 3.0f;
+				if (bouncy != nullptr) how.Bounciness = float(std::atof(bouncy));
+				const NetCatch flung = ThrowIntoNet(speed, how);
+				std::printf(
+					"cap %s %d %.0f: back %.3f stretch %.3f depth %.2f through %d anchors %.1e made %+.4f "
+					"solve %.0f us a tick\n",
+					solver == scene::ClothSolver::VBD ? "VBD " : "XPBD",
+					rate,
+					speed,
+					flung.Rebound / speed,
+					flung.Stretch,
+					flung.Depth,
+					int(flung.Through),
+					flung.AnchorError,
+					(flung.Remainder + flung.Before) / flung.Entry,
+					double(flung.SolveNanoseconds) / 1000.0 / double(2 * rate)
+				);
+				std::fflush(stdout);
+			}
+}
+
+namespace {
+	// A 12 x 12 sheet hung by its top edge and stepped 30 ticks at 60 a
+	// second, its lattice and group set by `dress`: where its particles end.
+	std::vector<core::Vector3> HangDressed(
+		scene::ClothSolver solver,
+		const std::function<void(scene::ClothGroup &, scene::ClothLattice &, scene::ClothLatticeTuning &)>
+			&dress
+	) {
+		ecs::Store store{"fabric"};
+		ecs::Scheduler scheduler;
+		scene::EnsureClassTree();
+		physics::PreparePhysicsWorld(store);
+		physics::RegisterPhysicsSystems(scheduler);
+		deform::RegisterClothSystem(scheduler, false);
+		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
+		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+		store.SetParent(sheet, group);
+		auto *lattice = store.GetMutable<scene::ClothLattice>(sheet);
+		lattice->Columns = lattice->Rows = 12;
+		auto *settings = store.GetMutable<scene::ClothGroup>(group);
+		settings->Solver = solver;
+		const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
+		store.SetParent(anchor, sheet);
+		dress(*settings, *lattice, *store.GetMutable<scene::ClothLatticeTuning>(sheet));
+		for (int tick = 0; tick < 30; ++tick)
+			scheduler.Tick(store, 1.0f / 60.0f);
+		const auto particles = deform::ParticlesOf(store, sheet);
+		REQUIRE(particles);
+		return std::vector<core::Vector3>(particles->Positions.begin(), particles->Positions.end());
+	}
+}
+
+// A Fabric is read through, as a part's Material is unless its physical
+// properties are Custom (cloth-remake.md S20): a lattice of a fabric steps to
+// the bits of a Custom one with the fabric's settings typed, its own typed
+// settings are kept as they were and never read, a group's own Bounciness
+// wins over its fabric's, and a MaxStretch on a Fixed lattice changes no bit.
+TEST_CASE("a lattice's Fabric steps it as its preset's settings typed, writing none of them", "[deform]") {
+	using Group = scene::ClothGroup;
+	using Lattice = scene::ClothLattice;
+	using Tuning = scene::ClothLatticeTuning;
+	for (const scene::ClothSolver solver : {scene::ClothSolver::XPBD, scene::ClothSolver::VBD}) {
+		INFO((solver == scene::ClothSolver::VBD ? "VBD" : "XPBD"));
+		for (const scene::ClothFabric fabric :
+			 {scene::ClothFabric::RubberMat,
+			  scene::ClothFabric::Net,
+			  scene::ClothFabric::Canvas,
+			  scene::ClothFabric::Silk}) {
+			INFO("fabric " << int(fabric));
+			Tuning named;
+			named.Fabric = fabric;
+			const scene::ClothMaterial preset = scene::ClothMaterialOf(Lattice{}, named);
+			const auto byFabric =
+				HangDressed(solver, [&](Group &, Lattice &, Tuning &tuning) { tuning.Fabric = fabric; });
+			const auto typed = HangDressed(solver, [&](Group &group, Lattice &lattice, Tuning &tuning) {
+				tuning.StretchMode = preset.StretchMode;
+				lattice.Elasticity = preset.Elasticity;
+				lattice.Rigidity = preset.Rigidity;
+				tuning.StretchStrength = preset.StretchStrength;
+				lattice.TearStretch = preset.TearStretch;
+				tuning.MaxStretch = preset.MaxStretch;
+				group.Bounciness = preset.Bounciness;
+			});
+			CHECK(byFabric == typed);
+			const auto plain = HangDressed(solver, [](Group &, Lattice &, Tuning &) {});
+			CHECK(byFabric != plain);
+			// The group's own Bounciness, set, is used over the fabric's.
+			const auto own = HangDressed(solver, [&](Group &group, Lattice &, Tuning &tuning) {
+				tuning.Fabric = fabric;
+				group.Bounciness = 0.1f;
+			});
+			const auto ownTyped = HangDressed(solver, [&](Group &group, Lattice &lattice, Tuning &tuning) {
+				tuning.StretchMode = preset.StretchMode;
+				lattice.Elasticity = preset.Elasticity;
+				lattice.Rigidity = preset.Rigidity;
+				tuning.StretchStrength = preset.StretchStrength;
+				lattice.TearStretch = preset.TearStretch;
+				tuning.MaxStretch = preset.MaxStretch;
+				group.Bounciness = 0.1f;
+			});
+			CHECK(own == ownTyped);
+		}
+		// MaxStretch is a Spring lattice's: on a Fixed one it changes nothing.
+		const auto fixedCapped =
+			HangDressed(solver, [](Group &, Lattice &, Tuning &tuning) { tuning.MaxStretch = 1.5f; });
+		CHECK(fixedCapped == HangDressed(solver, [](Group &, Lattice &, Tuning &) {}));
+	}
+	// Setting a Fabric writes none of the lattice's own settings.
+	ecs::Store store{"fabric"};
+	scene::EnsureClassTree();
+	const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
+	const float elasticity = 0.37f;
+	REQUIRE(store.SetProperty(sheet, core::Name("Elasticity"), &elasticity, sizeof(elasticity)));
+	const core::Name rubber("RubberMat");
+	REQUIRE(store.SetProperty(sheet, core::Name("Fabric"), &rubber, sizeof(rubber)));
+	CHECK(store.Get<Tuning>(sheet)->Fabric == scene::ClothFabric::RubberMat);
+	CHECK(store.Get<Lattice>(sheet)->Elasticity == elasticity);
+	CHECK(store.Get<Tuning>(sheet)->StretchMode == scene::ClothStretchMode::Fixed);
+	CHECK(store.Get<Tuning>(sheet)->MaxStretch == 0.0f);
+}

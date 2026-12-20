@@ -94,6 +94,15 @@ namespace engine::deform {
 		bool Torn = false;
 	};
 
+	// A link's elastic cap (cloth-remake.md S20): past `Knee` studs the link
+	// stiffens by a second spring of `Compliance` that only pulls, so its
+	// energy is piecewise quadratic and what a load puts in past the knee is
+	// stored and given back. A `Knee` of 0 is no cap.
+	struct LinkCap {
+		float Knee = 0.0f;
+		float Compliance = 0.0f;
+	};
+
 	// Pulls one particle toward a target each substep.
 	struct Anchor {
 		uint32_t Particle = 0;
@@ -374,6 +383,12 @@ namespace engine::deform {
 		// (Macklin, Muller and Chentanez 2016, eq. 26), VBD adds it to its own
 		// Rayleigh damping.
 		std::vector<float> LinkDampings;
+		// Per link, its elastic cap, or empty for none. Cloth sets it only on
+		// the links of a Spring lattice with a `MaxStretch` (S20). XPBD solves
+		// the caps in a pass of their own after the links each pass, VBD
+		// adds each as an energy to its particles' Newton steps, and the
+		// meter counts what they hold with their link's kind.
+		std::vector<LinkCap> LinkCaps;
 		// Per particle, its piece: the lowest particle joined to it through
 		// whole Stretch and Seam links (cloth-pieces.md), or `NO_PIECE` once
 		// dropped. Empty until `FindPieces` first runs; once it has, a step
@@ -498,6 +513,10 @@ namespace engine::deform {
 		);
 		// One XPBD pass over links, then tethers, in substeps of `h`.
 		void PullLinks(float h);
+		// One XPBD pass over `LinkCaps`, each a spring past its knee that
+		// only pulls, one by one: `PullLinks` runs it after the links when
+		// they are not batched (`detail::LinkBatches::Cap` when they are).
+		void PullCaps(float h2);
 		// Every such pass of a substep at once for each share of a system whose
 		// shares nothing joins, or false where there is but one.
 		bool PullApart(const Settings &settings);
@@ -535,6 +554,9 @@ namespace engine::deform {
 		// Each constraint's multiplier, accumulated over one substep's iterations.
 		std::vector<float> LinkLambdas;
 		std::vector<float> TetherLambdas;
+		std::vector<float> CapLambdas;
+		// `LinkCaps` as tethers with each knee for rest, for the batched pass.
+		std::vector<Link> CapLinks;
 		std::vector<float> VolumeLambdas;
 		std::vector<float> GroupLambdas;
 		std::vector<Vector3> GroupGradients;

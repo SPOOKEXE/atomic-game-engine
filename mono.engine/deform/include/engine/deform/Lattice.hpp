@@ -132,6 +132,15 @@ namespace engine::deform {
 		float bend
 	);
 
+	// A Spring link's elastic cap toward `maxStretch` x its rest
+	// (cloth-remake.md S20): from `CAP_KNEE` of the way there it stiffens by
+	// a second spring `1 / CAP_SHARE` times as stiff as itself, so a load is
+	// stopped short of `maxStretch` and given back what it put in. None (a
+	// knee of 0) at `maxStretch` 1 or less.
+	inline constexpr float CAP_KNEE = 0.5f;
+	inline constexpr float CAP_SHARE = 0.03f;
+	LinkCap ElasticCap(const Link &link, float maxStretch);
+
 	// Sets every link of `lattice` to `material`'s rest lengths and
 	// compliances, and lays its particles' rest positions out at that cell
 	// size in its frame (what straight tethers and self collision measure).

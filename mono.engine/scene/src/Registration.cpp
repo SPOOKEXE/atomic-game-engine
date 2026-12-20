@@ -2358,10 +2358,9 @@ namespace engine::scene {
 		 true},
 		{"scene.ClothLatticeTuning",
 		 "Every ClothLattice's live settings, read each step so changing one never rebuilds the cloth: "
-		 "Fixed "
-		 "or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, "
-		 "whether "
-		 "parts collide with its particles, and Rest or Unrolled UVs with the studs per image."},
+		 "Fixed or Spring stretching, cell edge lengths, spring, shear and bend strengths, spring damping, "
+		 "the stretch a Spring lattice stiffens toward, its fabric, whether parts collide with its "
+		 "particles, and Rest or Unrolled UVs with the studs per image."},
 		{"scene.AuthoredAffordance",
 		 "Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without "
 		 "inferring meaning from geometry; ordinary parts do not allocate the row."},

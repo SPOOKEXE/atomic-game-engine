@@ -936,6 +936,7 @@ declare namespace Enum {
 	interface ClothAnchorRegion extends EnumItem { readonly __enum: "ClothAnchorRegion"; }
 	interface ClothCollisionMode extends EnumItem { readonly __enum: "ClothCollisionMode"; }
 	interface ClothEdge extends EnumItem { readonly __enum: "ClothEdge"; }
+	interface ClothFabric extends EnumItem { readonly __enum: "ClothFabric"; }
 	interface ClothSolver extends EnumItem { readonly __enum: "ClothSolver"; }
 	interface ClothStretchMode extends EnumItem { readonly __enum: "ClothStretchMode"; }
 	interface ClothUVMode extends EnumItem { readonly __enum: "ClothUVMode"; }
@@ -1158,6 +1159,13 @@ declare namespace Enum {
 		readonly Top: ClothEdge;
 		readonly Left: ClothEdge;
 		readonly Right: ClothEdge;
+	};
+	const ClothFabric: {
+		readonly Custom: ClothFabric;
+		readonly RubberMat: ClothFabric;
+		readonly Net: ClothFabric;
+		readonly Canvas: ClothFabric;
+		readonly Silk: ClothFabric;
 	};
 	const ClothSolver: {
 		readonly XPBD: ClothSolver;
@@ -3612,9 +3620,11 @@ declare interface ClothLattice extends Instance {
 	Columns: number;
 	Elasticity: number;
 	EmissiveStrength: number;
+	Fabric: Enum.ClothFabric;
 	Height: number;
 	Mass: number;
 	MaterialInstance: Material | null;
+	MaxStretch: number;
 	Rigidity: number;
 	Rows: number;
 	ShearStrength: number;

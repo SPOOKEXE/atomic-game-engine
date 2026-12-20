@@ -967,6 +967,9 @@ end
 declare extern type Enum_ClothEdge extends EnumItem with
 end
 
+declare extern type Enum_ClothFabric extends EnumItem with
+end
+
 declare extern type Enum_ClothSolver extends EnumItem with
 end
 
@@ -1419,6 +1422,13 @@ declare Enum: {
 		Top: Enum_ClothEdge,
 		Left: Enum_ClothEdge,
 		Right: Enum_ClothEdge,
+	},
+	ClothFabric: {
+		Custom: Enum_ClothFabric,
+		RubberMat: Enum_ClothFabric,
+		Net: Enum_ClothFabric,
+		Canvas: Enum_ClothFabric,
+		Silk: Enum_ClothFabric,
 	},
 	ClothSolver: {
 		XPBD: Enum_ClothSolver,
@@ -3894,9 +3904,11 @@ declare extern type ClothLattice extends Instance with
 	Columns: number
 	Elasticity: number
 	EmissiveStrength: number
+	Fabric: Enum_ClothFabric
 	Height: number
 	Mass: number
 	MaterialInstance: Material?
+	MaxStretch: number
 	Rigidity: number
 	Rows: number
 	ShearStrength: number

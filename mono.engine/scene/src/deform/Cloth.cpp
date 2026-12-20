@@ -52,6 +52,38 @@ namespace engine::scene {
 		return name;
 	}
 
+	const core::Name &ClothFabricEnum() {
+		static const core::Name name("ClothFabric");
+		return name;
+	}
+
+	ClothMaterial ClothMaterialOf(const ClothLattice &lattice, const ClothLatticeTuning &tuning) {
+		using enum ClothStretchMode;
+		// Measured on cloth-remake.md S20's ladder and S15's catch case; each
+		// row's numbers are in the plan's S20 record.
+		switch (tuning.Fabric) {
+		case ClothFabric::RubberMat:
+			return {Spring, 1.0f, 0.2f, 20.0f, 0.0f, 3.0f, 1.0f};
+		case ClothFabric::Net:
+			return {Fixed, 0.15f, 0.2f, 10.0f, 0.0f, 0.0f, 0.0f};
+		case ClothFabric::Canvas:
+			return {Spring, 0.05f, 0.2f, 120.0f, 1.75f, 0.0f, 0.25f};
+		case ClothFabric::Silk:
+			return {Fixed, 0.02f, 0.0f, 10.0f, 0.0f, 0.0f, -1.0f};
+		case ClothFabric::Custom:
+			break;
+		}
+		return {
+			tuning.StretchMode,
+			lattice.Elasticity,
+			lattice.Rigidity,
+			tuning.StretchStrength,
+			lattice.TearStretch,
+			tuning.MaxStretch,
+			-1.0f
+		};
+	}
+
 	ecs::ClassId ClothGroupClass() {
 		return ecs::Classes::Find(core::Name("ClothGroup"));
 	}
@@ -101,8 +133,8 @@ namespace engine::scene {
 	}
 
 	void RegisterClothTuningComponents() {
-		// Seven floats, two enums, a flag and a named spare byte: no padding.
-		static_assert(sizeof(ClothLatticeTuning) == 32);
+		// Eight floats, three enums and a flag: no padding.
+		static_assert(sizeof(ClothLatticeTuning) == 36);
 		ecs::Components::Register<ClothLatticeTuning>("scene.ClothLatticeTuning");
 	}
 
@@ -122,6 +154,10 @@ namespace engine::scene {
 		);
 		ecs::EnumTable::Register(
 			ClothUVModeEnum().Text(), std::array<std::string_view, 2>{"Rest", "Unrolled"}
+		);
+		ecs::EnumTable::Register(
+			ClothFabricEnum().Text(),
+			std::array<std::string_view, 5>{"Custom", "RubberMat", "Net", "Canvas", "Silk"}
 		);
 
 		const ecs::ClassId group = ecs::Classes::Register(
@@ -245,6 +281,13 @@ namespace engine::scene {
 		ecs::Classes::ClampedProperty<&ClothLatticeTuning::SpringDamping, 0.0f, 1000.0f>(
 			lattice, "SpringDamping"
 		);
+		ecs::Classes::ClampedProperty<&ClothLatticeTuning::MaxStretch, 0.0f, 100.0f>(lattice, "MaxStretch");
+		ecs::Classes::Computed(
+			lattice,
+			deform_detail::EnumField<ClothLatticeTuning, &ClothLatticeTuning::Fabric, ClothFabricEnum>(
+				"Fabric"
+			)
+		);
 		ecs::Classes::Property<&ClothLatticeTuning::CollideParticles>(lattice, "CollideParticles");
 		ecs::Classes::Computed(
 			lattice,
@@ -294,6 +337,18 @@ namespace engine::scene {
 			{"SpringDamping",
 			 "Spring: how fast a stretching or shrinking spring loses that speed, per second; 0 leaves it to "
 			 "the group's Damping."},
+			{"MaxStretch",
+			 "Spring: above 1, the stretch its links stiffen toward, so a heavy load is stopped short of it "
+			 "and given back what it put in; 0 for none, and a Spring lattice then stretches as far as its "
+			 "load takes it. Past half way there its links are about 34 times as stiff."},
+			{"Fabric",
+			 "What the cloth is made of. Custom steps by this lattice's own settings. A fabric steps by its "
+			 "own measured StretchMode, Elasticity, Rigidity, StretchStrength, TearStretch and MaxStretch in "
+			 "their place, leaving them as typed, and gives its group a Bounciness while the group's own is "
+			 "unset. RubberMat: Spring, StretchStrength 20, never tears, MaxStretch 3, Bounciness 1. Net: "
+			 "the catch net, Fixed, Elasticity 0.15, never tears, Bounciness 0. Canvas: Spring, "
+			 "StretchStrength 120, tears at 1.75, Bounciness 0.25. Silk: Fixed, Elasticity 0.02, Rigidity 0, "
+			 "never tears."},
 			{"CollideParticles",
 			 "Whether parts push this lattice's particles out; off lets it pass through them."},
 			{"UVMode",

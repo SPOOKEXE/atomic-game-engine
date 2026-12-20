@@ -103,6 +103,15 @@ namespace engine::deform {
 		return material;
 	}
 
+	// The lab's pick (mono.complexsims, S20): a knee half way and a spring
+	// 0.03 of the link's compliance held the never-tearing ladder's heaviest
+	// ball under 3 x rest under both solvers; a knee three quarters of the
+	// way let XPBD past it.
+	LinkCap ElasticCap(const Link &link, float maxStretch) {
+		if (!(maxStretch > 1.0f) || !(link.Compliance > 0.0f)) return {};
+		return {link.Rest * (1.0f + CAP_KNEE * (maxStretch - 1.0f)), link.Compliance * CAP_SHARE};
+	}
+
 	void ApplyMaterial(ParticleSystem &system, const Lattice &lattice, const LatticeMaterial &material) {
 		const uint32_t C = lattice.Columns, R = lattice.Rows;
 		const float w = material.CellWidth, h = material.CellHeight;
