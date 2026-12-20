@@ -1314,6 +1314,7 @@
 				{"kind":"property","name":"PushParts","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"SelfCollision","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ShowParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ShowStress","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Solver","type":"Enum.ClothSolver","writable":true,"valueType":"Enum.ClothSolver","storage":"field"},
 				{"kind":"property","name":"Substeps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"TeleportDistance","type":"number","writable":true,"valueType":"float","storage":"field"},

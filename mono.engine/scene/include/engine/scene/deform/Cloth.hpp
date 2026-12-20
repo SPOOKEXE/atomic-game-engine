@@ -156,7 +156,10 @@ namespace engine::scene {
 		// Push back the unanchored parts it meets, by the momentum their
 		// contacts give it: bricks heaped on a sheet rest on it and sag it.
 		bool PushParts = false;
-		uint8_t Reserved[1] = {};
+		// Paint each drawn vertex by its particle's most stretched whole link
+		// as a share of the tear limit (`deform::StretchOf`): white at 0, red
+		// at 1 and past it. Off writes no colours.
+		bool ShowStress = false;
 	};
 
 	// The ClothLattice row: one grid of particles and its cloth material.

@@ -3881,6 +3881,7 @@ declare extern type ClothGroup extends Instance with
 	PushParts: boolean
 	SelfCollision: boolean
 	ShowParticles: boolean
+	ShowStress: boolean
 	Solver: Enum_ClothSolver
 	Substeps: number
 	TeleportDistance: number

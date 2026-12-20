@@ -3597,6 +3597,7 @@ declare interface ClothGroup extends Instance {
 	PushParts: boolean;
 	SelfCollision: boolean;
 	ShowParticles: boolean;
+	ShowStress: boolean;
 	Solver: Enum.ClothSolver;
 	Substeps: number;
 	TeleportDistance: number;

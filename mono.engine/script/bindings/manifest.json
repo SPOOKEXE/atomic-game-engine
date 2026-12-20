@@ -2172,6 +2172,7 @@
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "SelfCollision", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "ShowParticles", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
+				{"name": "ShowStress", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Solver", "type": "enum", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "enum": "ClothSolver", "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "Substeps", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.ClothGroup"], "writes": ["scene.ClothGroup"]},
 				{"name": "TeleportDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.DeformInertia"], "writes": ["scene.DeformInertia"]},
