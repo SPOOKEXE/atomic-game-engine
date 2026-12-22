@@ -143,6 +143,7 @@ namespace studio {
 			{"Input Actions", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
 			{"Virtual Devices", PluginDock::Bottom},
+			{"Vegetation", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
 			{"Surface Masks", PluginDock::Right},
 			{"CDN", PluginDock::Right},
@@ -620,6 +621,7 @@ namespace studio {
 			Skinned("Input Actions", [&] { DrawInputActions(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
+			Skinned("Vegetation", [&] { DrawVegetation(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
 			Skinned("Surface Masks", [&] { DrawSurfaceMasks(); });
 			Skinned("CDN", [&] { DrawCdn(); });
@@ -1690,6 +1692,7 @@ namespace studio {
 			{"inputActions", "Input Actions", &ShowInputActions},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
+			{"vegetation", "Vegetation", &ShowVegetation},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
 			{"surfaceMasks", "Surface Masks", &ShowSurfaceMasks},
 			{"cdn", "CDN", &ShowCdn},

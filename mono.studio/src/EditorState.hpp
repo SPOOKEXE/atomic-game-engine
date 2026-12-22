@@ -23,6 +23,7 @@
 #include "ScriptEdits.hpp"
 #include "StreamingPanel.hpp"
 #include "SurfaceMaskBrush.hpp"
+#include "VegetationPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
@@ -301,6 +302,7 @@ namespace studio {
 		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		StreamingPanel Streaming;
 		DeviceMonitor Devices;
+		VegetationPanel Vegetation;
 		PhysicsSettingsPanel PhysicsSettings;
 		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by

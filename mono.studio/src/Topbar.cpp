@@ -305,6 +305,7 @@ namespace studio {
 		toggle("Windows", "Engine", "Input Actions", &ShowInputActions);
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
 		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
+		toggle("Windows", "Engine", "Vegetation", &ShowVegetation);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
 		toggle("Windows", "Engine", "Surface Masks", &ShowSurfaceMasks);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);

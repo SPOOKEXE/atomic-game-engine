@@ -1245,6 +1245,7 @@ namespace studio {
 		// to this editor and must outlive the task writing them.
 		if (State->WorldImport) State->WorldImport->Cancelled.store(true, std::memory_order_relaxed);
 		State->WorldImport.reset();
+		State->Vegetation.Plant.Stop();
 		WorldImportActive = false;
 		if (State->CellWait) State->CellWait->Cancelled.store(true, std::memory_order_relaxed);
 		State->CellWait.reset();
@@ -2671,7 +2672,8 @@ namespace studio {
 			}
 		}
 
-		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted) {
+		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
+			State->Vegetation.PictureWanted) {
 			Candidates.push_back(PreviewSlot());
 		}
 
@@ -2731,6 +2733,7 @@ namespace studio {
 		if (viewport == PreviewSlot()) {
 			if (ProceduralPreviewWanted && RenderProceduralPreviewSlot()) return;
 			if (MaterialPreviewWanted && RenderMaterialPreviewSlot()) return;
+			if (RenderVegetationPreviewSlot()) return;
 			if (RenderPreviewSlot()) {
 				PreviewWanted.clear();
 				return;

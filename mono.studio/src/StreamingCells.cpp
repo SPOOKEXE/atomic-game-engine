@@ -1,5 +1,7 @@
 #include "StreamingCells.hpp"
 
+#include "RecordedWrite.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
 #include <engine/game/Values.hpp>
@@ -63,31 +65,6 @@ namespace studio {
 				if (store.Has<engine::scene::StreamingCellDeclaration>(child)) rows.push_back(child);
 			});
 			return rows;
-		}
-
-		// Writes one property as an author would, and records it.
-		//
-		// @return False when it holds that already or will not take it.
-		bool WriteRecorded(
-			Store &store,
-			engine::world::WorldId world,
-			Entity instance,
-			std::string_view name,
-			const engine::game::PropertyValue &after,
-			const char *description,
-			CommandLog &commands
-		) {
-			const Name key(name);
-			const engine::ecs::PropertyDescriptor *property = nullptr;
-			for (const auto &candidate : store.PropertiesOf(instance))
-				if (candidate.Name == key) property = &candidate;
-			engine::game::PropertyValue before;
-			if (property == nullptr || !engine::game::ReadProperty(store, instance, *property, before) ||
-				engine::game::ValuesEqual(before, after) ||
-				!engine::game::WriteAuthoredProperty(store, instance, *property, after))
-				return false;
-			commands.RecordProperty(world, instance, key, before, after, description);
-			return true;
 		}
 
 		engine::game::PropertyValue ReferenceValue(Entity target) {

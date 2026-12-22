@@ -199,6 +199,15 @@ namespace engine::render {
 	class AdornmentGeometry;
 }
 
+namespace engine::world {
+	struct WorldPoint;
+}
+
+namespace engine::vegetation {
+	struct SpeciesRecipe;
+	struct VegetationLayer;
+}
+
 namespace studio::frame_graph_detail {
 	struct FlameGeometry;
 }
@@ -1102,6 +1111,7 @@ namespace studio {
 		friend struct ToolsProbe;
 		friend struct ViewportCameraProbe;
 		friend struct MaterialPreviewProbe;
+		friend struct VegetationPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
 
@@ -1552,6 +1562,17 @@ namespace studio {
 		void DrawWorldStreaming();
 		// The active world's virtual devices: status, counters and the values of one.
 		void DrawVirtualDevices();
+		// The active world's vegetation layers, the species they grow and an editor
+		// for one of them, with a picture of the plant.
+		void DrawVegetation();
+		// The edited plant's picture and what chooses the individual in it.
+		void DrawVegetationPlant(const engine::vegetation::SpeciesRecipe &recipe, float season);
+		// Maps of one layer's climate around the camera.
+		void DrawVegetationClimate(
+			const engine::vegetation::VegetationLayer &layer, const engine::world::WorldPoint &eye
+		);
+		// Renders the edited plant into the preview slot and captures it.
+		bool RenderVegetationPreviewSlot();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -6816,6 +6837,7 @@ namespace studio {
 		bool ShowWorldStreaming = false;
 		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;
+		bool ShowVegetation = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowSurfaceMasks = false;
 		bool ShowCdn = false;
