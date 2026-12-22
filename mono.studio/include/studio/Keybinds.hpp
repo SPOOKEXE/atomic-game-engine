@@ -88,6 +88,8 @@ namespace studio {
 		ToolMove,
 		ToolRotate,
 		ToolScale,
+		// The surface mask brush.
+		ToolPaintMask,
 
 		// The palette itself, which is a command like any other - it appears in
 		// its own list, and that is correct rather than a curiosity: somebody

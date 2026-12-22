@@ -8,6 +8,7 @@
 // `studio/Projection.hpp` for the arithmetic and the two traps it exists to
 // avoid.
 
+#include "EditorState.hpp"
 #include "GuiInputText.hpp"
 #include "LodPreview.hpp"
 #include "PlayedInput.hpp"
@@ -801,6 +802,11 @@ namespace studio {
 				 !SurfaceDragStoreMatches())) {
 				CancelSurfaceDrag();
 			}
+			if (const MaskStroke &stroke = State->SurfaceMasks.Stroke;
+				stroke.Active && (stroke.Viewport >= Overlays.size() || !Overlays[stroke.Viewport].Drawn ||
+								  !projections[stroke.Viewport].IsValid()))
+				EndMaskStroke(true);
+			State->SurfaceMasks.Pointed.reset();
 			if (SurfaceGesture.Active) {
 				const size_t viewport = SurfaceGesture.Viewport;
 				if (viewport >= Overlays.size() || !Overlays[viewport].Drawn ||
@@ -890,6 +896,7 @@ namespace studio {
 				if (!movingSelection) {
 					DragSelectionBox(index, projections[index]);
 				}
+				BrushViewport(index, projections[index]);
 				slot.List->PopClipRect();
 			}
 		}
@@ -1666,7 +1673,7 @@ namespace studio {
 		// other operation.
 		const ToolMode mode = Dragging.Axis >= 0 ? Dragging.Mode : CurrentTool;
 
-		if (mode == ToolMode::None || mode == ToolMode::Select) {
+		if (mode == ToolMode::None || mode == ToolMode::Select || mode == ToolMode::PaintMask) {
 			return false;
 		}
 
@@ -2177,6 +2184,7 @@ namespace studio {
 							}
 
 							case ToolMode::Select:
+							case ToolMode::PaintMask:
 							case ToolMode::None:
 								break;
 							}
@@ -2837,7 +2845,7 @@ namespace studio {
 		// A pick can be queued before a toolbar press in the same frame. Check
 		// again at execution so putting the tool down cannot select through a
 		// running game's interface.
-		if (CurrentTool == ToolMode::None) {
+		if (CurrentTool == ToolMode::None || CurrentTool == ToolMode::PaintMask) {
 			return;
 		}
 

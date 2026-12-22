@@ -21,6 +21,7 @@
 #include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
 #include "StreamingPanel.hpp"
+#include "SurfaceMaskBrush.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
@@ -295,6 +296,7 @@ namespace studio {
 		StreamingPanel Streaming;
 		DeviceMonitor Devices;
 		PhysicsSettingsPanel PhysicsSettings;
+		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.
 		RenderPipelineWorkspace RenderPipelines;

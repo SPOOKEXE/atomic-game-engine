@@ -195,6 +195,7 @@ namespace engine::render {
 	class ViewportFrames;
 	class AdornmentPointerRouter;
 	struct AdornmentLine;
+	struct AdornmentFace;
 	class AdornmentGeometry;
 }
 
@@ -1094,6 +1095,7 @@ namespace studio {
 		friend struct ComponentPanelProbe;
 		friend struct PhysicsPanelProbe;
 		friend struct DeviceMonitorProbe;
+		friend struct SurfaceMaskProbe;
 		friend struct EditorState;
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
@@ -1535,6 +1537,10 @@ namespace studio {
 
 		// The localization table of the active world, as messages by locales.
 		void DrawLocalizationTables();
+
+		// The surface masks of the focused viewport's world, and what the brush
+		// that paints them does.
+		void DrawSurfaceMasks();
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
@@ -5502,6 +5508,9 @@ namespace studio {
 
 			// Drag an axis to grow along it.
 			Scale,
+
+			// Drag over a surface to paint the mask the Surface Masks panel holds.
+			PaintMask,
 		};
 
 		// Which manipulator is offered right now.
@@ -5817,6 +5826,25 @@ namespace studio {
 		// @return Whether a drag is in progress.
 		// @since v0.13
 		bool DragOnSurface(size_t viewport, const PanelProjection &panel);
+
+		// Runs the surface mask brush in one viewport: aims it, and paints while
+		// the button is held.
+		void BrushViewport(size_t viewport, const PanelProjection &panel);
+
+		// Ends the stroke under way, if there is one: as one undo step, or put back
+		// as it was.
+		void EndMaskStroke(bool keep);
+
+		// Adds the brush ring and the painted cells to what a viewport's
+		// `adornments` pass draws. Costs a comparison when the brush and its panel
+		// are put away. Call inside `Universe::Enter`.
+		void ShowMaskPaint(
+			size_t viewport,
+			engine::ecs::Store &store,
+			const engine::core::Vector3 &eye,
+			std::vector<engine::render::AdornmentLine> &lines,
+			std::span<const engine::render::AdornmentFace> &faces
+		);
 
 		// The nearest drawable thing along a ray, tested against each part's
 		// oriented box rather than the axis-aligned box around it.
@@ -6782,6 +6810,7 @@ namespace studio {
 		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;
 		bool ShowPhysicsSettings = false;
+		bool ShowSurfaceMasks = false;
 		bool ShowCdn = false;
 		bool ShowOutput = true;
 		int FocusOutput = 0;

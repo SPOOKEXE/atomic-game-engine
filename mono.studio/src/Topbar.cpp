@@ -305,6 +305,7 @@ namespace studio {
 		toggle("Windows", "Engine", "World Streaming", &ShowWorldStreaming);
 		toggle("Windows", "Engine", "Virtual Devices", &ShowVirtualDevices);
 		toggle("Windows", "Engine", "Physics Settings", &ShowPhysicsSettings);
+		toggle("Windows", "Engine", "Surface Masks", &ShowSurfaceMasks);
 		toggle("Windows", "Engine", "Network", &ShowNetwork);
 		toggle("Windows", "Engine", "Team Create", &ShowTeamCreate);
 		toggle("Windows", "Engine", "Team Chat", &ShowTeamChat);

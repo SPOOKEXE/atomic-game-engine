@@ -130,6 +130,12 @@ namespace studio {
 			 "Drag an axis to resize the selection",
 			 Scope::Viewport,
 			 {}},
+			{Action::ToolPaintMask,
+			 "tool.paintMask",
+			 "Paint Mask Tool",
+			 "Drag over a surface to paint a named mask",
+			 Scope::Viewport,
+			 {}},
 
 			{Action::ShowStatistics,
 			 "panel.statistics",

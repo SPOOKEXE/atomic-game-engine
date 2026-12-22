@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v27";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v28";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -143,6 +143,7 @@ namespace studio {
 			{"World Streaming", PluginDock::Bottom},
 			{"Virtual Devices", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
+			{"Surface Masks", PluginDock::Right},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
 			{"Bus", PluginDock::Bottom},
@@ -618,6 +619,7 @@ namespace studio {
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
 			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
+			Skinned("Surface Masks", [&] { DrawSurfaceMasks(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
@@ -1686,6 +1688,7 @@ namespace studio {
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
 			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
+			{"surfaceMasks", "Surface Masks", &ShowSurfaceMasks},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
 			{"preferences", "Preferences", &ShowSettings},
@@ -1892,6 +1895,7 @@ namespace studio {
 				 Action::ToolMove,
 				 Action::ToolRotate,
 				 Action::ToolScale,
+				 Action::ToolPaintMask,
 				 Action::ClientSettings,
 				 Action::StopAll,
 				 Action::ShowStatistics,

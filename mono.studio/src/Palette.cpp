@@ -233,6 +233,17 @@ namespace studio {
 		tool(Action::ToolMove, "Move Tool", "Drag an axis to move the selection", ToolMode::Move);
 		tool(Action::ToolRotate, "Rotate Tool", "Drag a ring to turn the selection", ToolMode::Rotate);
 		tool(Action::ToolScale, "Scale Tool", "Drag an axis to resize the selection", ToolMode::Scale);
+		// The brush is nothing without its panel, which says what it paints.
+		Operators.Add(
+			{Action::ToolPaintMask,
+			 "Paint Mask Tool",
+			 "Drag over a surface to paint a named mask",
+			 always,
+			 [this] {
+				 CurrentTool = ToolMode::PaintMask;
+				 ShowSurfaceMasks = true;
+			 }}
+		);
 
 		// --- the panels -----------------------------------------------------
 

@@ -7315,6 +7315,8 @@ namespace studio {
 		if (IsReplicaWorld(world)) {
 			return false;
 		}
+		// Undo names what the stroke changed in the store the run replaces.
+		EndMaskStroke(true);
 
 		// **Script buffers first, and the order is the whole point.** What is
 		// on screen has to be in the world before the snapshot is taken -
@@ -7529,6 +7531,7 @@ namespace studio {
 		GalleryScanned = false;
 		if (Dragging.Axis >= 0 && Dragging.World == world) CancelGizmoDrag();
 		if (SurfaceDragging.Active && SurfaceDragging.World == world) CancelSurfaceDrag();
+		if (State->SurfaceMasks.Stroke.World == world) State->SurfaceMasks.Stroke = {};
 		if (GuiDragging.World == world || PendingGuiEdit.World == world) CancelGuiDrag();
 		if (CommandWorld == world) {
 			CommandHost.Vm.reset();

@@ -497,6 +497,8 @@ namespace studio {
 		const char *RibbonToolName() const {
 			switch (Owner.CurrentTool) {
 			case Editor::ToolMode::None:
+			// Roblox has no name for a brush.
+			case Editor::ToolMode::PaintMask:
 				return "None";
 			case Editor::ToolMode::Select:
 				return "Select";
