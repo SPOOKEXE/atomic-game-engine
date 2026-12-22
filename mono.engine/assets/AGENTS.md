@@ -89,6 +89,16 @@ own, so update it in the same call that changes the list.
 Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer folds `HalfExtent` into the model matrix.
 `tests/Builtin.cpp` checks winding and that closed shapes are manifold.
 
+## Clips and poses
+
+- A clip holds each joint's change from rest and not the rest itself. Code that places a joint takes the rig beside it.
+- `Animation::Read` accepts a compressed clip and returns ordinary keys. Only a reader that must stay small uses
+  `PlayableClip`.
+- The compression bound is on placed joints, measured. Do not replace the measurement with a per-channel estimate.
+- `PoseDatabase` sums a distance and its bound through the same eight lanes in the same order. Change both or neither:
+  the search is exact only because rounding cannot reorder them.
+- `LocomotionSet` is authored in code. A change to it changes baked databases, so bump nothing, but expect new bytes.
+
 ## Forms, kinds and policy
 
 - `ContentForm.cpp` has the only extension table: form, kind and whether it is a source. Add no second one. Derive
