@@ -6,16 +6,16 @@ This document defines the next production stages of the visual effects system.
 It is not a claim that every item below exists today.
 
 The engine already has a substantial effects foundation. Particle emitters,
-beams, trails, decals, tiled face textures, deterministic particle spawning,
-CPU and device-owned particle stepping, bounded pools, portal carry, asset
-demand, script classes, save support, and Studio visibility controls already
-exist. New work must extend those paths instead of placing a second effects
-runtime beside them.
+beams, trails, decals, projected decals, tiled face textures, deterministic
+particle spawning, CPU and device-owned particle stepping, bounded pools, portal
+carry, asset demand, script classes, save support, and Studio visibility
+controls already exist. New work must extend those paths instead of placing a
+second effects runtime beside them.
 
 The first new production feature is a compiled multi-output visual effect that
-can drive the existing primitive types. Mesh particles, projected decals,
-bounded visual collision, fields, authoring graphs, and richer Studio tools are
-then added as capabilities of the same runtime.
+can drive the existing primitive types. Mesh particles, bounded visual
+collision, fields, authoring graphs, and richer Studio tools are then added as
+capabilities of the same runtime.
 
 ## Product goal
 
@@ -567,25 +567,15 @@ texture phase must not change when segment count changes.
 The existing `Decal` and tiled `Texture` remain face-bound authored instances.
 They are ideal for signs, labels, and surfaces that share a part face.
 
-Add a separate transient `ProjectedDecal` output for impacts and effect graphs.
-It contains:
+`ProjectedDecal` is the built one for impacts, footprints, puddles and markers. The
+guide is [Projected decals](../engine/PROJECTED_DECALS.md). It is a class with a
+place in the tree, and `Stamp` copies it into a bounded pool with one eviction
+rule, the oldest first. Effect graphs stamp through the same call.
 
-- world transform and half extent;
-- material or image name;
-- colour and transparency;
-- normal fade and depth bias;
-- lifetime and fade curve;
-- projection layer and receiver mask;
-- stable spawn seed.
-
-Projected decals are pooled instances rendered through a bounded projection
-volume. They do not alter mesh UVs, write into source textures, or become
-permanent scene geometry.
-
-The first release clips against the scene depth and normal buffers where the
-active render pipeline exposes them. A pipeline without those capabilities
-skips projected decals with a visible capability diagnostic. It does not build a
-private depth pass.
+It is the `decals` graph node between the g-buffer and lighting. It reads the
+scene's own depth and changes the surface before light reaches it, without
+altering mesh UVs, source textures or geometry. Mirrors and bent wormhole mouths
+are forward captures without a g-buffer, and leave projected decals out.
 
 ## Fields and forces
 
@@ -1573,9 +1563,8 @@ visual quality levels, and authoritative world state remains identical.
 Gate: mixed billboard, mesh, beam, and trail scenes remain inside declared memory
 and frame budgets with no per-entry asset lookup.
 
-### Phase 6: projected decals, fields, and visual collision
+### Phase 6: fields and visual collision
 
-- add projected-decal pool and graph output;
 - add bounded field tables and spatial lookup;
 - add copied collision-scene contract and CPU reference responses;
 - add optional device visual collision where render capabilities permit;

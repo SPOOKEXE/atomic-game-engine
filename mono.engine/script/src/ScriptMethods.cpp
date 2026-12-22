@@ -154,6 +154,13 @@ namespace engine::script {
 			}
 		}
 
+		// Stamps belong to the process that made them and change no replicated row, so
+		// any script that can see a decal may add to its stamps or take them away.
+		void RequireStampable(ScriptCall &call) {
+			if (ScriptReadSubject(call) != call.Subject())
+				call.Raise("this script cannot see that ProjectedDecal");
+		}
+
 		void RequireOwnedSubtree(ScriptCall &call, Entity instance) {
 			RequireOwnedMutation(call, instance);
 			call.World().EachDescendant(instance, [&](Entity child) { RequireOwnedMutation(call, child); });
@@ -2414,13 +2421,14 @@ namespace engine::script {
 
 		// `editableMesh:Clear()`, `particleEmitter:Clear()` or `projectedDecal:Clear()`
 		void EditableMeshClear(ScriptCall &call) {
+			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) != nullptr) {
+				RequireStampable(call);
+				call.ReturnBoolean(effects::ClearDecalStamps(call.World(), call.Subject()) > 0);
+				return;
+			}
 			RequireOwnedMutation(call, call.Subject());
 			if (call.World().Get<effects::ParticleEmitter>(call.Subject()) != nullptr) {
 				call.ReturnBoolean(effects::ClearParticles(call.World(), call.Subject()));
-				return;
-			}
-			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) != nullptr) {
-				call.ReturnBoolean(effects::ClearDecalStamps(call.World(), call.Subject()) > 0);
 				return;
 			}
 			call.ReturnBoolean(scene::ClearEditableMesh(call.World(), call.Subject()));
@@ -2543,7 +2551,7 @@ namespace engine::script {
 		// `projectedDecal:Stamp(place, part?)`. False when the decal allows no stamps
 		// or the part has no place.
 		void ProjectedDecalStamp(ScriptCall &call) {
-			RequireOwnedMutation(call, call.Subject());
+			RequireStampable(call);
 			if (call.World().Get<effects::ProjectedDecal>(call.Subject()) == nullptr)
 				call.Raise("Stamp needs a ProjectedDecal");
 			const core::CFrame place = call.AsCFrame(0);

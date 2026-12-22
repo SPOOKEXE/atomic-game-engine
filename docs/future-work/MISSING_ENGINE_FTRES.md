@@ -436,15 +436,14 @@ Extend the existing compiler/library rather than adding another shader path.
 P2. Extension and planned: [VFX system](../system-plans/vfx-system.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
-Add pooled world-projected decals with receiver layers, depth/normal fading,
-bounded lifetime, and PBR channels where supported. These support bullet holes,
-scorches, footprints, puddles, and MOBA area indicators. Extend effect authoring
-with mesh-particle outputs and coordinated events as separate useful slices.
+Projected decals are built: `ProjectedDecal` and its `Stamp` pool, with the rules
+for transparent receivers, mirrors, portals, moving parts and characters in the
+[guide](../engine/PROJECTED_DECALS.md). They were studied against Godot's
+[projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html).
 
-First useful slice: repeated impacts on curved geometry with a hard pool limit;
-transparent receivers and portals have an explicit policy. Godot documents
-[projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html);
-Unity's [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
+What remains is effect authoring: mesh-particle outputs and coordinated events, as
+separate useful slices. Unity's
+[VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
 is an authoring reference, not evidence that Atomic lacks GPU particles.
 
 ### R05. HLOD, impostors, and foliage authoring
