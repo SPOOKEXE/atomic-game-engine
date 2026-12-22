@@ -73,13 +73,12 @@ namespace engine::bake {
 			}
 			model.Mesh.ComputeBounds();
 			if (!mesh.Bones.empty())
-				model.Notes
-					.push_back(
-						{ImportSeverity::Warning,
-						 {},
-						 "its bones have no places of their own; import the model that holds the rig to keep "
-						 "them"}
-					);
+				model.Notes.push_back(
+					{ImportSeverity::Warning,
+					 {},
+					 "its bones have no places of their own; import the model that holds the rig to keep "
+					 "them"}
+				);
 			if (std::any_of(mesh.Colours.begin(), mesh.Colours.end(), [](const core::Color3 &colour) {
 					return !(colour == core::Color3{1.0f, 1.0f, 1.0f});
 				}))

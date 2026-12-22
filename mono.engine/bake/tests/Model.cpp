@@ -686,7 +686,8 @@ TEST_CASE("a damaged glTF material refuses, or imports valid geometry", "[bake][
 	// indices, sizes and offsets behind it.
 	for (size_t at = 0; at < document.size(); at++) {
 		if (document[at] < '0' || document[at] > '9') continue;
-		for (const std::string_view number : {"9", "-1", "4294967296", "18446744073709551615", "\"x\"", "[]"}) {
+		for (const std::string_view number :
+			 {"9", "-1", "4294967296", "18446744073709551615", "\"x\"", "[]"}) {
 			std::string damaged = document;
 			damaged.replace(at, 1, number);
 			read(Bytes(std::string_view(damaged)));

@@ -405,6 +405,8 @@ state until v0.19.
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.ShapedColliders` | 248 | 8 | yes | . | . | . | yes | Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a compound, kept from what changed. Derived from the colliders. Never saved or sent. |
+| `scene.ShardGhost` | 8 | 4 | yes | yes | . | . | . | On every instance of a copy that a shard holds of what is past its border: the shard that has the real one. Saved and never sent. |
+| `scene.ShardNeighbours` | 104 | 8 | yes | . | . | . | . | Resource: what a shard last told and heard from each of its neighbours about what is near the border. Neither saved nor sent. |
 | `scene.ShardPassenger` | 88 | 8 | yes | yes | . | . | yes | On a `Player` in a shard: the secret its client claims it with in the next shard, whether the client can go there yet, and the last input it had. Saved and never sent. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
 | `scene.SimulatedSubtrees` | 504 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
@@ -585,4 +587,4 @@ state until v0.19.
 
 ---
 
-491 components registered by the engine, 0 without a description.
+493 components registered by the engine, 0 without a description.

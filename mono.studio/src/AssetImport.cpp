@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <set>
 
@@ -200,6 +202,9 @@ namespace studio {
 		std::deque<ReadyAsset> Ready;
 		size_t ReadyBytes = 0;
 
+		// What the author called each file of the store, by its hash.
+		std::map<std::string, std::string, std::less<>> Authored;
+
 		engine::parallel::Arrival<AssetImportResult> Result{"asset import"};
 		// Last, so it is drained before what the worker uses goes.
 		engine::parallel::TaskScope Work{
@@ -295,6 +300,11 @@ namespace studio {
 				co_return result;
 			}
 
+			if (job.Request.Folder.empty())
+				for (const engine::assets::LogEntry &entry : engine::assets::ReadLog(job.Paths))
+					if (!entry.Hash.empty())
+						job.Authored[entry.Hash] = std::filesystem::path(entry.Subject).filename().string();
+
 			assetc::Settings settings = job.Settings();
 			const std::vector<std::string> &sources = job.Request.Sources;
 			const size_t batch = job.Request.MemoryOnly ? MEMORY_BATCH : std::max<size_t>(1, sources.size());
@@ -306,11 +316,12 @@ namespace studio {
 					settings.Only.assign(sources.begin() + first, sources.begin() + last);
 				settings.Progress =
 					[&job, first, &sources](size_t done, size_t total, std::string_view name) {
+						const auto known = job.Authored.find(name.substr(0, name.find('.')));
 						job.Report(
 							AssetImportStage::Cooking,
 							first + done,
 							job.Request.Everything ? total : sources.size(),
-							name
+							known == job.Authored.end() ? name : std::string_view(known->second)
 						);
 						return !job.Stopped();
 					};

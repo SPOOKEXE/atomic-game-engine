@@ -114,6 +114,8 @@ namespace {
 				// One asset may be over the budget, and never two.
 				CHECK((assets <= 1 || frame <= bytes));
 				Most = std::max(Most, assets);
+				// A person is told the file's own name, never its 64 letter hash.
+				CHECK(imports.Progress().Source.size() < 64);
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
 			return *imports.Find(ticket);
@@ -173,8 +175,8 @@ TEST_CASE("a folder dropped on the editor is copied, cooked and handed over by f
 	REQUIRE(first.Report.Notes.size() >= 2);
 	CHECK(first.Report.Notes.front().File.ends_with("empty.png"));
 	CHECK(std::any_of(first.Report.Notes.begin(), first.Report.Notes.end(), [](const assetc::Note &note) {
-		return note.File.ends_with("art/broken.fbx") && note.Severity == engine::bake::ImportSeverity::Error &&
-			   !note.Reason.empty();
+		return note.File.ends_with("art/broken.fbx") &&
+			   note.Severity == engine::bake::ImportSeverity::Error && !note.Reason.empty();
 	}));
 	CHECK(fs::exists(desk.Store().Baked / "@desktop"));
 

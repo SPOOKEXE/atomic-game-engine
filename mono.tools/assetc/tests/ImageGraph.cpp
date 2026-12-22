@@ -452,7 +452,11 @@ TEST_CASE(
 	CHECK(Bytes(settings.Output / "sprite.aimagegraph") == before);
 	Project(settings.Input / "sprite.imagegraph");
 	engine::imagegraph::Document document;
-	REQUIRE(assetc::ReadImageGraphProject(settings.Input, settings.Input / settings.Only.front(), document, failure));
+	REQUIRE(
+		assetc::ReadImageGraphProject(
+			settings.Input, settings.Input / settings.Only.front(), document, failure
+		)
+	);
 	engine::bake::CookedImageGraph cooked;
 	REQUIRE(
 		assetc::CookImageGraphProject(

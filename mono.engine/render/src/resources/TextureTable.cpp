@@ -296,12 +296,7 @@ namespace engine::render {
 			region.d = 1;
 
 			gpu::UploadTexture(
-				copy,
-				&source,
-				&region,
-				false,
-				storage.LevelBytes(width, height),
-				"texture mips"
+				copy, &source, &region, false, storage.LevelBytes(width, height), "texture mips"
 			);
 			offset += static_cast<size_t>(storage.LevelBytes(width, height));
 		}
@@ -412,7 +407,8 @@ namespace engine::render {
 		// A device that cannot sample these blocks still draws the picture. It
 		// costs the memory the blocks saved, so delivery offers each device the
 		// blocks it has and this is the fallback.
-		if (assets::BytesPerBlock(image.Format) != 0 && !detail::SupportsTextureFormat(Device, image.Format)) {
+		if (assets::BytesPerBlock(image.Format) != 0 &&
+			!detail::SupportsTextureFormat(Device, image.Format)) {
 			assets::TextureData decoded;
 			return assets::DecodeBlocks(image, decoded) &&
 				   AddFrom(name, decoded, decoded.Pixels, ScanChannels(decoded, decoded.Pixels), owner);
@@ -1077,10 +1073,12 @@ namespace engine::render {
 			const auto storage = detail::TextureStorageFor(entry.Format, entry.Layout);
 			size_t bytes = 0;
 			for (uint32_t level = first; level < image.LevelCount(); ++level)
-				bytes += storage ? static_cast<size_t>(storage->LevelBytes(
-									   assets::MipExtent(image.Width, level), assets::MipExtent(image.Height, level)
-								   ))
-								 : 0;
+				bytes +=
+					storage
+						? static_cast<size_t>(storage->LevelBytes(
+							  assets::MipExtent(image.Width, level), assets::MipExtent(image.Height, level)
+						  ))
+						: 0;
 			return bytes;
 		};
 		for (auto &[key, entry] : Textures) {

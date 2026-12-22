@@ -189,7 +189,9 @@ namespace engine::assets {
 		// chain makes that a sum rather than one product.
 		uint64_t total = 0;
 		for (uint32_t level = 0; level < levels; level++) {
-			total += LevelBytes(static_cast<TextureFormat>(format), MipExtent(width, level), MipExtent(height, level));
+			total += LevelBytes(
+				static_cast<TextureFormat>(format), MipExtent(width, level), MipExtent(height, level)
+			);
 		}
 		if (total > static_cast<uint64_t>(reader.Remaining())) {
 			return false;
@@ -206,9 +208,9 @@ namespace engine::assets {
 		std::vector<std::vector<std::byte>> mips;
 		mips.reserve(levels - 1u);
 		for (uint32_t level = 1; level < levels; level++) {
-			const size_t levelBytes = static_cast<size_t>(
-				LevelBytes(static_cast<TextureFormat>(format), MipExtent(width, level), MipExtent(height, level))
-			);
+			const size_t levelBytes = static_cast<size_t>(LevelBytes(
+				static_cast<TextureFormat>(format), MipExtent(width, level), MipExtent(height, level)
+			));
 			const std::span<const std::byte> view = reader.ReadRawView(levelBytes);
 			if (reader.Failed()) {
 				return false;

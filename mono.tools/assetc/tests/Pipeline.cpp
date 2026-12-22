@@ -240,7 +240,9 @@ TEST_CASE("a second cook repeats only what changed", "[assetc][cache]") {
 	);
 }
 
-TEST_CASE("a glTF with its buffer in a file is cooked with it, and again when it changes", "[assetc][cache]") {
+TEST_CASE(
+	"a glTF with its buffer in a file is cooked with it, and again when it changes", "[assetc][cache]"
+) {
 	const Tree tree;
 	const auto corners = [](float side) {
 		engine::core::ByteWriter writer;

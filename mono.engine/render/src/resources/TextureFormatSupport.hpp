@@ -104,8 +104,8 @@ namespace engine::render::detail {
 	) {
 		// Blocks go to the device as they are.
 		if (storage.BytesPerBlock != 0) {
-			if (assets::BytesPerBlock(format) != storage.BytesPerBlock || source.size() != destination.size() ||
-				source.size() % storage.BytesPerBlock != 0)
+			if (assets::BytesPerBlock(format) != storage.BytesPerBlock ||
+				source.size() != destination.size() || source.size() % storage.BytesPerBlock != 0)
 				return false;
 			if (!source.empty()) std::memcpy(destination.data(), source.data(), source.size());
 			return true;

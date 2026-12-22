@@ -919,7 +919,8 @@ namespace engine::bake {
 		  private:
 			// A name of its own for each entry, because a submesh finds its
 			// material by name and glTF lets two share one or have none.
-			std::string FreeName(std::string name, const std::string &fallback, std::set<std::string> &taken) {
+			std::string
+			FreeName(std::string name, const std::string &fallback, std::set<std::string> &taken) {
 				if (name.size() > assets::Mesh::MAXIMUM_MATERIAL_BYTES - 8)
 					name.resize(assets::Mesh::MAXIMUM_MATERIAL_BYTES - 8);
 				if (name.empty()) name = fallback;
@@ -962,8 +963,8 @@ namespace engine::bake {
 					warn("its normal map has a scale, which is read as 1");
 
 				const json &extensions = Member(material, "extensions", none);
-				const float strength =
-					Member(extensions, "KHR_materials_emissive_strength", none).value("emissiveStrength", 1.0f);
+				const float strength = Member(extensions, "KHR_materials_emissive_strength", none)
+										   .value("emissiveStrength", 1.0f);
 				if (material.contains("emissiveFactor") && material["emissiveFactor"].size() == 3)
 					for (size_t channel = 0; channel < 3; channel++)
 						out.Emissive[channel] = material["emissiveFactor"][channel].get<float>() * strength;
@@ -998,7 +999,8 @@ namespace engine::bake {
 						{ImportSeverity::Warning, material, std::string(slot) + " " + std::move(reason)}
 					);
 				};
-				if (info.value("texCoord", 0) != 0) warn("uses a second set of coordinates; the first is used");
+				if (info.value("texCoord", 0) != 0)
+					warn("uses a second set of coordinates; the first is used");
 				if (info.contains("extensions") && info["extensions"].contains("KHR_texture_transform"))
 					warn("moves or scales its coordinates, which is left out");
 
@@ -1262,8 +1264,9 @@ namespace engine::bake {
 			const auto skip = [&](std::string reason) {
 				imported.Notes.push_back(
 					{ImportSeverity::Warning,
-					 document["meshes"][piece.MeshIndex]
-						 .value("name", "mesh " + std::to_string(piece.MeshIndex)),
+					 document["meshes"][piece.MeshIndex].value(
+						 "name", "mesh " + std::to_string(piece.MeshIndex)
+					 ),
 					 "primitive " + std::to_string(piece.PrimitiveIndex) + " " + std::move(reason)}
 				);
 			};
@@ -1272,7 +1275,10 @@ namespace engine::bake {
 			// index expansion and the line and point modes are not geometry
 			// this renders, so both are skipped rather than mis-expanded.
 			if (primitive.value("mode", 4u) != 4u) {
-				skip("is mode " + std::to_string(primitive.value("mode", 4u)) + ", not triangles, and is left out");
+				skip(
+					"is mode " + std::to_string(primitive.value("mode", 4u)) +
+					", not triangles, and is left out"
+				);
 				continue;
 			}
 			if (!primitive.contains("attributes") || !primitive["attributes"].contains("POSITION")) {

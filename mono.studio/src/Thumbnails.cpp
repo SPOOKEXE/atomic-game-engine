@@ -339,7 +339,8 @@ namespace studio {
 
 		// A cooked copy in blocks has no pixels to shrink until it is read back.
 		engine::assets::TextureData plain;
-		if (engine::assets::BytesPerBlock(decoded.Format) != 0 && engine::assets::DecodeBlocks(decoded, plain))
+		if (engine::assets::BytesPerBlock(decoded.Format) != 0 &&
+			engine::assets::DecodeBlocks(decoded, plain))
 			decoded = std::move(plain);
 
 		engine::assets::TextureData thumbnail;

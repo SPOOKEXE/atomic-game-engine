@@ -118,8 +118,9 @@ namespace engine::bake {
 	// @param out     Filled on success, left alone on failure.
 	// @param failure Set to why on failure.
 	// @return `false` on anything this cannot read or will not trust.
-	bool
-	ReadModel(std::string_view name, std::span<const std::byte> bytes, ImportedModel &out, std::string &failure);
+	bool ReadModel(
+		std::string_view name, std::span<const std::byte> bytes, ImportedModel &out, std::string &failure
+	);
 
 	// Scales and recentres a mesh so its longest axis measures `size` and its
 	// box is centred on the origin.
