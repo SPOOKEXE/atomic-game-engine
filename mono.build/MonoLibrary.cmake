@@ -378,6 +378,7 @@ function(_mono_batch_headers target sources unity_allowed)
 			UNITY_BUILD_MODE BATCH
 			UNITY_BUILD_BATCH_SIZE ${MONO_UNITY_BATCH})
 		_mono_keep_spdlog_sources_apart("${sources}")
+		_mono_keep_windows_sources_apart("${sources}")
 	elseif(MONO_PCH AND source_count GREATER pch_min_sources)
 		target_precompile_headers(${target} PRIVATE ${MONO_PCH_HEADERS})
 	endif()
@@ -406,6 +407,26 @@ endfunction()
 function(_mono_keep_spdlog_sources_apart sources)
 	foreach(source IN LISTS sources)
 		file(STRINGS "${source}" hit REGEX "^#include <spdlog/" LIMIT_COUNT 1)
+		if(hit)
+			set_source_files_properties("${source}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+		endif()
+	endforeach()
+endfunction()
+
+# A source that includes windows.h is left out of the concatenation on Windows.
+#
+# That header defines plain words as macros, and the ones after it in a batch
+# get them too: its `Yield()` erases the name of `engine::parallel::Yield`, and
+# the compiler then reports a syntax error in Tasks.hpp. Which file is hit
+# depends on batch order, so the includes are detected rather than listed.
+# `accesskit.h` is here because it includes windows.h itself.
+function(_mono_keep_windows_sources_apart sources)
+	if(NOT WIN32)
+		return()
+	endif()
+	foreach(source IN LISTS sources)
+		file(STRINGS "${source}" hit
+			REGEX "^[ \t]*#[ \t]*include <(windows|winsock2|accesskit)\\.h>" LIMIT_COUNT 1)
 		if(hit)
 			set_source_files_properties("${source}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 		endif()
