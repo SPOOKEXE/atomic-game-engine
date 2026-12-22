@@ -6,7 +6,6 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
-#include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -781,6 +780,10 @@ namespace client {
 					AdoptContentDirectory(*(*held)->Content, directory);
 					return;
 				}
+				if (game::PortalSessionMessage answer; game::DecodePortalSession(bytes, answer)) {
+					if (answer.Kind == game::PortalSessionKind::Approach) (*held)->Reach = answer.Reach;
+					return;
+				}
 				if ((*held)->Content->Relay) (void)(*held)->Content->Relay->Receive(bytes);
 			});
 		}
@@ -792,10 +795,10 @@ namespace client {
 		});
 		approach.Connection->Advance(nowSeconds);
 		// A server holds a join back for the player its client may be about to ask
-		// for. This one asks for none, so it says something else at once.
+		// for. This one asks for none, and says at once that it only looks.
 		if (!approach.Greeted && approach.Connection->Admitted())
 			approach.Greeted =
-				approach.Connection->SendUser(game::EncodeViewerLocale(scene::DEFAULT_LOCALE), nowSeconds);
+				approach.Connection->SendUser(game::EncodePortalSession(approach.Route), nowSeconds);
 		// A connector may replace a failed wire during its initial handshake.
 		// Its deadline owns that provisional period; only an exhausted exchange is terminal here.
 		return !approach.Connection->Rejected();

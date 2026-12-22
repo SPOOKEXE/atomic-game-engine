@@ -554,6 +554,11 @@ namespace engine::render {
 		// from the eye, or zero. A mouth that does not stand past it is not drawn.
 		glm::vec4 DoorwayPlane{0.0f};
 
+		// Distances from the eye where the scene starts to dissolve into its own
+		// sky and where only sky is left, or zeroes. It hides the edge of a world
+		// that is held only in part.
+		glm::vec2 EdgeFade{0.0f};
+
 		// Surfaces to bake before this view draws; each runs once per revision.
 		std::span<const SurfaceBake> Bakes;
 

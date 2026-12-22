@@ -130,3 +130,6 @@ first contact, before any state or all six cube faces have landed, may be empty.
 A flat doorway to a world held here takes no cube faces: `ClientDoorways.cpp` draws its picture, and those of the
 doors inside it, before the displayed view. Present each copy once a frame (`PortalPresented`), or its particles step
 twice.
+
+`PortalCopies` holds up to `game::MAX_PORTAL_APPROACHES` worlds, one a destination. The first thing a copy's connection
+says is its `Approach`, which makes it a viewer there; the answer says how far around its doors that server sends it.

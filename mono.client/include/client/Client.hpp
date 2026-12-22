@@ -1091,6 +1091,8 @@ namespace client {
 			// Whether the server has heard from this connection, which it would
 			// otherwise hold the join for.
 			bool Greeted = false;
+			// How far around its wormholes the copy goes, or zero for all of it.
+			float Reach = 0.0f;
 		};
 		// Worlds behind the wormholes near the player, held before anybody goes
 		// through: one a destination, for the doors to show and a crossing to adopt.

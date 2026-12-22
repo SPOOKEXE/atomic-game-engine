@@ -45,6 +45,7 @@ namespace engine::render {
 			view.WormholeFaces = {};
 			view.DoorwayImage = 0;
 			view.DoorwayPlane = {};
+			view.EdgeFade = {};
 			view.Highlights = {};
 			view.HighlightSources = {};
 			view.Adornments = nullptr;

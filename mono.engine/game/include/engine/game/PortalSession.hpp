@@ -43,7 +43,8 @@ namespace engine::game {
 		Motion,
 		LeaseAdopted,
 		// A bounded, non-authoritative route discovery used to warm a visible
-		// destination before any player transfer exists.
+		// destination before any player transfer exists. A client that follows it
+		// says it back to the destination, to be sent what a viewer is sent.
 		Approach
 	};
 
@@ -83,6 +84,10 @@ namespace engine::game {
 		// Stable authored source-mouth identity. It is a route string, never a
 		// process-local entity handle, so a client can retire one prewarm safely.
 		std::string Seam;
+		// How far around its wormholes a world sends a client that only looks in,
+		// in metres, answered to an `Approach` made on that client's own
+		// connection. Zero when it sends everything.
+		float Reach = 0.0f;
 		// Diagnostic text carried with the session message.
 		std::string Diagnostic;
 		// Authoritative or transferred motion sample.

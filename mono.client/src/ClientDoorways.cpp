@@ -53,7 +53,10 @@ namespace client {
 				}
 				count = scene::ResolveWormholes(store, room.Pairs);
 			});
-			worlds.push_back({name, std::span(room.Pairs).first(count)});
+			const auto copy =
+				std::ranges::find_if(PortalCopies, [&](const auto &held) { return held->World == world; });
+			const float reach = copy == PortalCopies.end() ? 0.0f : (*copy)->Reach;
+			worlds.push_back({name, std::span(room.Pairs).first(count), reach});
 		};
 		open({}, eyeWorld);
 		for (size_t index = 0; index < rooms.size(); ++index) {

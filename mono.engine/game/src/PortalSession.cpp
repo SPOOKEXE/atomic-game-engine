@@ -90,7 +90,8 @@ namespace engine::game {
 			case PortalSessionKind::Approach:
 				return NameValid(message.World) && NameValid(message.Destination) &&
 					   NameValid(message.Seam) && ThroughValid(message.Through) &&
-					   !message.Identity.IsZero() && AddressValid(message.Address);
+					   !message.Identity.IsZero() && AddressValid(message.Address) &&
+					   std::isfinite(message.Reach) && message.Reach >= 0.0f;
 			case PortalSessionKind::LeaseRequest:
 				return ClaimValid(message.Claim, true) && ThroughValid(message.Through) &&
 					   !message.Identity.IsZero();
@@ -236,6 +237,7 @@ namespace engine::game {
 			writer.WriteString(message.Seam);
 			WriteThrough(writer, message.Through);
 			writer.WriteRaw(message.Identity.Value.data(), message.Identity.Value.size());
+			writer.WriteFloat(message.Reach);
 			writer.WriteUInt16(message.Port);
 			writer.WriteString(message.Address);
 			break;
@@ -304,6 +306,7 @@ namespace engine::game {
 				return false;
 			ReadThrough(reader, message.Through);
 			if (!reader.ReadRaw(message.Identity.Value.data(), message.Identity.Value.size())) return false;
+			message.Reach = reader.ReadFloat();
 			message.Port = reader.ReadUInt16();
 			message.Address = reader.ReadString();
 			break;

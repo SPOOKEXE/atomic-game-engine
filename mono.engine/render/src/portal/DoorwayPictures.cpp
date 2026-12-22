@@ -100,6 +100,9 @@ namespace engine::render {
 					shot.Mouth = entity;
 					shot.Depth = depth;
 					shot.Eye = view.Camera;
+					shot.Away = (mouth == 0 ? pair.FrameB : pair.FrameA)
+									.PointToObjectSpace(view.Camera.Position)
+									.Magnitude();
 					shot.Pixels = pixels;
 					const std::array<uint32_t, 2> now =
 						held ? held(eye.World, entity) : std::array<uint32_t, 2>{};
@@ -241,6 +244,8 @@ namespace engine::render {
 			view.OverrideLighting = true;
 			// The eye is outside, whatever that world's own camera rides.
 			view.Lighting.WormholeEye = {};
+			if (const float reach = frame.Worlds[shot.Into].Reach; reach > 0.0f)
+				view.EdgeFade = shot.Away + glm::vec2(reach * 0.75f, reach);
 			view.Damage.Scene = true;
 			const uint64_t signature = ScenePresentationSignature(
 				view,

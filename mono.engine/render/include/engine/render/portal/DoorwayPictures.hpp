@@ -49,6 +49,9 @@ namespace engine::render {
 		core::Name Name;
 		// Its resolved mouth pairs.
 		std::span<const scene::WormholeState> Pairs;
+		// How far around its doorways the copy goes, in metres, and zero for all
+		// of it. Pictures of it fade into its sky over the last quarter.
+		float Reach = 0.0f;
 	};
 
 	// The eye that looks and the worlds held here for it to see.
@@ -79,6 +82,8 @@ namespace engine::render {
 		// `Width` by `Height` pixels at `Left`, `Top` of the eye's image, cut
 		// at the far mouth.
 		core::CFrame Eye;
+		// How far `Eye` is from the far mouth.
+		float Away = 0.0f;
 		glm::mat4 Projection{1.0f};
 		int32_t Left = 0;
 		int32_t Top = 0;

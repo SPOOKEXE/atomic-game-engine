@@ -157,7 +157,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   first from its own copy of that world (`DoorwayPictures`). Doors on screen are drawn
   each frame, over their own pixels. Doors inside a picture show the last picture
   they have, so a loop of doors costs one picture a door. With no copy the door is
-  closed in the fog's colour.
+  closed in the fog's colour. A copy that is only part of a world has a
+  `DoorwayWorld::Reach`, and its picture dissolves into its own sky before the edge.
 - Its `environment` input is optional. Cubes of a cross-world stand-in come through
   `View::WormholeFaces` and stay black until all six faces landed.
 - Riders are left out of every cube. The main pass draws each once, at its apparent

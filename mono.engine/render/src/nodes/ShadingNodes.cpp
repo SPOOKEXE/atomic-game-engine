@@ -2205,8 +2205,10 @@ namespace engine::render {
 			State->Stars,
 			State->AnimationSeconds
 		);
-		// One draws the sky behind everything, two leaves it empty.
-		sky.Fog.w = empty ? 2.0f : 1.0f;
+		// The shader has no use for the fog's own range. X and Y are the edge fade,
+		// and W is one to draw the sky behind everything, two to leave it empty.
+		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
+		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
 		Fullscreen(
 			context.Name,
 			State->SkyPipeline,

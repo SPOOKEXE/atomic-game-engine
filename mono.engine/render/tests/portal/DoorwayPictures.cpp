@@ -87,6 +87,7 @@ TEST_CASE("every doorway in sight or behind another gets one picture", "[render]
 	CHECK(shots[0].Into == 1);
 	CHECK(shots[0].Depth == 0);
 	CHECK((shots[0].Eye.Position - core::Vector3{0, 3, 510}).Magnitude() < 1e-3f);
+	CHECK(shots[0].Away == Catch::Approx(10.0f));
 	// C through A. B, the plane the eye came through, is not looked back into,
 	// nor A again behind C, and nobody holds world three.
 	CHECK(shots[1].Mouth == 3);
@@ -149,6 +150,8 @@ namespace {
 		View Display;
 		SceneTarget Target;
 		size_t Drawn = 0;
+		// How much of world two is held.
+		float Reach = 0.0f;
 
 		Rooms(WormholeDevice &device, uint32_t width, uint32_t height)
 			: Device(device), Target{width, height} {
@@ -174,7 +177,7 @@ namespace {
 		}
 
 		void Pictures(const core::CFrame &eye) {
-			const std::array worlds{DoorwayWorld{ONE, Pairs[0]}, DoorwayWorld{TWO, Pairs[1]}};
+			const std::array worlds{DoorwayWorld{ONE, Pairs[0]}, DoorwayWorld{TWO, Pairs[1], Reach}};
 			DoorwayFrame frame;
 			frame.Worlds = worlds;
 			frame.Camera = eye;
@@ -362,4 +365,37 @@ TEST_CASE("doorways inside a picture show pictures, round a loop", "[render][gpu
 	CHECK(reds >= 3);
 	CHECK(blues >= 2);
 	CHECK(DefectsOf(settled).Garbage == 0);
+}
+
+TEST_CASE("the edge of a world held in part fades into its sky", "[render][gpu][wormhole][doorway][.]") {
+	WormholeDevice device;
+	Rooms rooms(device, 320, 192);
+	rooms.Pairs[0] = {Door(1, At(0, 3, 0), TWO, At(0, 3, 500))};
+	rooms.Pairs[1] = {Door(2, At(0, 3, 500), ONE, At(0, 3, 0))};
+	// Three slabs side by side, 60, 112 and 140 past the far door.
+	const auto slab = [&](uint64_t id, float x, float past) {
+		return Block(device.Box, id, {x * past, 3, 500 - past}, {past * 0.05f, 20, 0.5f}, {0.2f, 0.9f, 0.3f});
+	};
+	rooms.Rows[1] = {slab(1, -0.25f, 60), slab(2, 0, 112), slab(3, 0.25f, 140)};
+	const core::CFrame eye = core::CFrame::LookAt({0, 3, 4}, {0, 3, 0});
+	const auto across = [&] {
+		const auto pixels = rooms.Frame(eye);
+		std::array<float, 3> greens{};
+		const float focal = 96.0f / std::tan(0.5f * rooms.Display.Camera.FieldOfViewRadians);
+		size_t index = 0;
+		for (const auto &[x, past] : {std::pair{-0.25f, 60.0f}, {0.0f, 112.0f}, {0.25f, 140.0f}})
+			greens[index++] = pixels[96 * 320 + size_t(160.0f + focal * x * past / (past + 4.0f))].g;
+		return greens;
+	};
+	const auto whole = across();
+	CHECK(whole[0] > 0.1f);
+	CHECK(whole[2] > 0.1f);
+	rooms.Reach = 128.0f;
+	const auto part = across();
+	std::cout << "world's edge: " << part[0] / whole[0] << ' ' << part[1] / whole[1] << ' '
+			  << part[2] / whole[2] << " of the light at 60, 112 and 140\n";
+	CHECK(part[0] == Catch::Approx(whole[0]).margin(0.005));
+	CHECK(part[1] < whole[1] * 0.8f);
+	CHECK(part[1] > whole[1] * 0.2f);
+	CHECK(part[2] == Catch::Approx(0.0f).margin(0.01));
 }

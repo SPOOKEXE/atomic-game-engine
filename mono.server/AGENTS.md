@@ -57,6 +57,9 @@ because `replication` may not link `scene`. The rules live in `scene`; this is p
   world. Keep the warning on the second, or somebody sits connected to a world they can never enter.
 - The transport holds `MaximumClients + MaximumViewers`. A viewer is a client with no player, looking in through a
   wormhole in another world, and must never take a player's place.
+- A client that says `Approach` first is sent what is near the wormholes to other worlds and no more: `ViewerRegion` in a
+  world that does not stream, `CellInterest` in one that does. Once it has a player it is sent everything on the same
+  connection.
 
 ## Transport
 

@@ -1652,6 +1652,100 @@ TEST_CASE("a client that only looks in takes no player's place", "[server][porta
 	host.Shutdown();
 }
 
+// The ground round the door while it looks, and all of the world on the same
+// connection once it plays.
+TEST_CASE("a viewer that comes in is sent the rest of the world", "[server][portal-session][viewers]") {
+	using namespace engine;
+	auto options = Headless(0, 1);
+	options.Listening = true;
+	options.Transport = net::WireMode::Datagram;
+	const auto path = core::Paths::Base() / "viewer-comes-in.luau";
+	{
+		std::ofstream source(path);
+		REQUIRE(source);
+		source << "local function part(x, z)\n"
+			   << "	local made = Instance.new('Part')\n"
+			   << "	made.Anchored = true\n"
+			   << "	made.CFrame = CFrame.new(x, 0, z)\n"
+			   << "	made.Parent = workspace\n"
+			   << "end\n"
+			   << "for index = 1, 40 do part(index, 20) end\n"
+			   << "for index = 1, 4000 do part(400 + index % 80 * 8, index // 80 * 8) end\n"
+			   << "local mouth, beyond = Instance.new('Wormhole'), Instance.new('Wormhole')\n"
+			   << "beyond.CFrame = CFrame.new(0, 0, 900)\n"
+			   << "beyond.Parent = workspace\n"
+			   << "mouth.Destination = beyond\n"
+			   << "mouth.DestinationWorld = 'elsewhere'\n"
+			   << "mouth.Parent = workspace\n";
+	}
+	options.GamePath = path.string();
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+	std::error_code ignored;
+	std::filesystem::remove(path, ignored);
+
+	auto socket = net::MakeUdpTransport(0);
+	REQUIRE(socket != nullptr);
+	replication::ConnectorSettings settings;
+	settings.Advertised = net::WireMode::Datagram;
+	replication::Connector client(
+		*socket, net::Endpoint::LoopbackIPv4(host.ListeningOn().Port), core::Clock::Seconds(), settings
+	);
+	Store replica("viewer-comes-in");
+	std::vector<game::PortalSessionMessage> replies;
+	client.OnUserMessage([&](std::span<const std::byte> bytes) {
+		game::PortalSessionMessage reply;
+		if (game::DecodePortalSession(bytes, reply)) replies.push_back(std::move(reply));
+	});
+	const auto until = [&](const auto &done) {
+		for (int turn = 0; turn < 4000 && !done(); turn++) {
+			const double now = core::Clock::Seconds();
+			client.Poll(replica, now);
+			client.Advance(now);
+			(void)host.Run();
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return done();
+	};
+	const auto parts = [&] {
+		size_t count = 0;
+		replica.Each<const scene::Bounds>([&](Entity, const scene::Bounds &) { count++; });
+		return count;
+	};
+	const auto send = [&](const game::PortalSessionMessage &message) {
+		const auto bytes = game::EncodePortalSession(message);
+		REQUIRE_FALSE(bytes.empty());
+		REQUIRE(until([&] { return client.SendUser(bytes, core::Clock::Seconds()); }));
+	};
+	REQUIRE(until([&] { return client.Admitted(); }));
+	std::array<std::byte, assets::SigningKey::SEED_BYTES> seed;
+	seed.fill(std::byte{23});
+	game::PortalSessionMessage looking;
+	looking.Kind = game::PortalSessionKind::Approach;
+	looking.Attempt = 5;
+	looking.World = "elsewhere";
+	looking.Destination = "server.world";
+	looking.Seam = "Workspace.Door|Workspace.Beyond";
+	looking.Identity = assets::SigningKey::FromSeed(seed)->Public();
+	send(looking);
+	REQUIRE(until([&] { return parts() >= 40 && !replies.empty() && replies.back().Reach > 0; }));
+	CHECK(replies.back().Kind == game::PortalSessionKind::Approach);
+	CHECK(replies.back().Reach == 128.0f);
+	// Long enough for the rest to have come, were it sent.
+	int turns = 0;
+	(void)until([&] { return ++turns > 200; });
+	CHECK(parts() < 60);
+
+	game::PortalSessionMessage fresh;
+	fresh.Attempt = 6;
+	send(fresh);
+	CHECK(until([&] { return parts() >= 4040; }));
+	CAPTURE(parts());
+	CHECK(replies.back().Kind == game::PortalSessionKind::Ready);
+	CHECK(client.Live());
+	host.Shutdown();
+}
+
 TEST_CASE(
 	"source portal admission holds the rig until client acceptance",
 	"[slow][server][portal-session][source-lease]"

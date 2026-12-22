@@ -896,6 +896,7 @@ namespace engine::render {
 			objects = FoldPresentationObject(objects, view.VisibilityCameraFrame());
 			objects = FoldPresentationObject(objects, view.Camera);
 			objects = FoldPresentation(objects, projection);
+			objects = FoldPresentationObject(objects, view.EdgeFade);
 			objects = FoldPresentation(objects, view.World);
 			objects = FoldPresentation(objects, view.WorldName.Id());
 			objects = FoldPresentation(objects, contentOwners);

@@ -79,6 +79,7 @@ namespace engine::orchestration {
 
 namespace server {
 	class CellInterest;
+	class ViewerRegion;
 	class ContentRelay;
 	class ObservationSink;
 	struct ContentRelayStatistics;
@@ -1709,6 +1710,22 @@ namespace server {
 		// Which streaming cells each player is near, as `SurveyCells` last left
 		// it. Read by the publishing lanes beside `Visibility`.
 		std::unique_ptr<CellInterest> Cells;
+
+		// What the clients that only look in are sent of a world that does not
+		// stream, looked at again a few times a second while there are any.
+		void SurveyViewers(engine::ecs::Store &store, double nowSeconds);
+		// Tells each viewer how much of this world it is sent, when that is news.
+		void AnswerViewers(double nowSeconds);
+		struct Viewer {
+			uint32_t Generation = 0;
+			// What it asked with, and answers are made from.
+			engine::game::PortalSessionMessage Asked;
+			// The reach it was last told, or less than zero before the first time.
+			float Told = -1.0f;
+		};
+		std::unordered_map<uint32_t, Viewer> Viewers;
+		std::unique_ptr<ViewerRegion> Region;
+		double NextViewerSurvey = 0.0;
 
 		// The store `Listener::Publish` is walking, for as long as it is walking
 		// it. Null at every other moment.

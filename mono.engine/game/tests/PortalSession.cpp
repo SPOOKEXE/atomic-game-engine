@@ -62,6 +62,7 @@ TEST_CASE(
 		message.Identity = Identity();
 		message.Port = 9000;
 		message.Address = "2001:db8::9";
+		message.Reach = 128.0f;
 		message.Diagnostic = "destination was recreated";
 		if (kind == game::PortalSessionKind::Ready || kind == game::PortalSessionKind::Committed ||
 			kind == game::PortalSessionKind::Crossed) {
@@ -97,6 +98,7 @@ TEST_CASE(
 						   kind == game::PortalSessionKind::LeaseRoute ||
 						   kind == game::PortalSessionKind::Approach;
 		CHECK(decoded.Address == (route ? message.Address : ""));
+		CHECK(decoded.Reach == (kind == game::PortalSessionKind::Approach ? message.Reach : 0.0f));
 		CHECK(game::EncodePortalSession(decoded) == bytes);
 		for (size_t length = 0; length < bytes.size(); length++) {
 			decoded.Attempt = 999;

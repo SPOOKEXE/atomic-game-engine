@@ -3,6 +3,7 @@
 #include "ObservationSink.hpp"
 #include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
+#include "ViewerRegion.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
@@ -2406,6 +2407,9 @@ namespace server {
 				} else if (admission.Kind == engine::game::PortalSessionKind::Resume ||
 						   admission.Kind == engine::game::PortalSessionKind::Commit) {
 					ResumePortalSession(client, admission);
+				} else if (admission.Kind == engine::game::PortalSessionKind::Approach) {
+					Viewers.insert_or_assign(client.Index, Viewer{client.Generation, admission});
+					NextViewerSurvey = 0.0;
 				} else {
 					engine::game::PortalSessionMessage refusal;
 					refusal.Kind = engine::game::PortalSessionKind::Refused;
@@ -2521,6 +2525,7 @@ namespace server {
 		// somebody who has gone.
 		Replication->OnDropped([this](engine::replication::ClientId client) {
 			AwaitingPlayer.erase(client.Index);
+			Viewers.erase(client.Index);
 			std::erase_if(PlayerPresentations, [client](const auto &peer) { return peer->Client == client; });
 			const auto departure = PortalDepartures.find(client.Index);
 			if (departure != PortalDepartures.end() && departure->second.Client == client) {
@@ -2673,6 +2678,11 @@ namespace server {
 				accepted[index] = visible;
 			}
 			if (Cells) Cells->Narrow(client, candidates, accepted);
+			if (Region && player == engine::ecs::NULL_ENTITY) {
+				const auto viewer = Viewers.find(client.Index);
+				if (viewer != Viewers.end() && viewer->second.Generation == client.Generation)
+					Region->Narrow(candidates, accepted);
+			}
 		});
 
 		// A delta is the third reader of the dirty bits, so the components that
@@ -2790,6 +2800,37 @@ namespace server {
 		}
 		Cells->Prepare(store, viewers, store.Time().Tick);
 		Cells->WritePasses(store, viewers, Replication->Authority());
+	}
+
+	void Server::SurveyViewers(engine::ecs::Store &store, double nowSeconds) {
+		// Who got a player looks on from inside.
+		std::erase_if(Viewers, [&](const auto &viewer) {
+			const auto player = Players.find(viewer.first);
+			return player != Players.end() && player->second.Generation == viewer.second.Generation;
+		});
+		// Cells bound the viewers of a streamed world.
+		if (Viewers.empty() || (Cells && Cells->Active())) {
+			Region.reset();
+			return;
+		}
+		if (Region && nowSeconds < NextViewerSurvey) return;
+		NextViewerSurvey = nowSeconds + 0.25;
+		if (!Region) Region = std::make_unique<ViewerRegion>();
+		Region->Survey(store);
+	}
+
+	void Server::AnswerViewers(double nowSeconds) {
+		using namespace engine;
+		const float reach = Region && Region->Cut() ? ViewerRegion::RANGE : 0.0f;
+		for (auto &[index, viewer] : Viewers) {
+			if (viewer.Told == reach) continue;
+			game::PortalSessionMessage answer = viewer.Asked;
+			answer.Reach = reach;
+			if (Replication->SendTo(
+					{index, viewer.Generation}, game::EncodePortalSession(answer), nowSeconds
+				))
+				viewer.Told = reach;
+		}
 	}
 
 	bool Server::OpenCells(engine::world::WorldId world) {
@@ -3983,6 +4024,7 @@ namespace server {
 		// player stands still and exactly wrong while they run.
 		UpdateClientViewpoints();
 		PumpPortalApproaches(nowSeconds);
+		AnswerViewers(nowSeconds);
 
 		// **Asked once per frame, and asking is what clears it.** A world with
 		// no replication rate answers `true` after every tick, which is what
@@ -4095,6 +4137,7 @@ namespace server {
 				PublishFirst.Holds = PublishFirst.Service != engine::ecs::NULL_ENTITY &&
 									 store.HasChildren(PublishFirst.Service);
 				SurveyCells(store);
+				SurveyViewers(store, nowSeconds);
 				Publishing = &store;
 				Replication->Publish(store, store.Time().Tick, nowSeconds);
 				Publishing = nullptr;
