@@ -22,6 +22,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
@@ -2208,7 +2209,49 @@ namespace engine::render {
 		return built;
 	}
 
-	void Renderer::Impl::ReleaseGraphState(core::Name pipeline) {
+	Renderer::Impl::KeptGraphState
+	Renderer::Impl::KeptAcross(const InstalledPipeline &before, const InstalledPipeline &after) {
+		KeptGraphState kept;
+		const std::vector<core::Name> unchanged = graph::UnchangedResources(before.Graph, after.Graph);
+		std::unordered_set<uint32_t> same;
+		for (const core::Name name : unchanged)
+			same.insert(name.Id());
+
+		// The weather's world passes share one baked volume and one clock, so they are
+		// kept together or not at all.
+		std::unordered_set<uint32_t> weather;
+		bool field = false;
+		bool fieldSame = true;
+		for (uint32_t value = 1; value <= after.Graph.Count(); ++value) {
+			const graph::Node &node = *after.Graph.Find(graph::NodeId{value});
+			if (!node.Enabled || !node.Kind.Text().starts_with("weather-")) continue;
+			bool writesSame = true;
+			for (const graph::ResourceId written : node.Writes) {
+				const core::Name name = after.Graph.FindResourceDesc(written)->Name;
+				writesSame = writesSame && same.contains(name.Id());
+				if (node.Scope == graph::NodeScope::World) weather.insert(name.Id());
+			}
+			if (node.Scope == graph::NodeScope::World) {
+				field = true;
+				fieldSame = fieldSame && writesSame;
+			} else if (node.Kind == core::Name("weather-reconstruct")) {
+				kept.WeatherHistory = writesSame;
+			}
+		}
+		kept.WeatherField = field && fieldSame;
+		kept.WeatherHistory = kept.WeatherHistory && kept.WeatherField;
+		for (const core::Name name : unchanged) {
+			if (weather.contains(name.Id()) && !kept.WeatherField) continue;
+			for (uint32_t value = 1; value <= after.Graph.ResourceCount(); ++value) {
+				const graph::ResourceDesc &desc = *after.Graph.FindResourceDesc(graph::ResourceId{value});
+				if (desc.Name == name && desc.Lifetime == graph::ResourceLifetime::History)
+					kept.History.push_back(name);
+			}
+		}
+		return kept;
+	}
+
+	void Renderer::Impl::ReleaseGraphState(core::Name pipeline, const KeptGraphState &kept) {
 		for (auto &slot : SceneSlots) {
 			if (slot.ForwardWorking.Pipeline == pipeline) slot.ForwardWorking = {};
 			if (slot.ForwardPipeline != pipeline) continue;
@@ -2219,10 +2262,11 @@ namespace engine::render {
 		std::erase_if(GraphCaptureReceipts, [pipeline](const GraphCaptureReceipt &receipt) {
 			return receipt.Pipeline == pipeline;
 		});
-		ForgetWeatherPipeline(pipeline);
+		if (!kept.WeatherHistory) ForgetWeatherTemporalPipeline(pipeline);
+		if (!kept.WeatherField) ForgetWeatherPipeline(pipeline);
 		for (size_t index = GraphResources.Targets.size(); index > 0; index--) {
 			GraphTarget &target = GraphResources.Targets[index - 1];
-			if (target.Pipeline != pipeline) {
+			if (target.Pipeline != pipeline || kept.Keeps(target.Resource)) {
 				continue;
 			}
 			ForgetEnvironmentTexture(target.Texture);
@@ -2233,7 +2277,7 @@ namespace engine::render {
 		}
 		for (size_t index = GraphResources.Buffers.size(); index > 0; index--) {
 			GraphBuffer &buffer = GraphResources.Buffers[index - 1];
-			if (buffer.Pipeline != pipeline) continue;
+			if (buffer.Pipeline != pipeline || kept.Keeps(buffer.Resource)) continue;
 			if (buffer.Buffer != nullptr && Device != nullptr) gpu::ReleaseBuffer(Device, buffer.Buffer);
 			GraphResources.Buffers.erase(GraphResources.Buffers.begin() + static_cast<ptrdiff_t>(index - 1));
 		}

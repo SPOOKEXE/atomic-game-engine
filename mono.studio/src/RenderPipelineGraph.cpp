@@ -126,7 +126,8 @@ namespace studio {
 		if (const auto held = node.Params.find(std::string(key)); held != node.Params.end()) {
 			return held->second;
 		}
-		// Every composite has the same params, whichever catalogue lists it.
+		// Its other settings are its subgraph's parameters, which only the catalogue
+		// that holds the subgraph knows.
 		if (RenderCompositeGraph(node.Def).IsValid())
 			return key == "enabled" ? ang::Value(true) : ang::Value();
 		if (const auto def = RenderPipelineTypes().FindNode(node.Def)) {
@@ -469,8 +470,8 @@ namespace studio {
 		for (size_t index = 0; index < profile.Passes.size(); index++) {
 			const ProfilePass &pass = profile.Passes[index];
 			Name composite;
-			if (const auto path = trace.CompositeOf.find(pass.Name.Id()); path != trace.CompositeOf.end()) {
-				const std::string_view text = path->second.Text();
+			if (const auto source = trace.Sources.find(pass.Name.Id()); source != trace.Sources.end()) {
+				const std::string_view text = source->second.Composite.Text();
 				composite = Name(text.substr(0, text.find('/')));
 			}
 			auto group = std::find_if(groups.begin(), groups.end(), [&](const RenderPipelinePassGroup &held) {

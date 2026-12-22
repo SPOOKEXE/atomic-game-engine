@@ -25,6 +25,8 @@ namespace studio {
 		"RenderPipelineService.WhatIsLost",
 		"RenderPipelineService.GetNodes",
 		"RenderPipelineService.GetNodeKinds",
+		"RenderPipelineService.GetInstances",
+		"RenderPipelineService.PublishSubgraph",
 		"RenderPipelineService.AddNode",
 		"RenderPipelineService.MoveNode",
 		"RenderPipelineService.SetNodeEnabled",

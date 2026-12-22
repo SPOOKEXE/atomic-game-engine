@@ -2,6 +2,8 @@
 
 #include "RenderPipelineCanvas.hpp"
 
+#include <engine/graph/SubgraphAssets.hpp>
+
 #include <algorithm>
 #include <map>
 #include <set>
@@ -28,39 +30,36 @@ namespace studio::render_pipeline {
 			return false;
 		}
 
-		// A document line for line, with each composite's rows handed to `row`.
-		// Returns whether any line changed.
+		// A document line for line, with the rows and settings of each composite of
+		// `graph` handed to `change`. Returns whether any line changed.
 		template <typename Change>
-		bool EachRow(const PipelineDocument &source, Name graph, PipelineDocument &out, Change change) {
-			const std::span<const Edit> edits = source.Edits();
-			// Which composites name the subgraph. The setting may follow the rows.
-			std::vector<bool> uses(edits.size(), false);
-			size_t open = edits.size();
-			std::vector<size_t> owner(edits.size(), edits.size());
-			for (size_t index = 0; index < edits.size(); index++) {
-				const Edit &edit = edits[index];
-				if (edit.Kind == EditKind::AddNode)
-					open = edit.NodeKind == Name(COMPOSITE_KIND) ? index : edits.size();
-				else if (edit.Kind == EditKind::AddResource || edit.Kind == EditKind::Enable)
-					open = edits.size();
-				owner[index] = open;
-				if (open != edits.size() && edit.Kind == EditKind::Set &&
-					edit.Key == Name(COMPOSITE_GRAPH_SETTING))
-					uses[open] = Name(edit.Value) == graph;
-			}
+		bool EachBinding(const PipelineDocument &source, Name graph, PipelineDocument &out, Change change) {
+			std::unordered_set<uint32_t> uses;
+			for (const SubgraphInstance &instance : CompositesOf(source))
+				if (instance.Graph == graph) uses.insert(instance.Path.Id());
 			bool changed = false;
-			for (size_t index = 0; index < edits.size(); index++) {
-				Edit edit = edits[index];
+			Name open;
+			for (Edit edit : source.Edits()) {
+				if (edit.Kind == EditKind::AddNode)
+					open = edit.Name;
+				else if (edit.Kind == EditKind::AddResource || edit.Kind == EditKind::Enable)
+					open = {};
 				const bool row = edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes;
-				if (!row || owner[index] == edits.size() || !uses[owner[index]]) {
+				const bool setting = edit.Kind == EditKind::Set &&
+									 edit.Key != Name(COMPOSITE_GRAPH_SETTING) &&
+									 edit.Key != Name(COMPOSITE_VERSION_SETTING);
+				// A parameter of the caller may drive one of the composite's.
+				const bool drives = edit.Kind == EditKind::Parameter;
+				const Name owner = drives ? edit.Target : setting && edit.Name.IsValid() ? edit.Name : open;
+				if ((!row && !setting && !drives) || !uses.contains(owner.Id())) {
 					out.Record(std::move(edit));
 					continue;
 				}
-				const Name port = edit.Key.IsValid() ? edit.Key : edit.Target;
-				const Name now = change(edit.Kind, port);
-				changed = changed || now != port;
+				const Name was = edit.Key.IsValid() ? edit.Key : edit.Target;
+				const Name now = change(edit.Kind, was);
+				changed = changed || now != was;
 				if (!now.IsValid()) continue;
-				if (now != port) edit.Key = now == edit.Target ? Name{} : now;
+				if (now != was) edit.Key = row && now == edit.Target ? Name{} : now;
 				out.Record(std::move(edit));
 			}
 			return changed;
@@ -84,10 +83,9 @@ namespace studio::render_pipeline {
 			const std::string prefix = std::string(composite.Text()) + '/';
 			for (const Edit &edit : expansion.Flat.Edits()) {
 				if (edit.Kind == EditKind::AddNode) {
-					const auto path = expansion.CompositeOf.find(edit.Name.Id());
+					const Name path = expansion.CompositeOf(edit.Name);
 					taken = !composite.IsValid() ||
-							(path != expansion.CompositeOf.end() &&
-							 (path->second == composite || path->second.Text().starts_with(prefix)));
+							(path.IsValid() && (path == composite || path.Text().starts_with(prefix)));
 					if (taken) blocks.push_back({.Node = edit.Name, .Rows = {}});
 				} else if (taken && (edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes)) {
 					blocks.back().Rows.push_back({edit.Kind, edit.Target});
@@ -97,21 +95,31 @@ namespace studio::render_pipeline {
 		}
 	}
 
-	void RebindCallers(PipelineSet &set, Name graph, const BoundaryRenames &renames) {
-		const auto now = [&](EditKind kind, Name port) {
-			const auto &side = kind == EditKind::Reads ? renames.Inputs : renames.Outputs;
-			const auto found = side.find(port.Id());
-			return found == side.end() ? port : found->second;
+	void RebindCallers(
+		PipelineSet &set, const PipelineSet &before, Name graph, const RenderPipelineBoundaryRenames &renames
+	) {
+		const auto now = [&](EditKind kind, Name name) {
+			const auto &side = kind == EditKind::Reads	  ? renames.Inputs
+							   : kind == EditKind::Writes ? renames.Outputs
+														  : renames.Parameters;
+			const auto found = side.find(name.Id());
+			return found == side.end() ? name : found->second;
 		};
 		std::vector<Name> names(set.Names().begin(), set.Names().end());
 		for (const Name name : BuiltinSubgraphs())
 			if (set.Find(name) == nullptr) names.push_back(name);
 		for (const Name name : names) {
-			if (name == graph) continue;
+			if (name == graph || IsPublishedName(name)) continue;
 			const PipelineDocument *held = set.Find(name);
+			PipelineDocument caller = held != nullptr ? *held : *BuiltinSubgraph(name);
+			// The renames start from the names of the version that was edited.
+			for (const SubgraphInstance &instance : CompositesOf(caller)) {
+				std::string stays;
+				if (instance.Graph == graph && instance.WiredFor != 0)
+					MigrateComposite(caller, &before, instance.Path, stays);
+			}
 			PipelineDocument changed;
-			if (EachRow(held != nullptr ? *held : *BuiltinSubgraph(name), graph, changed, now))
-				set.Set(name, std::move(changed));
+			if (EachBinding(caller, graph, changed, now)) set.Set(name, std::move(changed));
 		}
 	}
 
@@ -336,12 +344,18 @@ namespace studio::render_pipeline {
 	}
 
 	bool ExpandComposite(
-		const PipelineDocument &source,
+		const PipelineDocument &authored,
 		const PipelineSet &set,
 		Name composite,
 		PipelineDocument &document,
 		std::string &error
 	) {
+		// Its nodes come from the subgraph as it is, so its lines have to as well.
+		PipelineDocument source = authored;
+		for (const SubgraphInstance &held : CompositesOf(authored))
+			if (held.Path == composite && held.WiredFor != 0 &&
+				!MigrateComposite(source, &set, composite, error))
+				return false;
 		const std::span<const Edit> edits = source.Edits();
 		// The composite's lines, its ports' resources and its own state.
 		size_t start = edits.size();
@@ -349,6 +363,8 @@ namespace studio::render_pipeline {
 		Name graph;
 		bool enabled = true;
 		std::unordered_map<uint32_t, Name> bound;
+		// What it gives its subgraph's parameters.
+		std::unordered_map<uint32_t, std::string> given;
 		bool open = false;
 		std::unordered_set<uint32_t> declaredNodes;
 		std::unordered_set<uint32_t> placedNodes;
@@ -366,15 +382,18 @@ namespace studio::render_pipeline {
 			}
 			if (edit.Kind == EditKind::Move) placedNodes.insert(edit.Name.Id());
 			if (edit.Kind == EditKind::Enable && edit.Name == composite) enabled = edit.Enabled;
+			if (edit.Kind == EditKind::Set && (edit.Name.IsValid() ? edit.Name == composite : open)) {
+				own[index] = true;
+				if (edit.Key == Name(COMPOSITE_GRAPH_SETTING))
+					graph = Name(edit.Value);
+				else
+					given[edit.Key.Id()] = edit.Value;
+			}
 			if (!open) continue;
 			if (edit.Kind == EditKind::Reads || edit.Kind == EditKind::Writes) {
 				own[index] = true;
 				if (edit.Target.IsValid())
 					bound.emplace((edit.Key.IsValid() ? edit.Key : edit.Target).Id(), edit.Target);
-			}
-			if (edit.Kind == EditKind::Set && (!edit.Name.IsValid() || edit.Name == composite)) {
-				own[index] = true;
-				if (edit.Key == Name(COMPOSITE_GRAPH_SETTING)) graph = Name(edit.Value);
 			}
 		}
 		if (start == edits.size()) {
@@ -480,6 +499,10 @@ namespace studio::render_pipeline {
 				if (const auto found = names->find(name.Id()); found != names->end()) name = found->second;
 				return true;
 			};
+			const auto driven = [&](const Edit &parameter) {
+				const auto found = nodeNames.find(parameter.Target.Id());
+				return found == nodeNames.end() ? parameter.Target : found->second;
+			};
 			const auto inline_ = [&] {
 				Name kind;
 				size_t slot[2] = {0, 0};
@@ -539,9 +562,22 @@ namespace studio::render_pipeline {
 					case EditKind::Move:
 					case EditKind::Input:
 					case EditKind::Output:
+					case EditKind::Version:
+					case EditKind::Parameter:
+					case EditKind::Migrate:
 						break;
 					}
 				}
+				for (const Edit &edit : inside->Edits())
+					if (edit.Kind == EditKind::Parameter)
+						if (const auto value = given.find(edit.Name.Id()); value != given.end())
+							if (Name target = driven(edit); reach(target))
+								out.Record(
+									{.Kind = EditKind::Set,
+									 .Name = target,
+									 .Key = edit.Key,
+									 .Value = value->second}
+								);
 			};
 
 			for (size_t index = 0; index < edits.size(); index++) {
@@ -557,6 +593,21 @@ namespace studio::render_pipeline {
 					break;
 				case EditKind::Set:
 					if (edit.Name.IsValid() && !reach(edit.Name)) continue;
+					break;
+				case EditKind::Parameter:
+					if (edit.Target == composite) {
+						for (const Edit &inner : inside->Edits())
+							if (inner.Kind == EditKind::Parameter && inner.Name == edit.Key)
+								if (Name target = driven(inner); reach(target))
+									out.Record(
+										{.Kind = EditKind::Parameter,
+										 .Name = edit.Name,
+										 .Target = target,
+										 .Key = inner.Key}
+									);
+						continue;
+					}
+					if (!reach(edit.Target)) continue;
 					break;
 				case EditKind::Group:
 					if (edit.Target == composite) {

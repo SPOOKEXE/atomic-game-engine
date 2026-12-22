@@ -2,6 +2,7 @@
 
 #include <engine/core/Chars.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -83,9 +84,26 @@ namespace studio {
 					const std::unordered_map<uint32_t, Name> inner = InnerNames(outer);
 					outer = Emit(&inner);
 				}
+				const RenderPipelineBoundaryRenames renames = BoundaryChange(outer);
+				const auto note = [&](EditKind kind, const char *side, const auto &changed) {
+					std::vector<engine::graph::Renamed> renamed;
+					for (const Edit &edit : Basis.Edits())
+						if (edit.Kind == kind &&
+							std::none_of(
+								renamed.begin(), renamed.end(), [&](const engine::graph::Renamed &held) {
+									return held.Was == edit.Name;
+								}
+							))
+							renamed.push_back({edit.Name, changed.at(edit.Name.Id())});
+					RecordRenames(outer, side, renamed);
+				};
+				note(EditKind::Input, "input", renames.Inputs);
+				note(EditKind::Output, "output", renames.Outputs);
+				note(EditKind::Parameter, "parameter", renames.Parameters);
 				out = std::move(outer);
 				if (names == nullptr) return true;
 				*names = {};
+				names->Boundary = renames;
 				for (const size_t index : Order) {
 					names->Nodes.emplace(Nodes[index].Held->Id, Nodes[index].Saved);
 					names->Order.push_back(Nodes[index].Held->Id);
@@ -238,7 +256,7 @@ namespace studio {
 				// A name nobody typed also stays clear of the nodes inside composites, so
 				// adding a pass never renames one of those.
 				std::unordered_set<uint32_t> inner;
-				for (const auto &[flat, path] : BasisFlat.CompositeOf)
+				for (const auto &[flat, source] : BasisFlat.NodeSources)
 					inner.insert(flat);
 				for (Node &node : Nodes) {
 					if (node.Saved.IsValid()) continue;
@@ -857,6 +875,12 @@ namespace studio {
 						if (found != Reach::Gone) out.Record(std::move(edit));
 						return true;
 					}
+					case EditKind::Parameter: {
+						const Reach found = reach(edit.Target, node);
+						if (found == Reach::Wait) return false;
+						if (found != Reach::Gone) out.Record(std::move(edit));
+						return true;
+					}
 					case EditKind::Move: {
 						const Reach found = reach(edit.Name, node);
 						if (found == Reach::Wait) return false;
@@ -1042,8 +1066,7 @@ namespace studio {
 			std::string SettingNow(const Node &node, const Edit &line) const {
 				const std::string key(line.Key.Text());
 				const auto type = Catalogue.Types().FindNode(node.Held->Def);
-				const ang::ParamDef *param =
-					type == nullptr || node.Composite() ? nullptr : type->FindParam(key);
+				const ang::ParamDef *param = type == nullptr ? nullptr : type->FindParam(key);
 				if (param == nullptr) {
 					const auto now = node.Held->Params.find(UNKNOWN_PARAMETER + key);
 					return now == node.Held->Params.end() || now->second == node.Was->Params.at(now->first)
@@ -1081,7 +1104,6 @@ namespace studio {
 			ChangedSettings(const Node &node, const std::unordered_set<uint32_t> &said) const {
 				std::vector<Edit> settings;
 				const auto type = Catalogue.Types().FindNode(node.Held->Def);
-				if (node.Composite()) return settings;
 				for (const auto &[key, value] : node.Held->Params) {
 					if (!key.starts_with(UNKNOWN_PARAMETER)) continue;
 					const Name setting(
@@ -1120,6 +1142,14 @@ namespace studio {
 						{.Kind = EditKind::Set,
 						 .Key = Name(COMPOSITE_GRAPH_SETTING),
 						 .Value = std::string(node.Type.Subgraph->Graph.Text())}
+					);
+				// Kept, so a later version of the subgraph can still bind it.
+				if (node.Composite() && node.Type.Subgraph->StatesVersion &&
+					!node.Held->Params.contains(UNKNOWN_PARAMETER + std::string(COMPOSITE_VERSION_SETTING)))
+					out.Record(
+						{.Kind = EditKind::Set,
+						 .Key = Name(COMPOSITE_VERSION_SETTING),
+						 .Value = std::to_string(node.Type.Subgraph->Version)}
 					);
 				for (const PortSpec &port : node.Type.Inputs)
 					if (const Name resource = ReadOf(node, std::string(port.Name.Text())); resource.IsValid())
@@ -1196,7 +1226,6 @@ namespace studio {
 						break;
 					}
 					case EditKind::Set:
-						if (node.Composite()) break;
 						if (LastLine.at({EditKind::Set, node.Original.Id(), edit.Key.Id()}) == at)
 							edit.Value = SettingNow(node, edit);
 						if (edit.Name.IsValid()) edit.Name = node.Saved;
@@ -1212,6 +1241,24 @@ namespace studio {
 				if (lastRow[1] == NONE) newWrites();
 				for (Edit &setting : ChangedSettings(node, said))
 					out.Record(std::move(setting));
+			}
+
+			// The ports and parameters of the document, by what they are called now. A
+			// parameter goes with the last node it drove.
+			RenderPipelineBoundaryRenames BoundaryChange(const PipelineDocument &saved) const {
+				RenderPipelineBoundaryRenames renames;
+				for (const Edit &edit : Basis.Edits()) {
+					if (edit.Kind == EditKind::Input) renames.Inputs[edit.Name.Id()] = {};
+					if (edit.Kind == EditKind::Output) renames.Outputs[edit.Name.Id()] = {};
+					if (edit.Kind == EditKind::Parameter) renames.Parameters[edit.Name.Id()] = {};
+				}
+				for (const RenderPipelineBoundaryPort &port : Inputs)
+					if (port.Loaded.IsValid()) renames.Inputs[port.Loaded.Id()] = port.Name;
+				for (const RenderPipelineBoundaryPort &port : Outputs)
+					if (port.Loaded.IsValid()) renames.Outputs[port.Loaded.Id()] = port.Name;
+				for (const Edit &edit : saved.Edits())
+					if (edit.Kind == EditKind::Parameter) renames.Parameters[edit.Name.Id()] = edit.Name;
+				return renames;
 			}
 
 			// What the document had no line for: switches, places, groups and notes.
@@ -1290,15 +1337,14 @@ namespace studio {
 					const std::string prefix = std::string(composite.Text()) + '/';
 					for (const Edit &edit : expansion.Flat.Edits()) {
 						if (edit.Kind != EditKind::AddNode) continue;
-						const auto path = expansion.CompositeOf.find(edit.Name.Id());
-						if (path != expansion.CompositeOf.end() &&
-							(path->second == composite || path->second.Text().starts_with(prefix)))
+						const Name path = expansion.CompositeOf(edit.Name);
+						if (path.IsValid() && (path == composite || path.Text().starts_with(prefix)))
 							names.push_back(edit.Name);
 					}
 					return names;
 				};
 				std::unordered_map<uint32_t, Name> names;
-				for (const auto &[flat, path] : BasisFlat.CompositeOf)
+				for (const auto &[flat, source] : BasisFlat.NodeSources)
 					names.emplace(flat, Name{});
 				for (const Node &node : Nodes) {
 					if (node.Was == nullptr || !node.Composite()) continue;

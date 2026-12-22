@@ -1213,6 +1213,37 @@ TEST_CASE("world pipeline selection is qualified and replaced in one engine cach
 		Name("cinematic#17")
 	);
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("cinematic#17")});
+
+	// An update that cannot run leaves the last working frame, at the revision it had.
+	const auto working = renderer.ResolvePipelineIdentity(Name("cinematic#17"));
+	REQUIRE(working.has_value());
+	engine::graph::PipelineDocument broken = engine::graph::DefaultPbrDocument();
+	broken.Record(
+		{.Kind = engine::graph::EditKind::AddNode, .Name = Name("glow"), .NodeKind = Name("composite")}
+	);
+	broken.Record(
+		{.Kind = engine::graph::EditKind::Set, .Key = Name("graph"), .Value = "game.never-authored"}
+	);
+	REQUIRE(replacement.Set(Name("cinematic"), broken));
+	REQUIRE(replacement.Set(Name("spare"), engine::graph::DefaultPbrDocument()));
+	CHECK(
+		engine::render::InstallWorldPipeline(replacement, renderer, 17, Name("cinematic")) ==
+		Name("cinematic#17")
+	);
+	CHECK(renderer.Pipelines() == std::vector<Name>{Name("cinematic#17")});
+	CHECK(renderer.ResolvePipelineIdentity(Name("cinematic#17"))->Revision == working->Revision);
+
+	// The same broken profile with nothing installed falls through to one that runs.
+	CHECK(
+		engine::render::InstallWorldPipeline(replacement, renderer, 18, Name("cinematic")) == Name("spare#18")
+	);
+	// And a good update takes its place.
+	REQUIRE(replacement.Set(Name("cinematic"), engine::graph::DefaultPbrDocument()));
+	CHECK(
+		engine::render::InstallWorldPipeline(replacement, renderer, 17, Name("cinematic")) ==
+		Name("cinematic#17")
+	);
+	CHECK(renderer.ResolvePipelineIdentity(Name("cinematic#17"))->Revision != working->Revision);
 }
 
 TEST_CASE(

@@ -847,6 +847,7 @@ namespace engine::render {
 		// page, field and shadow resources, so one left behind would hand a
 		// reinstalled pipeline of the same name freed buffers and textures.
 		void ForgetWeatherPipeline(core::Name pipeline);
+		void ForgetWeatherTemporalPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
@@ -1412,7 +1413,25 @@ namespace engine::render {
 			uint32_t localY,
 			uint32_t localZ
 		);
-		void ReleaseGraphState(core::Name pipeline);
+		// What a replaced frame hands on to the next one. Everything else it retained is
+		// released, so history restarts wherever what feeds it changed.
+		struct KeptGraphState {
+			// Resources whose history still means the same thing.
+			std::vector<core::Name> History;
+			// The baked weather volume and its buffers, and the clouds' own temporal
+			// history.
+			bool WeatherField = false;
+			bool WeatherHistory = false;
+
+			bool Keeps(core::Name resource) const {
+				return std::find(History.begin(), History.end(), resource) != History.end();
+			}
+		};
+		static KeptGraphState KeptAcross(const InstalledPipeline &before, const InstalledPipeline &after);
+		void ReleaseGraphState(core::Name pipeline) {
+			ReleaseGraphState(pipeline, KeptGraphState());
+		}
+		void ReleaseGraphState(core::Name pipeline, const KeptGraphState &kept);
 		void ReleaseAllGraphState();
 
 		// The same geometry and the same shaders as the opaque pipeline, with

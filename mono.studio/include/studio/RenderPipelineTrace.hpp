@@ -34,8 +34,8 @@ namespace studio {
 		// as external resources.
 		engine::graph::RenderGraph Graph;
 		engine::graph::CompiledGraph Compiled;
-		// Flat node name id to composite path, for sums over the whole frame.
-		std::unordered_map<uint32_t, engine::core::Name> CompositeOf;
+		// Flat node name id to where it was written, for sums over the whole frame.
+		std::unordered_map<uint32_t, engine::graph::PipelineExpansion::Source> Sources;
 		// Canvas node id to its nodes in `Graph`, in the order they run.
 		std::unordered_map<std::string, std::vector<engine::graph::NodeId>> Nodes;
 		// Canvas node id and output port to the resource it writes.

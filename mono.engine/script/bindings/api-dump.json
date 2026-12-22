@@ -4645,11 +4645,13 @@
 				{"kind":"method","name":"AddNode","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"kind","type":"string"},{"name":"x","type":"number?"},{"name":"y","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"ConnectPorts","parameters":[{"name":"profile","type":"string"},{"name":"from","type":"string"},{"name":"output","type":"string"},{"name":"to","type":"string"},{"name":"input","type":"string"}],"returns":"string"},
 				{"kind":"method","name":"DisconnectPort","parameters":[{"name":"profile","type":"string"},{"name":"node","type":"string"},{"name":"port","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"GetInstances","parameters":[{"name":"subgraph","type":"string"}],"returns":"{RenderPipelineInstance}"},
 				{"kind":"method","name":"GetNodeKinds","parameters":[],"returns":"{RenderPipelineNodeKind}"},
 				{"kind":"method","name":"GetNodePositions","parameters":[{"name":"profile","type":"string"}],"returns":"{ [string]: { X: number, Y: number } }?"},
 				{"kind":"method","name":"GetNodes","parameters":[{"name":"profile","type":"string"}],"returns":"{RenderPipelineNode}?"},
 				{"kind":"method","name":"GetProfiles","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"MoveNode","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"PublishSubgraph","parameters":[{"name":"subgraph","type":"string"}],"returns":"string"},
 				{"kind":"method","name":"SetNodeEnabled","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"SetNodeParameter","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"parameter","type":"string"},{"name":"value","type":"(boolean | number | string)?"}],"returns":"()"},
 				{"kind":"method","name":"WhatIsLost","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"string?"}
@@ -8270,6 +8272,14 @@
 			]
 		},
 		{
+			"name": "RenderPipelineInstance",
+			"fields": [
+				{"name":"Path","type":"string"},
+				{"name":"Profile","type":"string"},
+				{"name":"Version","type":"number?"}
+			]
+		},
+		{
 			"name": "RenderPipelineNode",
 			"fields": [
 				{"name":"Composite","type":"string?"},
@@ -8280,6 +8290,8 @@
 				{"name":"Parameters","type":"{ [string]: string }"},
 				{"name":"Reads","type":"{RenderPipelineBinding}"},
 				{"name":"Scope","type":"string"},
+				{"name":"Subgraph","type":"string?"},
+				{"name":"SubgraphNode","type":"string?"},
 				{"name":"Writes","type":"{RenderPipelineBinding}"},
 				{"name":"X","type":"number"},
 				{"name":"Y","type":"number"}
@@ -8293,9 +8305,20 @@
 				{"name":"Kind","type":"string"},
 				{"name":"Label","type":"string"},
 				{"name":"Outputs","type":"{RenderPipelinePort}"},
+				{"name":"Parameters","type":"{RenderPipelineParameter}?"},
 				{"name":"Repeatable","type":"boolean"},
+				{"name":"Revision","type":"string?"},
 				{"name":"Source","type":"boolean"},
-				{"name":"Summary","type":"string"}
+				{"name":"Summary","type":"string"},
+				{"name":"Version","type":"number?"}
+			]
+		},
+		{
+			"name": "RenderPipelineParameter",
+			"fields": [
+				{"name":"Default","type":"string"},
+				{"name":"Name","type":"string"},
+				{"name":"Targets","type":"{{ Node: string, Setting: string }}"}
 			]
 		},
 		{

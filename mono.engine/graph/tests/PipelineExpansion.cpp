@@ -154,10 +154,10 @@ TEST_CASE("the shipped frames expand to the frames their authors wrote pass by p
 	PipelineDocumentError error;
 	PipelineExpansion expansion;
 	REQUIRE(ExpandDocument(DefaultPbrDocument(), nullptr, expansion, error) == Status::Ok);
-	CHECK(expansion.CompositeOf.size() + 1 == NodeNames(expansion.Flat).size());
-	CHECK_FALSE(expansion.CompositeOf.contains(Name("local-shadows").Id()));
-	CHECK(expansion.CompositeOf.at(Name("gbuffer").Id()) == Name("geometry"));
-	CHECK(expansion.CompositeOf.at(Name("bloom").Id()) == Name("post"));
+	CHECK(expansion.NodeSources.size() + 1 == NodeNames(expansion.Flat).size());
+	CHECK_FALSE(expansion.CompositeOf(Name("local-shadows")).IsValid());
+	CHECK(expansion.CompositeOf(Name("gbuffer")) == Name("geometry"));
+	CHECK(expansion.CompositeOf(Name("bloom")) == Name("post"));
 	// Flat text is a document like any other, and the patchable form states every
 	// resource before the node that writes it.
 	CHECK(Frame(expansion.Flat) == Frame(DefaultPbrDocument()));
@@ -289,9 +289,9 @@ writes "scratch" "colour"
 		NodeNames(expansion.Flat) ==
 		std::vector<std::string>{"first", "warm/second", "cool/first", "cool/second", "second"}
 	);
-	CHECK(expansion.CompositeOf.at(Name("first").Id()) == Name("warm"));
-	CHECK(expansion.CompositeOf.at(Name("cool/first").Id()) == Name("cool"));
-	CHECK_FALSE(expansion.CompositeOf.contains(Name("second").Id()));
+	CHECK(expansion.CompositeOf(Name("first")) == Name("warm"));
+	CHECK(expansion.CompositeOf(Name("cool/first")) == Name("cool"));
+	CHECK_FALSE(expansion.CompositeOf(Name("second")).IsValid());
 
 	RenderGraph graph;
 	REQUIRE(ReplayDocument(document, &set, graph, error) == Status::Ok);
@@ -491,7 +491,12 @@ writes "x"
 			 Case{use + "reads \"lit\" \"inn\"\n", Status::UnknownPort, "inn", "\"mask\""},
 			 Case{use + "reads \"lit\" \"in\"\nreads \"lit\" \"in\"\n", Status::UnknownPort, "in", "twice"},
 			 Case{use + "reads \"dark\" \"in\"\n", Status::UnknownName, "dark", "above"},
-			 Case{use + "set \"radius\" \"2\"\n", Status::BadSetting, "radius", "inner node"},
+			 Case{
+				 use + "reads \"lit\" \"in\"\nset \"radius\" \"2\"\n",
+				 Status::BadSetting,
+				 "radius",
+				 "inner node"
+			 },
 			 Case{
 				 "node \"t\" \"composite\" frame\nset \"graph\" \"my.tint\"\nreads \"lit\" \"in\"\n",
 				 Status::ScopeMismatch,

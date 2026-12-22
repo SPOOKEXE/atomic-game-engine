@@ -586,20 +586,16 @@ and [characters/animation.md](../system-plans/characters/animation.md#animation-
 
 ### C03. Reusable graph assets, versioning, and live replacement
 
-P2. Extension. Typed documents, validation, execution, and graph editors already
-exist. A complete cross-asset subgraph/version/override workflow was not found.
+P2. Extension. Render graphs have it since v0.28: typed ports, parameters,
+versions with migrations, content revisions, published copies, errors at the
+source node, and replacement that keeps the last working frame. See
+[the render graph plan](../system-plans/render-graph.md#subgraphs-as-assets).
 
-Add reusable subgraphs with named typed ports, immutable asset revisions,
-instance parameters, migrations, diagnostics mapped to the source node, and
-transactional replacement. Define retained-state/history compatibility before
-swapping a live graph. Reuse existing document, validation, and editor
-infrastructure where compatible. Keep domain execution and timing rules
-explicit; audio, image baking, and frame scheduling need different contracts.
-
-First useful slice: two effects use one authored subgraph. Update it, show the
-affected instances, and reject an incompatible update without losing the
-previous working output. Do not turn this into a universal gameplay language
-before material/VFX/behaviour users establish their actual common needs.
+Material, image and audio graphs do not. Give them the same words once two of
+their users need one shared subgraph. Keep domain execution and timing rules
+explicit; audio, image baking, and frame scheduling need different contracts. Do
+not turn this into a universal gameplay language before material/VFX/behaviour
+users establish their actual common needs.
 
 ### C04. Physical GPU queue overlap and parallel recording
 

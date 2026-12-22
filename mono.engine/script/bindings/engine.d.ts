@@ -6633,6 +6633,11 @@ declare interface RenderPipelineService {
 	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
 	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
+	// Every composite that names a subgraph, in every profile.
+	GetInstances(subgraph: string): RenderPipelineInstance[];
+	// Adds a copy of a subgraph that never changes, called `name@version`, and
+	// returns that name. Throws when that version is published with other content.
+	PublishSubgraph(subgraph: string): string;
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
@@ -6678,6 +6683,9 @@ declare interface RenderPipelineNode {
 	Parameters: { [key: string]: string };
 	// The composite it came out of, as `outer/inner` when they nest.
 	Composite?: string;
+	// The subgraph that holds it and its name in there.
+	Subgraph?: string;
+	SubgraphNode?: string;
 }
 
 // One slot of a node kind.
@@ -6704,6 +6712,26 @@ declare interface RenderPipelineNodeKind {
 	Repeatable: boolean;
 	Inputs: RenderPipelinePort[];
 	Outputs: RenderPipelinePort[];
+	// A subgraph's own: the version it states, a hash of its content, and what a
+	// composite of it may set.
+	Version?: number;
+	Revision?: string;
+	Parameters?: RenderPipelineParameter[];
+}
+
+// A setting a subgraph hands to its composites, and what it drives.
+declare interface RenderPipelineParameter {
+	Name: string;
+	Default: string;
+	Targets: { Node: string; Setting: string }[];
+}
+
+// One composite of a subgraph. `Path` is `outer/inner` for one inside another
+// subgraph, and `Version` the one it was wired for.
+declare interface RenderPipelineInstance {
+	Profile: string;
+	Path: string;
+	Version?: number;
 }
 
 declare const RenderPipelineService: RenderPipelineService;

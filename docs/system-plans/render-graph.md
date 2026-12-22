@@ -90,6 +90,63 @@ the frame that was authored flat before:
 `local-shadows` stands in the main graph between visibility and reflections,
 because the reflections, atmosphere and translucency subgraphs all read it.
 
+### Subgraphs as assets
+
+`graph/SubgraphAssets.hpp`. The document text is the asset, so a subgraph is saved,
+replicated and merged with the profiles it belongs to and needs no second store.
+
+```
+version 2
+parameter "spread" "soften" "radius"
+migrate 1 input "colour" "source"
+migrate 1 parameter "amount" "spread"
+migrate 1 output "mask"
+```
+
+- **Parameters.** `parameter "name" "node" "setting"` lets a composite set that
+  setting with `set "name" "value"`. The control, the range and the default are the
+  node kind's own, so a wrong value is refused with the composite, the parameter
+  and the node named. One name may drive several settings. A setting has one owner.
+  A parameter may drive a parameter of a composite inside the subgraph.
+- **Version.** A number the author raises when a port or a parameter changes. A
+  composite states the one it was wired for with `set "version" "1"`. Without the
+  line it is taken as wired for the version it finds.
+- **Migration.** `migrate N side "old" "new"` says what a name of version N is called
+  in the next one. Without a new name the thing is gone. Expansion walks the steps in
+  passing, so an old frame runs without being edited. `MigrateComposite` writes the
+  answer down. A composite wired for a version newer than the subgraph is refused.
+- **Revision.** A hash of the computed content and of every subgraph inside it.
+  Canvas lines (places, groups, comments, previews) do not count. Two machines
+  with the same text name the same revision.
+- **Published copy.** `PublishSubgraph` adds a flat copy named `name@version` that a
+  replacement may add and never change. A composite pins a revision by naming it.
+- **Errors** name the node in the document that holds its line: `node "tint" ...
+  (in subgraph "my.glow")`. `PipelineExpansion::NodeSources` maps every flat node to
+  its composite path, its subgraph and its name there.
+
+### Replacing a live frame
+
+`PlanReplacement(before, after, admit)` works out what an edited set does before
+anything changes: which documents differ, which composites come out different, which
+frames draw something else, and whether each of those can run. The host answers the
+last part, so Studio, a test and a headless host share one rule. Refused means the
+caller keeps `before`.
+
+The renderer holds the same promise by itself. `SetPipelineDocument` compiles,
+schedules and builds device pipelines first and swaps in one step after that, and
+`InstallWorldPipeline` removes a world's old frame only once another took its place.
+
+**History across a swap.** A resource keeps what it holds when its descriptor and
+every enabled node that feeds it, however far up, are the same in both frames
+(`UnchangedResources`). So the baked sky, the weather volume and the clouds' temporal
+history live through an edit of a post effect. Anything the edit feeds starts again
+from nothing, as after a camera cut: a new effect never blends with what the old one
+left. Generic history is unreadable for the frame of the swap in either case,
+because scene damage cuts it.
+
+Material and image graphs can use the same words later. They have another document
+type, and their timing rules stay their own.
+
 ## 4. Easy to write
 
 Document version 4. Versions 1 to 3 still load.

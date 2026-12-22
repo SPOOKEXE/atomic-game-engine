@@ -2366,6 +2366,9 @@ namespace studio {
 		bool SaveRenderPipeline();
 		// Removes the set's copy of a built-in subgraph, as one undoable step.
 		bool RevertRenderPipeline(engine::core::Name graph);
+		// Adds a copy of a subgraph that never changes, as one undoable step.
+		bool
+		PublishRenderPipeline(engine::core::Name graph, engine::core::Name &published, std::string &error);
 
 		// Replaces one rendering profile with `after`, or removes it for null, as one
 		// undoable step in `Commands`, which is how plugin edits through
