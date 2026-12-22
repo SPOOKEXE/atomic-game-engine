@@ -4026,6 +4026,45 @@ declare interface WeatherVortex extends Instance {
 	UpperWindMetresPerSecond: Vector3;
 }
 
+declare interface FoliageField extends PVInstance {
+	Density: number;
+	Enabled: boolean;
+	Generator: string;
+	Seed: number;
+	Size: Vector3;
+	// Plants are 32 bytes each in the field's frame: position and scale as float32, rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.
+	AddPlants(species: string, plants: ArrayBuffer): boolean;
+	// Removes plants near a world point and answers how many went.
+	ErasePlants(position: Vector3, radius: number, species?: string): number;
+	GetPlants(species?: string): ArrayBuffer;
+	GetPlantCount(): number;
+}
+
+declare interface FoliageSpecies extends Instance {
+	AlignToGround: number;
+	AlphaCutoff: number;
+	CastShadow: boolean;
+	ColourVariation: number;
+	CullDistance: number;
+	ImpostorDistance: number;
+	Lod1Distance: number;
+	Lod1MeshId: string;
+	Lod2Distance: number;
+	Lod2MeshId: string;
+	Lod3Distance: number;
+	Lod3MeshId: string;
+	MaximumScale: number;
+	MaximumSlope: number;
+	MeshId: string;
+	MinimumScale: number;
+	Roughness: number;
+	Sink: number;
+	Spacing: number;
+	Translucency: number;
+	WindFlutter: number;
+	WindStrength: number;
+}
+
 declare interface ShaderScript extends Instance {
 	readonly CompileError: string;
 	readonly Revision: number;
@@ -6857,6 +6896,8 @@ declare const Instance: {
 		(className: "SkinContact", parent?: Instance): SkinContact;
 		(className: "MeshDeformer", parent?: Instance): MeshDeformer;
 		(className: "WeatherVortex", parent?: Instance): WeatherVortex;
+		(className: "FoliageField", parent?: Instance): FoliageField;
+		(className: "FoliageSpecies", parent?: Instance): FoliageSpecies;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
