@@ -562,6 +562,13 @@ TEST_CASE(
 	CHECK(copy.Humanoid.Grounded == walker.Row(world).Grounded);
 	// It stepped onto the kerb on the way.
 	CHECK(walker.Pose(world).Position.X > 10.0f);
+
+	// A step of no time, turning round at full speed, leaves it as it was.
+	const Vector3 speed = copy.Velocity;
+	const Vector3 place = copy.Frame.Position;
+	REQUIRE(script::PredictCharacter(world.Store, walker.Root, copy, {Vector3{-1, 0, 0}, {}, false}, 0.0f));
+	CHECK((copy.Velocity - speed).Magnitude() == 0.0f);
+	CHECK((copy.Frame.Position - place).Magnitude() == 0.0f);
 }
 
 TEST_CASE("character step cost with 300 walkers", "[game][charactercontroller][.][bench]") {
