@@ -1,34 +1,106 @@
 # Network simulation plan
 
-You already have replication, multiple transports, distributed hosting and character prediction. I'd add a proper network testing environment.
+Goal: a developer picks a named bad network and a seed, and plays, serves or tests on it, sees what it did to the game,
+and gets the same losses again tomorrow.
 
-Think of it as a built-in network conditions simulator.
+**The rule that settles new cases:** conditions act on datagrams at the edge of one end of a link, below every protocol.
+Nothing above the transport knows whether the network is simulated, so what is tested is what ships.
 
-<img src="https://images.openai.com/static-rsc-4/okFFfoiQmqw5m1smeIh6EawBfB7D451sHPL8evD9Ei8Ibv7j8Myq23N424g4Ka-ZDHcJiQo6kUAsErrVZzbNQoYpoaooYnKIEs44MW8h5wd6cUtyj7dtpNaJC4gfBkBOjXuqf81zwSWoNOxU2qy1oGVtD_InKnmACYJuzivw1zW5izHcPk5o7nXmcwEE8bQl?purpose=fullsize">
-<img src="https://images.openai.com/static-rsc-4/5xxK0FNfy07MOHCvTU2ylogRL7KuWuQVIVJZ3VuxhshtYn8BbgDrLSvrFVzmYAJ0XJvLr0nZk_3FLvccm7GxP-ud5BA_Cf69sk_FUqIzJefkRgv-5yjzktBQSpjbeSbFBne_kcL94Dt9sYTRKBL5R4AJBJ22YUzmlJOs33ylagk?purpose=inline">
-<img src="https://images.openai.com/static-rsc-4/zEKwCYocEV60XGYFbtMCUdFyS74RuzpWSw63JgNPtH_cclaql30RdPjgutfDdzFhmq0GNWoUw6nnuveo26qNXAbx5puuNNnRELMnow3_uGkq05dC02kM0ETZgQGhgtdVBINO-u3gSvbuVNQwvXv3Jb6r1Oe1nbC5PNGpqB5QC8ANeToQkrttJ7qN7SNSaiHn?purpose=fullsize">
+## What exists
 
-Features:
+| id | part | where | what changes |
+|---|---|---|---|
+| K1 | `LossyTransport`: loss, reorder and delay, inbound only, one random stream for every peer | `mono.engine/net/LossyTransport.hpp` | rewritten in place: both directions, one conditioner for each peer, profiles |
+| K2 | time is an argument to `Listener`, `Connector`, `Session` and `Authority` | `mono.engine/replication` | nothing. This is what makes a virtual clock possible |
+| K3 | the datagram `Session` and the default `QuicSession`, behind `SessionPort` | `mono.engine/replication` | both report link statistics |
+| K4 | QUIC link counters (bytes, packets, loss) read zero on the default wire | `QuicSession` | filled from ngtcp2 |
+| K5 | `TrafficBreakdown` by message kind | `replication/Protocol.hpp` | grouped by channel too |
+| K6 | network rows in the client debug panel | `mono.client/src/DebugPanel.cpp` | one shared inspector for the client and Studio |
+| K7 | `loadtest`: virtual clients that join, walk, travel and are judged | `mono.tools/loadtest` | each client has a profile |
+| K8 | Studio play: authority and replica joined by function calls, no transport | `mono.studio/src/PlayLink.cpp` | real sessions over a conditioned loopback while a profile is on |
+| K9 | `NetworkImpairment` options on the client, read by nothing | `mono.client/Options.hpp` | deleted |
+| K10 | `GlobalSimulatedNetworkLatency` and its player form | `replication/SessionPort.hpp` | kept. It is a game property that holds messages back, and not a link condition |
+| K11 | test hooks compiled out of a shipping build | `core::TEST_HOOKS_COMPILED` | client and server refuse a profile there |
 
-Feature	Purpose
-Latency simulation	Test 20–500 ms latency
-Packet loss	Simulate 1–30% packet loss
-Jitter	Randomise packet arrival times
-Packet reordering	Test out-of-order delivery
-Bandwidth limits	Simulate poor connections
-Connection interruption	Test reconnect behaviour
-Client simulation	Run many virtual clients
-Network inspector	Inspect traffic and replication
+## What a seed reproduces
 
-One particularly useful feature would be deterministic network conditions.
+| what | wall clock | virtual clock |
+|---|---|---|
+| loss, burst loss, duplication, reordering and jitter of the nth datagram of a link direction | yes | yes |
+| loss at a full queue, loss in an interruption, arrival times | no: they depend on when each datagram was sent | yes |
+| how many datagrams a whole client and server send, their sizes and times, and every value the client holds each tick | no | yes, on both wires, in one process |
+| the bytes of a sealed datagram | no | no: keys and connection ids come from the operating system, and a cipher that repeated them would be broken |
 
-For example, specify a seed and a network profile. Every test run reproduces the same packet losses, delays and disconnects.
+The first row is by construction: each decision is a draw indexed by the datagram's number, so no thread can reorder it.
+The third row is the risky one. `engine.replication.reproduction` runs a client and a server twice for every preset on
+both wires and compares datagram times, sizes and the client's rows.
 
-You could then test:
-- Character prediction and reconciliation.
-- Replication under congestion.
-- World streaming with poor connections.
-- Cross-server teleports.
-- Host failure and recovery.
-- Multiplayer games with hundreds of simulated clients.
-Your existing CLI already has test, integration, stress, fuzz and benchmark workflows. This would extend that testing infrastructure into a dedicated multiplayer network laboratory
+A run across processes reproduces the first row only. Those scenarios assert outcomes and never equality.
+
+## Decisions
+
+- **One end only.** A profile names both directions and goes on one end. Both ends with one profile is a network twice as
+  bad, so the lab always puts it on the client and the server flag is for a server whose clients are not ours.
+- **Data.** Presets are in code, and a file of `[name]` sections adds more. Every reader (file, option, slider, tool) uses
+  the same table of fields with the same limits. The file is refused whole on the first mistake.
+- **Bursts** are the two-state Gilbert model with total loss in the bad state. Its two numbers can be read off a trace.
+- **Bandwidth** is a rate and a byte-bounded queue that drops at the tail. No packet is held past the queue's length.
+- **Shipping.** Client and server refuse the options and the tool answers `unavailable` when `ENGINE_TEST_HOOKS` is off.
+  `loadtest` and Studio are developer programs and always take them. Off is the default everywhere.
+- **Changing while running** keeps the datagram count, so a scripted change is as repeatable as the run.
+- **Studio** keeps its direct path when no profile is on. While one is on, the same encoded messages go through a
+  `Session` pair over a loopback, and time is the step count, so pausing freezes the network with the world.
+- **Inspector.** One `LinkHistory` holds 10 samples a second for a minute as running totals, so any window is one
+  subtraction. The panel, Studio and the `network_inspect` tool read that same object.
+- **Lab.** One program, `netlab`, holds the in-process scenarios on a virtual clock. Teleports and host failure need real
+  processes, so those rows drive the real server from outside with a profile on the client side.
+
+## Joins and threads
+
+| where | owner | rule |
+|---|---|---|
+| conditions and the socket | the transport that wraps it | used from the thread that polls. It has no lock, as `Transport` has none |
+| live change | the client frame or the server tick | control hooks already run there, so a change lands between polls |
+| server shards and hosts | distributed agent | a server gives its host children the same options on their command line. Nothing else crosses |
+| link history | client frame, server tick when a control port is open | written by one thread. Control reads it from the same thread |
+| prediction totals | `LocalPlayerPrediction` | survive a reset of the prediction, so a teleport does not zero them |
+
+## Slices
+
+| id | what | done when |
+|---|---|---|
+| P1 | conditions, profiles, per-peer links | `engine.net.conditions`, `engine.net.lossytransport`: each condition meets its number within a stated bound, same seed same fate, a hostile profile file is refused |
+| P2 | whole-run reproduction | `engine.replication.reproduction` on both wires |
+| P3 | options on client, server, loadtest, live change, refusal in shipping | `engine.net.conditions` option cases, `engine.control.network` |
+| P4 | inspector: link history, prediction corrections, panel, tools | `engine.replication.linkhistory`, `engine.control.network`, `client.*` contracts |
+| P5 | virtual clients with a profile each, report grouped by network | `tools.loadtest.*` |
+| P6 | Studio play on a profile, inspector in Studio | `studio.playlink` with conditions |
+| P7 | `netlab` and `just netlab`: the scenario matrix, each with an asserted outcome and a report beside the build | the program's own exit code, and a suite that runs the short matrix |
+| P8 | guide, example profile file | `docs/engine/NETWORK_SIMULATION.md`, and a test that parses the example |
+
+## Scenarios
+
+| scenario | where | must hold |
+|---|---|---|
+| prediction and reconciliation | in process | the body ends where the server put it, corrections are bounded, no snap on a mild profile |
+| congestion | in process | the client ends equal to the server, and the queue stays inside its bound |
+| streaming | in process | rows near the player arrive before rows far from it, and all arrive |
+| hundreds of clients | in process | every client joins on its own profile and ends equal to the server |
+| reproduction | in process | the same scenario twice gives the same report |
+| teleport | real servers | every traveller arrives |
+| host failure | real servers | the world comes back and clients rejoin inside the deadline |
+
+## Costs to measure
+
+Nanoseconds for each conditioned datagram and for a wrapped socket with no profile (`just bench-network-conditions`),
+and the wall time and datagrams of the matrix, which the lab writes in its report.
+
+## Limits
+
+A direction's queue is at most what `ConditionFields` allows, a profile file 64 KiB and 64 profiles, a history 600
+samples. Conditions are per datagram: path MTU, corruption, NAT rebinding and address changes are not simulated.
+
+## Non-goals
+
+Replaying a sealed capture. Shaping traffic of other programs. A packet model of a real carrier: presets are useful
+tests, not measurements.
