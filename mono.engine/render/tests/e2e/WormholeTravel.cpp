@@ -13,6 +13,7 @@
 #include <engine/physics/Wormholes.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -21,7 +22,6 @@
 #include <iostream>
 #include <memory>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.e2e.wormholetravel")
@@ -131,7 +131,7 @@ TEST_CASE("a ball rolled into each demo doorway comes out where it leads", "[ren
 
 	// No world is shared between rates, so each rate steps on its own thread.
 	{
-		std::vector<std::jthread> workers;
+		std::vector<engine::testing::JoiningThread> workers;
 		for (size_t index = 0; index < RATES.size(); ++index)
 			workers.emplace_back([&runs, &at = all[index], rate = RATES[index]] {
 				for (size_t demo = 0; demo < runs.size(); ++demo) {

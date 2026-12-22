@@ -29,6 +29,7 @@
 #include <engine/scene/deform/SoftBody.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -53,7 +54,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.deform.clothsystem")
@@ -1363,7 +1363,7 @@ TEST_CASE(
 					{solver, edge, ticksPerSecond, std::make_unique<Tablecloth>(solver, edge, ticksPerSecond)}
 				);
 	{
-		std::vector<std::jthread> threads;
+		std::vector<engine::testing::JoiningThread> threads;
 		for (const Table &table : tables)
 			threads.emplace_back([&world = *table.World] {
 				world.Store.BindToCallingThread();
@@ -1430,7 +1430,7 @@ TEST_CASE("cups on a Spring tablecloth ride a slow pull and are never thrown", "
 						 )}
 					);
 	{
-		std::vector<std::jthread> threads;
+		std::vector<engine::testing::JoiningThread> threads;
 		for (const Table &table : tables)
 			threads.emplace_back([&world = *table.World] {
 				world.Store.BindToCallingThread();
@@ -2162,7 +2162,7 @@ namespace {
 		const size_t jobs = sheets.size() * LADDER_MASSES.size();
 		std::atomic<size_t> next = 1;
 		{
-			std::vector<std::jthread> threads;
+			std::vector<engine::testing::JoiningThread> threads;
 			for (size_t t = 0; t < std::min<size_t>(8, jobs - 1); ++t)
 				threads.emplace_back([&] {
 					for (size_t job = next++; job < jobs; job = next++) {

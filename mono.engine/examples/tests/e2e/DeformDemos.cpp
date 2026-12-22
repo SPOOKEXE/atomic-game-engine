@@ -29,6 +29,7 @@
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -43,7 +44,6 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -585,7 +585,7 @@ TEST_CASE("ClothBench stations pass", "[examples][deform][slow]") {
 	// shares are registered before the others load side by side.
 	load(*worlds.front());
 	{
-		std::vector<std::jthread> threads;
+		std::vector<engine::testing::JoiningThread> threads;
 		for (size_t k = 0; k < worlds.size(); ++k)
 			threads.emplace_back([&, k] {
 				World &world = *worlds[k];

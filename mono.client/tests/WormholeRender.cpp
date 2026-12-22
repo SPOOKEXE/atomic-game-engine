@@ -11,6 +11,7 @@
 #include "ImageChecks.hpp"
 
 #include <engine/core/Paths.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/LensTable.hpp>
 #include <engine/wormhole/March.hpp>
@@ -26,7 +27,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("client.wormhole.render")
@@ -264,7 +264,7 @@ end)
 		};
 		std::array<Agreement, MARCH_THREADS> parts;
 		{
-			std::vector<std::jthread> workers;
+			std::vector<engine::testing::JoiningThread> workers;
 			for (uint32_t worker = 0; worker < MARCH_THREADS; ++worker)
 				workers.emplace_back([&, worker] {
 					Agreement part;

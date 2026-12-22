@@ -37,6 +37,7 @@
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 #include <engine/wormhole/LensTable.hpp>
@@ -59,7 +60,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -243,7 +243,7 @@ namespace {
 		};
 		std::vector<Row> rows(EXTENT);
 		{
-			std::vector<std::jthread> workers;
+			std::vector<engine::testing::JoiningThread> workers;
 			for (uint32_t worker = 0; worker < MARCH_THREADS; ++worker)
 				workers.emplace_back([&, worker] {
 					for (uint32_t y = worker; y < EXTENT; y += MARCH_THREADS)

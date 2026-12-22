@@ -2,6 +2,7 @@
 
 #include "FrameObservation.hpp"
 
+#include <engine/testing/JoiningThread.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -270,7 +271,7 @@ TEST_CASE(
 	bool decodedReport = false;
 	client::FrameObservationChannelSummary report;
 	std::string failure;
-	std::jthread parent([&] {
+	engine::testing::JoiningThread parent([&] {
 		std::vector<std::byte> bytes;
 		// A ceiling, not a timing claim: the loop returns as soon as the report
 		// lands, and a loaded machine can hold the sending thread off well past
@@ -290,7 +291,7 @@ TEST_CASE(
 		}
 	});
 	CHECK_FALSE(adapter.Finish(0));
-	parent.join();
+	parent.Join();
 	REQUIRE(decodedReport);
 	CHECK_FALSE(report.Complete);
 	CHECK(report.CapturedFrames == 0);
