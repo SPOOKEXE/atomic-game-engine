@@ -410,6 +410,8 @@ TEST_CASE("an instance's path reads programs of its own world and nothing else",
 			 std::string("/etc/passwd"),
 			 std::string("//attacker.example/share/x.luau"),
 			 std::string("/proc/self/environ"),
+			 // The system stops reading a path at a NUL and the suffix check does not.
+			 std::string("src/notes.txt\0.luau", 19),
 		 }) {
 		INFO(path);
 		CHECK_FALSE(read(path, program, error));

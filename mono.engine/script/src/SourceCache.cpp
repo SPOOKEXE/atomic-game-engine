@@ -460,6 +460,10 @@ namespace engine::script {
 	}
 
 	std::filesystem::path ProgramFile(const ecs::Store &store, const std::filesystem::path &named) {
+		// The system ends a path at a NUL, so what is checked would not be what opens.
+		if (named.native().find(std::filesystem::path::value_type{}) !=
+			std::filesystem::path::string_type::npos)
+			return {};
 		const auto suffix = named.extension();
 		if (suffix != ".luau" && suffix != ".lua" && suffix != ".js" && suffix != ".mjs" && suffix != ".ts")
 			return {};
