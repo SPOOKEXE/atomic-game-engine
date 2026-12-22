@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <assetc/ImageGraph.hpp>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <imgui.h>
@@ -249,6 +250,34 @@ namespace studio {
 			ImGui::EndCombo();
 			return picked;
 		}
+		// Decodes each source once and keeps it for later evaluations. The resolver borrows both
+		// arguments.
+		TypedSourceResolver CachedSources(ImageComposerState &state, const ImageComposerHost &host) {
+			return [&](const Source &source, Image &out, std::string &failure) {
+				const std::string name = SourceKey(source);
+				if (const auto found = state.Sources.find(name); found != state.Sources.end()) {
+					out = found->second;
+					return true;
+				}
+				Image decoded;
+				if (!(host.TypedSources ? host.TypedSources(source, decoded, failure)
+					  : host.Sources	? host.Sources(source.Path, decoded, failure)
+										: ResolveFile(state, source, decoded, failure)))
+					return false;
+				if (!decoded.IsValid() ||
+					decoded.Pixels.size() > Limits::MaximumRetainedBytes - state.SourceBytes) {
+					failure = "decoded source cache budget exceeded";
+					return false;
+				}
+				const auto [held, inserted] = state.Sources.emplace(name, std::move(decoded));
+				if (inserted) {
+					state.SourceBytes += held->second.Pixels.size();
+					state.SourceVersions[name] = ++state.SourceVersion;
+				}
+				out = held->second;
+				return true;
+			};
+		}
 		void Inspector(ImageComposerState &state) {
 			engine::angview::View &canvas = ImageComposerCanvas(state);
 			if (canvas.Selection().empty()) return;
@@ -357,6 +386,50 @@ namespace studio {
 						state, id, state.BindingProperty, state.InputName.data(), diagnostic
 					))
 					state.Error = ImageComposerDiagnosticMessage(diagnostic);
+			}
+		}
+		// The values entering a selected tone node, drawn when asked for.
+		void ToneReadout(ImageComposerState &state, const ImageComposerHost &host) {
+			const auto &selection = ImageComposerCanvas(state).Selection();
+			if (selection.empty()) return;
+			const auto *node = state.Graph.FindNode(selection.front());
+			if (node == nullptr || (node->Def != "image.levels" && node->Def != "image.curves")) return;
+			const std::string id = node->Id;
+			const bool levels = node->Def == "image.levels";
+			if (ImGui::Button("Measure input")) (void)MeasureImageComposerInput(state, host, id);
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("evaluates the input on the CPU");
+			if (levels) {
+				ImGui::SameLine();
+				if (ImGui::Button("Fit levels")) (void)FitImageComposerLevels(state, host, id);
+			}
+			const auto &measured = state.Measured;
+			if (measured.Node != id || measured.Attempt != RevisionKey(state) ||
+				measured.SourceRevision != state.SourceRevision)
+				return;
+			constexpr std::array<std::pair<const char *, ImVec4>, 3> CHANNELS{
+				{{"red", {1.0f, 0.35f, 0.35f, 1}},
+				 {"green", {0.35f, 0.9f, 0.4f, 1}},
+				 {"blue", {0.4f, 0.6f, 1.0f, 1}}}
+			};
+			for (size_t channel = 0; channel < CHANNELS.size(); ++channel) {
+				ImGui::PushStyleColor(ImGuiCol_PlotHistogram, CHANNELS[channel].second);
+				ImGui::PushID(static_cast<int>(channel));
+				const auto &bins = measured.Values.Bins[channel];
+				ImGui::PlotHistogram(
+					"##bins",
+					[](void *data, int index) {
+						return static_cast<float>(static_cast<const uint32_t *>(data)[index]);
+					},
+					const_cast<uint32_t *>(bins.data()),
+					static_cast<int>(bins.size()),
+					0,
+					CHANNELS[channel].first,
+					0,
+					FLT_MAX,
+					ImVec2(std::min(ImGui::GetContentRegionAvail().x, 256.f), 32)
+				);
+				ImGui::PopID();
+				ImGui::PopStyleColor();
 			}
 		}
 	}
@@ -545,30 +618,7 @@ namespace studio {
 			state.SourceVersions.erase(held->first);
 			held = state.Sources.erase(held);
 		}
-		const TypedSourceResolver sources = [&](const Source &source, Image &out, std::string &failure) {
-			const std::string name = SourceKey(source);
-			if (const auto found = state.Sources.find(name); found != state.Sources.end()) {
-				out = found->second;
-				return true;
-			}
-			Image decoded;
-			if (!(host.TypedSources ? host.TypedSources(source, decoded, failure)
-				  : host.Sources	? host.Sources(source.Path, decoded, failure)
-									: ResolveFile(state, source, decoded, failure)))
-				return false;
-			if (!decoded.IsValid() ||
-				decoded.Pixels.size() > Limits::MaximumRetainedBytes - state.SourceBytes) {
-				failure = "decoded source cache budget exceeded";
-				return false;
-			}
-			const auto [held, inserted] = state.Sources.emplace(name, std::move(decoded));
-			if (inserted) {
-				state.SourceBytes += held->second.Pixels.size();
-				state.SourceVersions[name] = ++state.SourceVersion;
-			}
-			out = held->second;
-			return true;
-		};
+		const TypedSourceResolver sources = CachedSources(state, host);
 		// The preview is an ImGui RGBA8 image whatever format the output declares.
 		for (auto &output : document.Outputs)
 			output.Format = OutputFormat::RGBA8;
@@ -616,6 +666,50 @@ namespace studio {
 		state.GpuPreview = false;
 		++state.PreviewRevision;
 		state.Error.clear();
+		return true;
+	}
+	bool
+	MeasureImageComposerInput(ImageComposerState &state, const ImageComposerHost &host, std::string_view id) {
+		const auto refuse = [&](std::string failure) {
+			state.Error = std::move(failure);
+			return false;
+		};
+		const auto revision = RevisionKey(state);
+		if (state.Measured.Node == id && state.Measured.Attempt == revision &&
+			state.Measured.SourceRevision == state.SourceRevision)
+			return true;
+		Document document, resolved;
+		Diagnostic diagnostic;
+		if (!SaveImageComposerDocument(state, document, diagnostic) ||
+			!ResolveInputs(document, {}, resolved, diagnostic))
+			return refuse(ImageComposerDiagnosticMessage(diagnostic));
+		const auto node = std::find_if(resolved.Nodes.begin(), resolved.Nodes.end(), [&](const Node &item) {
+			return item.Id == id;
+		});
+		if (node == resolved.Nodes.end() || node->Inputs.empty() || node->Inputs.front().empty())
+			return refuse("connect an input to measure");
+		Image image;
+		if (!EvaluateNode(
+				resolved, node->Inputs.front(), {CachedSources(state, host), host.Meshes}, image, diagnostic
+			))
+			return refuse(ImageComposerDiagnosticMessage(diagnostic));
+		state.Measured = {std::string(id), revision, state.SourceRevision, Measure(image)};
+		state.Error.clear();
+		return true;
+	}
+	bool
+	FitImageComposerLevels(ImageComposerState &state, const ImageComposerHost &host, std::string_view id) {
+		const auto *node = state.Graph.FindNode(id);
+		if (node == nullptr || node->Def != "image.levels" || !MeasureImageComposerInput(state, host, id))
+			return false;
+		const auto range = LevelsRange(state.Measured.Values);
+		for (const auto &[name, value] :
+			 {std::pair{"input_minimum", range[0]}, std::pair{"input_maximum", range[1]}})
+			state.Graph.Apply(engine::ang::edit::SetParam{std::string(id), name, engine::ang::Value(value)});
+		ImageComposerCanvas(state).GraphChanged();
+		CommitImageComposer(state);
+		// The input itself did not change, so the picture of it still holds.
+		state.Measured.Attempt = RevisionKey(state);
 		return true;
 	}
 	bool OpenImageComposerProject(ImageComposerState &state, const std::filesystem::path &path) {
@@ -1108,6 +1202,7 @@ namespace studio {
 		ImGui::SameLine();
 		if (ImGui::BeginChild("##image-controls", ImVec2(0, 0))) {
 			DrawImageComposerPalette(state);
+			ToneReadout(state, host);
 			if (!state.Parameters.empty()) ImGui::SeparatorText("Named inputs");
 			for (size_t input = 0; input < state.Parameters.size();) {
 				auto &parameter = state.Parameters[input];

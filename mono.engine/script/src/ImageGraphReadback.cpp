@@ -119,6 +119,9 @@ namespace engine::script {
 				out.Positions.clear();
 				for (const auto &position : mesh->Positions)
 					out.Positions.push_back({position.X, position.Y, position.Z});
+				out.Normals.clear();
+				for (const auto &normal : mesh->Normals)
+					out.Normals.push_back({normal.X, normal.Y, normal.Z});
 				out.Values.assign(
 					mesh->Attributes[node.Attribute].begin(), mesh->Attributes[node.Attribute].end()
 				);

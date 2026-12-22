@@ -143,6 +143,12 @@ namespace engine::imagegraph {
 					for (const auto &pick : channels->Picks)
 						if (pick.Input >= 0 && size_t(pick.Input) >= node.Inputs.size())
 							return Fail(diagnostic, node.Id, "channel pick names an unconnected input");
+				if (const auto *project = std::get_if<Project>(&node.Value))
+					if (node.Inputs.size() < 3 &&
+						(project->Shape == ProjectionShape::Box || project->Facing > -1))
+						return Fail(
+							diagnostic, node.Id, "a box projection and facing need the Normal input connected"
+						);
 				nodes.push_back({node.Id, schema->Id});
 				authoredBytes += node.Id.size();
 				if (const auto *source = std::get_if<Source>(&node.Value))
@@ -153,6 +159,8 @@ namespace engine::imagegraph {
 						(capsules->Capsules.size() * 9 + capsules->Kinds.size() * 3) * sizeof(double);
 				if (const auto *ramp = std::get_if<Ramp>(&node.Value))
 					authoredBytes += ramp->Stops.size() * sizeof(RampStop);
+				if (const auto *curves = std::get_if<Curves>(&node.Value))
+					authoredBytes += curves->Points.size() * 2 * sizeof(double);
 				for (const auto &input : node.Inputs) {
 					if (!NameValid(input)) return Fail(diagnostic, node.Id, "input identity is invalid");
 					authoredBytes += input.size();

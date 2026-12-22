@@ -7,6 +7,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Channels.hpp>
+#include <engine/imagegraph/Kernels.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 
 #include <algorithm>
@@ -150,7 +151,8 @@ namespace engine::render {
 					if constexpr (std::is_same_v<T, imagegraph::Resize> ||
 								  std::is_same_v<T, imagegraph::Transform> ||
 								  std::is_same_v<T, imagegraph::Warp> ||
-								  std::is_same_v<T, imagegraph::Lookup>)
+								  std::is_same_v<T, imagegraph::Lookup> ||
+								  std::is_same_v<T, imagegraph::Project>)
 						out.Control[1] = value.Filter == imagegraph::Sampling::Bilinear;
 					// Generators read an optional Vector input of any size.
 					const auto generator = [&](uint32_t seed) {
@@ -271,8 +273,46 @@ namespace engine::render {
 							static_cast<float>(value.OffsetY)
 						};
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Project>) {
+						const auto projector = imagegraph::ProjectorOf(value);
+						out.Control[3] = static_cast<uint32_t>(value.Wrap);
+						out.Region = {static_cast<int32_t>(value.Shape), node.Inputs.size() == 3, 0, 0};
+						out.Values[0] = {
+							static_cast<float>(value.Minimum),
+							static_cast<float>(value.Maximum),
+							static_cast<float>(value.SizeX),
+							static_cast<float>(value.SizeY)
+						};
+						out.Values[1] = {
+							static_cast<float>(value.Sharpness),
+							static_cast<float>(value.Facing),
+							static_cast<float>(projector.Reach),
+							0
+						};
+						const std::array<double, 3> centre{value.CentreX, value.CentreY, value.CentreZ};
+						for (size_t row = 0; row < 3; ++row)
+							out.StopColours[row] = {
+								static_cast<float>(projector.Rows[row][0]),
+								static_cast<float>(projector.Rows[row][1]),
+								static_cast<float>(projector.Rows[row][2]),
+								static_cast<float>(centre[row])
+							};
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Curves>) {
+						const auto knots = imagegraph::CurveKnots(value);
+						out.Control[3] = value.Channels;
+						out.Region = {static_cast<int32_t>(knots.size()), 0, 0, 0};
+						for (size_t knot = 0; knot < knots.size(); ++knot)
+							for (size_t part = 0; part < 3; ++part)
+								out.StopColours[knot][part] = static_cast<float>(knots[knot][part]);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::NormalBlend>) {
+						out.Region = {0, node.Inputs.size() == 2, 0, 0};
+						out.Values[0][0] = static_cast<float>(value.Strength);
+					}
 					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
-								  std::is_same_v<T, imagegraph::MeshCapsules>)
+								  std::is_same_v<T, imagegraph::MeshCapsules> ||
+								  std::is_same_v<T, imagegraph::MeshMap>)
 						return Refuse(
 							diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 						);

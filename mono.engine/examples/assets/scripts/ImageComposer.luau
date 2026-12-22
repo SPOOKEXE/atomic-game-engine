@@ -1,6 +1,6 @@
 --!strict
--- The Image Composer taken as far as it goes: eight image graphs, every node kind,
--- and one picture. No texture is loaded and no shader is written here; the nebula,
+-- The Image Composer taken as far as it goes: eight image graphs, every flat node
+-- kind, and one picture. No texture is loaded and no shader is written here; the nebula,
 -- the planet, the fractal, the black hole, the rocks and the camera are all nodes.
 --
 --   nebula   a sky, smeared along its own flow field            painted once
