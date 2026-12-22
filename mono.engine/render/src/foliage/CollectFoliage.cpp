@@ -77,11 +77,12 @@ namespace engine::render {
 	}
 
 	void CollectFoliage(ecs::Store &store, std::vector<FoliageFieldView> &fields) {
-		store.Observe<scene::FoliageField>();
+		// A world without plants is not made to track them.
 		if (store.CountMatching<scene::FoliageField>() == 0) {
 			fields.clear();
 			return;
 		}
+		store.Observe<scene::FoliageField>();
 		ENGINE_PROFILE_CAT("collect foliage", core::ProfileCategory::Render);
 		(void)scene::BuildFoliage(store);
 		store.Observe<scene::FoliageBuilt>();
