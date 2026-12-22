@@ -59,6 +59,7 @@
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -157,6 +158,7 @@ namespace {
 		engine::weather::RegisterWeatherRuntimeComponents();
 		engine::gui::RegisterGuiComponents();
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 		engine::effects::RegisterEffectComponents();
 		engine::graph::RegisterPipelineComponents();
 		engine::script::RegisterScriptComponents();

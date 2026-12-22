@@ -78,6 +78,7 @@
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
@@ -3300,6 +3301,29 @@ namespace engine::scene {
 		 "The SurfaceWetness state as the renderer last read it back: means and a coarse grid for "
 		 "GetWetness; never saved or sent.",
 		 true},
+		{"scene.WaterBody",
+		 "A body of water: its shape, size, level, current, density and how hard it pushes. "
+		 "`engine::water` floats bodies in it and the renderer draws it."},
+		{"scene.WaterWaves",
+		 "The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. "
+		 "Physics and the picture sum the same waves."},
+		{"scene.WaterBalance",
+		 "What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays "
+		 "between."},
+		{"scene.WaterLedger",
+		 "The authority's running account of one WaterBody: rain and inflow not yet worth a change of "
+		 "level. Saved, never sent."},
+		{"scene.WaterAppearance",
+		 "How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore."},
+		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
+		{"scene.Buoyancy",
+		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
+		{"scene.WaterCells",
+		 "How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and "
+		 "what soaks away."},
+		{"scene.WaterSource", "A spring or a drain: cubic metres a second into the water it stands in."},
+		{"scene.WaterTile",
+		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority."},
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
@@ -4267,6 +4291,8 @@ namespace engine::scene {
 		// Appended for the same reason: the bodies gravity passes over. Written
 		// at admission and cleared as the tick ends, so nothing is saved.
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
+		// Appended for the same reason: water bodies and what floats on them.
+		RegisterWaterComponents();
 	}
 
 	void RegisterSceneClasses() {

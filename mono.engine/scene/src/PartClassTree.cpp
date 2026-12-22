@@ -7,6 +7,7 @@
 #include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -1031,6 +1032,8 @@ namespace engine::scene {
 			RegisterWeatherVortexProperties(weatherVortex);
 			TagDeclaredProperties(weatherVortex, core::Name("Weather"));
 			TagProperty(weatherVortex, "Enabled", "Behavior");
+			// Water bodies. Appended to keep existing class ids.
+			RegisterWaterClasses(pvInstance, instance);
 
 			return part;
 		}

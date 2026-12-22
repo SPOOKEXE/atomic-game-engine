@@ -19,9 +19,10 @@ is sent the outcome and draws finer detail over it that nothing depends on.
 | **where ripples go** | `WaterMicroNormal`, called once per water pixel after the waves and before any light | `mono.engine/resources/shaders/water-micro-normal.glsl` |
 | its strength | `WaterAppearance::Ripples`, 0 to 2 | the component header |
 
-`WaterMicroNormal` is given the world position, the wave normal, the current, the wind at 10 m, a wrapped clock, the
-metres a pixel covers and the strength. It returns a unit normal. Ripples are drawn and never felt, so replacing the
-function body changes no physics and needs no other edit.
+`WaterMicroNormal` is given the world position, the wave normal, the current, the wind at 10 m, the rain, a wrapped
+clock, the metres a pixel covers and the strength. It returns a unit normal. Ripples are drawn and never felt, so replacing the
+function body changes no physics and needs no other edit. The one place the weather's wind becomes wave heights is
+`WindOver` in `mono.engine/water/src/WaterField.cpp`, read by `WindSea` bodies only.
 
 ## What exists
 
@@ -51,11 +52,16 @@ function body changes no physics and needs no other edit.
   speed at each. Slope and Froude number make the white water, so a waterfall is a steep piece and not another object.
 - **Levels move in millimetres.** Rain, inflow, evaporation and overflow gather in `scene.WaterLedger`, which is saved
   and never sent, and `Level` is written when a millimetre has gathered.
-- **Shallow water is the virtual pipe scheme** on a bounded grid: heights in cells, flows between them. It conserves
-  volume exactly, cannot go below the bed, and is the same sums on the processor and in a compute shader.
+- **Shallow water is a `WaterBody` of shape `Simulated`**: a box of square cells with depths in them and speeds between
+  them, a staggered scheme after Stelling and Duinmeijer (2003). It keeps momentum, so a dam break runs at the speed
+  theory gives, which the virtual pipe scheme first planned here does not. It cannot go below the bed, and it is the same
+  sums on the processor and in `water-simulate.comp`. `scene.WaterCells` has its settings and `scene.WaterSource` is a
+  spring or a drain.
 - **The grid's bed comes from downward physics rays** against what is solid, so bricks, meshes and baked terrain all work.
-- **A client's grid is steered by the authority's.** Heights are sent in tiles, quantised to centimetres, under a
-  byte limit a tick. The device steps between them at frame rate.
+- **A client's grid is steered by the authority's.** Depths are sent as `scene.WaterTile` rows of 16 x 16 cells in steps
+  of 5 mm, at most two tiles a tick. The device steps between them at frame rate, in the `water-simulate` node.
+- **Water that meets water**: a lake or river that reaches into the box holds the cells it covers at its own level, and
+  is paid what they gain or lose, so a flood drains into a lake and a lake floods its shore.
 
 Rejected: smoothed particles for the body of a lake (cost follows volume, not surface), a height field per lake (a sea
 would need one the size of the world), buoyancy from the drawn mesh (a client would decide physics).
@@ -68,8 +74,8 @@ would need one the size of the world), buoyancy from the drawn mesh (a client wo
 | weather | read through `QueryWeather` only | the authored wind, no rain, 20 °C |
 | replication | `WaterBody` rows go as ordinary components. `WaterLedger` stays at home | a client with no water step still draws |
 | renderer | `SyncWater` copies the compiled bodies and last tick's wet bodies once a frame | no `water` node in the pipeline: nothing is drawn, physics is unchanged |
-| scripts | `Workspace:GetWaterAt`, `WaterBody:GetSurface`, and every property | |
-| particles | physical particles ask the same field | they fall as they did |
+| scripts | `Workspace:GetWaterAt`, `WaterBody:GetSurfaceAt`, `GetVolume` and `AddWater`, `BasePart:GetWaterContact`, and every property | |
+| particles | `game::StepPhysicalParticles` asks the same field without its waves: they die on water or float along it | they fall as they did |
 
 ## Slices
 

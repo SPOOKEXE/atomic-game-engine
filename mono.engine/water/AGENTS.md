@@ -39,6 +39,23 @@ guide.
 - A sleeping floater still counts toward `Displaced`, or a lake would drop as its
   boats settled and wake them again.
 
+## Shallow water
+
+- `StepShallow` and `water-simulate.comp` are one scheme in two languages, and
+  `engine.render.water-cells-gpu` compares them. `PieceOf`, `MoundOf` and `PourOf`
+  are shared through the header so that the shader is handed numbers and works
+  none of them out.
+- Rain and soaking go in as lumps of at least 0.02 mm. Refuse adding a tick's rain
+  to a cell: beside a metre of water a float loses it.
+- A held cell belongs to a lake or a river. Its water is never counted as the
+  region's, and what flows out of it is paid through `WaterLedger`.
+- A floater's mound is wider than the floater and holds a third of what it pushes
+  aside. At its true size crates in a pool drive each other's bobbing for ever.
+- Ground is `Simulated`-free colliders seen from above. Refuse a loose part as
+  ground: the water would push it and stand on it at once.
+- `water.Regions` is saved whole and never sent. `WaterTile` rows are sent, and
+  only the step makes them.
+
 ## Not here
 
 Swimming, and water carried inside a moving body.

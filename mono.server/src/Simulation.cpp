@@ -28,6 +28,7 @@
 #include <engine/script/Nameplates.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
@@ -88,6 +89,7 @@ namespace server {
 		engine::scene::PrepareGravity(store);
 		engine::scene::RegisterGravitySystem(scheduler);
 		engine::scene::RegisterFallHeightSystem(scheduler);
+		engine::water::RegisterWaterSystem(scheduler);
 		// Not presenting: cloth is simulated for server queries and never
 		// written into replicated rows.
 		engine::deform::RegisterClothSystem(scheduler, false);
@@ -251,6 +253,7 @@ namespace server {
 		// including the default scene, because the cost is a hash lookup and
 		// the failure is a crash in a program that did nothing wrong.
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 
 		// `Chatter` holds a `core::Name`, which is a process-local id - writing
 		// it as an object representation would restore as whatever name

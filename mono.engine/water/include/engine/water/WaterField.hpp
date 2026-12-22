@@ -1,0 +1,154 @@
+#pragma once
+
+// Every body of water in a world at one moment, ready to be asked about places.
+//
+// `CompileWater` reads the authored rows, the weather and the clock once.
+// `WaterField::At` then answers how high the surface is over a place, how deep
+// it is and how the water moves there, by the same waves and the same channel
+// the renderer draws. A field is derived: build it, ask it, drop it. Nothing
+// saves one.
+//
+// @tier L9 · shared
+
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/water/Waves.hpp>
+
+#include <memory>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::water {
+	struct WaterRegion;
+
+	// One cross-section of a river. The renderer's ribbon has the same ones.
+	struct ChannelSection {
+		// Middle of the surface, `Level` included.
+		core::Vector3 Centre;
+		// Unit, level, from the left bank to the right.
+		core::Vector3 Right;
+		// Unit, the way the water runs, falling with the channel.
+		core::Vector3 Along;
+		float HalfWidth = 0.0f;
+		float Depth = 0.0f;
+		// Metres per second along `Along`, before `WaterBody::Flow`.
+		float Speed = 0.0f;
+		// Metres from the first section, along the channel.
+		float Distance = 0.0f;
+		// White water, 0 calm to 1 a waterfall, from how steep and fast it is.
+		float Rapids = 0.0f;
+	};
+
+	// What the water is like over or under one place.
+	struct WaterSample {
+		ecs::Entity Body;
+		// World Y of the surface, waves included.
+		float Height = 0.0f;
+		// World Y of the surface without its waves, and the share of the waves'
+		// height that is left this near a shore.
+		//@{
+		float RestHeight = 0.0f;
+		float WaveShare = 1.0f;
+		//@}
+		// Metres from the surface at rest to the bed.
+		float Depth = 0.0f;
+		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
+		// Of the water at the place asked about: waves, current and channel flow.
+		core::Vector3 Velocity;
+		float Density = 1000.0f;
+		// White water, 0 to 1, and squeezed crests, 0 to 1.
+		//@{
+		float Rapids = 0.0f;
+		float Crowding = 0.0f;
+		//@}
+	};
+
+	// One body, prepared.
+	struct CompiledWater {
+		ecs::Entity Body;
+		scene::WaterBody Settings;
+		core::Vector3 Position;
+		// The body's level X and Z axes; only its turn about Y counts.
+		//@{
+		core::Vector3 AxisX{1.0f, 0.0f, 0.0f};
+		core::Vector3 AxisZ{0.0f, 0.0f, 1.0f};
+		//@}
+		// World Y of the surface at rest, displaced water included. A river
+		// has it per section instead.
+		float SurfaceY = 0.0f;
+		WaveSet Waves;
+		// Empty for everything but a river.
+		std::vector<ChannelSection> Channel;
+		// Null for everything but a simulated body.
+		std::shared_ptr<const WaterRegion> Cells;
+		// Everything the water can touch, waves included. Endless in X and Z
+		// for an ocean.
+		core::AABB Bounds;
+
+		// The water over `place`, or nothing outside the shore. `place.Y`
+		// matters only to how fast the water moves there.
+		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
+
+		// World Y of the surface at rest over a level place, `Level` and displaced
+		// water included, or nothing outside the shore and for a simulated body.
+		[[nodiscard]] std::optional<float> RestHeightAt(float x, float z) const;
+
+		// Square metres of surface at rest; zero for an ocean, which has no end, and
+		// for a simulated body, whose cells keep their own.
+		[[nodiscard]] float SurfaceArea() const;
+
+		// Cubic metres of water at the current level; zero for an ocean.
+		[[nodiscard]] float Volume() const;
+	};
+
+	// Metres between a point's cross-section samples along a river, at most.
+	inline constexpr float CHANNEL_STEP_METRES = 2.0f;
+	// Cross-sections one river may have.
+	inline constexpr size_t MAX_CHANNEL_SECTIONS = 1024;
+
+	struct WaterField {
+		// In entity order.
+		std::vector<CompiledWater> Bodies;
+		// The clock the waves were taken at, in seconds.
+		double Seconds = 0.0;
+
+		// The water at `place`: of the bodies that reach it, the one whose
+		// surface stands highest. Nothing when `place` is under every bed or no
+		// body covers it. A place above the surface is answered, since the
+		// surface below it is what a falling thing asks about.
+		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
+	};
+
+	// The seconds waves are taken at: the authority's simulated time, on the
+	// authority and on its replicas alike.
+	[[nodiscard]] double WaterSeconds(const ecs::Store &store);
+
+	// Prepares every enabled body in `Workspace` at `seconds`. Reads the wind of
+	// the world's weather for each `WindSea`.
+	//
+	// @param store Mutable because a weather query prepares its layers.
+	[[nodiscard]] WaterField CompileWater(ecs::Store &store, double seconds);
+
+	// Metres per second the world's weather blows over `place`, or nothing in a
+	// world without any.
+	[[nodiscard]] std::optional<core::Vector3> WindOver(ecs::Store &store, const core::Vector3 &place);
+
+	// The share of the authored wave height at a place `edge` metres from the
+	// shore. The shader has the same curve.
+	[[nodiscard]] float ShoreFadeAt(float edge, float fadeMetres);
+
+	// Cross-sections of a river through `points`, each a surface middle with its
+	// width, depth and speed.
+	struct ChannelPoint {
+		core::Vector3 Position;
+		scene::WaterPoint Shape;
+	};
+	[[nodiscard]] std::vector<ChannelSection> BuildChannel(std::span<const ChannelPoint> points, float level);
+}

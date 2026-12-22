@@ -210,6 +210,13 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// A wormhole's pairing is a fact about the scene rather than about the
 	// viewer, so it crosses like any other authored thing.
 	CHECK_FALSE(LocalToTheClient("scene.Wormhole"));
+
+	// Water crosses, with the tiles of a simulated body. What the authority still
+	// owes a lake is paid into a `Level` that does.
+	CHECK_FALSE(LocalToTheClient("scene.WaterBody"));
+	CHECK_FALSE(LocalToTheClient("scene.WaterTile"));
+	CHECK_FALSE(LocalToTheClient("scene.WaterSource"));
+	CHECK(LocalToTheClient("scene.WaterLedger"));
 }
 
 TEST_CASE("what a machine works out for itself is not sent", "[replication][defaults]") {

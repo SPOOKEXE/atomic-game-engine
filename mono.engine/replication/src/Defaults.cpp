@@ -414,6 +414,12 @@ namespace engine::replication {
 			return true;
 		}
 
+		// What the authority's water step still owes a lake. A client reads the
+		// `Level` it is paid into.
+		if (component == "scene.WaterLedger") {
+			return true;
+		}
+
 		// **Derived every frame on whichever machine draws.** A previous
 		// transform is what interpolation is measured from and the client builds
 		// its own in `replication::SnapshotBuffer`; the render gate is computed

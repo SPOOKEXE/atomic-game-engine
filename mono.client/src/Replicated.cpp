@@ -55,6 +55,7 @@
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -929,6 +930,9 @@ namespace client {
 		engine::weather::RegisterWeatherClockSystem(scheduler);
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
+		// Notes what is in the water, for the picture and for scripts. The
+		// authority does the pushing.
+		engine::water::RegisterWaterSystem(scheduler);
 		// **Cloth, soft bodies and strands are secondary motion every presenting
 		// machine steps for itself.** The authority steps them only for its own
 		// queries and publishes no mesh, so without these a replica would draw
