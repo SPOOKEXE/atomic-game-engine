@@ -25,6 +25,11 @@ does this outside `LuauRuntime`.
 - **Never reset the count.** A `pcall` around a runaway loop would then get a new
   budget on each trip, and `Costs()` subtracts two readings of it.
 
+- **Native work spends it too.** The interrupt sees calls and loops, not what one
+  library call walks. `LuauBulk.cpp` charges the functions that walk a whole table,
+  buffer or string, and the allocator charges large blocks. A new binding that
+  loops over a length a script chose calls `SpendLuauSteps` or has a cap.
+
 It counts steps and not time, for the reason in
 [`script/AGENTS.md`](../script/AGENTS.md).
 

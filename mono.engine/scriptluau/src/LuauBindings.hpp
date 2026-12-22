@@ -1581,6 +1581,14 @@ namespace engine::script {
 	// @param state The VM.
 	void OpenBaseExtras(lua_State *state);
 
+	// Takes `steps` from the budget of the call now running, for native work the
+	// interrupt cannot see. Raises when that spends it.
+	void SpendLuauSteps(lua_State *state, uint64_t steps);
+
+	// Makes the library functions that work through a whole table, buffer or
+	// string spend steps in proportion. Before `luaL_sandbox`, which freezes them.
+	void ChargeLuauBulkFunctions(lua_State *state);
+
 	// Adds the engine's groups (`math.raycast`, `math.mesh` and the rest,
 	// `script/MathLibrary.hpp`) to Luau's own `math`. Before `luaL_sandbox`,
 	// which freezes it.

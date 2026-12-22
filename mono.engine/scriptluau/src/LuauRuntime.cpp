@@ -214,6 +214,11 @@ namespace engine::script {
 			return *static_cast<Bounds *>(lua_getthreaddata(lua_mainthread(state)));
 		}
 
+		// What a large allocation is charged against the step budget: about what
+		// clearing or copying it costs.
+		constexpr size_t CHARGED_ALLOCATION = 4096;
+		constexpr size_t BYTES_PER_STEP = 64;
+
 		// Luau's allocator hook, with a ceiling.
 		//
 		// Refusing an allocation is how a script is told it has run out; Luau
@@ -251,6 +256,10 @@ namespace engine::script {
 				bounds->LiveBlocks++;
 			}
 			bounds->PeakMemoryHeld = std::max(bounds->PeakMemoryHeld, held);
+			// A megabyte asked for in one instruction is not one step of work.
+			if (newSize > oldSize && newSize - oldSize >= CHARGED_ALLOCATION) {
+				bounds->StepsTaken += (newSize - oldSize) / BYTES_PER_STEP;
+			}
 			if (newSize > oldSize && bounds->GrowthCountersValid) {
 				const auto growth = static_cast<uint64_t>(newSize - oldSize);
 				if (growth > std::numeric_limits<uint64_t>::max() - bounds->GrowthBytes ||
@@ -300,6 +309,12 @@ namespace engine::script {
 			ArmPressureCollection(bounds);
 		}
 
+		void RefuseOverspent(lua_State *state, const Bounds &bounds) {
+			if (bounds.StepBudget != 0 && bounds.StepsTaken - bounds.StepsBase > bounds.StepBudget) {
+				luaL_errorL(state, "script exceeded its step budget");
+			}
+		}
+
 		// Called at loop back-edges, calls and returns.
 		//
 		// This is what bounds `while true do end`. It counts rather than reading
@@ -327,13 +342,7 @@ namespace engine::script {
 				CollectUnderPressure(state, bounds);
 			}
 			bounds.StepsTaken++;
-			if (bounds.StepBudget == 0) {
-				return;
-			}
-
-			if (bounds.StepsTaken - bounds.StepsBase > bounds.StepBudget) {
-				luaL_errorL(state, "script exceeded its step budget");
-			}
+			RefuseOverspent(state, bounds);
 		}
 
 		// Renders one stack value the way `print` would.
@@ -863,6 +872,15 @@ namespace engine::script {
 		context.PendingBindings.clear();
 	}
 
+	void SpendLuauSteps(lua_State *state, uint64_t steps) {
+		if (steps == 0) return;
+		Bounds &bounds = BoundsOf(state);
+		// Held to what refuses the script, so no cost can carry the counter round.
+		if (bounds.StepBudget != 0) steps = std::min(steps, bounds.StepBudget + 1);
+		bounds.StepsTaken += steps;
+		RefuseOverspent(state, bounds);
+	}
+
 	LuauRuntime::LuauRuntime(ecs::Store &store, const RuntimeLimits &limits) : Runtime(store, limits) {
 		auto *bounds = new Bounds();
 		bounds->MemoryLimit = limits.MemoryBytes;
@@ -898,6 +916,7 @@ namespace engine::script {
 		}
 
 		OpenSafeLibraries(State);
+		ChargeLuauBulkFunctions(State);
 
 		// Luau seeds `math.random` from an address and the machine's clock, so a
 		// script that drew from it would not replay.
