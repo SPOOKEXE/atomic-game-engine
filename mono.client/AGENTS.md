@@ -120,6 +120,9 @@ needs it too. These stay out of a replica:
 - Videos decode on `VideoWorker`, and a late picture is dropped. The audio clock corrects the picture, never the
   reverse, and a device clock that stands still is ignored. Only elements the layout drew are played. A data factory
   decodes inline so its runs repeat.
+- A game names videos and sounds without a limit, so each has one byte budget for the client: `MAXIMUM_VIDEO_HELD_BYTES`
+  and `MAXIMUM_SOUND_HELD_BYTES`. What no world uses goes first, and what still does not fit is refused. Only so many
+  pixels decode at once. A new way to load either must count against the same budget.
 
 ## Rooms seen through a portal
 

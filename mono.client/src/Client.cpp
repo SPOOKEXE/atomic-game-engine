@@ -2280,6 +2280,7 @@ namespace client {
 		// already in flight belong to the link, and replacing the thing they are
 		// being assembled in would lose them mid-transfer.
 		ContentState->RelayName = Settings.ConnectAddress;
+		ContentState->Directories = 0;
 		ContentState->Relay =
 			std::make_unique<ContentLink>([connection =
 											   Connection.get()](std::span<const std::byte> payload) {

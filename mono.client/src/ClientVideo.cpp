@@ -9,6 +9,8 @@ namespace client {
 	void Client::AdvanceVideos(double seconds) {
 		ENGINE_PROFILE_CAT("client.videos", engine::core::ProfileCategory::Engine);
 		Videos.Pump();
+		for (const engine::core::Name name : Videos.TakeReleased())
+			ForgetRequest(name);
 
 		const engine::audio::AudioFormat format = Sound ? Sound->Format() : engine::audio::AudioFormat{};
 		engine::audio::AudioMixer *mixer = Sound ? &Sound->Mixer() : nullptr;

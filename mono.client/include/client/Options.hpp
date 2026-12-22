@@ -393,7 +393,8 @@ namespace client {
 		// Sources are tried in order; `dir:` selects a local store.
 		std::vector<std::string> ContentSources;
 
-		// Where verified content is kept between runs. Empty disables it.
+		// Where verified content is kept between runs. Empty disables it, and
+		// then a delivered video stays in memory for as long as it is open.
 		std::filesystem::path ContentCache;
 
 		// The publisher key this client trusts, as 64 hex characters.

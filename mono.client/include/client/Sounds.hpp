@@ -70,6 +70,15 @@ namespace client {
 	// @since v0.9
 	std::optional<engine::audio::SampleBuffer> DecodeAudio(std::span<const std::byte> bytes);
 
+	// The most memory the decoded sounds of one client may hold.
+	//
+	// A game names sounds without a limit and one encoded megabyte is ten or
+	// more decoded, so without this a playlist is an out-of-memory kill. It is
+	// room for the longest single sound a conversion produces.
+	//
+	// @since v0.28
+	inline constexpr size_t MAXIMUM_SOUND_HELD_BYTES = 768u * 1024u * 1024u;
+
 	// The sounds this client has, by the name the manifest published them under.
 	//
 	// @since v0.9
@@ -84,7 +93,8 @@ namespace client {
 		//
 		// @param name The manifest's name, extension included.
 		// @param samples The decoded audio, already in the device's format.
-		// @return False for an invalid name or null samples.
+		// @return False for an invalid name, null samples, or one that does not
+		//         fit `MAXIMUM_SOUND_HELD_BYTES` beside what is here.
 		bool Add(engine::core::Name name, std::shared_ptr<const engine::audio::SampleBuffer> samples);
 
 		// Forgets a sound. A voice already playing it finishes, and the samples
@@ -93,6 +103,11 @@ namespace client {
 		//
 		// @return False for a name nothing was registered under.
 		bool Remove(engine::core::Name name);
+
+		// Whether this much more would still fit.
+		//
+		// @since v0.28
+		bool Fits(size_t bytes) const;
 
 		// What a `SoundId` resolves to.
 		//

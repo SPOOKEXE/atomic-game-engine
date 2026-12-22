@@ -30,6 +30,7 @@
 #include <client/ContentDemand.hpp>
 #include <filesystem>
 #include <fstream>
+#include <unordered_set>
 
 namespace client {
 	static uint64_t ContentRequestKey(engine::core::Name owner, engine::core::Name asset) {
@@ -101,6 +102,7 @@ namespace client {
 		engine::delivery::DeliverySettings settings;
 		settings.CachePath = Settings.ContentCache;
 		settings.AllowedHosts = Settings.ContentAllowedHosts;
+		settings.StreamVideos = true;
 		// **A key pinned here is kept and a server's is only ever a fallback.** A
 		// pinned client refuses rather than downgrades, which is the same position
 		// `ConnectorSettings::ServerIdentity` takes one module along. The
@@ -162,6 +164,44 @@ namespace client {
 		return true;
 	}
 
+	void Client::EachContentSession(const std::function<void(ContentSession &)> &visit) {
+		visit(*ContentState);
+		if (PortalPrevious && PortalPrevious->Content) visit(*PortalPrevious->Content);
+		if (PortalNext && PortalNext->Content) visit(*PortalNext->Content);
+		for (const auto &copy : PortalCopies)
+			if (copy->Content) visit(*copy->Content);
+	}
+
+	void Client::ForgetRequest(engine::core::Name name) {
+		EachContentSession([&](ContentSession &content) {
+			for (const auto owner : content.Owners)
+				content.Asked.erase(ContentRequestKey(owner, name));
+		});
+	}
+
+	void Client::ReleaseUnnamedSounds() {
+		std::vector<engine::core::Name> named;
+		Universe_->EachWorld([&](engine::world::WorldId world) {
+			if (Universe_->IsRemote(world)) return;
+			Universe_->Enter(world, [&](engine::ecs::Store &store) { CollectWantedContent(store, named); });
+		});
+		std::unordered_set<uint32_t> kept;
+		for (const engine::core::Name name : named)
+			kept.insert(name.Id());
+
+		// Only what a session asked for. A packaged sound is read once and
+		// nothing would bring it back.
+		std::unordered_set<uint32_t> asked;
+		EachContentSession([&](const ContentSession &content) {
+			for (const uint64_t key : content.Asked)
+				asked.insert(static_cast<uint32_t>(key));
+		});
+		for (const uint32_t id : asked) {
+			const engine::core::Name name = engine::core::Name::FromId(id);
+			if (!kept.contains(id) && Audible.Remove(name)) ForgetRequest(name);
+		}
+	}
+
 	void
 	Client::AdoptContentDirectory(ContentSession &content, const engine::game::ContentDirectory &directory) {
 		// Whose directory this is: a portal's neighbour speaks for itself.
@@ -193,6 +233,37 @@ namespace client {
 				accepted.UnresolvedNames
 			);
 		}
+
+		// A rebuild walks the cache and asks for everything again, so a server
+		// that repeats itself must not buy one, and one that never settles stops
+		// being listened to.
+		const bool same =
+			content.Directories != 0 && content.Client != nullptr &&
+			content.PublisherKey == directory.PublisherKey &&
+			std::equal(
+				content.OfferedSources.begin(),
+				content.OfferedSources.end(),
+				accepted.Permitted.begin(),
+				accepted.Permitted.end(),
+				[](const engine::delivery::Source &held, const engine::delivery::Source &offered) {
+					return held.Name == offered.Name && held.Kind == offered.Kind &&
+						   held.Location == offered.Location;
+				}
+			);
+		if (same) {
+			if (content.Grant != directory.Grant) {
+				content.Grant = directory.Grant;
+				content.Client->UseGrant(content.Grant);
+			}
+			return;
+		}
+		if (content.Directories >= MAXIMUM_CONTENT_DIRECTORIES) {
+			ENGINE_WARN_EVERY(
+				5.0, "content: the server keeps moving its content - keeping what it said first"
+			);
+			return;
+		}
+		++content.Directories;
 
 		content.OfferedSources = accepted.Permitted;
 		content.PublisherKey = directory.PublisherKey;
@@ -682,8 +753,14 @@ namespace client {
 				const engine::audio::AudioFormat target =
 					Sound ? Sound->Format() : engine::audio::AudioFormat{};
 				auto ready = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(target));
+				if (!Audible.Fits(ready->Data().size_bytes())) ReleaseUnnamedSounds();
 
-				if (Audible.Add(name, ready)) {
+				if (ready->Empty() || !Audible.Add(name, ready)) {
+					// Not asked for again. The game still names more sound than
+					// this client will hold, so a retry would decode it for
+					// nothing on every scan.
+					ENGINE_WARN("content: {} is not kept - no room for its samples", asset->Name);
+				} else {
 					ContentSounds++;
 					ENGINE_INFO(
 						"content: {} decoded ({:.1f}s, {} Hz, {} channel(s))",
@@ -694,9 +771,23 @@ namespace client {
 					);
 				}
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
-				Videos.Open(
-					name, std::move(asset->Bytes), Sound ? Sound->Format() : engine::audio::AudioFormat{}
-				);
+				const engine::audio::AudioFormat format =
+					Sound ? Sound->Format() : engine::audio::AudioFormat{};
+				if (asset->Stream) {
+					// Played out of the disk cache, so the file never sits in memory.
+					Videos.Open(
+						name,
+						engine::video::VideoFile{
+							.Bytes = asset->Stream->Bytes(),
+							.Read = [stream = asset->Stream](
+										uint64_t offset, std::span<std::byte> into
+									) { return stream->Read(offset, into); },
+						},
+						format
+					);
+				} else {
+					Videos.Open(name, std::move(asset->Bytes), format);
+				}
 				ContentVideos++;
 			}
 		}
