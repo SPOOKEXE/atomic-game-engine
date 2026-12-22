@@ -69,6 +69,13 @@ namespace network {
 		// long strings. Derived from the datagram rather than picked.
 		constexpr size_t MAXIMUM_ADVERT_BYTES = 512;
 
+		// How large a browse is made, which is how much may be listed in answer.
+		//
+		// **The point never answers with more than it was sent**, or a few bytes
+		// from an invented address have it throw kilobytes at whoever holds that
+		// address. So the question is padded to the size of a useful reply.
+		constexpr size_t BROWSE_BYTES = 1200;
+
 		void WriteHeader(engine::core::ByteWriter &writer, MessageKind kind) {
 			writer.WriteUInt32(RENDEZVOUS_MAGIC);
 			writer.WriteUInt16(RENDEZVOUS_VERSION);
@@ -219,7 +226,9 @@ namespace network {
 		WriteHeader(writer, MessageKind::Browse);
 		writer.WriteUInt8(static_cast<uint8_t>(use));
 
-		if (Wire.Send(Point, writer.Bytes()) != engine::net::TransportStatus::Ok) {
+		std::vector<std::byte> datagram(writer.Bytes().begin(), writer.Bytes().end());
+		datagram.resize(BROWSE_BYTES);
+		if (Wire.Send(Point, datagram) != engine::net::TransportStatus::Ok) {
 			Tally.Undelivered++;
 			return;
 		}
@@ -248,7 +257,7 @@ namespace network {
 	}
 
 	void RendezvousClient::Pump(Directory *directory, double nowSeconds) {
-		while (true) {
+		for (size_t taken = 0; taken < engine::net::Transport::MAXIMUM_DATAGRAMS_PER_POLL; ++taken) {
 			const engine::net::Transport::Inbound inbound = Wire.Receive(Scratch);
 			if (inbound.Status != engine::net::TransportStatus::Ok) {
 				break;
@@ -384,6 +393,16 @@ namespace network {
 		const std::optional<MessageKind> kind = ReadHeader(reader);
 		if (!kind) {
 			Tally.Malformed++;
+			return;
+		}
+
+		// **Only the point speaks for the point.** This socket is often the one
+		// players reach a host on, so its address is public, and a `Punch` from
+		// anybody would have this end poke an address of their choosing.
+		const bool introduces = *kind == MessageKind::Enrolled || *kind == MessageKind::Listed ||
+								*kind == MessageKind::Punch || *kind == MessageKind::Unknown;
+		if (introduces && from != Point) {
+			Tally.Refused++;
 			return;
 		}
 
@@ -608,7 +627,7 @@ namespace network {
 	size_t RendezvousPoint::Serve(engine::net::Transport &transport, double nowSeconds) {
 		size_t understood = 0;
 
-		while (true) {
+		for (size_t taken = 0; taken < engine::net::Transport::MAXIMUM_DATAGRAMS_PER_POLL; ++taken) {
 			const engine::net::Transport::Inbound inbound = transport.Receive(Scratch);
 			if (inbound.Status != engine::net::TransportStatus::Ok) {
 				break;
@@ -649,6 +668,13 @@ namespace network {
 					held = &Sessions.back();
 					held->Session = decoded->Session.Session;
 					Tally.Registrations++;
+				} else if (held->From != inbound.From) {
+					// A browse reply publishes every id here, so an id is not a
+					// claim to the session. Taking this would send everybody who
+					// joins it to whoever wrote the datagram. A host whose router
+					// moved it waits until the old entry is forgotten.
+					Tally.Refused++;
+					continue;
 				} else {
 					Tally.Refreshes++;
 				}
@@ -718,6 +744,10 @@ namespace network {
 					// it does not hold, so possession of the id is what reaches
 					// one.
 					if (held.Admits == Access::Private) {
+						continue;
+					}
+					const size_t entry = 4 + held.AdvertBytes.size() + ENDPOINT_BYTES;
+					if (HEADER_BYTES + 1 + body.Bytes().size() + entry > Scratch.size()) {
 						continue;
 					}
 					WriteBlock(body, held.AdvertBytes);

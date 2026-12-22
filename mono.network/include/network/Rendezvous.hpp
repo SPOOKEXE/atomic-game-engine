@@ -188,7 +188,8 @@ namespace network {
 		// Datagrams from the point or a peer that were not a message.
 		uint64_t Malformed = 0;
 
-		// Pokes dropped for a tag that did not verify.
+		// Pokes dropped for a tag that did not verify, and messages only the
+		// point sends that came from somebody else.
 		uint64_t Refused = 0;
 
 		// Sends the transport would not take.
@@ -438,6 +439,9 @@ namespace network {
 
 		// Datagrams that were not a message.
 		uint64_t Malformed = 0;
+
+		// Registrations refused because another address holds that session.
+		uint64_t Refused = 0;
 
 		// Registrations refused because the table was full.
 		uint64_t Full = 0;

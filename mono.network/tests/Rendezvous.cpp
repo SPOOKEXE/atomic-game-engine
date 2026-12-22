@@ -342,6 +342,85 @@ TEST_CASE("withdrawing takes a session off the point, and only its own", "[netwo
 	CHECK(point.Counters().Withdrawals == 1);
 }
 
+TEST_CASE("knowing a listed session does not let anybody redirect it", "[network][rendezvous][security]") {
+	std::vector<std::unique_ptr<Transport>> ends = engine::net::MakeLoopbackTransport(4);
+	RendezvousPoint point;
+	const Advert advert = Sample();
+	RendezvousClient host(*ends[HOST], ends[POINT]->Local());
+	host.Register(advert);
+	host.Pump(nullptr, 0.0);
+	point.Serve(*ends[POINT], 0.0);
+
+	// The id came out of a browse reply. Registering it again from elsewhere
+	// used to move the session, and everybody who joined it, to that address.
+	RendezvousClient thief(*ends[3], ends[POINT]->Local());
+	thief.Register(advert);
+	thief.Pump(nullptr, 0.0);
+	point.Serve(*ends[POINT], 0.0);
+	thief.Pump(nullptr, 0.0);
+	CHECK_FALSE(thief.Enrolled());
+	CHECK(point.Counters().Refused == 1);
+
+	Directory table;
+	RendezvousClient guest(*ends[GUEST], ends[POINT]->Local());
+	guest.Browse(Purpose::Game, 0.0);
+	point.Serve(*ends[POINT], 0.0);
+	guest.Pump(&table, 0.0);
+	REQUIRE(table.Find(advert.Session) != nullptr);
+	CHECK(table.Find(advert.Session)->From == ends[HOST]->Local());
+
+	// Once the host is gone the id is free again, which is how one whose
+	// router gave it a new port comes back.
+	point.Forget(100.0);
+	thief.Pump(nullptr, 100.0);
+	point.Serve(*ends[POINT], 100.0);
+	CHECK(point.Holding() == 1);
+}
+
+TEST_CASE(
+	"only the point introduces, and never with more than it was sent", "[network][rendezvous][security]"
+) {
+	std::vector<std::unique_ptr<Transport>> ends = engine::net::MakeLoopbackTransport(4);
+	RendezvousPoint point;
+	const Advert advert = Sample();
+	RendezvousClient host(*ends[HOST], ends[POINT]->Local());
+	host.Register(advert);
+	host.Pump(nullptr, 0.0);
+	point.Serve(*ends[POINT], 0.0);
+	host.Pump(nullptr, 0.0);
+	REQUIRE(host.Enrolled());
+
+	// A genuine introduction, captured, then sent again by somebody who is not
+	// the point. The host must not poke the address it names.
+	RendezvousClient guest(*ends[GUEST], ends[POINT]->Local());
+	REQUIRE(guest.Reach(advert.Session, std::nullopt, 0.0));
+	guest.Pump(nullptr, 0.0);
+	point.Serve(*ends[POINT], 0.0);
+	std::vector<std::byte> punch;
+	REQUIRE(ends[HOST]->Receive(punch).Status == engine::net::TransportStatus::Ok);
+	REQUIRE(ends[3]->Send(ends[HOST]->Local(), punch) == engine::net::TransportStatus::Ok);
+	const uint64_t poked = host.Counters().Poked;
+	host.Pump(nullptr, 1.0);
+	CHECK(host.Counters().Punches == 0);
+	CHECK(host.Counters().Refused == 1);
+	CHECK(host.Counters().Poked == poked);
+
+	// A browse cut to its fields, which is what somebody after a reflector
+	// sends: 8 bytes in, and no more than 8 bytes out.
+	std::vector<std::byte> stub;
+	guest.Browse(Purpose::Game, 1.0);
+	REQUIRE(ends[POINT]->Receive(stub).Status == engine::net::TransportStatus::Ok);
+	const size_t asked = stub.size();
+	stub.resize(8);
+	std::vector<std::byte> reply;
+	while (ends[3]->Receive(reply).Status == engine::net::TransportStatus::Ok) {}
+	REQUIRE(ends[3]->Send(ends[POINT]->Local(), stub) == engine::net::TransportStatus::Ok);
+	point.Serve(*ends[POINT], 1.0);
+	REQUIRE(ends[3]->Receive(reply).Status == engine::net::TransportStatus::Ok);
+	CHECK(reply.size() <= stub.size());
+	CHECK(asked >= 1200);
+}
+
 TEST_CASE("a point forgets a host that stopped registering", "[network][rendezvous]") {
 	std::vector<std::unique_ptr<Transport>> ends = engine::net::MakeLoopbackTransport(3);
 
