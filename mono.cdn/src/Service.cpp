@@ -547,6 +547,7 @@ namespace cdn {
 
 				const RequestId id = Serving.Submit(token, *bundle, Now);
 				if (Serving.StateOf(id) == RequestState::Refused) {
+					Serving.Forget(id);
 					++Tally.Refused;
 					return Refuse(http::Status::Forbidden);
 				}
@@ -557,7 +558,7 @@ namespace cdn {
 				Serving.Pump([this](const ContentHash &root) { return Payload(root); });
 
 				if (Serving.StateOf(id) != RequestState::Ready) {
-					Serving.Cancel(id);
+					Serving.Forget(id);
 					++Tally.Missing;
 					return Refuse(http::Status::NotFound);
 				}
@@ -569,12 +570,14 @@ namespace cdn {
 				}
 
 				++Tally.Bundles;
-				Tally.ServedBytes += frame->size();
 
 				http::Response response;
 				response.Code = http::Status::Ok;
 				response.Set("content-type", "application/octet-stream");
-				return Body(*frame, request, std::move(response));
+				response = Body(*frame, request, std::move(response));
+				// What this answer carries, which for a range is not the frame.
+				Tally.ServedBytes += response.Body.size();
+				return response;
 			}
 
 			// Resolves a bundle's uncompressed bytes out of the chunk store.

@@ -271,7 +271,13 @@ namespace cdn {
 		uint16_t Port = 0;
 
 		// How the listening socket is sized and bounded.
-		engine::net::http::ServerSettings Server;
+		//
+		// **The idle limit is on, unlike the transport's own default.** This
+		// socket faces anybody, and peers that connect and say nothing would
+		// otherwise hold every connection slot until the process ends. The
+		// count is pumps that moved no byte: about a minute at the 10 ms the
+		// `cdn` program sleeps, and 100 seconds inside a 60 Hz server.
+		engine::net::http::ServerSettings Server{.Limits = {}, .IdlePolls = 6000};
 
 		// Whether this origin takes uploads. Off by default.
 		//
