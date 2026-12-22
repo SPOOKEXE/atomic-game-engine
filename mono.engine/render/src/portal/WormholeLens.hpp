@@ -225,6 +225,14 @@ namespace engine::render {
 		glm::vec4 Covers[MAX_LIVE_WORMHOLE_PAIRS * 2]{};
 		// x how many Covers are set.
 		glm::vec4 CoverCount{0.0f};
+		// What a flat doorway's sampler 1 holds, in x: 0 the far world drawn at
+		// this view's size, 1 a doorway picture taken through this view's eye,
+		// 2 one taken through another, 3 nothing, the doorway is closed.
+		glm::vec4 Picture{0.0f};
+		// Picture 1: UV scale and offset. Picture 3: the closed door's colour.
+		glm::vec4 PictureRect{1.0f, 1.0f, 0.0f, 0.0f};
+		// Picture 2: world to the picture's clip space.
+		glm::mat4 PictureFromWorld{1.0f};
 	};
 
 	// Light the far world lets through a mouth onto nearby geometry: the gain
@@ -288,10 +296,13 @@ namespace engine::render {
 	glm::mat4 ThroughDoorway(const scene::WormholeState &pair, size_t from);
 
 	// Whether a pair is a doorway too thin, too short and too hard at its rims
-	// to bend a ray over more than a twentieth of its opening. It is drawn as a
-	// hole: the world beyond it is drawn again from the eye (`ViewThroughDoorway`)
-	// instead of read from the other mouth's cube, and nothing is marched.
-	// Never a pair with a far world, whose surroundings are not here to draw.
+	// to bend a ray over more than a twentieth of its opening.
+	bool IsFlatOpening(const scene::WormholeState &pair);
+
+	// A flat opening between two places of one world. It is drawn as a hole: the
+	// world beyond it is drawn again from the eye (`ViewThroughDoorway`) instead
+	// of read from the other mouth's cube, and nothing is marched. A pair with a
+	// far world shows a `DoorwayPicture` there instead.
 	bool IsFlatDoorway(const scene::WormholeState &pair);
 
 	// The view's camera carried through one mouth of a flat doorway.
@@ -308,6 +319,10 @@ namespace engine::render {
 		glm::mat4 Clipped{1.0f};
 		// `Clipped` narrowed to Rect, to cull what the opening does not show.
 		glm::mat4 Opening{1.0f};
+		// The projection alone of `Clipped`, for a view of its own.
+		glm::mat4 Projection{1.0f};
+		// The carried camera.
+		core::CFrame Camera;
 		// The carried camera's place and look direction.
 		glm::vec3 Eye{0.0f};
 		glm::vec3 Forward{0.0f, 0.0f, -1.0f};
@@ -315,6 +330,14 @@ namespace engine::render {
 		glm::vec4 Plane{0.0f};
 	};
 	inline constexpr float DOORWAY_CLIP_SEPARATION = 0.02f;
+	// Whether a mouth at `centre` can be seen by an eye carried through a doorway
+	// whose far plane is `plane` (`DoorwayView::Plane`, or zero for an eye that
+	// went through none). The far mouth itself, and any door beside it in one
+	// wall, cannot.
+	bool StandsPast(const glm::vec4 &plane, const core::Vector3 &centre);
+	// `rect` of a `width` by `height` image stretched over the whole of it, to
+	// put before that image's projection.
+	glm::mat4 NarrowTo(const PixelRect &rect, uint32_t width, uint32_t height);
 	DoorwayView ViewThroughDoorway(
 		const scene::WormholeState &pair,
 		size_t mouth,

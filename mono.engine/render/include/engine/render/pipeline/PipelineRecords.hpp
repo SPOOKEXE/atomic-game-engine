@@ -128,6 +128,7 @@ namespace engine::render {
 		WormholeLensPixels,
 		WormholeCubeTexels,
 		WormholeFarFaces,
+		WormholeClosedDoors,
 		WormholeTableUploadBytes,
 		// Marched mouths whose half-resolution exits were kept from an earlier
 		// frame instead of marched again.
@@ -256,7 +257,7 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 131;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 132;
 	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
 
 	// The `core::Metrics` name a counter reports under.

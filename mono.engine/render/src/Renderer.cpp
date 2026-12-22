@@ -940,6 +940,9 @@ namespace engine::render {
 			if (released != 0) State->Recorder.AddRelease(RenderRelease::ReleasePortalImport, released, true);
 		}
 		State->ReleaseResidentImageCache();
+		for (const Impl::DoorwayImage &image : State->DoorwayImages)
+			gpu::ReleaseTexture(device, image.Texture);
+		State->DoorwayImages.clear();
 		gpu::ReleaseTransferBuffer(device, State->PortalImportStaging);
 		State->PortalImportStaging = nullptr;
 		State->PortalImportStagingBytes = 0;

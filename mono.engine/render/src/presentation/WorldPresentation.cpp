@@ -1082,6 +1082,10 @@ namespace engine::render {
 					return image != 0;
 				}
 			);
+		for (const DoorwayPicture &picture : view.DoorwayPictures) {
+			portals = FoldPresentation(portals, picture.Mouth);
+			portals = FoldPresentation(portals, picture.Revision);
+		}
 		const bool portalLayer = eyeLayer || !view.Surfaces.empty();
 		if (portalLayer) {
 			portals = FoldPresentation(portals, contentOwners);

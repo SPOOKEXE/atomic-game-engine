@@ -55,9 +55,11 @@
 // world past its partner is drawn again from the eye into a layer of the view's
 // size (`ViewThroughDoorway`), lit by the mouths as a cube is, and
 // wormhole-doorway.frag shows it inside the opening, with the eye riding the
-// throat too. Nothing it shows comes from a cube, which would lack every side
-// the mouth's centre cannot see; its cubes stay at the smallest face and only
-// light the ground. What follows is for a doorway that does bend rays.
+// throat too. One to another world shows that world's `DoorwayPicture`, drawn
+// before this view, or stands closed in the fog's colour while there is none.
+// Nothing it shows comes from a cube, which would lack every side the mouth's
+// centre cannot see; its cubes stay at the smallest face and only light the
+// ground. What follows is for a doorway that does bend rays.
 //
 // A doorway's cube also leaves out the bodies standing in it
 // (`MarkDoorwayBodies`): seen from the cube's centre a body a stud away covers
@@ -852,9 +854,35 @@ namespace engine::render {
 		const bool exitOutput = test_support::WormholeExitOutput.Armed();
 		const bool stepOutput = test_support::WormholeStepOutput.Armed();
 		std::array<bool, MAX_LIVE_WORMHOLE_PAIRS> flat{};
-		for (size_t index = 0; index < live; ++index)
-			flat[index] = State->WormholeDoorwayPipeline && !exitOutput && !stepOutput &&
-						  IsFlatDoorway(pairs[plans[index].Pair]);
+		// One to another world whose cube faces are being sent keeps its cube.
+		const auto sentFaces = [&](const scene::WormholeState &pair) {
+			if (pair.RemoteSide == scene::WORMHOLE_LOCAL_PAIR || Input.Source == nullptr) return false;
+			const uint64_t standIn = pair.RemoteSide == 0 ? pair.EntityA : pair.EntityB;
+			const auto &faces = Input.Source->WormholeFaces;
+			return std::any_of(faces.begin(), faces.end(), [&](const WormholeImportedFace &face) {
+				return face.Mouth == standIn && face.Image != 0;
+			});
+		};
+		// The picture of the world behind mouth `mouth` of a cross-world pair.
+		const auto pictureOf = [&](const scene::WormholeState &pair, size_t mouth) -> const DoorwayPicture * {
+			if (Input.Source == nullptr || pair.RemoteSide != 1 - mouth) return nullptr;
+			const uint64_t entity = mouth == 0 ? pair.EntityA : pair.EntityB;
+			for (const DoorwayPicture &picture : Input.Source->DoorwayPictures)
+				if (picture.Mouth == entity) return &picture;
+			return nullptr;
+		};
+		// A flat doorway to another world shows that world's picture and no
+		// cube, and with nothing of that world here it lights nothing either.
+		std::array<bool, MAX_LIVE_WORMHOLE_PAIRS> pictured{};
+		for (size_t index = 0; index < planned; ++index) {
+			const scene::WormholeState &pair = pairs[plans[index].Pair];
+			const bool opens =
+				State->WormholeDoorwayPipeline && !exitOutput && !stepOutput && IsFlatOpening(pair);
+			pictured[index] = opens && pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR &&
+							  (pictureOf(pair, pair.RemoteSide == 0 ? 1 : 0) != nullptr || !sentFaces(pair));
+			flat[index] =
+				index < live && opens && (pictured[index] || pair.RemoteSide == scene::WORMHOLE_LOCAL_PAIR);
+		}
 
 		// Sphere tables first: the upload is a copy pass, so it has to land
 		// before any render pass opens.
@@ -987,6 +1015,7 @@ namespace engine::render {
 		// Reserved, so the pointers kept in `cubes` survive the appends below.
 		resources.Cubes.reserve(resources.Cubes.size() + 2 * planned);
 		for (size_t index = 0; index < planned; ++index) {
+			if (pictured[index]) continue;
 			const WormholePairPlan &plan = plans[index];
 			const scene::WormholeState &pair = pairs[plan.Pair];
 			for (size_t mouth = 0; mouth < 2; ++mouth) {
@@ -1149,6 +1178,7 @@ namespace engine::render {
 		if (State->WormholeAmbientPipeline) {
 			ENGINE_PROFILE_CAT("wormhole.cube-light", core::ProfileCategory::Portals);
 			for (size_t index = 0; index < planned; ++index) {
+				if (pictured[index]) continue;
 				const scene::WormholeState &pair = pairs[plans[index].Pair];
 				const wormhole::WormholeShape shape = LibraryShape(pair);
 				const double lens = EffectiveLensRadius(pair, shape);
@@ -1181,10 +1211,16 @@ namespace engine::render {
 		// Farthest mouth first, so a nearer mouth's draw lands on top.
 		std::array<MouthDraw, MAX_LIVE_WORMHOLE_PAIRS * 2> draws{};
 		size_t drawCount = 0;
+		const glm::vec4 lookedOut = Input.Source ? Input.Source->DoorwayPlane : glm::vec4(0.0f);
 		for (size_t index = 0; index < live; ++index) {
+			const scene::WormholeState &pair = pairs[plans[index].Pair];
 			for (size_t mouth = 0; mouth < 2; ++mouth) {
 				const MouthFootprint &footprint = plans[index].Mouths[mouth];
-				if (footprint.Visible) draws[drawCount++] = {&plans[index], mouth, footprint.Distance};
+				const core::CFrame &placed = mouth == 0 ? pair.FrameA : pair.FrameB;
+				// A stand-in is a place in another world: nothing opens there here.
+				if (pictured[index] && pair.RemoteSide == mouth) continue;
+				if (footprint.Visible && StandsPast(lookedOut, placed.Position))
+					draws[drawCount++] = {&plans[index], mouth, footprint.Distance};
 			}
 		}
 		std::sort(
@@ -1613,22 +1649,46 @@ namespace engine::render {
 					output.Height
 				);
 				if (view.Rect.Width <= 0) continue;
-				// The output pass closes around the layer's, as for an exit pass.
-				SDL_EndGPURenderPass(pass);
-				EnterNamedPass(CUBE_PASS);
-				if (!drawFarWorld(planIndex, draw.Mouth, view)) return false;
-				EnterNamedPass(context.Name);
-				colour.load_op = SDL_GPU_LOADOP_LOAD;
-				colour.cycle = false;
-				pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
-				if (!pass) return false;
-				SDL_SetGPUViewport(pass, &viewportRect);
+				// Looking into another world: its picture, or a closed door. The
+				// stand-in looks back into this one, which is here to draw.
+				SDL_GPUTexture *farWorld = nullptr;
+				SDL_GPUSampler *farSampler = State->SurfaceSampler;
+				if (pair.RemoteSide == 1 - draw.Mouth) {
+					const DoorwayPicture *picture = pictureOf(pair, draw.Mouth);
+					farWorld = picture ? State->DoorwayTexture(picture->Image) : nullptr;
+					if (!farWorld) {
+						uniforms.Picture.x = 3.0f;
+						uniforms.PictureRect =
+							glm::vec4(State->FogColour.r, State->FogColour.g, State->FogColour.b, 0.0f);
+						farWorld = fallback;
+						Count(RenderCounter::WormholeClosedDoors, 1);
+					} else if (picture->EyeSlot == Input.TargetSlot) {
+						uniforms.Picture.x = 1.0f;
+						uniforms.PictureRect = glm::vec4(picture->Scale, picture->Offset);
+					} else {
+						uniforms.Picture.x = 2.0f;
+						uniforms.PictureFromWorld = picture->FromWorld;
+					}
+				} else {
+					// The output pass closes around the layer's, as for an exit pass.
+					SDL_EndGPURenderPass(pass);
+					EnterNamedPass(CUBE_PASS);
+					if (!drawFarWorld(planIndex, draw.Mouth, view)) return false;
+					EnterNamedPass(context.Name);
+					colour.load_op = SDL_GPU_LOADOP_LOAD;
+					colour.cycle = false;
+					pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+					if (!pass) return false;
+					SDL_SetGPUViewport(pass, &viewportRect);
+					farWorld = resources.FarWorld.Colour;
+					farSampler = resources.Nearest;
+				}
 				const SDL_Rect opening{view.Rect.X, view.Rect.Y, view.Rect.Width, view.Rect.Height};
 				SDL_SetGPUScissor(pass, &opening);
 				State->Graphics.Bind(pass, State->WormholeDoorwayPipeline, PackTargetFormats(output.Format));
 				const std::array doorwayBindings{
 					bindings[1],
-					SDL_GPUTextureSamplerBinding{resources.FarWorld.Colour, resources.Nearest},
+					SDL_GPUTextureSamplerBinding{farWorld, farSampler},
 					bindings[5],
 				};
 				SDL_BindGPUFragmentSamplers(
@@ -1636,6 +1696,7 @@ namespace engine::render {
 				);
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				uniforms.Picture = glm::vec4(0.0f);
 				State->Graphics.Bind(pass, State->WormholePipeline, PackTargetFormats(output.Format));
 				lensPixels += uint64_t(view.Rect.Width) * uint64_t(view.Rect.Height);
 				continue;

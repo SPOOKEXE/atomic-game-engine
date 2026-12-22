@@ -28,6 +28,9 @@ layout(set = 3, binding = 0) uniform WormholePass {
 	vec4 Texel;
 	vec4 Covers[8];
 	vec4 CoverCount;
+	vec4 Picture;
+	vec4 PictureRect;
+	mat4 PictureFromWorld;
 } pass;
 
 const float PI = 3.141592653589793;

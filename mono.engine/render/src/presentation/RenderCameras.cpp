@@ -43,6 +43,8 @@ namespace engine::render {
 			view.SnapshotLayersKnown = false;
 			view.SurfaceBudget.reset();
 			view.WormholeFaces = {};
+			view.DoorwayImage = 0;
+			view.DoorwayPlane = {};
 			view.Highlights = {};
 			view.HighlightSources = {};
 			view.Adornments = nullptr;

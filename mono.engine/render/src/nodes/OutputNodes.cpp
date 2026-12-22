@@ -10,6 +10,7 @@
 
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "portal/DoorwayImage.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
 #include <engine/core/Log.hpp>
@@ -438,6 +439,13 @@ namespace engine::render {
 		EnterNamedPass(context.Name);
 		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
 		const std::string *path = node != nullptr ? node->Parameter(core::Name("path")) : nullptr;
+		if (node != nullptr && !context.Reads.empty() && Input.Source != nullptr &&
+			Input.Source->DoorwayImage != 0 && context.Name == DoorwayCaptureNode())
+			return State->RecordDoorwayImage(
+				Live.Command,
+				Input.Source->DoorwayImage,
+				ResourceTexture(context.Reads[0], Input.TargetSlot, false)
+			);
 		if (node != nullptr && !context.Reads.empty() && context.Reads.size() <= 6) {
 			std::vector<size_t> slots;
 			const bool frameCapture = context.View == graph::RunContext::WHOLE_FRAME;

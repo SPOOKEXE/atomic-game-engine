@@ -199,7 +199,7 @@ namespace engine::render {
 				extent = std::max(extent, mouth.EyeInside ? 2 * MAX_WORMHOLE_FACE : mouth.Extent);
 			}
 			const uint32_t held = index < request.Held.size() ? request.Held[index] : 0;
-			plan.Face = IsFlatDoorway(pair)
+			plan.Face = IsFlatOpening(pair)
 							? MIN_WORMHOLE_FACE
 							: std::clamp(
 								  MirrorCaptureExtent(MAX_WORMHOLE_FACE, std::min(sharp, extent), held),
@@ -382,7 +382,10 @@ namespace engine::render {
 	}
 
 	bool IsFlatDoorway(const scene::WormholeState &pair) {
-		if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR) return false;
+		return pair.RemoteSide == scene::WORMHOLE_LOCAL_PAIR && IsFlatOpening(pair);
+	}
+
+	bool IsFlatOpening(const scene::WormholeState &pair) {
 		const wormhole::WormholeShape shape = LibraryShape(pair);
 		if (!wormhole::IsThinShape(shape) || std::abs(wormhole::EffectiveSquash(shape) - 1.0) > 1e-3)
 			return false;
@@ -390,6 +393,25 @@ namespace engine::render {
 		const double bend =
 			shape.Size.Z + wormhole::EffectiveDepth(shape) + wormhole::EffectiveSoftness(shape);
 		return bend <= 0.05 * opening;
+	}
+
+	bool StandsPast(const glm::vec4 &plane, const core::Vector3 &centre) {
+		return plane == glm::vec4(0.0f) ||
+			   glm::dot(plane, glm::vec4(centre.X, centre.Y, centre.Z, 1.0f)) > 0.05f;
+	}
+
+	glm::mat4 NarrowTo(const PixelRect &rect, uint32_t width, uint32_t height) {
+		const glm::vec2 scale{float(width) / float(rect.Width), float(height) / float(rect.Height)};
+		const glm::vec2 middle{
+			(float(rect.X) + 0.5f * float(rect.Width)) / float(width) * 2.0f - 1.0f,
+			1.0f - (float(rect.Y) + 0.5f * float(rect.Height)) / float(height) * 2.0f
+		};
+		glm::mat4 narrow(1.0f);
+		narrow[0][0] = scale.x;
+		narrow[1][1] = scale.y;
+		narrow[3][0] = -middle.x * scale.x;
+		narrow[3][1] = -middle.y * scale.y;
+		return narrow;
 	}
 
 	DoorwayView ViewThroughDoorway(
@@ -426,29 +448,17 @@ namespace engine::render {
 
 		view.ViewProjection = scene::ResolveSurfaceCamera(carried, projection).ViewProjection;
 		view.Clipped = view.ViewProjection;
+		view.Camera = carried;
+		view.Projection = projection;
 		// The skew is derived for a perspective projection, the one kind whose
 		// last row reads the view depth.
-		if (separation > DOORWAY_CLIP_SEPARATION && projection[2][3] != 0.0f)
-			view.Clipped = scene::ResolveSurfaceCamera(
-							   carried,
-							   scene::ObliqueProjection(
-								   projection, carried, core::Vector3{normal.x, normal.y, normal.z}, offset
-							   )
-			)
-							   .ViewProjection;
-
-		// Rect's part of the image stretched over the whole of it.
-		const glm::vec2 scale{float(width) / float(view.Rect.Width), float(height) / float(view.Rect.Height)};
-		const glm::vec2 middle{
-			(float(view.Rect.X) + 0.5f * float(view.Rect.Width)) / float(width) * 2.0f - 1.0f,
-			1.0f - (float(view.Rect.Y) + 0.5f * float(view.Rect.Height)) / float(height) * 2.0f
-		};
-		glm::mat4 narrow(1.0f);
-		narrow[0][0] = scale.x;
-		narrow[1][1] = scale.y;
-		narrow[3][0] = -middle.x * scale.x;
-		narrow[3][1] = -middle.y * scale.y;
-		view.Opening = narrow * view.Clipped;
+		if (separation > DOORWAY_CLIP_SEPARATION && projection[2][3] != 0.0f) {
+			view.Projection = scene::ObliqueProjection(
+				projection, carried, core::Vector3{normal.x, normal.y, normal.z}, offset
+			);
+			view.Clipped = scene::ResolveSurfaceCamera(carried, view.Projection).ViewProjection;
+		}
+		view.Opening = NarrowTo(view.Rect, width, height) * view.Clipped;
 		return view;
 	}
 

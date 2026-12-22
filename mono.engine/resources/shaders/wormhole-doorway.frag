@@ -13,7 +13,11 @@
 // centre cannot see. Every other pixel is discarded, so the scene shows there:
 // the wall around the opening, and whatever stands in front of it.
 //
-// Sampler 0 linear depth, 1 the layer (premultiplied, coverage in alpha),
+// A doorway to another world shows a picture of it instead (`DoorwayPicture`):
+// pixel for pixel when this view's eye took it, laid on the opening when another
+// eye did, and one plain colour while there is none.
+//
+// Sampler 0 linear depth, 1 the layer (premultiplied, coverage in alpha) or the picture,
 // 2 the world environment (equirect, the sky pass's image).
 
 #include "projection.glsl"
@@ -50,6 +54,24 @@ void main() {
 	if (sceneDistance <= eyeDepth + dot(pass.CameraDepth.xyz, ray) * meet ||
 		CoveredByLens(eye, ray, sceneDistance) || ShowsRider(eye, ray, sceneDistance)) {
 		discard;
+	}
+	int picture = int(pass.Picture.x + 0.5);
+	if (picture == 3) {
+		outColour = vec4(pass.PictureRect.rgb, 1.0);
+		return;
+	}
+	vec2 uv = inUv;
+	if (picture == 1) {
+		uv = inUv * pass.PictureRect.xy + pass.PictureRect.zw;
+	} else if (picture == 2) {
+		// Laid on the opening: the pixel its taker saw through the same point.
+		vec4 clip = pass.PictureFromWorld * vec4(eye + ray * meet, 1.0);
+		uv = clip.w > 1e-6 ? vec2(0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w) : vec2(0.5);
+	}
+	if (picture != 0) {
+		vec2 texel = 0.5 / vec2(textureSize(farWorld, 0));
+		outColour = vec4(textureLod(farWorld, clamp(uv, texel, 1.0 - texel), 0.0).rgb, 1.0);
+		return;
 	}
 	vec4 far = texture(farWorld, inUv);
 	vec3 sky = vec3(0.0);

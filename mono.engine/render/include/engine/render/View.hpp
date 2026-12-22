@@ -27,6 +27,8 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec4.hpp>
 
 #include <array>
 #include <cstddef>
@@ -253,6 +255,26 @@ namespace engine::render {
 		uint64_t Image = 0;
 		// Names the request, like a portal's image key.
 		core::Name Key;
+	};
+
+	// What one flat cross-world doorway shows (`DoorwayPictures`): an image of
+	// the world behind it, and the camera that image was taken with.
+	struct DoorwayPicture {
+		// Store-local id of the mouth, in the world of the view that shows it.
+		uint64_t Mouth = 0;
+		// Renderer-local doorway image.
+		uint64_t Image = 0;
+		// Changes whenever the image is drawn again.
+		uint64_t Revision = 0;
+		// A point of the mouth's own world to the image's clip space.
+		glm::mat4 FromWorld{1.0f};
+		// The scene slot whose view looks through the same eye this frame, or
+		// `NO_EYE`. That view reads the image pixel for pixel, at `Offset` plus
+		// `Scale` times its own UV; every other one sees it laid on the opening.
+		static constexpr size_t NO_EYE = size_t(-1);
+		size_t EyeSlot = NO_EYE;
+		glm::vec2 Scale{1.0f};
+		glm::vec2 Offset{0.0f};
 	};
 
 	// The camera frame of one cube face at a mouth: 90 degree square faces in
@@ -520,6 +542,17 @@ namespace engine::render {
 		// Borrowed faces of cross-world wormhole cubes; a stand-in's cube is
 		// filled from these instead of being captured from this world.
 		std::span<const WormholeImportedFace> WormholeFaces;
+
+		// Borrowed pictures of the worlds behind this world's flat cross-world
+		// doorways. A doorway with neither a picture nor a face above is closed.
+		std::span<const DoorwayPicture> DoorwayPictures;
+
+		// The doorway image this view's capture node writes, or zero.
+		uint64_t DoorwayImage = 0;
+
+		// The plane of the mouth this view looks out of, its normal pointing away
+		// from the eye, or zero. A mouth that does not stand past it is not drawn.
+		glm::vec4 DoorwayPlane{0.0f};
 
 		// Surfaces to bake before this view draws; each runs once per revision.
 		std::span<const SurfaceBake> Bakes;

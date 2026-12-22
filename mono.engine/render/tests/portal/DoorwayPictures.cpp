@@ -1,0 +1,365 @@
+// Doorways between worlds held on one machine: which of them get a picture,
+// that a picture is what the far world's own eye sees, and that a doorway
+// inside a picture shows a picture too, round a loop without an end.
+
+#include "../WormholeGpuFixture.hpp"
+#include "portal/DoorwayImage.hpp"
+#include "portal/WormholeLens.hpp"
+
+#include <engine/render/portal/DoorwayPictures.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <numbers>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.doorwaypictures")
+TEST_DEPENDS("engine.render.wormholelens")
+
+using namespace engine;
+using namespace engine::render;
+using namespace engine::render::test;
+
+namespace {
+	const core::Name ONE("door.one");
+	const core::Name TWO("door.two");
+	const core::Name THREE("door.three");
+
+	// A flat door at `at`, facing along +Z before `turn`, into `world`, whose own
+	// door stands at `far`. A walk straight through one leaves the other
+	// straight ahead.
+	scene::WormholeState Door(uint64_t entity, core::CFrame at, core::Name world, core::CFrame far) {
+		scene::WormholeState pair;
+		pair.FrameA = at;
+		pair.FrameB = far;
+		pair.EntityA = entity;
+		pair.EntityB = entity + 100;
+		pair.Shape = scene::WormholeShape::Box;
+		pair.Size = {2.0f, 2.5f, 0.05f};
+		pair.Depth = 0.001f;
+		pair.Softness = 0.001f;
+		pair.RemoteSide = 1;
+		pair.RemoteWorld = world;
+		return pair;
+	}
+
+	core::CFrame At(float x, float y, float z) {
+		return core::CFrame{core::Vector3{x, y, z}};
+	}
+
+	glm::mat4 Lens(const scene::Camera &camera, float aspect) {
+		return scene::ResolveCamera(core::CFrame{}, camera, aspect).Projection;
+	}
+}
+
+TEST_CASE("every doorway in sight or behind another gets one picture", "[render][wormhole][doorway]") {
+	// A leads from one to two, where C stands 40 past B and leads back to D,
+	// and D leads on to C's room. The eye looks at A down -Z.
+	const std::array one{
+		Door(1, At(0, 3, 0), TWO, At(0, 3, 500)),
+		Door(4, At(30, 3, 0), TWO, At(0, 3, 460)),
+	};
+	const std::array two{
+		Door(2, At(0, 3, 500), ONE, At(0, 3, 0)),
+		Door(3, At(0, 3, 460), ONE, At(30, 3, 0)),
+		Door(5, At(8, 3, 480), THREE, At(0, 3, 0)),
+	};
+	const std::array worlds{DoorwayWorld{ONE, one}, DoorwayWorld{TWO, two}};
+	DoorwayFrame frame;
+	frame.Worlds = worlds;
+	frame.Camera = core::CFrame::LookAt({0, 3, 10}, {0, 3, 0});
+	frame.Lens.FieldOfViewRadians = 1.0f;
+	frame.Width = 640;
+	frame.Height = 360;
+	frame.Projection = Lens(frame.Lens, 640.0f / 360.0f);
+	std::array<DoorwayShot, MAX_DOORWAY_PICTURES> shots{};
+
+	const auto plan = [&] { return PlanDoorways(frame, {}, shots); };
+	REQUIRE(plan() == 2);
+	CHECK(shots[0].Mouth == 1);
+	CHECK(shots[0].From == 0);
+	CHECK(shots[0].Into == 1);
+	CHECK(shots[0].Depth == 0);
+	CHECK((shots[0].Eye.Position - core::Vector3{0, 3, 510}).Magnitude() < 1e-3f);
+	// C through A. B, the plane the eye came through, is not looked back into,
+	// nor A again behind C, and nobody holds world three.
+	CHECK(shots[1].Mouth == 3);
+	CHECK(shots[1].From == 1);
+	CHECK(shots[1].Into == 0);
+	CHECK(shots[1].Depth == 1);
+	CHECK((shots[1].Eye.Position - core::Vector3{30, 3, 50}).Magnitude() < 1e-3f);
+	CHECK(shots[1].Pixels < shots[0].Pixels / 4);
+
+	// A picture holds the doorway's own pixels of the eye's image: a point of
+	// the opening lands in both at the same place.
+	for (const DoorwayShot &shot : std::span(shots).first(1)) {
+		CHECK(shot.Width < frame.Width);
+		CHECK(shot.Width % 64 == 0);
+		const auto seen = scene::ResolveSurfaceCamera(frame.Camera, frame.Projection).ViewProjection;
+		for (const glm::vec4 point : {glm::vec4{-1.5f, 1.0f, 0, 1}, glm::vec4{1.2f, 5.0f, 0, 1}}) {
+			const glm::vec4 screen = seen * point;
+			const glm::vec4 picture = shot.FromWorld * point;
+			const float x = (0.5f + 0.5f * screen.x / screen.w) * float(frame.Width);
+			const float y = (0.5f - 0.5f * screen.y / screen.w) * float(frame.Height);
+			const float px = (0.5f + 0.5f * picture.x / picture.w) * float(shot.Width) + float(shot.Left);
+			const float py = (0.5f - 0.5f * picture.y / picture.w) * float(shot.Height) + float(shot.Top);
+			CHECK(px == Catch::Approx(x).margin(0.01));
+			CHECK(py == Catch::Approx(y).margin(0.01));
+		}
+	}
+
+	// A picture keeps its size until it is far too large.
+	const auto width = shots[0].Width;
+	const auto held = [&](size_t, uint64_t) { return std::array<uint32_t, 2>{width + 128, 0}; };
+	REQUIRE(PlanDoorways(frame, held, shots) == 2);
+	CHECK(shots[0].Width == width + 128);
+	const auto huge = [&](size_t, uint64_t) { return std::array<uint32_t, 2>{width + 192, 0}; };
+	REQUIRE(PlanDoorways(frame, huge, shots) == 2);
+	CHECK(shots[0].Width == width);
+
+	// Looking away sees none, a full list keeps the nearest, an unheld far
+	// world gives nothing to draw, and a bent door has no picture.
+	CHECK(PlanDoorways(frame, {}, std::span(shots).first(1)) == 1);
+	frame.Worlds = std::span(worlds).first(1);
+	CHECK(plan() == 0);
+	frame.Worlds = worlds;
+	frame.Camera = core::CFrame::LookAt({0, 3, 10}, {0, 3, 20});
+	CHECK(plan() == 0);
+	auto bent = one;
+	bent[0].Depth = 0.6f;
+	const std::array bentWorlds{DoorwayWorld{ONE, bent}, DoorwayWorld{TWO, two}};
+	frame.Worlds = bentWorlds;
+	frame.Camera = core::CFrame::LookAt({0, 3, 10}, {0, 3, 0});
+	CHECK(plan() == 0);
+}
+
+namespace {
+	// Two worlds and the pictures between them, drawn the way a host does.
+	struct Rooms {
+		WormholeDevice &Device;
+		DoorwayPictures Doors;
+		std::array<std::vector<scene::DrawInstance>, 2> Rows;
+		std::array<std::vector<scene::WormholeState>, 2> Pairs;
+		View Display;
+		SceneTarget Target;
+		size_t Drawn = 0;
+
+		Rooms(WormholeDevice &device, uint32_t width, uint32_t height)
+			: Device(device), Target{width, height} {
+			Display.World = 9100;
+			Display.WorldName = ONE;
+			Display.Pipeline = device.Pipeline;
+			Display.Target = &Target;
+			Display.Camera.FieldOfViewRadians = 1.1f;
+			Display.Camera.NearPlane = 0.05f;
+			Display.Camera.FarPlane = 400.0f;
+			Display.OverrideLighting = true;
+			Display.Damage.Scene = true;
+		}
+		~Rooms() {
+			Doors.Clear(Device.Fixture.Render);
+		}
+
+		void Light(View &view, size_t world, bool pairs = true) const {
+			view.Lighting = {};
+			view.Lighting.FogColor = {0.5f, 0.5f, 0.5f};
+			view.Lighting.WormholeCount = pairs ? Pairs[world].size() : 0;
+			std::copy_n(Pairs[world].begin(), view.Lighting.WormholeCount, view.Lighting.Wormholes.begin());
+		}
+
+		void Pictures(const core::CFrame &eye) {
+			const std::array worlds{DoorwayWorld{ONE, Pairs[0]}, DoorwayWorld{TWO, Pairs[1]}};
+			DoorwayFrame frame;
+			frame.Worlds = worlds;
+			frame.Camera = eye;
+			frame.Lens = Display.Camera;
+			frame.Width = Target.Width;
+			frame.Height = Target.Height;
+			frame.Projection = Lens(Display.Camera, float(Target.Width) / float(Target.Height));
+			Drawn = Doors.Draw(Device.Fixture.Render, frame, [&](size_t world, View &view) {
+				view.World = 9100 + world;
+				view.WorldName = world == 0 ? ONE : TWO;
+				view.Instances = Rows[world];
+				Light(view, world);
+				return DoorwayPictures::Bound{true, nullptr, 0.0};
+			});
+		}
+
+		std::vector<glm::vec4> Shown(const core::CFrame &eye) {
+			Display.CameraFrame = eye;
+			Display.Instances = Rows[0];
+			Display.DoorwayPictures = Doors.In(ONE);
+			Light(Display, 0);
+			OverlayImage overlay;
+			(void)Device.Fixture.Render.Render(std::span(&Display, 1), overlay, nullptr, false);
+			return CaptureHalf(Device.Fixture.Render, OUTPUT, Target.Width, Target.Height);
+		}
+
+		// One room without its doors.
+		std::vector<glm::vec4> Alone(size_t world, const core::CFrame &eye, const glm::mat4 &projection) {
+			View view = Display;
+			view.World = 9100 + world;
+			view.WorldName = world == 0 ? ONE : TWO;
+			view.CameraFrame = eye;
+			view.Projection = projection;
+			view.Instances = Rows[world];
+			view.DoorwayPictures = {};
+			Light(view, world, false);
+			OverlayImage overlay;
+			(void)Device.Fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+			return CaptureHalf(Device.Fixture.Render, OUTPUT, Target.Width, Target.Height);
+		}
+
+		std::vector<glm::vec4> Frame(const core::CFrame &eye) {
+			Pictures(eye);
+			return Shown(eye);
+		}
+	};
+
+	scene::DrawInstance
+	Block(core::Name box, uint64_t id, core::Vector3 at, core::Vector3 half, core::Color3 tint) {
+		scene::DrawInstance row;
+		row.Source = id;
+		row.Mesh = box;
+		row.Frame = core::CFrame{at};
+		row.HalfExtent = half;
+		row.Tint = tint;
+		row.CastShadow = false;
+		return row;
+	}
+
+	size_t Count(const std::vector<glm::vec4> &pixels, const auto &is) {
+		return size_t(std::count_if(pixels.begin(), pixels.end(), is));
+	}
+}
+
+TEST_CASE("a doorway to another world shows that world", "[render][gpu][wormhole][doorway][.]") {
+	WormholeDevice device;
+	Rooms rooms(device, 320, 192);
+	const core::CFrame here = At(0, 3, 0);
+	const core::CFrame there = At(300, 3, 40) * core::CFrame::Angles(0.0f, 0.7f, 0.0f);
+	rooms.Pairs[0] = {Door(1, here, TWO, there)};
+	rooms.Pairs[1] = {Door(2, there, ONE, here)};
+	// The near room, and pillars, a floor and a wall round the far door.
+	rooms.Rows[0] = {
+		Block(device.Box, 1, {0, -0.1f, 0}, {30, 0.1f, 30}, {0.6f, 0.6f, 0.2f}),
+		Block(device.Box, 2, {3.0f, 1.5f, 4}, {0.3f, 1.5f, 0.3f}, {0.9f, 0.2f, 0.2f}),
+	};
+	uint64_t id = 10;
+	rooms.Rows[1].push_back(Block(device.Box, id++, {300, -0.1f, 40}, {60, 0.1f, 60}, {0.2f, 0.4f, 0.7f}));
+	for (int ring = 0; ring < 12; ++ring) {
+		const float turn = float(ring) * 0.52f;
+		const float reach = 6.0f + float(ring % 4) * 5.0f;
+		rooms.Rows[1].push_back(Block(
+			device.Box,
+			id++,
+			{300 + reach * std::cos(turn), 2.0f, 40 + reach * std::sin(turn)},
+			{0.4f, 2.0f, 0.4f},
+			{0.2f + 0.06f * float(ring), 0.9f - 0.06f * float(ring), 0.3f}
+		));
+	}
+	size_t worst = 0;
+	size_t opened = 0;
+	for (int pose = 0; pose < 64; ++pose) {
+		const float turn = float(pose) * 0.61f;
+		const float away = 0.4f + float(pose % 8) * 1.3f;
+		const core::Vector3 eye{
+			std::sin(turn) * away * 0.7f, 2.2f + 0.2f * float(pose % 5), (pose & 1 ? -1.0f : 1.0f) * away
+		};
+		const core::CFrame look = core::CFrame::LookAt(eye, {0.4f * std::cos(turn), 3.0f, 0});
+		const auto shown = rooms.Frame(look);
+		CHECK(rooms.Drawn == 1);
+		// Pixel for pixel: the far room as its own eye sees it inside the
+		// opening, and the near room outside. The rim's own pixels are left out.
+		const auto &pair = rooms.Pairs[0][0];
+		const glm::mat4 projection = Lens(rooms.Display.Camera, 320.0f / 192.0f);
+		const DoorwayView through = ViewThroughDoorway(pair, 0, look, projection, 320, 192);
+		const auto near = rooms.Alone(0, look, projection);
+		const auto far = rooms.Alone(1, through.Camera, through.Projection);
+		const glm::mat4 back = glm::inverse(scene::ResolveSurfaceCamera(look, projection).ViewProjection);
+		size_t wrong = 0;
+		for (size_t index = 0; index < shown.size(); ++index) {
+			const float x = (float(index % 320) + 0.5f) / 160.0f - 1.0f;
+			const float y = 1.0f - (float(index / 320) + 0.5f) / 96.0f;
+			const glm::vec4 point = back * glm::vec4(x, y, 0.5f, 1.0f);
+			const glm::vec3 from{eye.X, eye.Y, eye.Z};
+			const glm::vec3 ray = glm::vec3(point) / point.w - from;
+			const float meet = -from.z / ray.z;
+			const glm::vec2 at = glm::vec2(from + ray * meet) - glm::vec2(0.0f, 3.0f);
+			const float past = std::max(std::abs(at.x) - 2.0f, std::abs(at.y) - 2.5f);
+			if (meet > 0.0f && std::abs(past) < 0.05f) continue;
+			// The near post stands on the +Z side, before the door or behind it.
+			const bool post = eye.Z > 0.0f && near[index].r > 2.0f * near[index].g;
+			const bool inside = meet > 0.0f && past < 0.0f && !post;
+			opened += inside;
+			const glm::vec3 delta =
+				glm::abs(glm::vec3(shown[index]) - glm::vec3((inside ? far : near)[index]));
+			wrong += std::max({delta.r, delta.g, delta.b}) > 2.0f / 255.0f;
+		}
+		INFO("pose " << pose << " has " << wrong << " wrong pixels");
+		CHECK(wrong <= 80);
+		worst = std::max(worst, wrong);
+	}
+	CHECK(opened > 10000);
+	std::cout << "doorway picture: at most " << worst << " wrong pixels over 64 eyes\n";
+}
+
+TEST_CASE("doorways inside a picture show pictures, round a loop", "[render][gpu][wormhole][doorway][.]") {
+	WormholeDevice device;
+	Rooms rooms(device, 384, 256);
+	// A at the origin leads to B at z 500; C stands 12 past B and leads to D,
+	// which stands 12 behind the eye's side of A: straight on for ever. Each
+	// room has one post beside the path, red in one, blue in two.
+	rooms.Pairs[0] = {Door(1, At(0, 3, 0), TWO, At(0, 3, 500)), Door(4, At(0, 3, 12), TWO, At(0, 3, 488))};
+	rooms.Pairs[1] = {Door(2, At(0, 3, 500), ONE, At(0, 3, 0)), Door(3, At(0, 3, 488), ONE, At(0, 3, 12))};
+	rooms.Rows[0] = {
+		Block(device.Box, 1, {0, -0.1f, 6}, {8, 0.1f, 5.9f}, {0.3f, 0.3f, 0.3f}),
+		Block(device.Box, 2, {-1.2f, 2.0f, 3}, {0.25f, 2.0f, 0.25f}, {0.95f, 0.05f, 0.05f}),
+	};
+	rooms.Rows[1] = {
+		Block(device.Box, 3, {0, -0.1f, 494}, {8, 0.1f, 5.9f}, {0.3f, 0.3f, 0.3f}),
+		Block(device.Box, 4, {1.2f, 2.0f, 494}, {0.25f, 2.0f, 0.25f}, {0.05f, 0.1f, 0.95f}),
+	};
+	const core::CFrame eye = core::CFrame::LookAt({0, 3, 5.5f}, {0, 3, 0});
+	const auto red = [](const glm::vec4 &p) { return p.r > 3.0f * p.g && p.r > 3.0f * p.b; };
+	const auto blue = [](const glm::vec4 &p) { return p.b > 3.0f * p.g && p.b > 3.0f * p.r; };
+
+	// With no copy of the other world the doorway is closed: no black hole, one
+	// even colour.
+	const auto closed = rooms.Shown(eye);
+	CHECK(Count(closed, blue) == 0);
+	CHECK(DefectsOf(closed).Garbage == 0);
+
+	const auto first = rooms.Frame(eye);
+	CHECK(rooms.Drawn == 2);
+	CHECK(Count(first, blue) > 100);
+	std::vector<glm::vec4> settled;
+	for (int frame = 0; frame < 8; ++frame) {
+		settled = rooms.Frame(eye);
+		CHECK(rooms.Drawn == 2);
+	}
+	// Runs of post along a row through the posts: red here, blue behind A, red
+	// behind C, and more of both behind A again, smaller each time.
+	const auto runs = [&](const auto &is, uint32_t y) {
+		size_t count = 0;
+		for (uint32_t x = 1; x < rooms.Target.Width; ++x)
+			count += is(settled[y * rooms.Target.Width + x]) && !is(settled[y * rooms.Target.Width + x - 1]);
+		return count;
+	};
+	size_t reds = 0;
+	size_t blues = 0;
+	for (uint32_t y = 0; y < rooms.Target.Height; ++y) {
+		reds = std::max(reds, runs(red, y));
+		blues = std::max(blues, runs(blue, y));
+	}
+	std::cout << "doorway loop: " << reds << " red and " << blues << " blue posts in one row\n";
+	CHECK(reds >= 3);
+	CHECK(blues >= 2);
+	CHECK(DefectsOf(settled).Garbage == 0);
+}

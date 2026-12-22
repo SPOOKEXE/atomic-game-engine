@@ -3406,6 +3406,21 @@ namespace engine::render {
 			uint64_t Signature = 0;
 		};
 
+		// The images doorways show, written by the capture node of the view whose
+		// `View::DoorwayImage` names one. An image's texture follows that view's size.
+		struct DoorwayImage {
+			uint64_t Handle = 0;
+			SDL_GPUTexture *Texture = nullptr;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+			SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+		};
+		std::vector<DoorwayImage> DoorwayImages;
+		uint64_t NextDoorwayImage = 1;
+		// The texture of a doorway image that has been written, or null.
+		SDL_GPUTexture *DoorwayTexture(uint64_t handle) const;
+		bool RecordDoorwayImage(SDL_GPUCommandBuffer *command, uint64_t handle, const NamedTexture &source);
+
 		// Owned foreign radiance, queued on the CPU and accepted after graph submission.
 		struct ImportedPortalImage {
 			uint64_t Handle = 0;
