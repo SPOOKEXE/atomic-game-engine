@@ -219,6 +219,7 @@ namespace studio {
 	class ScriptEditWindow;
 	struct ImageComposerState;
 	struct AssetPipelineState;
+	struct ReadyAsset;
 	class ProceduralEditor;
 	struct ProceduralPanelState;
 	class DataFactoryHost;
@@ -2774,7 +2775,12 @@ namespace studio {
 		// Whether the picker is showing `raw/` rather than the manifest.
 		bool PickerShowRaw = false;
 
-		// Draws the raw half of the picker: unbaked sources, baked when picked.
+		// The raw source somebody picked, while it cooks. Its asset name exists
+		// only once the cook ends well.
+		uint64_t PickerImport = 0;
+		bool PickerImportConfirms = false;
+
+		// Draws the raw half of the picker: unbaked sources, cooked when picked.
 		void DrawRawPickerRows(engine::assets::AssetKind kind, std::string &chosen, bool &confirmed);
 
 		// The Use/Cancel/Clear row and the popup's close. Shared by both tabs.
@@ -2785,10 +2791,10 @@ namespace studio {
 
 		// Bakes one source out of `raw/` into `baked/`, now.
 		//
-		// **On demand, because a whole-store bake is minutes.** A picker that
-		// republished to make one file selectable would be one nobody waits for
-		// - `assetc::Settings::Only` carries why it is a filter on the real walk
-		// rather than a second baker.
+		// @return The import's ticket, for `AssetImports::Find`.
+		uint64_t CookRawAssets(std::vector<std::string> sources);
+
+		// Cooks files of a raw folder where they are, in the background.
 		//
 		// @param relative The source's path under `raw/`.
 		// @param baked    Set to the baked name, which is what a scene writes.
@@ -2810,11 +2816,15 @@ namespace studio {
 		// makes the model textured. Baking a model's whole dependency tree from
 		// one click would be a walk of the folder per asset.
 		//
-		// @param folder   The raw folder, as configured.
-		// @param relative The file inside it, as `RawFolderAssets` reported it.
-		// @return `false` when it could not be baked. `AssetStatus` says why.
-		// @since v0.14
-		bool LoadRawAsset(const std::filesystem::path &folder, const std::string &relative);
+		// @param folder  The raw folder, as configured.
+		// @param sources The files inside it, as `RawFolderAssets` reported them.
+		void LoadRawAssets(const std::filesystem::path &folder, std::vector<std::string> sources);
+
+		// Registers what the import job has ready, a bounded amount each frame.
+		void PumpAssetImports();
+
+		// The import job's row in the assets panel: options, progress, findings.
+		void DrawAssetImport();
 
 		// Hands a freshly baked file to this editor's renderer.
 		//
@@ -2824,6 +2834,7 @@ namespace studio {
 		//@{
 		void RegisterBakedAsset(const std::filesystem::path &path, const std::string &name);
 		void RegisterBakedAsset(std::span<const std::byte> bytes, const std::string &name);
+		void RegisterReadyAsset(ReadyAsset &asset);
 		//@}
 
 		// Loads the staged engine examples that a fresh Studio install can use

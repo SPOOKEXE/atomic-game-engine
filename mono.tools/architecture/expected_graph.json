@@ -97,12 +97,18 @@
         "assets",
         "bake",
         "bakegraph",
+        "collision",
         "core",
+        "ecs",
         "graphcore",
         "imagecodec",
         "imagegraph",
         "parallel",
-        "procedural"
+        "procedural",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
       ]
     },
     "assets": {

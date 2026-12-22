@@ -221,7 +221,7 @@ namespace engine::bake::detail {
 		fan(left);
 	}
 
-	void PackJointWeights(std::vector<JointWeight> &influences, assets::MeshVertex &vertex) {
+	void PackJointWeights(const std::vector<JointWeight> &influences, assets::MeshVertex &vertex) {
 		std::vector<JointWeight> joined;
 		for (const JointWeight &influence : influences) {
 			const auto same = std::find_if(joined.begin(), joined.end(), [&](const JointWeight &entry) {

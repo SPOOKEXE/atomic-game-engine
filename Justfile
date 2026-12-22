@@ -1205,6 +1205,23 @@ materials count="100": (build "contentimport")
         --out ~/Documents/atomic-game-engine/cdn/raw --count {{count}}
     ./{{build}}/tools/contentimport --publish
 
+# Cooks a folder of source art into a folder of assets. Only what changed is
+# cooked again when a cache is named. See docs/engine/ASSET_PIPELINE.md.
+#
+#   just cook ~/art baked --cache .cache/cook --profiles all --mesh-lods
+[group('run')]
+[doc("Cook a folder of source art into engine assets.")]
+cook input output *options: (build "assetc")
+    ./{{build}}/tools/assetc --input "{{input}}" --output "{{output}}" {{options}}
+
+# Brings files into the local content store, cooks what changed and publishes it.
+#
+#   just content-cook ~/art --profiles all --mesh-lods
+[group('run')]
+[doc("Import, cook and publish into the local content store.")]
+content-cook *options: (build "contentimport")
+    ./{{build}}/tools/contentimport --publish {{options}}
+
 # The editor, with its control surface open for a Model Context Protocol client.
 #
 # **Two processes and one port.** This starts the editor listening on loopback;
@@ -2602,6 +2619,15 @@ ordinary-particle-bench samples="1":
         echo "ordinary-particle-bench failed or exceeded its 300s device deadline" >&2
         exit 1
     fi
+# What a cook costs: a generated tree from nothing, the same tree with nothing
+# changed, and each texture encoder by pixel. Also prints the bytes each machine
+# is given.
+[group('bench')]
+[doc("Measure cold and warm asset cooks and the texture encoders.")]
+bench-asset-cook samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assetc
+    ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
 
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]

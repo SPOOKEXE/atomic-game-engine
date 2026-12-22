@@ -155,7 +155,7 @@ namespace engine::bake::detail {
 	// Keeps the four heaviest influences, in the order given, and quantises them
 	// to sum to 65535. A joint named twice is one influence. A vertex nothing
 	// holds keeps four zeros, which every consumer draws unskinned.
-	void PackJointWeights(std::vector<JointWeight> &influences, assets::MeshVertex &vertex);
+	void PackJointWeights(const std::vector<JointWeight> &influences, assets::MeshVertex &vertex);
 
 	// Splits one polygon into triangles of positions in `corners`, keeping its
 	// winding. Concave outlines are clipped ear by ear; an outline with no ear, or

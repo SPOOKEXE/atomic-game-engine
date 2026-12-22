@@ -30,6 +30,7 @@
 #include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
@@ -360,6 +361,7 @@ namespace studio {
 		if (!ContentRequested) CollectImageGraphReferences();
 		(void)RefreshLiveImageGraphs();
 		PumpAssetExport();
+		PumpAssetImports();
 
 		if (ContentUploads) {
 			ENGINE_PROFILE_CAT("content.upload", engine::core::ProfileCategory::Assets);
@@ -689,31 +691,7 @@ namespace studio {
 				// one thing; recording its colour and forgetting its normals
 				// would draw a part textured and flat, which reads as the normal
 				// map being broken rather than absent.
-				engine::scene::MaterialMaps maps{
-					.Colour = engine::core::Name(material.ColourMap),
-					.Normal = engine::core::Name(material.NormalMap),
-					.Roughness = engine::core::Name(material.RoughnessMap),
-					.Occlusion = engine::core::Name(material.OcclusionMap),
-					.Height = engine::core::Name(material.HeightMap),
-					.Metalness = engine::core::Name(material.MetalnessMap),
-					.Emissive = engine::core::Name(material.EmissiveMap),
-					.PackedPbr = engine::core::Name(material.PackedPbrMap),
-					.RoughnessChannel = material.RoughnessChannel,
-					.OcclusionChannel = material.OcclusionChannel,
-					.HeightChannel = material.HeightChannel,
-					.MetalnessChannel = material.MetalnessChannel,
-					.SpecularFactor = material.SpecularFactor,
-					.TransmissionFactor = material.TransmissionFactor,
-					.IndexOfRefraction = material.IndexOfRefraction,
-					.Thickness = material.Thickness,
-					.Shader = engine::core::Name(material.Shader),
-					.Texture0 = engine::core::Name(material.Texture0),
-					.Texture1 = engine::core::Name(material.Texture1),
-				};
-				std::copy(
-					std::begin(material.Parameters), std::end(material.Parameters), maps.Parameters.begin()
-				);
-				maps.ParameterMask = material.ParameterMask;
+				const engine::scene::MaterialMaps maps = MaterialMapsOf(material);
 				EachOpenWorld([&name, &maps](engine::ecs::Store &store) {
 					engine::scene::RecordMaterial(store, name, maps);
 				});
@@ -774,7 +752,8 @@ namespace studio {
 		// script disagreeing with the editor about what works.
 		PublishedMeshNames.clear();
 		for (const engine::assets::AssetEntry *entry : catalogue->OfKind(engine::assets::AssetKind::Mesh)) {
-			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name)) {
+			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name) &&
+				engine::assets::IsAuthored(entry->Name)) {
 				PublishedMeshNames.emplace_back(entry->Name);
 			}
 		}

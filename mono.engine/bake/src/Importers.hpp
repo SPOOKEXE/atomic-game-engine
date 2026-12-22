@@ -1,15 +1,16 @@
 #pragma once
 
-// The per-format entry points `Model.cpp` dispatches to.
+// The per-format model readers behind the rows of `Importer.cpp`.
 //
-// Private, for `Decoders.hpp`'s reason: which formats exist is `ModelFormat`'s
-// business.
+// Private, because which formats exist is the registry's business.
 
 #include <engine/bake/Model.hpp>
 
 #include <cstddef>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace engine::bake {
 
@@ -32,6 +33,12 @@ namespace engine::bake {
 	// @param failure Set to why on failure.
 	// @return `false` on anything malformed or unsupported.
 	bool ReadGltf(std::span<const std::byte> bytes, ImportedModel &out, std::string &failure);
+
+	// `%20` in a glTF `uri` back to a space. What is not an escape is kept.
+	std::string UriPath(std::string_view uri);
+
+	// The bytes of a base64 `data:` uri, or `false` for any other.
+	bool DataUri(std::string_view uri, std::vector<std::byte> &out);
 
 	// Imports a Wavefront OBJ.
 	//

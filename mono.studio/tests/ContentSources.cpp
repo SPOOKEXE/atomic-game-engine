@@ -471,6 +471,10 @@ TEST_CASE(
 		written.RawFolders.emplace_back("/art/characters");
 		written.RawFolders.emplace_back("/art/props");
 		written.MemoryOnly = false;
+		written.CookProfiles = {
+			engine::assets::DeliveryProfile::Mobile, engine::assets::DeliveryProfile::Desktop
+		};
+		written.CookMeshLods = true;
 		REQUIRE(written.Save(file));
 
 		ContentSources read;
@@ -479,6 +483,8 @@ TEST_CASE(
 		REQUIRE(read.RawFolders[0] == std::filesystem::path("/art/characters"));
 		REQUIRE(read.RawFolders[1] == std::filesystem::path("/art/props"));
 		REQUIRE_FALSE(read.MemoryOnly);
+		CHECK(read.CookProfiles == written.CookProfiles);
+		CHECK(read.CookMeshLods);
 
 		// **A raw folder is not an origin**, and reading one back as a source would
 		// put a folder of PNGs into the list `delivery::AssetClient` fetches from -

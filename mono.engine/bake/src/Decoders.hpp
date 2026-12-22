@@ -1,11 +1,10 @@
 #pragma once
 
-// The per-format entry points `Image.cpp` dispatches to.
+// The per-format image readers behind the rows of `Importer.cpp`.
 //
-// Private, because which formats exist is `ImageFormat`'s business and a caller
-// that reached for `ReadPng` directly would be choosing a decoder by name -
-// which is exactly the mistake `ReadImage` sniffing the signature exists to
-// prevent.
+// Private, because a caller that reached for `ReadPng` directly would be
+// choosing a decoder by name, which is the mistake the registry asking the
+// signature first exists to prevent.
 
 #include <engine/assets/Texture.hpp>
 

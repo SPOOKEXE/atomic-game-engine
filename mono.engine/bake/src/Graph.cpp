@@ -1,8 +1,10 @@
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/MeshDecimate.hpp>
 #include <engine/assets/Resample.hpp>
+#include <engine/bake/Flipbook.hpp>
 #include <engine/bake/Graph.hpp>
 #include <engine/bake/Image.hpp>
+#include <engine/bake/Importer.hpp>
 #include <engine/bake/Model.hpp>
 #include <engine/bakegraph/Schema.hpp>
 #include <engine/core/Bytes.hpp>
@@ -231,66 +233,40 @@ namespace engine::bake {
 				return wrongKind("bytes");
 			}
 
-			// **The image sniff runs first and the model sniff second**, and the
-			// order matters for exactly one case: a `.gltf` is JSON and JSON is
-			// text, so a model sniff that ran first on an arbitrary file would
-			// claim anything beginning with a brace. An image signature is
-			// unambiguous, so trying it first costs nothing and removes the
-			// overlap.
-			if (const ImageFormat sniffed = ImageFormatOfBytes(input.Bytes);
-				sniffed != ImageFormat::Unknown) {
-				// Which decoder claimed a file is the fact a wrong-looking
-				// import needs first: a `.svg` holding a PNG decodes as a PNG
-				// here, by design, and nothing else says so.
-				ENGINE_DEBUG(
-					"'{}' sniffed as {} from {} bytes", input.Source, Describe(sniffed), input.Bytes.size()
-				);
-				assets::TextureData texture;
-				if (!ReadImage(input.Bytes, texture, failure)) {
-					ENGINE_WARN("'{}' failed to decode: {}", input.Source, failure);
-					return false;
-				}
-				result.Kind = PayloadKind::Texture;
-				result.Texture = std::move(texture);
-				result.Bytes.clear();
-				break;
-			}
-
-			// **The name is asked for exactly one format, and only once the
-			// bytes have said nothing.** An SVG is XML and carries no signature,
-			// so nothing but its name can identify it - and a `<svg` or `<?xml`
-			// prefix sniff would be the same mistake the paragraph above
-			// describes, a claim over text that the next XML-shaped format would
-			// walk into. A signature still wins, so a `.svg` holding a PNG
-			// decoded as one above.
-			if (ImageFormatOfName(input.Source) == ImageFormat::Svg) {
-				failure = "graph: '" + input.Source +
-						  "' is an svg, which states a coordinate system and no pixels - import it with "
-						  "a rasterize node, which carries the size";
+			const Importer *row = ImporterRegistry::BuiltIn().For(input.Source, input.Bytes);
+			if (row != nullptr && row->Drawing) {
+				failure = "graph: '" + input.Source + "' is an " + row->Name +
+						  ", which states a coordinate system and no pixels - import it with a rasterize "
+						  "node, which carries the size";
 				return false;
 			}
-
-			ModelFormat format = ModelFormatOfName(input.Source);
-			if (format == ModelFormat::Unknown) {
-				format = ModelFormatOfBytes(input.Bytes);
-			}
-			if (format == ModelFormat::Unknown) {
+			if (row == nullptr || (!row->Image && !row->Model)) {
 				failure = "graph: '" + input.Source + "' is not a format this imports";
 				return false;
 			}
 
-			ENGINE_DEBUG(
-				"'{}' importing as {} from {} bytes", input.Source, Describe(format), input.Bytes.size()
-			);
-
-			ImportedModel model;
-			if (!ReadModel(format, input.Bytes, model, failure)) {
+			// Which reader claimed a file is the fact a wrong-looking import needs
+			// first: a `.svg` holding a PNG is read as a PNG, by design.
+			ENGINE_DEBUG("'{}' importing as {} from {} bytes", input.Source, row->Name, input.Bytes.size());
+			ImportNote refused;
+			bool read = false;
+			if (row->Image) {
+				result.Kind = PayloadKind::Texture;
+				read = row->Image(input.Bytes, result.Texture, refused);
+			} else {
+				ImportedModel model;
+				result.Kind = PayloadKind::Mesh;
+				read = row->Model(input.Bytes, model, refused);
+				for (const ImportNote &note : model.Notes)
+					ENGINE_WARN("'{}' {}", input.Source, Text(note));
+				result.Mesh = std::move(model.Mesh);
+				result.MaterialLibrary = std::move(model.MaterialLibrary);
+			}
+			if (!read) {
+				failure = Text(refused);
 				ENGINE_WARN("'{}' failed to import: {}", input.Source, failure);
 				return false;
 			}
-			result.Kind = PayloadKind::Mesh;
-			result.Mesh = std::move(model.Mesh);
-			result.MaterialLibrary = std::move(model.MaterialLibrary);
 			result.Bytes.clear();
 			break;
 		}
@@ -342,13 +318,11 @@ namespace engine::bake {
 				return wrongKind("bytes");
 			}
 
-			// **A format that already has pixels is refused here rather than
-			// handed to an XML parser**, which would fail somewhere inside a
-			// PNG's compressed data with a message about markup. This node is
-			// for the one format with no size of its own.
-			const ImageFormat sniffed = ImageFormatOfBytes(input.Bytes);
-			if (sniffed != ImageFormat::Unknown) {
-				failure = "graph: '" + input.Source + "' is a " + std::string(Describe(sniffed)) +
+			// This node is for a format with no size of its own, and one that has
+			// pixels says so better than an XML parser would.
+			const Importer *row = ImporterRegistry::BuiltIn().For(input.Source, input.Bytes);
+			if (row != nullptr && row->Image) {
+				failure = "graph: '" + input.Source + "' is a " + row->Name +
 						  " and already has a size - import it, and resize it if it is the wrong one";
 				return false;
 			}
@@ -402,65 +376,20 @@ namespace engine::bake {
 			if (input.Kind != PayloadKind::Texture) {
 				return wrongKind("a texture");
 			}
-			if (!result.Texture.FlipbookFrameDurations.empty()) {
-				if (!std::isfinite(node.Size) || node.Size <= 0.0f) {
-					failure = "graph: '" + input.Source + "' needs a finite positive flipbook rate";
-					return false;
-				}
-				const auto &durations = result.Texture.FlipbookFrameDurations;
-				double total = 0.0;
-				for (const float duration : durations)
-					total += duration;
-				const double target = static_cast<double>(durations.size()) / node.Size;
-				const double scale = target / total;
-				std::vector<float> retimed;
-				retimed.reserve(durations.size());
-				float end = 0.0f;
-				for (const float duration : durations) {
-					const float changed = static_cast<float>(duration * scale);
-					const float next = end + changed;
-					if (!std::isfinite(changed) || changed <= 0.0f || !std::isfinite(next) || next <= end) {
-						failure = "graph: '" + input.Source + "' retime loses a frame duration";
-						return false;
-					}
-					retimed.push_back(changed);
-					end = next;
-				}
-				result.Texture.FlipbookFrameDurations = std::move(retimed);
-				break;
-			}
-			// **Only a flipbook is retimed.** A frame rate on a still image is
-			// a number nothing would read, and stamping one would make
-			// `TextureData::IsFlipbook` - which asks about the grid, not the
-			// rate - the only thing keeping them apart.
-			if (node.Size > 0.0f && result.Texture.IsFlipbook()) {
-				result.Texture.FlipbookFrameRate = node.Size;
+			if (!RetimeFlipbook(result.Texture, node.Size, failure)) {
+				failure = "graph: '" + input.Source + "': " + failure;
+				return false;
 			}
 			break;
-		case NodeKind::Flipbook: {
+		case NodeKind::Flipbook:
 			if (input.Kind != PayloadKind::Texture) {
 				return wrongKind("a texture");
 			}
-
-			// Static atlas metadata is only meaningful for the RGBA texture that a
-			// particle shader samples. A mask has no alpha lane to preserve, and an
-			// existing flipbook has source animation facts this node must not erase.
-			const uint32_t side = node.FlipbookSide;
-			const uint32_t cells = side * side;
-			const bool powerOfTwoSide = side == 1 || side == 2 || side == 4 || side == 8 || side == 16;
-			if (result.Texture.Format != assets::TextureFormat::RGBA8 || result.Texture.IsFlipbook() ||
-				!powerOfTwoSide || node.FlipbookFrames == 0 || node.FlipbookFrames > cells ||
-				!std::isfinite(node.Size) || node.Size <= 0.0f || node.Size >= 1000.0f ||
-				result.Texture.Width % side != 0 || result.Texture.Height % side != 0) {
-				failure = "graph: '" + input.Source + "' is not a valid static RGBA flipbook atlas";
+			if (!MarkFlipbook(result.Texture, node.FlipbookSide, node.FlipbookFrames, node.Size, failure)) {
+				failure = "graph: '" + input.Source + "': " + failure;
 				return false;
 			}
-
-			result.Texture.FlipbookSide = node.FlipbookSide;
-			result.Texture.FlipbookFrames = node.FlipbookFrames;
-			result.Texture.FlipbookFrameRate = node.Size;
 			break;
-		}
 		case NodeKind::Decimate:
 			if (input.Kind != PayloadKind::Mesh) {
 				return wrongKind("a mesh");

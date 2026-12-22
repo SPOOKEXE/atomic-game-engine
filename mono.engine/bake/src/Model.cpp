@@ -1,6 +1,4 @@
-#include "Extension.hpp"
-#include "Importers.hpp"
-
+#include <engine/bake/Importer.hpp>
 #include <engine/bake/Model.hpp>
 #include <engine/core/math/Mesh.hpp>
 
@@ -11,73 +9,17 @@
 
 namespace engine::bake {
 
-	ModelFormat ModelFormatOfBytes(std::span<const std::byte> bytes) {
-		if (bytes.size() >= 4) {
-			const char *front = reinterpret_cast<const char *>(bytes.data());
-			if (front[0] == 'g' && front[1] == 'l' && front[2] == 'T' && front[3] == 'F') {
-				return ModelFormat::Gltf;
-			}
-			if (front[0] == 'P' && front[1] == 'M' && front[2] == 'X' && front[3] == ' ') {
-				return ModelFormat::Pmx;
-			}
-		}
-
-		// A `.gltf` is JSON, and JSON starting with `{` is the only thing that
-		// distinguishes it from any other text file. Accepted here because the
-		// parse itself is the real check - a text file that is not glTF fails on
-		// "no nodes" with a message that says so.
-		for (const std::byte byte : bytes) {
-			const char character = static_cast<char>(byte);
-			if (character == ' ' || character == '\t' || character == '\r' || character == '\n') {
-				continue;
-			}
-			return character == '{' ? ModelFormat::Gltf : ModelFormat::Unknown;
-		}
-		return ModelFormat::Unknown;
-	}
-
-	ModelFormat ModelFormatOfName(std::string_view name) {
-		const std::string extension = ExtensionOf(name);
-		if (extension == "glb" || extension == "gltf") {
-			return ModelFormat::Gltf;
-		}
-		if (extension == "obj") {
-			return ModelFormat::Obj;
-		}
-		if (extension == "pmx") {
-			return ModelFormat::Pmx;
-		}
-		return ModelFormat::Unknown;
-	}
-
-	std::string_view Describe(ModelFormat format) {
-		switch (format) {
-		case ModelFormat::Gltf:
-			return "gltf";
-		case ModelFormat::Obj:
-			return "obj";
-		case ModelFormat::Pmx:
-			return "pmx";
-		case ModelFormat::Unknown:
-			break;
-		}
-		return "unknown";
-	}
-
 	bool ReadModel(
-		ModelFormat format, std::span<const std::byte> bytes, ImportedModel &out, std::string &failure
+		std::string_view name, std::span<const std::byte> bytes, ImportedModel &out, std::string &failure
 	) {
-		switch (format) {
-		case ModelFormat::Gltf:
-			return ReadGltf(bytes, out, failure);
-		case ModelFormat::Obj:
-			return ReadObj(bytes, out, failure);
-		case ModelFormat::Pmx:
-			return ReadPmx(bytes, out, failure);
-		case ModelFormat::Unknown:
-			break;
+		const Importer *row = ImporterRegistry::BuiltIn().For(name, bytes);
+		if (row == nullptr || !row->Model) {
+			failure = "model: not a format this reads";
+			return false;
 		}
-		failure = "model: not a format this reads";
+		ImportNote refused;
+		if (row->Model(bytes, out, refused)) return true;
+		failure = Text(refused);
 		return false;
 	}
 

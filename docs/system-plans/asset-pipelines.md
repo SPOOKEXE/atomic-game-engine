@@ -41,18 +41,30 @@ machine, so variants hold textures and generated LOD meshes, never a changed bas
   with the setting to turn on.
 - **Block formats:** BC1 for opaque colour, BC4 for one channel, BC7 for the rest on desktop and VR, ASTC 4x4 on mobile.
   SDL_GPU samples BC and ASTC and has no ETC2. The encoders are ours, small and deterministic: BC7 mode 6 only, ASTC one
-  partition only. The base asset stays uncompressed, so a device with neither still draws.
+  partition only. The base asset stays uncompressed, so a device with neither still draws. A device that is handed a block format
+  it cannot sample decodes it on the CPU at upload.
 - **Variants** are ordinary manifest assets named `@desktop/NAME`, `@mobile/NAME`, `@vr/NAME`. `DeliverySettings` holds
   the profile, `AssetClient::Request` prefers the variant and answers with the plain name. The manifest format does not
-  change. Groups never mix profiles, so a phone does not download desktop textures.
+  change. Groups never mix profiles, so a phone does not download desktop textures. An asset with a copy is also grouped
+  apart from one without, or everybody would still download the plain one. VR gets the desktop's bytes under its own
+  name, so a later rule for headsets changes no reader.
+- **Levels of detail** are cooked for the ratios `LODAuto` starts with and no others, under the renderer's own names. A
+  part that asks for other ratios gets them built as before. A phone's are half as dense.
+- **A model's parts** are named after it: `fox.Fur.amat`, `fox.Fur-surface.atex`. A mesh carries its colour maps itself. A
+  part has one `Material`, so the other maps of a model with several materials need one mesh for each.
+- **Mesh order**: the optimiser keeps the author's order where its own is no better, so it never makes a mesh worse.
 - **Mesh storage** is quantised: 16-bit positions in the box, octahedral normals, 16-bit texture coordinates, delta coded
-  index and vertex streams that Zstandard then packs in transit. `Mesh::Read` gives back the same `MeshData`.
+  index and vertex streams that Zstandard then packs in transit. `Mesh::Read` gives back the same `MeshData`. A mesh whose
+  step would be over a millimetre stays in whole floats.
 - **Cache.** `ChunkStore` keeps the payloads. An action key is the hash of cooker version, settings, name, role and
   source hash. It leads to the list of files that cook read; their hashes complete the result key. A record is trusted
-  only when every payload it names verifies.
+  only when every payload it names verifies. A file that was looked for and missing is in the list too, and so is an
+  answer from the store's log.
+- **Old outputs.** The cache lists what it wrote into each output directory. A whole run removes an output no source
+  gives any more, unless the source failed, or the file was edited since.
 - **Reports** have a severity, the file, the node inside it and the reason, in source order, as text or JSON.
-- **Background import** runs the same `assetc::Bake` on one owned thread, with a cancel flag and a progress counter.
-  Studio takes finished rows at its frame and registers a bounded number of bytes in each one.
+- **Background import** runs the same `assetc::Bake` as one task on the background lane, with a cancel flag and a progress
+  counter. The worker also decodes and builds collision shapes. Studio registers a bounded number of bytes each frame.
 
 ## Slices
 

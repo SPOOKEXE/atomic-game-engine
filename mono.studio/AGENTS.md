@@ -103,6 +103,13 @@ call `Enter` from a tree node.
   and says so. A script's `Source` is staged into the world's `SourceCache`, or the script never runs. Properties this
   engine does not have are counted, not listed.
 
+## Asset imports
+
+- `AssetImports` runs `assetc::Bake` as one task on the background lane. The panel, the picker and the `asset_import`
+  tools share that one queue. Do not call `Bake` from the UI thread.
+- The worker reads, decodes and builds collision shapes. `PumpAssetImports` only registers, a bounded number of bytes a
+  frame, so it is the only half that touches the renderer or a world.
+
 ## Debugger
 
 - A breakpoint captures the stack and locals and carries on. It never pauses: the VM runs on the editor's frame loop,

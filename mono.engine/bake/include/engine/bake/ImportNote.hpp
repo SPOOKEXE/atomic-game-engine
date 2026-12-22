@@ -44,4 +44,9 @@ namespace engine::bake {
 
 		bool operator==(const ImportNote &) const = default;
 	};
+
+	// The note on one line, for a log or a caller that keeps no structure.
+	inline std::string Text(const ImportNote &note) {
+		return note.Node.empty() ? note.Reason : note.Node + ": " + note.Reason;
+	}
 }
