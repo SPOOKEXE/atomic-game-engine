@@ -157,8 +157,9 @@ namespace client {
 				RefreshImageGraphs(*PortalPrevious->Content, std::span(&world, 1));
 			if (PortalNext && PortalNext->World == world && PortalNext->Content)
 				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
-			if (PortalApproach && PortalApproach->World == world && PortalApproach->Content)
-				RefreshImageGraphs(*PortalApproach->Content, std::span(&world, 1));
+			for (const auto &copy : PortalCopies)
+				if (copy->World == world && copy->Content)
+					RefreshImageGraphs(*copy->Content, std::span(&world, 1));
 		}
 		return true;
 	}
@@ -461,22 +462,36 @@ namespace client {
 	bool Client::ReceivePortalSession(const engine::game::PortalSessionMessage &message) {
 		using namespace engine;
 		if (message.Kind == game::PortalSessionKind::Approach) {
-			if (message.Port == 0 || PortalNext) return false;
-			if (PortalApproach && PortalApproach->Route.Seam == message.Seam &&
-				PortalApproach->Route.Destination == message.Destination) {
-				if (PortalApproach->Route.Identity == message.Identity &&
-					PortalApproach->Route.Port == message.Port &&
-					PortalApproach->Route.Address == message.Address) {
-					PortalApproach->Route = message;
-					PortalApproach->Deadline = core::Clock::Seconds() + 20.0;
-					return true;
-				}
+			if (message.Port == 0) return false;
+			const double deadline = core::Clock::Seconds() + 20.0;
+			const auto same = [&](const auto &copy) {
+				return copy->Route.Destination == message.Destination &&
+					   copy->Route.Identity == message.Identity && copy->Route.Port == message.Port &&
+					   copy->Route.Address == message.Address;
+			};
+			// Named again, from this world or the one just left.
+			if (const auto held = std::ranges::find_if(PortalCopies, same); held != PortalCopies.end()) {
+				(*held)->Route = message;
+				(*held)->Deadline = deadline;
+				return true;
 			}
-			DropPortalApproach();
-			PortalApproach = std::make_unique<PortalApproachReplica>();
-			PortalApproach->Route = message;
-			PortalApproach->Endpoint = RouteEndpoint(ConnectedServer, message.Address, message.Port);
-			PortalApproach->Deadline = core::Clock::Seconds() + 20.0;
+			// The room just left and the one being entered are copies already.
+			if ((PortalPrevious && PortalPrevious->Authored.Text() == message.Destination) ||
+				(PortalNext && PortalNext->Offer.Claim.Destination == message.Destination))
+				return true;
+			DropPortalCopies([&](const PortalCopy &copy) {
+				return copy.Route.Destination == message.Destination;
+			});
+			if (PortalCopies.size() >= game::MAX_PORTAL_APPROACHES) {
+				const auto farthest = std::ranges::max_element(PortalCopies, {}, [](const auto &copy) {
+					return copy->LastDistance;
+				});
+				DropPortalCopies([over = farthest->get()](const PortalCopy &copy) { return &copy == over; });
+			}
+			auto &copy = *PortalCopies.emplace_back(std::make_unique<PortalCopy>());
+			copy.Route = message;
+			copy.Endpoint = RouteEndpoint(ConnectedServer, message.Address, message.Port);
+			copy.Deadline = deadline;
 			return true;
 		}
 		if (message.Kind == game::PortalSessionKind::Transfer) {
@@ -502,17 +517,21 @@ namespace client {
 				.ExitDistance = 20,
 				.CapacityBytes = static_cast<uint64_t>(Settings.PortalReadinessBudgetBytes)
 			});
-			if (PortalApproach && PortalApproach->World.IsValid() && PortalApproach->Connection &&
-				PortalApproach->Content && PortalApproachMatchesTransfer(PortalApproach->Route, message)) {
+			const auto held = std::ranges::find_if(PortalCopies, [&](const auto &copy) {
+				return copy->World.IsValid() && copy->Connection && copy->Content &&
+					   PortalApproachMatchesTransfer(copy->Route, message);
+			});
+			if (held != PortalCopies.end()) {
 				// The advisory route proved this endpoint before a receipt existed.
 				// Rebinding its callback is enough to turn the same replica into the
 				// authoritative successor without reopening a socket or reloading content.
-				auto warmed = std::move(PortalApproach);
+				auto warmed = std::move(*held);
+				PortalCopies.erase(held);
 				next.World = warmed->World;
 				next.Socket = std::move(warmed->Socket);
 				next.Connection = std::move(warmed->Connection);
 				next.Content = std::move(warmed->Content);
-				next.ReadinessDistance = warmed->LastDistance;
+				next.ReadinessDistance = std::max(warmed->LastDistance, 0.0f);
 				next.HasReadinessDistance = warmed->HasDistance;
 				if (const auto reservation = PortalPrewarmReservation(Settings))
 					(void)next.Readiness->Reserve(*reservation);
@@ -569,9 +588,10 @@ namespace client {
 						reply.Player == pending.Player)
 						pending.Committed = true;
 				});
-			} else {
-				DropPortalApproach();
 			}
+			DropPortalCopies([&](const PortalCopy &copy) {
+				return copy.Route.Destination == message.Claim.Destination;
+			});
 			return true;
 		}
 		if (!PortalNext || message.Attempt != PortalNext->Offer.Attempt) return false;
@@ -599,24 +619,37 @@ namespace client {
 		return false;
 	}
 
-	void Client::DropPortalApproach() {
-		if (!PortalApproach) return;
-		const auto world = PortalApproach->World;
-		PortalApproach.reset();
-		DropPortalReplica(world);
+	void Client::DropPortalCopies(const std::function<bool(const PortalCopy &)> &over) {
+		for (size_t index = 0; index < PortalCopies.size();) {
+			if (!over(*PortalCopies[index])) {
+				++index;
+				continue;
+			}
+			const auto world = PortalCopies[index]->World;
+			PortalCopies.erase(PortalCopies.begin() + ptrdiff_t(index));
+			DropPortalReplica(world);
+		}
+	}
+
+	const Client::PortalCopy *Client::NearestPortalCopy() const {
+		const PortalCopy *nearest = nullptr;
+		for (const auto &copy : PortalCopies)
+			if (copy->Connection && (!nearest || copy->LastDistance < nearest->LastDistance))
+				nearest = copy.get();
+		return nearest;
 	}
 
 	engine::world::WorldId Client::AdmittedPortalCaptureWorld(double nowSeconds) const {
 		PortalCaptureCandidate approach;
-		if (PortalApproach && PortalApproach->Connection) {
-			const auto &connection = *PortalApproach->Connection;
+		if (const PortalCopy *copy = NearestPortalCopy()) {
+			const auto &connection = *copy->Connection;
 			approach = {
-				PortalApproach->World,
+				copy->World,
 				connection.Admitted(),
 				connection.Joined(),
 				connection.Live(),
 				connection.Rejected(),
-				nowSeconds >= PortalApproach->Deadline
+				nowSeconds >= copy->Deadline
 			};
 		}
 		PortalCaptureCandidate successor;
@@ -651,28 +684,49 @@ namespace client {
 		return Universe_->Find(destination);
 	}
 
-	void Client::PumpPortalApproach(double nowSeconds) {
+	void Client::PumpPortalCopies(double nowSeconds) {
 		using namespace engine;
-		if (!PortalApproach) return;
-		auto &approach = *PortalApproach;
-		if (nowSeconds >= approach.Deadline) {
-			DropPortalApproach();
-			return;
-		}
-		float distance = std::numeric_limits<float>::infinity();
+		if (PortalCopies.empty()) return;
+		ENGINE_PROFILE_CAT("client portal copies", core::ProfileCategory::Portals);
+		// How far each destination's nearest mouth is, from the player or the eye.
+		std::vector<scene::WormholeRoute> routes;
+		std::vector<core::Vector3> places;
 		Universe_->Enter(Replicated, [&](ecs::Store &store) {
-			const auto *player = store.Resource<scene::LocalPlayer>();
-			const auto character = player ? scene::CharacterOf(store, player->Instance) : ecs::NULL_ENTITY;
-			const auto *placement = store.Get<scene::Transform>(character);
-			if (placement) distance = (placement->Frame.Position - approach.Route.Through.Origin).Magnitude();
+			scene::GatherWormholeRoutes(store, routes);
+			const auto place = [&](ecs::Entity entity) {
+				const auto *placement = store.Get<scene::Transform>(entity);
+				if (placement) places.push_back(placement->Frame.Position);
+			};
+			if (const auto *player = store.Resource<scene::LocalPlayer>())
+				place(scene::CharacterOf(store, player->Instance));
+			if (const auto *camera = store.Resource<scene::ActiveCamera>()) place(camera->Entity);
 		});
-		const float limit = approach.Active ? 20.0f : 16.0f;
-		if (distance > limit) {
-			DropPortalApproach();
-			return;
+		std::vector<const PortalCopy *> over;
+		for (const auto &copy : PortalCopies) {
+			float distance = std::numeric_limits<float>::infinity();
+			for (const auto &route : routes) {
+				if (route.DestinationWorld.Text() != copy->Route.Destination) continue;
+				for (const core::Vector3 &place : places)
+					distance =
+						std::min(distance, (route.MouthFrame.Position - place).Magnitude() - route.Reach);
+			}
+			if (!PumpPortalCopy(*copy, distance, nowSeconds)) over.push_back(copy.get());
 		}
+		DropPortalCopies([&](const PortalCopy &copy) { return std::ranges::count(over, &copy) != 0; });
+	}
+
+	bool Client::PumpPortalCopy(PortalCopy &approach, float distance, double nowSeconds) {
+		using namespace engine;
+		if (nowSeconds >= approach.Deadline) return false;
 		approach.LastDistance = distance;
-		approach.HasDistance = true;
+		// The world just entered may not have its mouths yet, and a copy brought
+		// along is kept for them. Its deadline still runs.
+		const float limit =
+			approach.Active ? game::PORTAL_APPROACH_DISTANCE * 1.25f : game::PORTAL_APPROACH_DISTANCE;
+		const bool near = distance <= limit;
+		if (std::isfinite(distance) && !near) return false;
+		if (!near && !approach.World.IsValid()) return true;
+		approach.HasDistance = near;
 		approach.Active = true;
 		if (!approach.World.IsValid()) {
 			world::WorldSettings settings;
@@ -680,8 +734,7 @@ namespace client {
 			settings.TickRate = Settings.TickRate;
 			approach.World = Universe_->Create(settings);
 			if (!approach.World.IsValid()) {
-				DropPortalApproach();
-				return;
+				return false;
 			}
 			Universe_->Enter(approach.World, [&](ecs::Store &store, ecs::Scheduler &systems) {
 				store.SetResource(
@@ -697,8 +750,7 @@ namespace client {
 			});
 			approach.Socket = OpenSocket(1);
 			if (!approach.Socket || !ClientIdentity) {
-				DropPortalApproach();
-				return;
+				return false;
 			}
 			replication::ConnectorSettings connecting;
 			connecting.Prediction.MaximumPending = PortalInputHistory::CAPACITY;
@@ -720,13 +772,16 @@ namespace client {
 			if (!Settings.ContentPublisherKey.empty()) (void)BuildContentClient(*approach.Content);
 			const auto world = approach.World;
 			approach.Connection->OnUserMessage([this, world](std::span<const std::byte> bytes) {
-				if (!PortalApproach || PortalApproach->World != world) return;
+				const auto held = std::ranges::find_if(PortalCopies, [&](const auto &copy) {
+					return copy->World == world;
+				});
+				if (held == PortalCopies.end()) return;
 				game::ContentDirectory directory;
 				if (game::DecodeContentDirectory(bytes, directory)) {
-					AdoptContentDirectory(*PortalApproach->Content, directory);
+					AdoptContentDirectory(*(*held)->Content, directory);
 					return;
 				}
-				if (PortalApproach->Content->Relay) (void)PortalApproach->Content->Relay->Receive(bytes);
+				if ((*held)->Content->Relay) (void)(*held)->Content->Relay->Receive(bytes);
 			});
 		}
 		Universe_->Enter(approach.World, [&](ecs::Store &store) {
@@ -743,7 +798,7 @@ namespace client {
 				approach.Connection->SendUser(game::EncodeViewerLocale(scene::DEFAULT_LOCALE), nowSeconds);
 		// A connector may replace a failed wire during its initial handshake.
 		// Its deadline owns that provisional period; only an exhausted exchange is terminal here.
-		if (approach.Connection->Rejected()) DropPortalApproach();
+		return !approach.Connection->Rejected();
 	}
 
 	void Client::Disconnect() {
@@ -761,7 +816,7 @@ namespace client {
 		using namespace engine;
 		ReconnectAt = 0.0;
 		PendingHandoff.reset();
-		if (Connection == nullptr && !Replicated.IsValid() && !PortalNext && !PortalApproach &&
+		if (Connection == nullptr && !Replicated.IsValid() && !PortalNext && PortalCopies.empty() &&
 			!PortalPrevious)
 			return;
 		const double now = core::Clock::Seconds();
@@ -782,8 +837,9 @@ namespace client {
 			}
 			DropPortalReplica(world);
 		}
-		if (PortalApproach && PortalApproach->Connection) PortalApproach->Connection->Disconnect(now);
-		DropPortalApproach();
+		for (const auto &copy : PortalCopies)
+			if (copy->Connection) copy->Connection->Disconnect(now);
+		DropPortalCopies([](const PortalCopy &) { return true; });
 		if (PortalPrevious && PortalPrevious->Connection) PortalPrevious->Connection->Disconnect(now);
 		DropPortalObservation();
 

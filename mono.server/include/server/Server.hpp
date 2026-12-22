@@ -488,6 +488,11 @@ namespace server {
 		// @since v0.16
 		uint32_t MaximumClients = 64;
 
+		// How many more clients may only look in, from a door in another world.
+		// They hold no player, and are told where this server is only while there
+		// is room, so onlookers never keep a player out.
+		uint32_t MaximumViewers = 64;
+
 		// Make every world this process builds talk on a bus.
 		//
 		// There is no game yet, so there is no traffic. This is the only thing
@@ -1530,8 +1535,8 @@ namespace server {
 			std::vector<std::byte> Answer;
 		};
 		void SendApproachAnswer(PortalApproach &approach, double nowSeconds);
-		// One route per client bounds route discovery and destination prewarm work.
-		std::unordered_map<uint32_t, PortalApproach> PortalApproaches;
+		// The worlds each client may look into, `game::MAX_PORTAL_APPROACHES` at most.
+		std::unordered_map<uint32_t, std::vector<PortalApproach>> PortalApproaches;
 
 		// A player on the way to another server, keyed by claim token.
 		struct TeleportDepartureWait {

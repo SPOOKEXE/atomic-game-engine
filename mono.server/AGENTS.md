@@ -53,8 +53,10 @@ because `replication` may not link `scene`. The rules live in `scene`; this is p
 
 - Input is intent. The client sends direction, jump and its possession revision; a stale revision is refused. It never
   sends a position or a hit result, and shots are cast against the server's current state with no lag compensation.
-- Two limits can turn a player away: `Options::MaximumClients` at the transport and `Players.MaxPlayers` in the world.
-  Keep the warning on the second, or somebody sits connected to a world they can never enter.
+- Two limits can turn a player away: `Options::MaximumClients` when it asks for a player and `Players.MaxPlayers` in the
+  world. Keep the warning on the second, or somebody sits connected to a world they can never enter.
+- The transport holds `MaximumClients + MaximumViewers`. A viewer is a client with no player, looking in through a
+  wormhole in another world, and must never take a player's place.
 
 ## Transport
 

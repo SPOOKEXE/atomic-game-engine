@@ -92,6 +92,9 @@ namespace client {
 		if (PortalPrevious) PumpContent(*PortalPrevious->Content, std::span(&PortalPrevious->World, 1));
 		if (PortalNext && PortalNext->Content && PortalNext->World.IsValid())
 			PumpContent(*PortalNext->Content, std::span(&PortalNext->World, 1));
+		for (const auto &copy : PortalCopies)
+			if (copy->Content && copy->World.IsValid())
+				PumpContent(*copy->Content, std::span(&copy->World, 1));
 	}
 
 	bool Client::BuildContentClient(ContentSession &content) {

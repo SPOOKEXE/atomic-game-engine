@@ -66,6 +66,11 @@ namespace server {
 				built.Integer(
 					"server.max-clients", defaults.MaximumClients, "The hard cap on connected clients"
 				);
+				built.Integer(
+					"server.max-viewers",
+					defaults.MaximumViewers,
+					"How many more may look in through a wormhole in another world"
+				);
 				built.Boolean(
 					"server.advertise", defaults.Advertise, "Announce this server on the local subnet"
 				);
@@ -318,6 +323,7 @@ namespace server {
 		options.Listening = Flag("server.listen").Boolean();
 		options.ListenPort = static_cast<uint16_t>(Flag("server.listen-port").Integer());
 		options.MaximumClients = static_cast<uint32_t>(Flag("server.max-clients").Integer());
+		options.MaximumViewers = static_cast<uint32_t>(Flag("server.max-viewers").Integer());
 		options.Advertise = Flag("server.advertise").Boolean();
 		options.SessionName = std::string(Flag("server.session-name").Text());
 		options.SessionSecret = std::string(Flag("server.session-key").Text());

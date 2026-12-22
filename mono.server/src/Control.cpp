@@ -94,6 +94,7 @@ namespace server {
 							 {"endpoint", clients == nullptr ? std::string() : bound.Text()},
 							 {"clients", clients == nullptr ? size_t(0) : clients->Count()},
 							 {"maximumClients", host->Settings.MaximumClients},
+							 {"maximumViewers", host->Settings.MaximumViewers},
 							 {"advertised", host->Settings.Advertise},
 						 }},
 						{"universe", json{{"worlds", std::move(worlds)}, {"count", host->Worlds().Count()}}},

@@ -215,6 +215,9 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("listen", "PORT", "Serve the world to clients on this UDP port (0 for ephemeral)");
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
+	arguments.Value(
+		"max-viewers", "N", "How many more may look in through a wormhole in another world (default 64)"
+	);
 	arguments.Flag("advertise", "Announce this server on the local subnet so clients can find it");
 	arguments.Value("session-name", "NAME", "What to call this session in somebody's browser");
 	arguments.Value(
@@ -515,6 +518,8 @@ int main(int argc, char **argv) {
 
 	options.MaximumClients =
 		static_cast<uint32_t>(arguments.GetInteger("max-clients", options.MaximumClients));
+	options.MaximumViewers =
+		static_cast<uint32_t>(arguments.GetInteger("max-viewers", options.MaximumViewers));
 
 	options.Advertise = options.Advertise || arguments.Has("advertise");
 	if (auto name = arguments.Get("session-name")) {

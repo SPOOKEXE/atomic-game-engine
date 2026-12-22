@@ -482,7 +482,10 @@ namespace client {
 		void ReceiveServerMessage(std::span<const std::byte> message);
 		bool ReceivePortalSession(const engine::game::PortalSessionMessage &message);
 		void PumpPortalSuccessor(double nowSeconds, bool presentationReady);
-		void PumpPortalApproach(double nowSeconds);
+		struct PortalCopy;
+		void PumpPortalCopies(double nowSeconds);
+		// Pumps one copy. False when it is over and must be dropped.
+		bool PumpPortalCopy(PortalCopy &copy, float distance, double nowSeconds);
 		bool PortalSuccessorDrawable();
 		void PumpPortalObservation(double nowSeconds);
 		void DropPortalObservation();
@@ -517,7 +520,10 @@ namespace client {
 			bool primaryPresented = false
 		);
 		void DropPortalReplica(engine::world::WorldId world);
-		void DropPortalApproach();
+		// Drops the copies `over` picks, with their worlds.
+		void DropPortalCopies(const std::function<bool(const PortalCopy &)> &over);
+		// The nearest copy still being looked at, or null.
+		const PortalCopy *NearestPortalCopy() const;
 
 		// Copies this frame's keyboard and pointer onto a world's `InputState`.
 		//
@@ -1071,7 +1077,7 @@ namespace client {
 			bool Refused = false;
 			std::string Failure;
 		};
-		struct PortalApproachReplica {
+		struct PortalCopy {
 			engine::game::PortalSessionMessage Route;
 			engine::net::Endpoint Endpoint;
 			engine::world::WorldId World;
@@ -1086,7 +1092,9 @@ namespace client {
 			// otherwise hold the join for.
 			bool Greeted = false;
 		};
-		std::unique_ptr<PortalApproachReplica> PortalApproach;
+		// Worlds behind the wormholes near the player, held before anybody goes
+		// through: one a destination, for the doors to show and a crossing to adopt.
+		std::vector<std::unique_ptr<PortalCopy>> PortalCopies;
 		struct PortalObservation {
 			PortalWorldView View;
 			engine::world::WorldId World;

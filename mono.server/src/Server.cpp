@@ -1043,7 +1043,9 @@ namespace server {
 				 "--transport",
 				 engine::net::Describe(Settings.Transport),
 				 "--max-clients",
-				 std::to_string(Settings.MaximumClients)}
+				 std::to_string(Settings.MaximumClients),
+				 "--max-viewers",
+				 std::to_string(Settings.MaximumViewers)}
 			);
 		}
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
@@ -1985,7 +1987,7 @@ namespace server {
 		// yes to that.
 		engine::replication::ListenerSettings streaming;
 		streaming.Authority.Audit.Enabled = true;
-		streaming.MaximumClients = Settings.MaximumClients;
+		streaming.MaximumClients = size_t(Settings.MaximumClients) + Settings.MaximumViewers;
 
 		// **The identity is read before the listener rather than after it**, and
 		// under QUIC it has to be: the seed is the TLS one, so it is part of how
@@ -2296,6 +2298,11 @@ namespace server {
 					return;
 				}
 
+				if (Players.size() >= Settings.MaximumClients) {
+					response.Diagnostic = "the server is full";
+					return;
+				}
+
 				// A service-free world cannot admit a player. It may be intentionally
 				// hosted for simulation, so absence of `Players` is not warned here.
 				if (engine::scene::PlayersOf(store) == engine::ecs::NULL_ENTITY) {
@@ -2524,10 +2531,11 @@ namespace server {
 				});
 				PortalDepartures.erase(departure);
 			}
-			const auto approach = PortalApproaches.find(client.Index);
-			if (approach != PortalApproaches.end() && approach->second.Client == client) {
-				PortalApproaches.erase(approach);
-			}
+			const auto approaches = PortalApproaches.find(client.Index);
+			if (approaches != PortalApproaches.end())
+				std::erase_if(approaches->second, [client](const PortalApproach &approach) {
+					return approach.Client == client;
+				});
 			PortalLeases.Drop((uint64_t(client.Generation) << 32) | (uint64_t(client.Index) + 1));
 			const auto reply = AdmissionReplies.find(client.Index);
 			if (reply != AdmissionReplies.end() && reply->second.Client == client) {
@@ -3298,49 +3306,50 @@ namespace server {
 			const replication::ClientId client{index, player.Generation};
 			core::Vector3 eye;
 			if (!ViewpointOf(client, eye)) continue;
-			const std::optional<ApproachCrossing> crossing = NearestApproach(eye, source, mouths);
-			if (!crossing) {
-				PortalApproaches.erase(index);
-				continue;
-			}
-			const std::string &route = crossing->Route;
-			const std::string &destinationWorld = crossing->Destination;
-			const scene::PortalTransform &through = crossing->Through;
-			auto current = PortalApproaches.find(index);
-			if (current != PortalApproaches.end() &&
-				(current->second.Client != client || current->second.Request.Seam != route ||
-				 current->second.Request.Destination != destinationWorld)) {
-				PortalApproaches.erase(current);
-				current = PortalApproaches.end();
-			}
-			if (current == PortalApproaches.end()) {
-				if (NextPortalAttempt == std::numeric_limits<uint64_t>::max()) continue;
+			const std::vector<ApproachCrossing> crossings = NearestApproaches(eye, source, mouths);
+			std::vector<PortalApproach> &approaches = PortalApproaches[index];
+			// Where the player walks from one of two mouths to one world to the
+			// other, the route already answered still leads there.
+			std::erase_if(approaches, [&](const PortalApproach &approach) {
+				return approach.Client != client ||
+					   std::ranges::none_of(crossings, [&](const ApproachCrossing &crossing) {
+						   return crossing.Destination == approach.Request.Destination;
+					   });
+			});
+			for (const ApproachCrossing &crossing : crossings) {
+				if (std::ranges::any_of(approaches, [&](const PortalApproach &approach) {
+						return approach.Request.Destination == crossing.Destination;
+					}))
+					continue;
+				if (NextPortalAttempt == std::numeric_limits<uint64_t>::max()) break;
 				PortalApproach approach;
 				approach.Client = client;
 				approach.Request.Kind = game::PortalSessionKind::Approach;
 				approach.Request.Attempt = NextPortalAttempt++;
 				approach.Request.World = source;
-				approach.Request.Destination = destinationWorld;
-				approach.Request.Seam = route;
-				approach.Request.Through = through;
+				approach.Request.Destination = crossing.Destination;
+				approach.Request.Seam = crossing.Route;
+				approach.Request.Through = crossing.Through;
 				approach.Request.Identity = Identity->Public();
-				current = PortalApproaches.emplace(index, std::move(approach)).first;
+				approaches.push_back(std::move(approach));
 			}
-			auto &approach = current->second;
-			SendApproachAnswer(approach, nowSeconds);
-			const auto destination = Worlds().Find(core::Name(approach.Request.Destination));
-			const auto endpoint = Worlds().LookupPresentation(destination, "portal-sessions");
-			if (endpoint.Generation == 0 || nowSeconds < approach.RetryAt) continue;
-			if (Worlds().SendPresentation(
-					PrimaryWorld,
-					PortalSessionEndpoint,
-					endpoint,
-					approach.Request.Attempt,
-					game::EncodePortalSession(approach.Request)
-				) == world::PresentationStatus::Ok) {
-				approach.Destination = endpoint;
-				approach.RetryAt = nowSeconds + 2.0;
+			for (PortalApproach &approach : approaches) {
+				SendApproachAnswer(approach, nowSeconds);
+				const auto destination = Worlds().Find(core::Name(approach.Request.Destination));
+				const auto endpoint = Worlds().LookupPresentation(destination, "portal-sessions");
+				if (endpoint.Generation == 0 || nowSeconds < approach.RetryAt) continue;
+				if (Worlds().SendPresentation(
+						PrimaryWorld,
+						PortalSessionEndpoint,
+						endpoint,
+						approach.Request.Attempt,
+						game::EncodePortalSession(approach.Request)
+					) == world::PresentationStatus::Ok) {
+					approach.Destination = endpoint;
+					approach.RetryAt = nowSeconds + 2.0;
+				}
 			}
+			if (approaches.empty()) PortalApproaches.erase(index);
 		}
 	}
 
@@ -3855,16 +3864,19 @@ namespace server {
 				continue;
 			}
 			if (request.Kind == game::PortalSessionKind::Approach) {
-				for (auto &[index, approach] : PortalApproaches) {
-					if (approach.Request.Attempt != request.Attempt || approach.Destination != message.From ||
-						request.World != approach.Request.World ||
-						request.Destination != approach.Request.Destination ||
-						request.Seam != approach.Request.Seam || request.Port == 0)
-						continue;
+				for (auto &[index, approaches] : PortalApproaches) {
+					const auto asked = std::ranges::find_if(approaches, [&](const PortalApproach &approach) {
+						return approach.Request.Attempt == request.Attempt &&
+							   approach.Destination == message.From &&
+							   request.World == approach.Request.World &&
+							   request.Destination == approach.Request.Destination &&
+							   request.Seam == approach.Request.Seam && request.Port != 0;
+					});
+					if (asked == approaches.end()) continue;
 					auto forward = request;
 					forward.Address = ForwardedAddress(request.Address);
-					approach.Answer = game::EncodePortalSession(forward);
-					SendApproachAnswer(approach, nowSeconds);
+					asked->Answer = game::EncodePortalSession(forward);
+					SendApproachAnswer(*asked, nowSeconds);
 					break;
 				}
 				if (request.Port != 0) continue;
@@ -3873,6 +3885,10 @@ namespace server {
 				game::PortalSessionMessage response = request;
 				response.Port = ListeningOn().Port;
 				if (!Identity || response.Port == 0) continue;
+				// One already looking in asks again too, and keeps its answer: its
+				// route only has to outlive a full house.
+				const size_t viewers = Replication->Count() - std::min(Replication->Count(), Players.size());
+				if (viewers >= Settings.MaximumViewers) continue;
 				response.Address = PublicAddress;
 				response.Identity = Identity->Public();
 				(void)Worlds().SendPresentation(
@@ -3896,7 +3912,10 @@ namespace server {
 			response.Kind = game::PortalSessionKind::Refused;
 			response.Attempt = request.Attempt;
 			response.Diagnostic = "destination player transfer is unavailable";
-			if (Identity) {
+			const bool full = Players.size() >= Settings.MaximumClients &&
+							  !PortalLeases.Adopted(request.Claim, request.Identity, nowSeconds);
+			if (full) response.Diagnostic = "destination is full";
+			if (Identity && !full) {
 				uint64_t incarnation = 0;
 				Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
 					incarnation = script::PortalTransferIncarnation(store);

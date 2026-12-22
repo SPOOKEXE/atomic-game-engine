@@ -2809,7 +2809,7 @@ namespace client {
 
 		Connection->Advance(nowSeconds);
 		PumpPortalSuccessor(nowSeconds, presentationReady);
-		PumpPortalApproach(nowSeconds);
+		PumpPortalCopies(nowSeconds);
 
 		// **A lost session is released here, not left frozen.** A presentation
 		// host is the exception: `PumpPresentationHost` ends that process on loss.

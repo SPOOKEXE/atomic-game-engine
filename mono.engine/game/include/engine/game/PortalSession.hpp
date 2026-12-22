@@ -47,6 +47,13 @@ namespace engine::game {
 		Approach
 	};
 
+	// How near a wormhole's lens sphere a player must be for the world behind it
+	// to be opened to them, so its door shows that world and a crossing finds it
+	// ready.
+	inline constexpr float PORTAL_APPROACH_DISTANCE = 64.0f;
+	// The most worlds opened to one player at once.
+	inline constexpr size_t MAX_PORTAL_APPROACHES = 3;
+
 	// One bounded application message, carried inside the authenticated play
 	// connection or an authenticated world-bus envelope. Attempt correlates
 	// responses with one connection attempt; it is not an entity identifier.

@@ -1582,6 +1582,76 @@ TEST_CASE(
 	host.Shutdown();
 }
 
+// One place to play and one to look in: whoever came first to look does not hold
+// the player's place, and may not take one when there is none.
+TEST_CASE("a client that only looks in takes no player's place", "[server][portal-session][viewers]") {
+	using namespace engine;
+	auto options = Headless(0, 1);
+	options.Listening = true;
+	options.Transport = net::WireMode::Datagram;
+	options.MaximumClients = 1;
+	options.MaximumViewers = 1;
+	server::Server host;
+	REQUIRE(host.Initialise(options));
+
+	struct Visitor {
+		std::unique_ptr<net::Transport> Socket = net::MakeUdpTransport(0);
+		std::unique_ptr<replication::Connector> Client;
+		Store Replica{"viewer"};
+		std::vector<game::PortalSessionMessage> Replies;
+	};
+	std::array<Visitor, 3> visitors;
+	const auto poll = [&](int ticks) {
+		for (int tick = 0; tick < ticks; tick++) {
+			const double now = core::Clock::Seconds();
+			for (Visitor &visitor : visitors) {
+				if (!visitor.Client) continue;
+				visitor.Client->Poll(visitor.Replica, now);
+				visitor.Client->Advance(now);
+			}
+			host.Clients()->Poll(now);
+			host.Clients()->Advance(now);
+			host.Clients()->Flush(now);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	};
+	const auto join = [&](Visitor &visitor) {
+		replication::ConnectorSettings settings;
+		settings.Advertised = net::WireMode::Datagram;
+		visitor.Client = std::make_unique<replication::Connector>(
+			*visitor.Socket,
+			net::Endpoint::LoopbackIPv4(host.ListeningOn().Port),
+			core::Clock::Seconds(),
+			settings
+		);
+		visitor.Client->OnUserMessage([&visitor](std::span<const std::byte> bytes) {
+			game::PortalSessionMessage reply;
+			if (game::DecodePortalSession(bytes, reply)) visitor.Replies.push_back(std::move(reply));
+		});
+		poll(100);
+		return visitor.Client->Admitted();
+	};
+	const auto ask = [&](Visitor &visitor) {
+		game::PortalSessionMessage fresh;
+		fresh.Attempt = 1;
+		REQUIRE(visitor.Client->SendUser(game::EncodePortalSession(fresh), core::Clock::Seconds()));
+		poll(20);
+		REQUIRE(visitor.Replies.size() == 1);
+		return visitor.Replies.front();
+	};
+
+	auto &[looking, playing, late] = visitors;
+	REQUIRE(join(looking));
+	REQUIRE(join(playing));
+	CHECK(ask(playing).Kind == game::PortalSessionKind::Ready);
+
+	const game::PortalSessionMessage refused = ask(looking);
+	CHECK(refused.Kind == game::PortalSessionKind::Refused);
+	CHECK(refused.Diagnostic == "the server is full");
+	CHECK_FALSE(join(late));
+	host.Shutdown();
+}
+
 TEST_CASE(
 	"source portal admission holds the rig until client acceptance",
 	"[slow][server][portal-session][source-lease]"
