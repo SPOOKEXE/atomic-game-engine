@@ -166,6 +166,26 @@ The build cannot refuse most of these, so they are conventions.
 - Zero `SurfaceBounces` means the world has no opinion.
 - `FogEffect` is the one linear fog; `Atmosphere` is scattering.
 
+## Surface masks
+
+The guide is [SURFACE_MASKS.md](../../docs/engine/SURFACE_MASKS.md).
+
+- Paint is `max`, erase is `min`. An edit whose result depends on the order or
+  the spacing of its stamps breaks replay and two people painting at once.
+- A tile's key means a place only with the `CellSize` and `PaintedSize` beside
+  it. Hand the masks along with a key, never the key alone.
+- `Keys` ascend, `Tiles` match them and no tile is bare. `SurfaceMaskCodec` refuses
+  bytes that break this, so nothing past it checks again. It reads saves, replicas
+  and clipboards: run `just surface-mask-fuzz` after a change to it.
+- A generated terrain chunk holds nothing. `MaskHolderOf` gives `Workspace.Terrain`.
+- `ScatterMask` may read only the seed, whole grid cells and the painted shapes.
+  An entity id, a visiting order or the asked box in a point's place breaks the
+  seam between two regions. The box only decides which points are given.
+- `REACH` in `SurfaceMaskScatter.cpp` covers every round. More rounds need more
+  reach, or a point depends on which box asked.
+- A replica adopts rows and writes none, so changes are found by revision
+  (`TakeMaskChanges`), never by a log beside the writes.
+
 ## Wire
 
 - `Wire.hpp`'s error depends on the extent it covers. State a bound only with a
