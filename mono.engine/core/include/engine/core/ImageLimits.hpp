@@ -4,8 +4,8 @@
 //
 // One place, because files, network content, script-made images and video frames
 // reach the GPU through modules that do not see each other. Render targets,
-// shadow maps, character skin bakes and image graph outputs are sized by the
-// engine and are not held to these numbers.
+// shadow maps, character skin bakes and offline image graph bakes are sized by
+// the engine or its user and are not held to these numbers.
 //
 // @tier L0 · shared
 

@@ -46,7 +46,15 @@ namespace engine::imagegraph {
 	// same world, read as a source. Script documents may chain graphs this way; signed
 	// content may not, since an instance key means nothing outside its world.
 	bool IsInstanceSource(std::string_view path);
+	// Whether a resolved graph is small enough to run in a game: `MAXIMUM_GAME_IMAGE_SIDE` a
+	// side and `Limits::MaximumRuntimeLiveBytes` live, where an offline bake may use the full
+	// `Limits`. Check after ResolveInputs, because a live input can raise a size. A source
+	// counts as nothing here: its pixels were bounded when it was loaded.
+	//
+	// @since v0.28
+	bool FitsRuntime(const Document &, const Plan &, Diagnostic &);
 	// Exact runtime texture names or world-local editable references supplied by live controls.
+	// Also refuses what `FitsRuntime` refuses.
 	// No host-relative rewrite is allowed after signed content admission.
 	// Empty selection validates every declared source. Otherwise only the union
 	// of the selected output dependency cones is demanded by the host.

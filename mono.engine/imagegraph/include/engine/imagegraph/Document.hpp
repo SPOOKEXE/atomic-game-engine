@@ -43,6 +43,8 @@ namespace engine::imagegraph {
 		// Largest pixel storage live at once in one evaluation, freeing each image after
 		// its last reader. Wide intermediates count eight bytes per pixel.
 		static constexpr size_t MaximumLiveBytes = size_t(8192) * 1024 * 1024;
+		// The same for a graph a game runs, whose author the player did not choose.
+		static constexpr size_t MaximumRuntimeLiveBytes = size_t(1024) * 1024 * 1024;
 		// Largest total pixel work for one selected output: 1024 passes over an
 		// 8192 x 8192 tile. GPU hosts spread it over frames.
 		static constexpr uint64_t MaximumPixelWork = uint64_t(64) * 1024 * 1024 * 1024;

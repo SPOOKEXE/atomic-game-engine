@@ -186,7 +186,8 @@ namespace engine::script {
 			imagegraph::Document resolved;
 			imagegraph::Plan plan;
 			if (!imagegraph::ResolveInputs(authored, inputs, resolved, diagnostic) ||
-				!imagegraph::Compile(resolved, plan, diagnostic))
+				!imagegraph::Compile(resolved, plan, diagnostic) ||
+				!imagegraph::FitsRuntime(resolved, plan, diagnostic))
 				return false;
 			const std::string selected(output.empty() ? graph->Output.Text() : output);
 			return imagegraph::EvaluateWith(
