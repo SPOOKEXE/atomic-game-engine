@@ -356,7 +356,7 @@ TEST_CASE("a handshake completes across a lossy link", "[net][quic][connection]"
 	// `LossyTransport` is how the hand-rolled stack was proved and is how this
 	// one is. The seed makes the failure reproducible from the file alone.
 	LossSettings loss;
-	loss.LossChance = 0.2f;
+	loss.Inbound.LossChance = 0.2f;
 	loss.Seed = 7;
 
 	Fixture fixture(loss, loss);

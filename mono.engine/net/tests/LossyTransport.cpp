@@ -25,6 +25,7 @@
 
 TEST_SUITE_ID("engine.net.lossytransport")
 TEST_DEPENDS("engine.net.transport")
+TEST_DEPENDS("engine.net.conditions")
 
 using engine::net::Endpoint;
 using engine::net::LossSettings;
@@ -156,7 +157,7 @@ TEST_CASE("a seeded loss is the same loss twice", "[net][transport][lossy]") {
 	// being read at all rather than the answer being fixed.
 	const auto run = [](uint32_t seed) {
 		LossSettings settings;
-		settings.LossChance = 0.5f;
+		settings.Inbound.LossChance = 0.5f;
 		settings.Seed = seed;
 
 		Link link(settings);
@@ -292,7 +293,7 @@ namespace lossy_test {
 TEST_CASE("a delayed datagram waits out its delay", "[net][transport][lossy]") {
 	ManualSeconds = 10.0;
 	LossSettings settings;
-	settings.DelaySeconds = 0.150;
+	settings.Inbound.LatencySeconds = 0.150;
 	settings.Now = ManualNow;
 
 	Link link(settings);
@@ -310,8 +311,8 @@ TEST_CASE("seeded jitter reorders without losing and repeats under one seed", "[
 	const auto run = [] {
 		ManualSeconds = 0.0;
 		LossSettings settings;
-		settings.DelaySeconds = 0.050;
-		settings.JitterSeconds = 0.030;
+		settings.Inbound.LatencySeconds = 0.050;
+		settings.Inbound.JitterSeconds = 0.030;
 		settings.Seed = 7;
 		settings.Now = ManualNow;
 		Link link(settings);
@@ -337,8 +338,8 @@ TEST_CASE("seeded jitter reorders without losing and repeats under one seed", "[
 TEST_CASE("seeded duplicate and reorder chances repeat under one seed", "[net][transport][lossy]") {
 	const auto run = [] {
 		LossSettings settings;
-		settings.DuplicateChance = 0.2f;
-		settings.ReorderChance = 0.2f;
+		settings.Inbound.DuplicateChance = 0.2f;
+		settings.Inbound.ReorderChance = 0.2f;
 		settings.Seed = 11;
 		Link link(settings);
 		for (const std::string &text : Numbered(60))
@@ -353,4 +354,110 @@ TEST_CASE("seeded duplicate and reorder chances repeat under one seed", "[net][t
 	CHECK(first == run());
 	for (const std::string &text : Numbered(60))
 		CHECK(std::find(first.begin(), first.end(), text) != first.end());
+}
+
+TEST_CASE("one wrapped end is a whole link with two directions", "[net][transport][lossy]") {
+	ManualSeconds = 0.0;
+	std::vector<std::unique_ptr<Transport>> ends = MakeLoopbackTransport(2);
+	const std::unique_ptr<Transport> server = std::move(ends[0]);
+
+	engine::net::NetworkProfile profile;
+	profile.Up.LatencySeconds = 0.100;
+	profile.Down.LatencySeconds = 0.020;
+	LossSettings settings = engine::net::SettingsFor(profile, engine::net::LinkEnd::Client, 5);
+	settings.Now = ManualNow;
+	LossyTransport client(std::move(ends[1]), settings);
+
+	std::vector<std::byte> datagram;
+	REQUIRE(client.Send(server->Local(), Bytes("up")) == TransportStatus::Ok);
+	REQUIRE(server->Send(client.Local(), Bytes("down")) == TransportStatus::Ok);
+	CHECK(server->Receive(datagram).Status == TransportStatus::Empty);
+	CHECK(client.Receive(datagram).Status == TransportStatus::Empty);
+	CHECK(client.OutboundStats().Waiting == 1);
+	CHECK(client.Stats().Waiting == 1);
+
+	ManualSeconds = 0.021;
+	CHECK(client.Receive(datagram).Status == TransportStatus::Ok);
+	CHECK(datagram == Bytes("down"));
+	CHECK(server->Receive(datagram).Status == TransportStatus::Empty);
+
+	// What is due on the way out goes at the next poll.
+	ManualSeconds = 0.101;
+	CHECK(client.Receive(datagram).Status == TransportStatus::Empty);
+	CHECK(server->Receive(datagram).Status == TransportStatus::Ok);
+	CHECK(datagram == Bytes("up"));
+
+	// The caller's mistakes are still answered, delayed link or not.
+	CHECK(client.Send(Endpoint{}, Bytes("nowhere")) == TransportStatus::Unreachable);
+	const std::vector<std::byte> large(Transport::MAXIMUM_DATAGRAM_BYTES + 1);
+	CHECK(client.Send(server->Local(), large) == TransportStatus::TooLarge);
+
+	// A goodbye had left when the socket closed.
+	REQUIRE(client.Send(server->Local(), Bytes("goodbye")) == TransportStatus::Ok);
+	client.Close();
+	CHECK(server->Receive(datagram).Status == TransportStatus::Ok);
+	CHECK(datagram == Bytes("goodbye"));
+	CHECK(client.Send(server->Local(), Bytes("after")) == TransportStatus::Closed);
+}
+
+TEST_CASE("each peer of a server has a link of its own", "[net][transport][lossy]") {
+	ManualSeconds = 0.0;
+	std::vector<std::unique_ptr<Transport>> ends = MakeLoopbackTransport(3);
+	LossSettings settings;
+	settings.Now = ManualNow;
+	settings.Outbound = {.BytesPerSecond = 1000.0, .QueueBytes = 1000};
+	const Endpoint first = ends[1]->Local();
+	const Endpoint second = ends[2]->Local();
+	LossyTransport server(std::move(ends[0]), settings);
+
+	// The first peer's queue is full and the second has not noticed.
+	const std::vector<std::byte> block(500);
+	for (int index = 0; index < 4; index++)
+		REQUIRE(server.Send(first, block) == TransportStatus::Ok);
+	CHECK(server.OutboundStats().DroppedInQueue == 2);
+	REQUIRE(server.Send(second, block) == TransportStatus::Ok);
+	CHECK(server.OutboundStats().DroppedInQueue == 2);
+
+	std::vector<std::byte> datagram;
+	const auto arrived = [&](Transport &at) {
+		size_t count = 0;
+		while (at.Receive(datagram).Status == TransportStatus::Ok)
+			count++;
+		return count;
+	};
+	ManualSeconds = 0.5;
+	CHECK(server.Receive(datagram).Status == TransportStatus::Empty);
+	CHECK(arrived(*ends[1]) == 1);
+	CHECK(arrived(*ends[2]) == 1);
+	ManualSeconds = 1.0;
+	CHECK(server.Receive(datagram).Status == TransportStatus::Empty);
+	CHECK(arrived(*ends[1]) == 1);
+}
+
+TEST_CASE("conditions changed part way through give the same run again", "[net][transport][lossy]") {
+	const auto run = [] {
+		ManualSeconds = 0.0;
+		LossSettings settings;
+		settings.Seed = 9;
+		settings.Now = ManualNow;
+		Link link(settings);
+		std::vector<std::string> heard;
+		for (int index = 0; index < 400; index++) {
+			ManualSeconds = index * 0.01;
+			if (index == 100)
+				link.Receiver->SetProfile(engine::net::PresetProfiles()[4], engine::net::LinkEnd::Client);
+			if (index == 300) link.Receiver->SetConditions({}, {});
+			if (index == 350) link.Receiver->Interrupt(0.1);
+			link.Say(std::to_string(index));
+			for (std::string &text : link.Heard())
+				heard.push_back(std::move(text));
+		}
+		CHECK(link.Receiver->Stats().DroppedInterrupted == 10);
+		CHECK(link.Receiver->Stats().Dropped > 10);
+		return heard;
+	};
+	const std::vector<std::string> first = run();
+	CHECK(first == run());
+	// Nothing was touched before the change.
+	CHECK(std::vector(first.begin(), first.begin() + 100) == Numbered(100));
 }

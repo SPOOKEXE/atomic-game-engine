@@ -163,6 +163,14 @@ namespace engine::net::quic {
 		// is control traffic and goes out ahead of unreliable messages; a bulk
 		// channel takes turns with them instead. Zero makes every channel control.
 		uint16_t BulkChannels = 0;
+
+		// Seeds the transport's own scheduling draws: which packet numbers it
+		// skips and when it probes for more bandwidth. Zero, the default, draws
+		// them from the operating system. A lab sets it so that a run on a
+		// virtual clock repeats. Keys, connection ids and tokens never use it.
+		//
+		// @since v0.28
+		uint32_t ScheduleSeed = 0;
 	};
 
 	// What arrived from the peer.
@@ -437,11 +445,30 @@ namespace engine::net::quic {
 			// measure.
 			double RoundTripMilliseconds = 0.0;
 
+			// How much the round trip moves about, and the least it has been.
+			// Zero means unknown.
+			//
+			// @since v0.28
+			//@{
+			double RoundTripVarianceMilliseconds = 0.0;
+			double LeastRoundTripMilliseconds = 0.0;
+			//@}
+
 			// The congestion window ngtcp2 is pacing against, in bytes.
 			uint64_t CongestionWindow = 0;
 
 			// Packets the loss detector gave up on.
 			uint64_t PacketsLost = 0;
+
+			// QUIC packets both ways and their bytes, without the UDP header.
+			// `Received` leaves out what would not decrypt.
+			//
+			// @since v0.28
+			//@{
+			uint64_t Received = 0;
+			uint64_t BytesSent = 0;
+			uint64_t BytesReceived = 0;
+			//@}
 		};
 
 		// What this connection has done.

@@ -34,6 +34,7 @@
 //
 // @tier L12 · shared
 
+#include <engine/net/ConnectionStats.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/net/Wire.hpp>
 
@@ -122,6 +123,12 @@ namespace engine::replication {
 		//
 		// @return The estimate in milliseconds. Zero means unknown, not instant.
 		virtual float RoundTripMilliseconds() const = 0;
+
+		// The counters of the connection underneath, in one form for both wires.
+		//
+		// @return The statistics.
+		// @since v0.28
+		virtual net::ConnectionStats LinkStats() const = 0;
 
 		// How many bytes this session will carry this tick.
 		//

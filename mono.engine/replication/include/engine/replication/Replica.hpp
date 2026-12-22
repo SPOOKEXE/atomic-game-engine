@@ -234,6 +234,11 @@ namespace engine::replication {
 			// Deltas applied.
 			uint64_t Deltas = 0;
 
+			// Component rows those deltas carried, pose lane included.
+			//
+			// @since v0.28
+			uint64_t Rows = 0;
+
 			// Deltas applied in part, because a value named a row this client
 			// does not hold yet.
 			//

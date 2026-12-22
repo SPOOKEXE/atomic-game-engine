@@ -392,6 +392,8 @@ namespace engine::replication {
 		const bool complete = Count(delta, whole);
 
 		Stats_.Deltas++;
+		for (const auto &component : delta.Components)
+			Stats_.Rows += component.Entities.size();
 
 		TakeRows(delta);
 

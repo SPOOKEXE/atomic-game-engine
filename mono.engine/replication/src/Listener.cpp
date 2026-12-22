@@ -218,7 +218,7 @@ namespace engine::replication {
 			User payload;
 			payload.Bytes.assign(message.begin(), message.end());
 			WriteMessage(writer, payload);
-			return peer.Wire->Send(writer.Bytes(), nowSeconds);
+			return peer.Send(writer.Bytes(), nowSeconds);
 		}
 		return false;
 	}
@@ -247,7 +247,7 @@ namespace engine::replication {
 			if (peer.Wire == nullptr || peer.Client == except) {
 				continue;
 			}
-			if (peer.Wire->Send(writer.Bytes(), nowSeconds)) {
+			if (peer.Send(writer.Bytes(), nowSeconds)) {
 				taken++;
 			}
 		}
@@ -298,7 +298,7 @@ namespace engine::replication {
 					*receipt = {world, entity, 0};
 				}
 			}
-			if (peer.Wire->Send(writer.Bytes(), nowSeconds)) {
+			if (peer.Send(writer.Bytes(), nowSeconds)) {
 				if (receipt) *receipt = {world, entity, publication};
 			} else {
 				accepted = false;
@@ -519,6 +519,7 @@ namespace engine::replication {
 
 	void Listener::Deliver(Peer &peer) {
 		for (const std::vector<std::byte> &message : peer.Wire->Inbound()) {
+			peer.Received.Count(message);
 			// **Routed before the authority sees it.** A user message is
 			// not this module's, and handing one to `Authority::Receive`
 			// parses fine and then falls off the end of its switch - so the
@@ -695,6 +696,7 @@ namespace engine::replication {
 
 	void Listener::Publish(ecs::Store &store, uint64_t tick, double nowSeconds) {
 		Authority_.Publish(store, tick);
+		Offered += Authority_.Stats().Offered;
 
 		// **One span for every peer's sending rather than one per peer.**
 		// `FrameGraph::MAXIMUM_SPANS` is 4096 and a span per client would spend
@@ -730,7 +732,7 @@ namespace engine::replication {
 
 			const std::span<const std::vector<std::byte>> messages = Authority_.Outgoing(peer.Client);
 			for (size_t index = 0; index < messages.size(); index++) {
-				if (peer.Wire->Send(messages[index], nowSeconds)) {
+				if (peer.Send(messages[index], nowSeconds)) {
 					continue;
 				}
 
@@ -738,6 +740,20 @@ namespace engine::replication {
 			}
 			peer.Wire->Flush(nowSeconds);
 		}
+	}
+
+	bool Listener::Peer::Send(std::span<const std::byte> message, double nowSeconds) {
+		if (!Wire->Send(message, nowSeconds)) return false;
+		Sent.Count(message);
+		return true;
+	}
+
+	std::vector<Listener::ClientLink> Listener::Links() const {
+		std::vector<ClientLink> links;
+		links.reserve(Peers.size());
+		for (const Peer &peer : Peers)
+			links.push_back({peer.Client, peer.Where, peer.Wire->LinkStats(), peer.Sent, peer.Received});
+		return links;
 	}
 
 	size_t Listener::Carrying() const {

@@ -229,6 +229,29 @@ namespace engine::replication {
 		return static_cast<float>(Connection_->Stats().RoundTripMilliseconds);
 	}
 
+	net::ConnectionStats QuicSession::LinkStats() const {
+		const net::quic::Connection::Statistics stats = Connection_->Stats();
+		net::ConnectionStats out;
+		out.BytesSent = stats.BytesSent;
+		out.BytesReceived = stats.BytesReceived;
+		out.PacketsSent = stats.Sent;
+		out.PacketsReceived = stats.Received;
+		out.PacketsRefused = stats.Refused;
+		// What ngtcp2 gives up on is what this end sent. It cannot see what never
+		// arrived from the far side, so `PacketsLost` stays zero.
+		out.SendsLost = stats.PacketsLost;
+		// A number somebody configured being enforced. The path refusing is
+		// `SendsOverAllowance`, and the two want different answers.
+		out.SendsOverBudget = stats.DatagramsRefused;
+		out.SendAllowanceBytes = static_cast<uint32_t>(SendAllowanceBytes());
+		out.RoundTripMilliseconds = static_cast<float>(stats.RoundTripMilliseconds);
+		out.RoundTripVarianceMilliseconds = static_cast<float>(stats.RoundTripVarianceMilliseconds);
+		if (stats.LeastRoundTripMilliseconds > 0.0)
+			out.QueueMilliseconds =
+				static_cast<float>(stats.RoundTripMilliseconds - stats.LeastRoundTripMilliseconds);
+		return out;
+	}
+
 	size_t QuicSession::SendAllowanceBytes() const {
 		// The smaller of what the operator will pay for and what the path will
 		// take. Reporting only the first would have an authority build a tick's

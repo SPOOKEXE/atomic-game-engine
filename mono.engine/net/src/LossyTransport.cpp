@@ -4,185 +4,285 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <utility>
 
-// The link that loses things, so that loss is a case rather than an argument.
-//
-// The whole file is deliberately small: it decides *which* arrivals survive and
-// forwards everything else. Anything cleverer here would be a second transport
-// to keep correct, and the point of a wrapper is that there is only one.
-//
-// The drain loop is the one part worth reading twice. `Receive` must not report
-// `Empty` merely because the datagram it happened to pull was dropped - a caller
-// polls until `Empty` and would stop early, leaving real traffic in the queue
-// underneath for a tick. So it loops: take, decide, and only report what a
-// caller can act on.
+// `LinkConditioner` decides what happens to a datagram and this carries it out.
+// The two loops worth reading twice are in `Receive`: a caller polls until
+// `Empty`, so a datagram that was lost must not end its drain, and neither must
+// one that is only late.
 
 namespace engine::net {
 
 	namespace {
-		// Distinct draws per decision, so one arrival's loss, duplicate, reorder
-		// and jitter are independent even under one seed.
-		constexpr uint32_t DUPLICATE_SALT = 0x6A09E667u;
-		constexpr uint32_t REORDER_SALT = 0xBB67AE85u;
-		constexpr uint32_t JITTER_SALT = 0x3C6EF372u;
+		// Keeps a peer's two directions, and one peer from the next, on
+		// different draws of one seed. The first peer's inbound draws are the
+		// seed's own, so a seed written in a suite keeps its meaning.
+		constexpr uint32_t OUTBOUND_SALT = 0x9B05688Cu;
+		constexpr uint32_t PEER_SALT = 0x1F83D9ABu;
+
+		// Orders a heap with the earliest due first, and first come first out
+		// between equals.
+		constexpr auto LATER = [](const auto &left, const auto &right) {
+			return left.DueSeconds != right.DueSeconds ? left.DueSeconds > right.DueSeconds
+													   : left.Order > right.Order;
+		};
+
+		bool Nominated(const std::vector<uint64_t> &numbers, uint64_t number) {
+			return std::ranges::find(numbers, number) != numbers.end();
+		}
+
+		// Spends one armed count.
+		bool Spend(size_t &armed) {
+			if (armed == 0) return false;
+			armed--;
+			return true;
+		}
+	}
+
+	LossSettings SettingsFor(const NetworkProfile &profile, LinkEnd end, uint32_t seed) {
+		LossSettings settings;
+		settings.Inbound = end == LinkEnd::Client ? profile.Down : profile.Up;
+		settings.Outbound = end == LinkEnd::Client ? profile.Up : profile.Down;
+		settings.Seed = seed;
+		return settings;
 	}
 
 	LossyTransport::LossyTransport(std::unique_ptr<Transport> beneath, const LossSettings &settings)
-		: Inner(std::move(beneath)), Settings(settings) {}
+		: Inner(std::move(beneath)), Settings_(settings) {
+		In.Active = Settings_.Inbound.Active();
+		Out.Active = Settings_.Outbound.Active();
+	}
 
 	LossyTransport::~LossyTransport() {
 		Close();
 	}
 
-	bool LossyTransport::Loses(uint64_t number) const {
-		if (std::find(Settings.Drop.begin(), Settings.Drop.end(), number) != Settings.Drop.end()) {
-			return true;
-		}
-		if (Settings.LossChance <= 0.0f) {
-			return false;
-		}
-
-		// Indexed rather than streamed, so the answer for arrival `n` depends on
-		// nothing but `n` and the seed - a case that fails at 3% loss on seed 7
-		// fails again on seed 7, and reordering the cases in the file cannot move
-		// it. A stateful generator would look equivalent and quietly not be.
-		return core::Random::Float(static_cast<uint32_t>(number), Settings.Seed) < Settings.LossChance;
-	}
-
-	TransportStatus LossyTransport::Send(const Endpoint &to, std::span<const std::byte> datagram) {
-		if (Inner == nullptr) {
-			return TransportStatus::Closed;
-		}
-		return Inner->Send(to, datagram);
-	}
-
-	bool LossyTransport::Chance(uint64_t number, float chance, uint32_t salt) const {
-		return chance > 0.0f &&
-			   core::Random::Float(static_cast<uint32_t>(number), Settings.Seed ^ salt) < chance;
-	}
-
 	double LossyTransport::Clock() const {
-		if (Settings.Now != nullptr) return Settings.Now();
+		if (Settings_.Now) return Settings_.Now();
 		return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 	}
 
-	// Hands one survivor on, now or after its seeded wait.
-	void LossyTransport::Deliver(Waiting survivor, uint64_t number) {
-		if (Settings.DelaySeconds <= 0.0 && Settings.JitterSeconds <= 0.0) {
-			Ready.push_back(std::move(survivor));
-			return;
-		}
-		const double jitter =
-			Settings.JitterSeconds > 0.0
-				? Settings.JitterSeconds *
-					  core::Random::Float(static_cast<uint32_t>(number), Settings.Seed ^ JITTER_SALT)
-				: 0.0;
-		Delaying.push_back(
-			{Clock() + std::max(Settings.DelaySeconds, 0.0) + jitter, number, std::move(survivor)}
-		);
-		Counters.Delayed++;
+	bool LossyTransport::Interrupted(double nowSeconds) {
+		if (InterruptedUntil && nowSeconds >= *InterruptedUntil) InterruptedUntil.reset();
+		return InterruptedUntil.has_value();
 	}
 
-	// Moves every wait that is over to `Ready`, earliest due first. Equal due
-	// times keep arrival order, so a duplicate stays behind its original.
-	void LossyTransport::ReleaseDue() {
-		if (Delaying.empty()) return;
-		const double now = Clock();
-		const auto due =
-			std::stable_partition(Delaying.begin(), Delaying.end(), [now](const Pending &pending) {
-				return pending.DueSeconds <= now;
-			});
-		std::stable_sort(Delaying.begin(), due, [](const Pending &left, const Pending &right) {
-			return left.DueSeconds < right.DueSeconds;
-		});
-		for (auto pending = Delaying.begin(); pending != due; ++pending)
-			Ready.push_back(std::move(pending->Datagram));
-		Delaying.erase(Delaying.begin(), due);
+	LossyTransport::PeerLink &LossyTransport::LinkTo(const Endpoint &peer) {
+		auto found = Links.find(peer);
+		if (found == Links.end()) {
+			if (Links.size() >= MAXIMUM_LINKS) {
+				Links.erase(std::ranges::min_element(Links, {}, [](const auto &entry) {
+					return entry.second.UsedAt;
+				}));
+			}
+			const auto ordinal = static_cast<uint32_t>(LinksOpened++);
+			const uint32_t seed =
+				ordinal == 0 ? Settings_.Seed : core::Random::Bits(ordinal, Settings_.Seed ^ PEER_SALT);
+			found = Links
+						.emplace(
+							peer,
+							PeerLink{
+								LinkConditioner(Settings_.Inbound, seed),
+								LinkConditioner(Settings_.Outbound, seed ^ OUTBOUND_SALT),
+								0,
+							}
+						)
+						.first;
+		}
+		found->second.UsedAt = ++LinkUses;
+		return found->second;
+	}
+
+	void LossyTransport::CountLoss(Lane &lane, LossCause cause) {
+		lane.Counters.Dropped++;
+		switch (cause) {
+		case LossCause::Burst:
+			lane.Counters.DroppedInBurst++;
+			break;
+		case LossCause::Queue:
+			lane.Counters.DroppedInQueue++;
+			break;
+		case LossCause::Interrupted:
+			lane.Counters.DroppedInterrupted++;
+			break;
+		case LossCause::None:
+		case LossCause::Chance:
+			break;
+		}
+	}
+
+	void LossyTransport::Queue(
+		Lane &lane, const Endpoint &peer, std::span<const std::byte> bytes, double dueSeconds
+	) {
+		if (lane.Counters.WaitingBytes + bytes.size() > MAXIMUM_WAITING_BYTES) {
+			CountLoss(lane, LossCause::Queue);
+			return;
+		}
+		lane.Pending.push_back({peer, {bytes.begin(), bytes.end()}, dueSeconds, lane.NextOrder++});
+		std::ranges::push_heap(lane.Pending, LATER);
+		lane.Counters.Waiting++;
+		lane.Counters.WaitingBytes += bytes.size();
+	}
+
+	void LossyTransport::Overtake(Lane &lane, const Endpoint &peer, double after) {
+		const auto held = std::ranges::find(lane.Held, peer, &Waiting::Peer);
+		if (held == lane.Held.end()) return;
+		held->DueSeconds = std::max(held->DueSeconds, after);
+		held->Order = lane.NextOrder++;
+		lane.Pending.push_back(std::move(*held));
+		std::ranges::push_heap(lane.Pending, LATER);
+		lane.Held.erase(held);
+	}
+
+	void LossyTransport::ReleaseHeld(Lane &lane) {
+		for (Waiting &held : lane.Held) {
+			held.Order = lane.NextOrder++;
+			lane.Pending.push_back(std::move(held));
+			std::ranges::push_heap(lane.Pending, LATER);
+		}
+		lane.Held.clear();
+	}
+
+	bool LossyTransport::TakeDue(Lane &lane, double nowSeconds, Waiting &out) {
+		if (lane.Pending.empty() || lane.Pending.front().DueSeconds > nowSeconds) return false;
+		std::ranges::pop_heap(lane.Pending, LATER);
+		out = std::move(lane.Pending.back());
+		lane.Pending.pop_back();
+		lane.Counters.Waiting--;
+		lane.Counters.WaitingBytes -= out.Bytes.size();
+		return true;
+	}
+
+	bool LossyTransport::PassesNow(
+		Lane &lane,
+		const Endpoint &peer,
+		std::span<const std::byte> bytes,
+		const DatagramFate &fate,
+		double nowSeconds
+	) {
+		if (fate.Lost != LossCause::None) {
+			CountLoss(lane, fate.Lost);
+			return false;
+		}
+
+		const double due = nowSeconds + fate.DelaySeconds;
+		const bool holding = std::ranges::find(lane.Held, peer, &Waiting::Peer) != lane.Held.end();
+		if (fate.Reorder && !holding) {
+			lane.Held.push_back({peer, {bytes.begin(), bytes.end()}, due, 0});
+			lane.Counters.Reordered++;
+			lane.Counters.Waiting++;
+			lane.Counters.WaitingBytes += bytes.size();
+			return false;
+		}
+
+		const bool delayed = fate.DelaySeconds > 0.0;
+		if (delayed) {
+			Queue(lane, peer, bytes, due);
+			lane.Counters.Delayed++;
+		}
+		if (fate.Duplicate) {
+			// With no delay this is back to back, which is what a resend looks
+			// like when the acknowledgement was the datagram that got lost.
+			Queue(lane, peer, bytes, nowSeconds + fate.DuplicateDelaySeconds);
+			lane.Counters.Duplicated++;
+		}
+		if (holding) Overtake(lane, peer, due);
+		return !delayed;
+	}
+
+	void LossyTransport::SendDue(double nowSeconds) {
+		Waiting next;
+		while (TakeDue(Out, nowSeconds, next)) {
+			if (Inner->Send(next.Peer, next.Bytes) == TransportStatus::Ok) {
+				Out.Counters.Delivered++;
+				Out.Counters.DeliveredBytes += next.Bytes.size();
+			} else {
+				Out.Counters.Refused++;
+			}
+		}
+	}
+
+	TransportStatus LossyTransport::Send(const Endpoint &to, std::span<const std::byte> datagram) {
+		if (Inner == nullptr) return TransportStatus::Closed;
+
+		Out.Counters.Arrived++;
+		Out.Counters.ArrivedBytes += datagram.size();
+		// What the sender got wrong is still the transport's to say, and it is
+		// the same answer whether or not the datagram would have been delayed.
+		const bool sendable = Inner->Open() && to.IsValid() && datagram.size() <= MAXIMUM_DATAGRAM_BYTES;
+		const bool conditioned = sendable && (Out.Active || !Out.Idle() || InterruptedUntil);
+		const double now = conditioned ? Clock() : 0.0;
+		if (conditioned) {
+			SendDue(now);
+			DatagramFate fate;
+			if (Out.Active) fate = LinkTo(to).Outbound.Offer(datagram.size(), now);
+			if (Interrupted(now)) fate.Lost = LossCause::Interrupted;
+			if (!PassesNow(Out, to, datagram, fate, now)) return TransportStatus::Ok;
+		}
+
+		const TransportStatus status = Inner->Send(to, datagram);
+		if (status == TransportStatus::Ok) {
+			Out.Counters.Delivered++;
+			Out.Counters.DeliveredBytes += datagram.size();
+		}
+		// A duplicate of this one, or the one it overtook.
+		if (conditioned) SendDue(now);
+		return status;
 	}
 
 	LossyTransport::Inbound LossyTransport::Receive(std::vector<std::byte> &datagram) {
-		if (Inner == nullptr) {
-			return {TransportStatus::Closed, {}};
+		if (Inner == nullptr) return {TransportStatus::Closed, {}};
+
+		const bool conditioned = In.Active || InterruptedUntil;
+		const double now = conditioned || !In.Idle() || !Out.Idle() ? Clock() : 0.0;
+		if (!Out.Idle()) {
+			// A poll is the owner's tick turning over, so nothing more is coming
+			// behind what was held on the way out.
+			ReleaseHeld(Out);
+			SendDue(now);
 		}
 
-		while (true) {
-			ReleaseDue();
-			if (!Ready.empty()) {
-				Waiting &next = Ready.front();
-				datagram.assign(next.Bytes.begin(), next.Bytes.end());
+		const auto hand = [this, &datagram](const Endpoint &from) {
+			In.Counters.Delivered++;
+			In.Counters.DeliveredBytes += datagram.size();
+			return Inbound{TransportStatus::Ok, from};
+		};
 
-				const Inbound handed{TransportStatus::Ok, next.From};
-				Ready.pop_front();
-				Counters.Delivered++;
-				return handed;
+		while (true) {
+			Waiting next;
+			if (TakeDue(In, now, next)) {
+				datagram = std::move(next.Bytes);
+				return hand(next.Peer);
 			}
 
-			// Straight into the caller's buffer, so a link losing nothing costs
-			// no copy the transport underneath was not already making.
+			// Straight into the caller's buffer, so a link that does nothing
+			// costs no copy the transport underneath was not already making.
 			const Inbound inbound = Inner->Receive(datagram);
 			if (inbound.Status != TransportStatus::Ok) {
-				if (Held.has_value()) {
-					// Nothing came in behind it, so the reorder is a delay of one
-					// poll. Releasing it here rather than holding for a datagram
-					// that may never come is what stops a nominated reorder from
-					// being an accidental drop.
-					const uint64_t heldNumber = Held->Number;
-					Deliver(std::move(*Held), heldNumber);
-					Held.reset();
+				if (!In.Held.empty()) {
+					ReleaseHeld(In);
 					continue;
 				}
-				// Survivors still waiting are not an arrival yet, so this is
-				// `Empty` even while some are pending; the next poll releases them.
+				// `Empty` even while some are pending. The next poll that is due
+				// has them.
 				return inbound;
 			}
 
-			const uint64_t number = Counters.Arrived;
-			Counters.Arrived++;
-
-			if (Arming > 0) {
-				// Armed by count rather than by number, because a test knows what
-				// it just made the sender do and not which arrival that will be.
-				Arming--;
-				Counters.Dropped++;
-				continue;
+			const uint64_t number = In.Counters.Arrived++;
+			In.Counters.ArrivedBytes += datagram.size();
+			DatagramFate fate;
+			if (In.Active) fate = LinkTo(inbound.From).Inbound.Offer(datagram.size(), now);
+			if (Interrupted(now)) fate.Lost = LossCause::Interrupted;
+			if (Spend(Arming) || Nominated(Settings_.Drop, number)) fate.Lost = LossCause::Chance;
+			if (fate.Lost == LossCause::None) {
+				fate.Reorder = Spend(ReorderArming) || Nominated(Settings_.Reorder, number) || fate.Reorder;
+				if (!fate.Reorder) {
+					fate.Duplicate =
+						Spend(DuplicateArming) || Nominated(Settings_.Duplicate, number) || fate.Duplicate;
+				}
 			}
-			if (Loses(number)) {
-				Counters.Dropped++;
-				continue;
-			}
-
-			const bool reordering = ReorderArming > 0 ||
-									std::find(Settings.Reorder.begin(), Settings.Reorder.end(), number) !=
-										Settings.Reorder.end() ||
-									Chance(number, Settings.ReorderChance, REORDER_SALT);
-			if (ReorderArming > 0) --ReorderArming;
-			if (reordering && !Held.has_value()) {
-				Held = Waiting{inbound.From, {datagram.begin(), datagram.end()}, number};
-				Counters.Reordered++;
-				continue;
-			}
-
-			Waiting survivor{inbound.From, {datagram.begin(), datagram.end()}, number};
-			const bool duplicate = DuplicateArming > 0 ||
-								   std::find(Settings.Duplicate.begin(), Settings.Duplicate.end(), number) !=
-									   Settings.Duplicate.end() ||
-								   Chance(number, Settings.DuplicateChance, DUPLICATE_SALT);
-			if (DuplicateArming > 0) --DuplicateArming;
-			if (duplicate) {
-				// Back to back, which is what a resend looks like when the
-				// acknowledgement for the original was the packet that got lost.
-				Deliver(survivor, number);
-				Counters.Duplicated++;
-			}
-			Deliver(std::move(survivor), number);
-
-			if (Held.has_value()) {
-				// Behind the one that overtook it, which is the whole point.
-				const uint64_t heldNumber = Held->Number;
-				Deliver(std::move(*Held), heldNumber);
-				Held.reset();
-			}
+			if (PassesNow(In, inbound.From, datagram, fate, now)) return hand(inbound.From);
 		}
 	}
 
@@ -195,33 +295,65 @@ namespace engine::net {
 	}
 
 	void LossyTransport::Close() {
-		// A seeded impairment reports what it did once, so an acceptance run can
-		// show that its loss, duplicates, reorders and delays really happened.
-		// Nominated drops stay quiet; their suites assert the counters directly.
-		const bool seeded = Settings.LossChance > 0.0f || Settings.DuplicateChance > 0.0f ||
-							Settings.ReorderChance > 0.0f || Settings.DelaySeconds > 0.0 ||
-							Settings.JitterSeconds > 0.0;
-		if (seeded && !Reported && Counters.Arrived > 0) {
+		if (Inner != nullptr && Inner->Open() && !Out.Idle()) {
+			ReleaseHeld(Out);
+			SendDue(std::numeric_limits<double>::infinity());
+		}
+
+		// A run under conditions reports what they did once, so it can show that
+		// its losses and delays really happened. Nominated drops stay quiet;
+		// their suites assert the counters.
+		if ((In.Active || Out.Active) && !Reported) {
 			Reported = true;
-			ENGINE_INFO(
-				"impaired link closed: arrived={} delivered={} dropped={} duplicated={} reordered={} "
-				"delayed={}",
-				Counters.Arrived,
-				Counters.Delivered,
-				Counters.Dropped,
-				Counters.Duplicated,
-				Counters.Reordered,
-				Counters.Delayed
-			);
+			const auto report = [](const char *direction, const LossStatistics &counters) {
+				if (counters.Arrived == 0) return;
+				ENGINE_INFO(
+					"impaired link closed, {}: arrived={} delivered={} dropped={} (burst={} queue={} "
+					"interrupted={}) duplicated={} reordered={} delayed={}",
+					direction,
+					counters.Arrived,
+					counters.Delivered,
+					counters.Dropped,
+					counters.DroppedInBurst,
+					counters.DroppedInQueue,
+					counters.DroppedInterrupted,
+					counters.Duplicated,
+					counters.Reordered,
+					counters.Delayed
+				);
+			};
+			report("in", In.Counters);
+			report("out", Out.Counters);
 		}
-		// Dropped rather than left to drain, matching what a closed transport
+
+		// What had not arrived never will, matching what a closed transport
 		// underneath does with its own queue.
-		Ready.clear();
-		Held.reset();
-		Delaying.clear();
-		if (Inner != nullptr) {
-			Inner->Close();
+		In.Pending.clear();
+		In.Held.clear();
+		In.Counters.Waiting = 0;
+		In.Counters.WaitingBytes = 0;
+		if (Inner != nullptr) Inner->Close();
+	}
+
+	void
+	LossyTransport::SetConditions(const DirectionConditions &inbound, const DirectionConditions &outbound) {
+		Settings_.Inbound = inbound;
+		Settings_.Outbound = outbound;
+		In.Active = inbound.Active();
+		Out.Active = outbound.Active();
+		for (auto &[peer, link] : Links) {
+			link.Inbound.SetConditions(inbound);
+			link.Outbound.SetConditions(outbound);
 		}
+	}
+
+	void LossyTransport::SetProfile(const NetworkProfile &profile, LinkEnd end) {
+		const LossSettings settings = SettingsFor(profile, end, Settings_.Seed);
+		SetConditions(settings.Inbound, settings.Outbound);
+	}
+
+	void LossyTransport::Interrupt(double seconds) {
+		InterruptedUntil = Clock() + std::max(seconds, 0.0);
 	}
 
 	void LossyTransport::DropNext(size_t datagrams) {
@@ -237,6 +369,6 @@ namespace engine::net {
 	}
 
 	void LossyTransport::DropAt(uint64_t number) {
-		Settings.Drop.push_back(number);
+		Settings_.Drop.push_back(number);
 	}
 }

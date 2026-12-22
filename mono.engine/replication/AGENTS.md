@@ -162,7 +162,14 @@ world decided it (layout results, keyboard focus, cameras).
 `Rewind` records past placements and restores nothing. It takes a fractional tick, refuses what it did not record
 instead of using a neighbour, and compensates half the round trip: the input already names its tick.
 
+## Link history
+
+- `LinkHistory` holds running totals, so any window is one subtraction. Never store a rate in it.
+- One thread records and reads it: the owner of the session. A link that is replaced calls `Clear`, because the totals
+  of the next one start at zero.
+
 ## Checking a change
 
 Suites are `engine.replication.*`. After a change to publishing or the wire form, also run `just determinism` and
-`just replay-check`. Cost per client: `just simulation-publish-sweep`.
+`just replay-check`. `engine.replication.reproduction` runs a client and a server twice on every simulated network and
+compares the datagrams and rows; a difference is a clock, a thread or an unordered walk that reached the wire. Cost per client: `just simulation-publish-sweep`.

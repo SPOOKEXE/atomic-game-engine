@@ -533,28 +533,7 @@ namespace engine::replication {
 	}
 
 	net::ConnectionStats Connector::LinkStats() const {
-		if (Port == nullptr) {
-			return {};
-		}
-		if (Quic == nullptr) {
-			return static_cast<const Session *>(Port.get())->Link().Stats();
-		}
-
-		// Refilled from ngtcp2 rather than restated, which is why
-		// `ConnectionStats` survives the swap: a panel reads
-		// the same fields whichever transport is underneath.
-		const net::quic::Connection::Statistics stats = Quic->Stats();
-		net::ConnectionStats out;
-		out.RoundTripMilliseconds = static_cast<float>(stats.RoundTripMilliseconds);
-		out.PacketsLost = stats.PacketsLost;
-		out.PacketsSent = stats.Sent;
-		// **`SendsOverBudget` keeps its meaning and gains no second one.** It is
-		// a number somebody configured being enforced, so what fills it here is
-		// the ceiling refusing rather than the path refusing - the distinction
-		// `D00007`'s reopen trigger and `render`'s panel are both phrased
-		// against.
-		out.SendsOverBudget = stats.DatagramsRefused;
-		return out;
+		return Port == nullptr ? net::ConnectionStats{} : Port->LinkStats();
 	}
 
 	void Connector::Advance(double nowSeconds) {

@@ -355,6 +355,31 @@ namespace engine::replication {
 			return Peers.size();
 		}
 
+		// One client's connection, as counters.
+		//
+		// @since v0.28
+		struct ClientLink {
+			ClientId Client;
+			net::Endpoint Where;
+			net::ConnectionStats Link;
+			// Every message to and from this client, by kind.
+			TrafficBreakdown Sent;
+			TrafficBreakdown Received;
+		};
+
+		// Every client's connection now, in the order they were admitted.
+		//
+		// @since v0.28
+		std::vector<ClientLink> Links() const;
+
+		// Rows of replicated state built for clients since this listener opened:
+		// `Authority::Statistics::Offered`, added up.
+		//
+		// @since v0.28
+		uint64_t RowsOffered() const {
+			return Offered;
+		}
+
 		// How many clients can be sent a message right now.
 		//
 		// **The number `Count` does not give, and QUIC is why it had to exist.**
@@ -464,6 +489,12 @@ namespace engine::replication {
 			std::vector<std::byte> Welcome;
 
 			std::optional<assets::PublicKey> Identity;
+
+			TrafficBreakdown Sent;
+			TrafficBreakdown Received;
+
+			// `Wire->Send`, counted when the wire takes it.
+			bool Send(std::span<const std::byte> message, double nowSeconds);
 		};
 
 		// What an identity claim is signed over. The admission transcript on the
@@ -514,6 +545,8 @@ namespace engine::replication {
 		std::vector<std::byte> Reply;
 
 		uint32_t NextConnection = 1;
+
+		uint64_t Offered = 0;
 
 		Statistics Stats_;
 	};

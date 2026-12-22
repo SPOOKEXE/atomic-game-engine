@@ -1,6 +1,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/Random.hpp>
 #include <engine/net/quic/Connection.hpp>
 
 #include <algorithm>
@@ -161,10 +162,20 @@ namespace engine::net::quic {
 
 	// Everything ngtcp2-shaped, so that no vendor type reaches a public header.
 	// `net/AGENTS.md`'s rule for asio, kept for this.
+	namespace {
+		// Counted draws under one seed, for `ConnectionSettings::ScheduleSeed`.
+		struct ScheduleDraws {
+			uint32_t Seed = 0;
+			uint32_t Drawn = 0;
+		};
+	}
+
 	struct Connection::Internals {
 		ngtcp2_conn *Conn = nullptr;
 		ngtcp2_callbacks Callbacks{};
 		ngtcp2_settings Options{};
+		// What `Options.rand_ctx` points at when the schedule is seeded.
+		ScheduleDraws Schedule;
 		ngtcp2_transport_params Params{};
 		ngtcp2_path_storage Path{};
 		ngtcp2_crypto_ctx InitialContext{};
@@ -384,7 +395,14 @@ namespace engine::net::quic {
 		}
 
 		void OnRandom(uint8_t *dest, size_t length, const ngtcp2_rand_ctx *context) {
-			(void)context;
+			// ngtcp2 asks for these in a non-cryptographic context only, so a
+			// lab may repeat them.
+			if (auto *draws = static_cast<ScheduleDraws *>(context->native_handle)) {
+				for (size_t index = 0; index < length; index++)
+					dest[index] =
+						static_cast<uint8_t>(core::Random::Bits(draws->Drawn++, draws->Seed) >> 24u);
+				return;
+			}
 			if (!RandomBytes({reinterpret_cast<std::byte *>(dest), length})) {
 				// There is no way to refuse from here - the signature returns
 				// void - and returning predictable bytes would be worse than
@@ -1024,6 +1042,10 @@ namespace engine::net::quic {
 		FillCallbacks(inside.Callbacks, false);
 		FillParameters(inside.Params, inside.Config);
 		FillOptions(inside.Options, nowSeconds);
+		if (inside.Config.ScheduleSeed != 0) {
+			inside.Schedule.Seed = inside.Config.ScheduleSeed;
+			inside.Options.rand_ctx.native_handle = &inside.Schedule;
+		}
 
 		ngtcp2_sockaddr_union localAddress{};
 		ngtcp2_sockaddr_union remoteAddress{};
@@ -1093,6 +1115,10 @@ namespace engine::net::quic {
 		FillCallbacks(inside.Callbacks, true);
 		FillParameters(inside.Params, inside.Config);
 		FillOptions(inside.Options, nowSeconds);
+		if (inside.Config.ScheduleSeed != 0) {
+			inside.Schedule.Seed = inside.Config.ScheduleSeed;
+			inside.Options.rand_ctx.native_handle = &inside.Schedule;
+		}
 
 		// **The client's original destination connection id goes in the
 		// parameters and is checked by the client.** It is what binds the
@@ -1563,8 +1589,16 @@ namespace engine::net::quic {
 			ngtcp2_conn_info info{};
 			ngtcp2_conn_get_conn_info(const_cast<ngtcp2_conn *>(Inside->Conn), &info);
 			stats.RoundTripMilliseconds = static_cast<double>(info.smoothed_rtt) / 1e6;
+			// Before the first sample the least is ngtcp2's largest number.
+			if (info.smoothed_rtt > 0 && info.min_rtt <= info.smoothed_rtt) {
+				stats.RoundTripVarianceMilliseconds = static_cast<double>(info.rttvar) / 1e6;
+				stats.LeastRoundTripMilliseconds = static_cast<double>(info.min_rtt) / 1e6;
+			}
 			stats.CongestionWindow = info.cwnd;
 			stats.PacketsLost = info.pkt_lost;
+			stats.Received = info.pkt_recv;
+			stats.BytesSent = info.bytes_sent;
+			stats.BytesReceived = info.bytes_recv;
 		}
 		return stats;
 	}

@@ -90,10 +90,22 @@ and the client's fallback lands on the datagram stack. A change to one stack is 
 - Measure the round trip only from packets never resent (Karn's rule). `Held::Attempts` counts resends and starts at
   zero. A round trip of zero means unknown.
 
-## LossyTransport
+## Simulated networks
 
-It lives in this module because several modules' suites need it. It wraps a real transport and drops on arrival, so
-`Send` keeps its meaning. What it drops depends only on the arrival index and a seed. Prefer `DropNext` to a percentage.
+One way to make a network bad: `Conditions.hpp` holds the numbers and the profiles, `LinkConditioner` decides, and
+`LossyTransport` carries it out in front of a real transport. Do not add a second.
+
+- A profile covers both directions and goes on one end. On both ends it is twice as bad.
+- The nth datagram of a direction has the same loss, duplicate, reorder and jitter for one seed, whatever the clock did.
+  The queue, an interruption and the arrival time follow the clock, so they repeat only on a virtual one
+  (`LossSettings::Now`). Draw every number for every datagram before anything reads the time, or this stops being true.
+- Each peer has its own link. A limit shared by every client of a server is another model.
+- `Send` answers `Ok` for a datagram the network took. A sender is told no more than on a real one.
+- Prefer `DropNext` to a percentage in a test of one behaviour.
+- `ConditionOptions` refuses a profile in a build without test hooks, and `Condition` then adds no wrapper. A shipped
+  program must not have a flag that ruins its network. The developer tools pass `allowed`.
+- `quic::ConnectionSettings::ScheduleSeed` seeds packet number skips and probe times, never a key or a connection id.
+  Zero, the operating system's entropy, is the only value a shipped program uses.
 
 ## http/
 

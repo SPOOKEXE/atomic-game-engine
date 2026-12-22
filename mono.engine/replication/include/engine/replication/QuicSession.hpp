@@ -135,6 +135,7 @@ namespace engine::replication {
 		bool Live() const override;
 		void Disconnect(double nowSeconds) override;
 		float RoundTripMilliseconds() const override;
+		net::ConnectionStats LinkStats() const override;
 		size_t SendAllowanceBytes() const override;
 
 		// What the path has room for, without the operator's ceiling: see

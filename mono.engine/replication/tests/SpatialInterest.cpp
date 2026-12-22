@@ -445,9 +445,9 @@ TEST_CASE("a hundred clients spread out cost what each is near", "[replication][
 
 TEST_CASE("cells coming and going survive a bad link", "[replication][spatial]") {
 	engine::net::LossSettings bad;
-	bad.LossChance = 0.2f;
-	bad.DuplicateChance = 0.1f;
-	bad.ReorderChance = 0.2f;
+	bad.Inbound.LossChance = 0.2f;
+	bad.Inbound.DuplicateChance = 0.1f;
+	bad.Inbound.ReorderChance = 0.2f;
 	engine::net::LossSettings back = bad;
 	back.Seed = bad.Seed + 1;
 	replication_wire::Wire wire({}, {}, bad, back);
