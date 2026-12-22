@@ -41,6 +41,26 @@ namespace engine::render {
 			return count;
 		}
 
+		// Whether a module turns numbers into pointers. A game writes shaders, and
+		// one that dereferences an address of its choosing reads and writes the GPU
+		// memory of everything else this process draws.
+		bool UsesRawAddresses(std::span<const uint32_t> words) {
+			for (size_t at = SPIRV_HEADER_WORDS; at < words.size();) {
+				const uint32_t length = words[at] >> 16;
+				if (length == 0 || static_cast<spv::Op>(words[at] & 0xFFFFu) != spv::OpCapability) {
+					// Capabilities come before everything else in a module.
+					return false;
+				}
+				const uint32_t capability = at + 1 < words.size() ? words[at + 1] : 0;
+				if (capability == spv::CapabilityAddresses ||
+					capability == spv::CapabilityPhysicalStorageBufferAddresses) {
+					return true;
+				}
+				at += length;
+			}
+			return false;
+		}
+
 		bool Arithmetic(spv::Op opcode) {
 			switch (opcode) {
 			case spv::OpSNegate:
@@ -333,6 +353,12 @@ namespace engine::render {
 		}
 
 		result.SpirV.assign(compiled.cbegin(), compiled.cend());
+		if (UsesRawAddresses(result.SpirV)) {
+			result.Failed = true;
+			result.SpirV.clear();
+			result.Error = label + ": error: shaders reach memory through bindings, not buffer references";
+			return result;
+		}
 		if (State->Optimise) {
 			ShaderOptimizationStep folding;
 			if (!Optimize(

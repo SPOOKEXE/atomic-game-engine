@@ -166,3 +166,29 @@ void main() { imageStore(outputImage, ivec2(gl_GlobalInvocationID.xy), parameter
 		)
 	);
 }
+
+TEST_CASE("a shader cannot name a file or a memory address", "[shaderc]") {
+	ShaderCompiler compiler;
+	const ShaderCompilation included = compiler.Compile(
+		"#version 450\n#extension GL_GOOGLE_include_directive : require\n#include \"/etc/hostname\"\n"
+		"void main() {}\n",
+		ShaderStage::Fragment,
+		"include.frag"
+	);
+	CHECK(included.Failed);
+
+	constexpr const char *ADDRESS = R"(#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 1) in;
+layout(buffer_reference, std430) buffer Anything { uint word; };
+layout(set = 1, binding = 0) buffer Out { uint word; } result;
+layout(set = 2, binding = 0) uniform In { uvec2 address; };
+void main() { result.word = Anything(address).word; }
+)";
+	const ShaderCompilation raw = compiler.Compile(ADDRESS, ShaderStage::Compute, "address.comp");
+	CHECK(raw.Failed);
+	CHECK(raw.SpirV.empty());
+	CHECK(raw.Error.find("address.comp") != std::string::npos);
+	CHECK(raw.Error.find("buffer references") != std::string::npos);
+}
