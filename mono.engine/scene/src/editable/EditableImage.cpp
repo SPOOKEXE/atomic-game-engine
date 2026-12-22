@@ -30,14 +30,10 @@ namespace engine::scene {
 				   (ecs::Store::IsPredicted(instance) && ecs::IsClientLocalInstance(store, instance));
 		}
 		bool PixelByteCount(const EditableImage &image, size_t &bytes) {
-			if (image.Width == 0 || image.Height == 0) {
+			if (!IsEditableImageSize(image.Width, image.Height)) {
 				return false;
 			}
-			const uint64_t pixels = static_cast<uint64_t>(image.Width) * image.Height;
-			if (pixels > MAXIMUM_EDITABLE_IMAGE_PIXELS) {
-				return false;
-			}
-			bytes = static_cast<size_t>(pixels) * 4;
+			bytes = static_cast<size_t>(image.Width) * image.Height * 4;
 			return image.Pixels.size() == bytes;
 		}
 
@@ -270,7 +266,7 @@ namespace engine::scene {
 
 		width = std::max(width, 1u);
 		height = std::max(height, 1u);
-		if (static_cast<uint64_t>(width) * static_cast<uint64_t>(height) > MAXIMUM_EDITABLE_IMAGE_PIXELS) {
+		if (!IsEditableImageSize(width, height)) {
 			return false;
 		}
 

@@ -1955,8 +1955,8 @@ namespace engine::scene {
 				const uint32_t height = reader.ReadUInt32();
 				const uint32_t bytes = reader.ReadUInt32();
 				const uint64_t pixels = static_cast<uint64_t>(width) * height;
-				if (reader.Failed() || width == 0 || height == 0 || pixels > MAXIMUM_EDITABLE_IMAGE_PIXELS ||
-					bytes != pixels * 4 || bytes > reader.Remaining()) {
+				if (reader.Failed() || !IsEditableImageSize(width, height) || bytes != pixels * 4 ||
+					bytes > reader.Remaining()) {
 					reader.Fail();
 					return;
 				}

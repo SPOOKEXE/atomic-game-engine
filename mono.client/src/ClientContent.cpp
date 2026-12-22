@@ -5,8 +5,10 @@
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
+#include <engine/assets/Resample.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/ImageLimits.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -581,6 +583,16 @@ namespace client {
 					ENGINE_PROFILE_CAT("texture decode", engine::core::ProfileCategory::Assets);
 					if (!engine::assets::Texture::Read(reader, image)) {
 						ENGINE_WARN("content: {} is not a texture this engine reads", asset->Name);
+						continue;
+					}
+					if (!engine::assets::DropOversizedMips(image)) {
+						ENGINE_WARN(
+							"content: texture {} is {}x{} with no mip of {} or less",
+							asset->Name,
+							image.Width,
+							image.Height,
+							engine::core::MAXIMUM_GAME_IMAGE_SIDE
+						);
 						continue;
 					}
 				}

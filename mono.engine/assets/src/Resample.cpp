@@ -1,5 +1,6 @@
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/TexturePixel.hpp>
+#include <engine/core/ImageLimits.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -222,5 +223,71 @@ namespace engine::assets {
 			source = &previous;
 		}
 		return true;
+	}
+
+	namespace {
+		// The first level whose sides both fit, or the level count when none does.
+		uint32_t FirstFittingLevel(const TextureData &image) {
+			uint32_t level = 0;
+			while (level < image.LevelCount() &&
+				   (MipExtent(image.Width, level) > core::MAXIMUM_GAME_IMAGE_SIDE ||
+					MipExtent(image.Height, level) > core::MAXIMUM_GAME_IMAGE_SIDE))
+				level++;
+			return level;
+		}
+
+		// An image's facts without its pixels.
+		TextureData ShapeOf(const TextureData &image, uint32_t width, uint32_t height) {
+			TextureData shape;
+			shape.Width = width;
+			shape.Height = height;
+			shape.Format = image.Format;
+			shape.FlipbookSide = image.FlipbookSide;
+			shape.FlipbookFrames = image.FlipbookFrames;
+			shape.FlipbookFrameRate = image.FlipbookFrameRate;
+			shape.FlipbookFrameDurations = image.FlipbookFrameDurations;
+			return shape;
+		}
+	}
+
+	bool FitsGameImage(const TextureData &image) {
+		return image.Width <= core::MAXIMUM_GAME_IMAGE_SIDE && image.Height <= core::MAXIMUM_GAME_IMAGE_SIDE;
+	}
+
+	bool DropOversizedMips(TextureData &image) {
+		if (FitsGameImage(image)) return true;
+		if (!image.IsValid()) return false;
+		const uint32_t level = FirstFittingLevel(image);
+		if (level == image.LevelCount()) return false;
+		image.Pixels = std::move(image.Mips[level - 1]);
+		image.Mips.erase(image.Mips.begin(), image.Mips.begin() + level);
+		image.Width = MipExtent(image.Width, level);
+		image.Height = MipExtent(image.Height, level);
+		return true;
+	}
+
+	bool FitGameImage(const TextureData &source, TextureData &out) {
+		if (!source.IsValid()) return false;
+		if (const uint32_t level = FirstFittingLevel(source); level < source.LevelCount()) {
+			TextureData fitted =
+				ShapeOf(source, MipExtent(source.Width, level), MipExtent(source.Height, level));
+			fitted.Pixels = level == 0 ? source.Pixels : source.Mips[level - 1];
+			fitted.Mips.assign(source.Mips.begin() + level, source.Mips.end());
+			out = std::move(fitted);
+			return true;
+		}
+		if (uint64_t(source.Width) * source.Height > core::MAXIMUM_DECODED_IMAGE_PIXELS) return false;
+
+		// A sheet scales one cell and multiplies back up, so its grid still divides
+		// it. A grid that never divided it has no cells to keep whole.
+		const uint32_t side = source.FlipbookSide;
+		const uint32_t cells = side > 1 && source.Width % side == 0 && source.Height % side == 0 ? side : 1u;
+		const uint32_t width = source.Width / cells, height = source.Height / cells;
+		const uint32_t longest = std::max(width, height);
+		const uint32_t limit = core::MAXIMUM_GAME_IMAGE_SIDE / cells;
+		const auto scaled = [&](uint32_t extent) {
+			return std::max(1u, static_cast<uint32_t>(uint64_t(extent) * limit / longest)) * cells;
+		};
+		return ResizeImage(source, scaled(width), scaled(height), out);
 	}
 }
