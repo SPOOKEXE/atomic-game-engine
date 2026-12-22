@@ -184,10 +184,18 @@ namespace engine::scene {
 			}
 		};
 
+		// The revision of a layer nobody has stored yet. The table's own start at 1.
+		constexpr uint64_t UNSTORED = 0;
+
+		void StampUnstored(SurfaceMasks &masks, uint64_t revision) {
+			for (SurfaceMaskLayer &layer : masks.Layers)
+				if (layer.Revision == UNSTORED) layer.Revision = revision;
+		}
+
 		// Lays an instance's paint over new cells: another size, or a part whose
-		// size changed. Nothing when it would not fit.
+		// size changed. Nothing when it would not fit. Every layer is unstored.
 		std::optional<SurfaceMasks>
-		LaidAnew(const SurfaceMasks &masks, float cellSize, const core::Vector3 &size, uint64_t revision) {
+		LaidAnew(const SurfaceMasks &masks, float cellSize, const core::Vector3 &size) {
 			SurfaceMasks next;
 			next.CellSize = cellSize;
 			next.PaintedSize = size;
@@ -234,7 +242,7 @@ namespace engine::scene {
 
 				SurfaceMaskLayer fresh;
 				fresh.Mask = layer.Mask;
-				fresh.Revision = revision;
+				fresh.Revision = UNSTORED;
 				for (const uint64_t key : wanted) {
 					const detail::TilePlace place = detail::PlaceOfTile(key);
 					const double low = static_cast<double>(place.Slice) * detail::SliceDepth(cell);
@@ -265,13 +273,14 @@ namespace engine::scene {
 		}
 
 		// The paint an edit starts from, laid anew when the part changed size.
-		// Nothing when it would not fit.
-		std::optional<SurfaceMasks> MasksToEdit(ecs::Store &store, ecs::Entity holder) {
+		// Nothing when it would not fit. Writes nothing, because its callers hold a
+		// placed surface.
+		std::optional<SurfaceMasks> MasksToEdit(const ecs::Store &store, ecs::Entity holder) {
 			const SurfaceMasks *held = store.Get<SurfaceMasks>(holder);
 			if (held == nullptr) return Unpainted(store, holder);
 			if (!Resized(store, holder, *held)) return *held;
 			const core::Vector3 size = store.Get<Bounds>(holder)->HalfExtent * 2.0f;
-			return LaidAnew(*held, held->CellSize, size, detail::TakeMaskRevision(store));
+			return LaidAnew(*held, held->CellSize, size);
 		}
 
 		// Merges what was gathered for one instance and writes it.
@@ -285,7 +294,9 @@ namespace engine::scene {
 			MaskEdit &edit
 		) {
 			if (scratch.Empty()) return;
-			switch (MergeTiles(masks, mask, scratch, mode, detail::TakeMaskRevision(store))) {
+			const uint64_t revision = detail::TakeMaskRevision(store);
+			StampUnstored(masks, revision);
+			switch (MergeTiles(masks, mask, scratch, mode, revision)) {
 			case Merge::Same:
 				return;
 			case Merge::Refused:
@@ -578,7 +589,7 @@ namespace engine::scene {
 				cells += core::math::triangles::Area(corners) / (masks->CellSize * masks->CellSize);
 			}
 		}
-		if (!masks || cells > MOST_CELLS * 2.0 || !RegisterSurfaceMask(store, mask)) {
+		if (!masks || cells > MOST_CELLS * 2.0) {
 			edit.Refused++;
 			return edit;
 		}
@@ -613,6 +624,11 @@ namespace engine::scene {
 				);
 			}
 		}
+		// The first write, after the last look at a borrowed mesh.
+		if (!RegisterSurfaceMask(store, mask)) {
+			edit.Refused++;
+			return edit;
+		}
 		Commit(store, holder, std::move(*masks), mask, scratch, MaskBrushMode::Paint, edit);
 		return edit;
 	}
@@ -645,8 +661,9 @@ namespace engine::scene {
 		}
 		if (held->CellSize == cellSize) return true;
 		const core::Vector3 size = Unpainted(store, holder).PaintedSize;
-		std::optional<SurfaceMasks> next = LaidAnew(*held, cellSize, size, detail::TakeMaskRevision(store));
+		std::optional<SurfaceMasks> next = LaidAnew(*held, cellSize, size);
 		if (!next) return false;
+		StampUnstored(*next, detail::TakeMaskRevision(store));
 		detail::StoreMasks(store, holder, std::move(*next));
 		return true;
 	}

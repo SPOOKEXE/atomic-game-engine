@@ -236,10 +236,20 @@ TEST_CASE("paint follows a turned part, stretches with it and is laid anew", "[s
 	const float stretched = MeasureSurfaceMask(store, block, GRASS).Area;
 	CHECK(stretched == Approx(2.0 * std::numbers::pi * 4.0).epsilon(0.08));
 
-	// Painting elsewhere lays the cells anew at the new size, and what was there
-	// stays where it is.
+	// Painting elsewhere, even with another mask, lays every layer's cells anew at
+	// the new size. What was there stays where it is, and readers are told.
+	const auto revision = [&](const Name &mask) {
+		return store.Get<SurfaceMasks>(block)->Find(mask)->Revision;
+	};
+	uint64_t seen = revision(GRASS);
 	const MaskStamp far{frame.PointToWorldSpace({-9.0f, 1.0f, 0.0f}), frame.VectorToWorldSpace(UP)};
+	MaskBrush rock = Brush(1.0f);
+	rock.Mask = ROCK;
+	CHECK(PaintSurfaces(store, rock, {&far, 1}).Surfaces == 1);
+	CHECK(revision(GRASS) > seen);
+	CHECK(revision(ROCK) > seen);
 	CHECK(PaintSurfaces(store, Brush(1.0f), {&far, 1}).Surfaces == 1);
+	seen = revision(GRASS);
 	CHECK(store.Get<SurfaceMasks>(block)->PaintedSize == Vector3{24.0f, 2.0f, 12.0f});
 	CHECK(ask({6.0f, 1.0f, 0.0f}) == Approx(1.0f).margin(0.01));
 	CHECK(ask({0.5f, 1.0f, 0.0f}) == 0.0f);
@@ -247,6 +257,7 @@ TEST_CASE("paint follows a turned part, stretches with it and is laid anew", "[s
 
 	CHECK(SetMaskCellSize(store, block, 0.25f));
 	CHECK(store.Get<SurfaceMasks>(block)->CellSize == 0.25f);
+	CHECK(revision(GRASS) > seen);
 	CHECK(ask({6.0f, 1.0f, 0.0f}) == Approx(1.0f).margin(0.01));
 	CHECK_FALSE(SetMaskCellSize(store, block, 0.0f));
 	CHECK_FALSE(SetMaskCellSize(store, block, NAN));

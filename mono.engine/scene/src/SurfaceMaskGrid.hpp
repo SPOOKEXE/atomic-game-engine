@@ -141,8 +141,11 @@ namespace engine::scene::detail {
 		// Local space from mesh space: `(vertex - Centre) * Stretch`.
 		core::Vector3 Centre;
 		core::Vector3 Stretch;
-		// One of the two. The mesh is a script's own, not yet baked for physics.
+		// One of `Shape` and `Mesh` is set. `Mesh` is a script's own, not yet baked
+		// for physics.
 		const collision::TriangleMesh *Shape = nullptr;
+		// arch-waiver ecs-copy: a borrowed pointer, not a copy. A placed surface
+		// lives inside one call and is not read after that call writes the store.
 		const EditableMesh *Mesh = nullptr;
 		// The tree built over `Mesh` by `IndexTriangles`.
 		std::shared_ptr<const collision::TriangleMesh> Built;
