@@ -2249,6 +2249,14 @@ surface-mask-bench samples="15": (sims-bench "scene" "--suite engine.scene.bench
 ab-bench *args:
     @python3 scripts/ab-bench.py "$@"
 
+# What named input actions add to a tick and to a frame, quiet and busy.
+[group('bench')]
+[doc("Build and run the input action benchmark.")]
+input-bench *args:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_inputactions
+    ./.cache/build/bench/bench/bench_inputactions {{args}}
+
 # Make what was just measured the numbers everything is compared against.
 #
 # Do this on a quiet machine and say so in the commit. A baseline taken while

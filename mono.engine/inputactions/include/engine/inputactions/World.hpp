@@ -15,7 +15,9 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -70,6 +72,18 @@ namespace engine::inputactions {
 	InputActions *ActionsOf(ecs::Store &store);
 	const InputActions *ActionsOf(const ecs::Store &store);
 	//@}
+
+	// Pops a context at the first tick that finds `holder` gone, so a menu that is
+	// destroyed gives the controls back.
+	void TieContext(ecs::Store &store, uint64_t token, ecs::Entity holder);
+
+	// Releases an owner and its layer at the first tick after `life` expires. Whoever
+	// owned it need not reach the world to say so.
+	void TieOwner(ecs::Store &store, uint64_t owner, std::weak_ptr<const int> life, std::string layer);
+
+	// Reads the project's maps now, for a script that asks about them before the
+	// world's first tick. Afterwards the tick does it.
+	void ReadMapsBeforeFirstTick(ecs::Store &store);
 
 	// Every project map a world uses, in the order they lie.
 	std::vector<ecs::Entity> InputActionMaps(const ecs::Store &store);

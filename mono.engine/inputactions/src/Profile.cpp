@@ -81,10 +81,7 @@ namespace engine::inputactions {
 				stick = stick || left || right;
 				mouse = mouse || OnControl(path, MOUSE_DELTA);
 				vertical = vertical || path.ends_with("/y");
-				if (access.SwapSticks && (left || right)) {
-					const std::string axis = path.substr(left ? LEFT_STICK.size() : RIGHT_STICK.size());
-					path = std::string(left ? RIGHT_STICK : LEFT_STICK) + axis;
-				}
+				if (access.SwapSticks) SwapStick(path);
 			}
 			if (stick && access.StickDeadzone >= 0.0f) {
 				for (ProcessorDefinition &processor : binding.Processors) {
@@ -123,6 +120,13 @@ namespace engine::inputactions {
 			return a.Modifiers == b.Modifiers && a.Interaction.Kind == b.Interaction.Kind &&
 				   a.Shape != BindingShape::Sequence && b.Shape != BindingShape::Sequence;
 		}
+	}
+
+	void SwapStick(std::string &path) {
+		const bool left = OnControl(path, LEFT_STICK);
+		if (!left && !OnControl(path, RIGHT_STICK)) return;
+		const std::string axis = path.substr(left ? LEFT_STICK.size() : RIGHT_STICK.size());
+		path = std::string(left ? RIGHT_STICK : LEFT_STICK) + axis;
 	}
 
 	Accessibility ClampAccessibility(Accessibility access) {

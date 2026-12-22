@@ -47,6 +47,14 @@ virtual controls. The guide is
   until it is let go. Without that, closing a menu fires what its button was
   bound to underneath.
 
+## A person's file
+
+- `ProfileKeeper` is the only code that reads or writes a profile file. It is told a
+  world's identity, so it never saves one map's changes under another.
+- A file it did not wholly understand is put aside as `.bak` before it is written over.
+- An override without a binding stays in the profile as an orphan. A map that drops a
+  binding for one version must not lose what people chose.
+
 ## Formats
 
 - `ParseMap`, `DecodeMap` and `ParseProfile` read hostile bytes. Every count is

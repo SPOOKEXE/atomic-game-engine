@@ -73,6 +73,9 @@ namespace engine::inputactions {
 		bool operator==(const Accessibility &) const = default;
 	};
 
+	// Turns a path on one stick into the same one on the other, and leaves the rest.
+	void SwapStick(std::string &path);
+
 	// Puts every setting inside its range, and the toggles in order.
 	Accessibility ClampAccessibility(Accessibility access);
 

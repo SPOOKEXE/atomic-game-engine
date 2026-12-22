@@ -799,6 +799,25 @@ namespace engine::inputactions {
 		return NameOf(SHAPE_NAMES, shape);
 	}
 
+	std::string DisplayOf(const BindingDefinition &binding) {
+		if (binding.Shape == BindingShape::Action) return {};
+		std::string parts;
+		for (const std::string &path : binding.Controls) {
+			const ControlId control = FindControl(path);
+			if (!control.IsValid()) continue;
+			// Steps follow one another, and directions stand side by side.
+			if (!parts.empty()) parts += binding.Shape == BindingShape::Sequence ? ", " : " / ";
+			parts += DisplayOf(control);
+		}
+		if (parts.empty()) return {};
+		std::string held;
+		for (const std::string &path : binding.Modifiers) {
+			if (const ControlId control = FindControl(path); control.IsValid())
+				held += DisplayOf(control) + " + ";
+		}
+		return held + parts;
+	}
+
 	size_t PartCountOf(BindingShape shape) {
 		return PartNamesOf(shape).size();
 	}

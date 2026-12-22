@@ -239,6 +239,10 @@ namespace engine::inputactions {
 		bool operator==(const BindingDefinition &) const = default;
 	};
 
+	// A binding as a person reads it, `Left Ctrl + S`, or empty for one that names
+	// no control.
+	std::string DisplayOf(const BindingDefinition &binding);
+
 	// One thing a player can ask for.
 	//
 	// @since v0.28

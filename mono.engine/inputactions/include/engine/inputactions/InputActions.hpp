@@ -199,6 +199,10 @@ namespace engine::inputactions {
 		bool Bound = false;
 		// Whether the interface had taken it.
 		bool Processed = false;
+		// From the event to the end of the tick that took it, in simulation time. That
+		// is the part of an input's delay this class adds. Negative for an event that
+		// came without a time.
+		double WaitedSeconds = -1.0;
 	};
 
 	// The named actions of one client's players.
@@ -231,6 +235,11 @@ namespace engine::inputactions {
 		const MapDefinition &Map() const {
 			return Merged;
 		}
+
+		// The map with a player's own controls laid over it, for prompts and settings.
+		// The same as `Map` when nobody is there. Valid until the map or a profile
+		// changes.
+		const MapDefinition &MapOf(uint8_t slot);
 
 		// Moves on every change of the map.
 		uint32_t MapRevision() const {
@@ -419,7 +428,7 @@ namespace engine::inputactions {
 		bool CancelRebind(uint8_t slot);
 
 		// Binds without a capture, for a settings screen that already knows the
-		// control. Conflicts are the caller's to look up.
+		// control, as `MapOf` names it. Conflicts are the caller's to look up.
 		//
 		// @return False, with the reason, when the control does not fit.
 		bool SetBinding(uint8_t slot, BindingOverride changed, std::string &reason);
@@ -515,6 +524,13 @@ namespace engine::inputactions {
 		std::array<Source, MAXIMUM_DEVICES> Sources;
 		std::vector<Reservation> Reserved;
 		std::array<SlotState, MAXIMUM_SLOTS> Slots;
+		// `MapOf`'s answers, and the revisions they were made from.
+		struct BoundMap {
+			uint32_t Map = 0;
+			uint32_t Profile = 0;
+			MapDefinition Definition;
+		};
+		std::array<BoundMap, MAXIMUM_SLOTS> Bound;
 
 		std::vector<Queued> Queue;
 		size_t QueueFirst = 0;
@@ -530,6 +546,8 @@ namespace engine::inputactions {
 		};
 		std::array<SourceProgress, MAXIMUM_INPUT_SOURCES> Heard;
 		double PresentSeconds = 0.0;
+		// The end of the tick being sampled.
+		double TickEnd = 0.0;
 		uint64_t TouchesRead = 0;
 		uint32_t PrimaryContact = 0;
 		bool TouchesPrimed = false;

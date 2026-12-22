@@ -26,6 +26,20 @@ namespace engine::inputactions {
 			uint64_t MapsSeen = 0;
 			// Layers made of instances.
 			std::vector<std::string> MapLayers;
+			// Contexts that end with an instance, and owners that end by themselves.
+			//@{
+			struct TiedContext {
+				uint64_t Token = 0;
+				ecs::Entity Holder;
+			};
+			struct TiedOwner {
+				uint64_t Owner = 0;
+				std::weak_ptr<const int> Life;
+				std::string Layer;
+			};
+			std::vector<TiedContext> Contexts;
+			std::vector<TiedOwner> Owners;
+			//@}
 			// Whether a host ever fed this world, and whether it did since the last
 			// tick.
 			//@{
@@ -134,9 +148,34 @@ namespace engine::inputactions {
 			world.Actions.Feed(host);
 		}
 
+		// Takes back what belonged to somebody who has gone.
+		void Reap(const ecs::Store &store, WorldActions &world) {
+			std::erase_if(world.Contexts, [&](const WorldActions::TiedContext &tied) {
+				if (store.Alive(tied.Holder)) return false;
+				(void)world.Actions.PopContext(tied.Token);
+				return true;
+			});
+			std::erase_if(world.Owners, [&](const WorldActions::TiedOwner &tied) {
+				if (!tied.Life.expired()) return false;
+				world.Actions.ReleaseOwner(tied.Owner);
+				(void)world.Actions.RemoveLayer(tied.Layer);
+				return true;
+			});
+		}
+
+		bool ContextIsPushed(const InputActions &actions, uint64_t token) {
+			for (uint8_t slot = 0; slot < MAXIMUM_SLOTS; slot++) {
+				const SlotState *state = actions.Slot(slot);
+				if (state != nullptr && std::ranges::count(state->Pushed, token, &ContextEntry::Token) != 0)
+					return true;
+			}
+			return false;
+		}
+
 		void SampleTick(ecs::Store &store) {
 			auto *world = store.ResourceMutable<WorldActions>();
 			if (world == nullptr) return;
+			Reap(store, *world);
 			ReadMaps(store, *world);
 			// Whoever wrote the rows without saying so is still heard: a test, or a
 			// host that has just taken the world's input away.
@@ -217,6 +256,29 @@ namespace engine::inputactions {
 		world->Hosted = true;
 		world->Fresh = true;
 		Feed(store, *world, hardware, hardware.Sources[0].Devices == nullptr);
+	}
+
+	void ReadMapsBeforeFirstTick(ecs::Store &store) {
+		auto *world = store.ResourceMutable<WorldActions>();
+		if (world != nullptr && world->Actions.Tick() == 0) ReadMaps(store, *world);
+	}
+
+	void TieContext(ecs::Store &store, uint64_t token, ecs::Entity holder) {
+		auto *world = store.ResourceMutable<WorldActions>();
+		if (world == nullptr) return;
+		// The ones popped by hand go here, so a holder that lives long keeps no list.
+		std::erase_if(world->Contexts, [&](const WorldActions::TiedContext &tied) {
+			return !ContextIsPushed(world->Actions, tied.Token);
+		});
+		world->Contexts.push_back({token, holder});
+	}
+
+	void TieOwner(ecs::Store &store, uint64_t owner, std::weak_ptr<const int> life, std::string layer) {
+		auto *world = store.ResourceMutable<WorldActions>();
+		if (world == nullptr ||
+			std::ranges::count(world->Owners, owner, &WorldActions::TiedOwner::Owner) != 0)
+			return;
+		world->Owners.push_back({owner, std::move(life), std::move(layer)});
 	}
 
 	InputActions *ActionsOf(ecs::Store &store) {

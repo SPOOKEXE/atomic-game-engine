@@ -583,6 +583,7 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 		double now = 0.0;
 		double accumulated = 0.0;
 		constexpr uint64_t EPOCH = 5'000'000'000ull;
+		bench.Actions.SetTracing(true);
 		// The first write only sets the clock.
 		HostInput host;
 		host.Sources[0].Devices = &devices;
@@ -617,6 +618,18 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 				samples += std::to_string(bench.Of("Turn").Value.AsVector2().X) + "\n";
 			}
 		}
+		// Whatever the frame rate, an event is in the first tick that ends after it.
+		const auto &trace = bench.Actions.Trace();
+		const size_t traced = std::min<size_t>(trace.size(), bench.Actions.TraceWritten());
+		CHECK(traced > 50);
+		for (size_t row = 0; row < traced; row++) {
+			INFO(
+				"row " << row << " " << PathOf(trace[row].Event.Control) << " kind "
+					   << static_cast<int>(trace[row].Event.Kind)
+			);
+			CHECK(trace[row].WaitedSeconds > -1e-4);
+			CHECK(trace[row].WaitedSeconds < TICK + 1e-4);
+		}
 		// What every rate has reached.
 		return samples.substr(0, samples.find("\n125:"));
 	};
@@ -626,6 +639,42 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 	CHECK(run([](int) { return 1.0 / 144.0; }) == sixty);
 	CHECK(run([](int) { return 1.0 / 1000.0; }) == sixty);
 	CHECK(run([](int frame) { return frame % 3 == 0 ? 0.031 : 0.0043; }) == sixty);
+}
+
+TEST_CASE("swapped sticks show and rebind as the stick a person holds", "[inputactions]") {
+	Bench bench(
+		R"({"name": "Go", "type": "Vector2", "bindings": [{"id": "Stick", "control": "gamepad/stick/left"}]},
+		   {"name": "Turn", "type": "Vector2", "bindings": [{"id": "Stick", "control": "gamepad/stick/right"}]},
+		   {"name": "Aim", "type": "Vector2", "bindings": [{"id": "Stick", "control": "mouse/delta"}]})"
+	);
+	InputActions &actions = bench.Actions;
+	const auto shown = [&](std::string_view action) {
+		return actions.MapOf(0).FindAction(action)->Bindings[0].Controls[0];
+	};
+	InputProfile profile;
+	profile.Access.SwapSticks = true;
+	REQUIRE(actions.SetProfile(0, profile));
+	CHECK(shown("Go") == "gamepad/stick/right");
+	CHECK(shown("Turn") == "gamepad/stick/left");
+	CHECK(shown("Aim") == "mouse/delta");
+
+	// Asked for by its own name, and it is that stick that plays it.
+	std::string reason;
+	REQUIRE(actions.SetBinding(0, {"Aim", "Stick", {"Gamepad/Stick/Left"}, {}}, reason));
+	CHECK(shown("Aim") == "gamepad/stick/left");
+	bench.Pads.Slots[0].Connected = bench.Pads.Slots[0].Mapped = true;
+	bench.Pads.Slots[0].Axes[0] = 1.0f;
+	bench.Feed();
+	bench.Tick();
+	CHECK(bench.Of("Aim").Value.AsVector2().X > 0.9f);
+	CHECK(bench.Of("Go").Value.Magnitude() == 0.0f);
+
+	// Without the swap the saved binding is the author's kind of path again.
+	profile = actions.Slot(0)->Profile;
+	profile.Access.SwapSticks = false;
+	REQUIRE(actions.SetProfile(0, profile));
+	CHECK(shown("Aim") == "gamepad/stick/right");
+	CHECK(shown("Go") == "gamepad/stick/left");
 }
 
 TEST_CASE("the frame view has the newest levels and each frame's motion once", "[inputactions]") {

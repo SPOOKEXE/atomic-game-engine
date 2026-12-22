@@ -173,6 +173,8 @@ namespace engine::inputactions {
 		}
 		std::erase_if(Reserved, [slot](const Reservation &kept) { return kept.Slot == slot; });
 		Slots[slot] = {};
+		// The next player here counts profile revisions from the start again.
+		Bound[slot] = {};
 		return true;
 	}
 
@@ -392,7 +394,7 @@ namespace engine::inputactions {
 
 	double InputActions::DueOf(uint64_t nanoseconds) const {
 		// Nothing to place it by, so it is due at once.
-		if (nanoseconds == 0 || PreviousNanoseconds == 0 || nanoseconds <= PreviousNanoseconds) return 0.0;
+		if (nanoseconds == 0 || PreviousNanoseconds == 0 || nanoseconds < PreviousNanoseconds) return 0.0;
 		return PresentSeconds + static_cast<double>(nanoseconds - PreviousNanoseconds) * 1e-9;
 	}
 
@@ -1102,6 +1104,7 @@ namespace engine::inputactions {
 	void InputActions::Record(const Queued &queued) {
 		const PhysicalEvent &event = queued.Event;
 		TracedEvent traced{event, TickNumber, NO_SLOT, false, queued.Processed};
+		if (queued.Due > 0.0) traced.WaitedSeconds = TickEnd - queued.Due;
 		if (event.Kind != PhysicalEventKind::FocusLost && event.Kind != PhysicalEventKind::FocusGained)
 			traced.Slot = Registry.At(event.Device.Index).Slot;
 		if (const SlotState *slot = Slot(traced.Slot); slot != nullptr && event.Control.IsValid()) {
@@ -1318,6 +1321,7 @@ namespace engine::inputactions {
 
 	void InputActions::AdvanceTick(double elapsedSeconds) {
 		TickNumber++;
+		TickEnd = elapsedSeconds;
 		InFrame = false;
 		for (SlotState &slot : Slots) {
 			if (!slot.Active || slot.Tick.Settled) continue;
@@ -1465,11 +1469,12 @@ namespace engine::inputactions {
 	// --- rebinding -------------------------------------------------------------
 
 	namespace {
-		// The map with a person's bindings and none of their other settings, which
-		// is what a new binding is laid over.
+		// The map with a person's bindings, on the stick each is really on, and none of
+		// their other settings. It is what prompts show and a new binding is laid over.
 		MapDefinition WithBindings(const MapDefinition &map, const InputProfile &profile) {
 			InputProfile bindings = profile;
 			bindings.Access = {};
+			bindings.Access.SwapSticks = profile.Access.SwapSticks;
 			std::vector<OrphanedOverride> orphans;
 			return ApplyProfile(map, bindings, orphans);
 		}
@@ -1482,7 +1487,8 @@ namespace engine::inputactions {
 			return found == row->Bindings.end() ? nullptr : &*found;
 		}
 
-		// A profile with one binding changed, or why it cannot be.
+		// A profile with one binding changed, or why it cannot be. The controls are the
+		// ones the person uses: with the sticks swapped, the other one is what is kept.
 		std::optional<InputProfile> WithOverride(
 			const MapDefinition &map, InputProfile profile, BindingOverride changed, std::string &reason
 		) {
@@ -1497,6 +1503,7 @@ namespace engine::inputactions {
 						return std::nullopt;
 					}
 					path = PathOf(control);
+					if (profile.Access.SwapSticks) SwapStick(path);
 				}
 			}
 			profile.Set(std::move(changed));
@@ -1510,6 +1517,20 @@ namespace engine::inputactions {
 			}
 			return profile;
 		}
+	}
+
+	const MapDefinition &InputActions::MapOf(uint8_t slot) {
+		const SlotState *state = Slot(slot);
+		if (state == nullptr || (state->Profile.Overrides.empty() && !state->Profile.Access.SwapSticks))
+			return Merged;
+		BoundMap &bound = Bound[slot];
+		// Revisions of the map start at one, so an empty entry never matches.
+		if (bound.Map != Revision || bound.Profile != state->ProfileRevision) {
+			bound.Definition = WithBindings(Merged, state->Profile);
+			bound.Map = Revision;
+			bound.Profile = state->ProfileRevision;
+		}
+		return bound.Definition;
 	}
 
 	bool InputActions::BeginRebind(
