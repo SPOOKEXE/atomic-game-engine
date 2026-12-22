@@ -335,7 +335,17 @@ namespace engine::game {
 				lease.Claim.DestinationIncarnation == claim.DestinationIncarnation)
 				return false;
 		}
-		if (Entries.size() >= MAXIMUM_LEASES) return false;
+		if (Entries.size() >= MAXIMUM_LEASES) {
+			// A committed lease only waits for a dropped client to come back. One
+			// whose source has not heard of the commit is still renewed, so the
+			// oldest is the first a new arrival can do without.
+			auto oldest = Entries.end();
+			for (auto lease = Entries.begin(); lease != Entries.end(); ++lease)
+				if (lease->Committed && (oldest == Entries.end() || lease->Deadline < oldest->Deadline))
+					oldest = lease;
+			if (oldest == Entries.end()) return false;
+			Entries.erase(oldest);
+		}
 		Entries.push_back(
 			{.Claim = claim,
 			 .Identity = identity,

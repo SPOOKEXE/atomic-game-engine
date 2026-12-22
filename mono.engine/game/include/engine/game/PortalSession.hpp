@@ -98,7 +98,10 @@ namespace engine::game {
 		// Lifetimeseconds used by this object.
 		static constexpr double LIFETIME_SECONDS = 30.0;
 
-		// Records a fresh destination claim when its capacity and identity checks pass.
+		// Records a fresh destination claim when its capacity and identity checks
+		// pass. A full table gives up its oldest committed claim for a new one, so
+		// arrivals are bounded by how many are under way and not by how many came
+		// in the last lifetime.
 		bool Offer(const PortalResume &claim, const assets::PublicKey &identity, double now);
 		// Binds an offered claim to the authenticated peer and committed player.
 		bool Reserve(

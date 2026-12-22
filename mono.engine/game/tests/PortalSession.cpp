@@ -241,6 +241,36 @@ TEST_CASE(
 	CHECK(leases.Offer(Claim(1000), Identity(), 31));
 }
 
+TEST_CASE(
+	"a full lease table gives up its oldest arrival and never one under way", "[game][portal-session]"
+) {
+	game::PortalSessionLeases leases;
+	const auto arrive = [&](uint64_t transfer, double now) {
+		return leases.Reserve(Claim(transfer), Identity(), transfer, ecs::Entity(100 + transfer), now) &&
+			   leases.Commit(Claim(transfer), transfer, now);
+	};
+	// The first is under way, and the second's source has not heard yet.
+	for (uint64_t transfer = 1; transfer <= game::PortalSessionLeases::MAXIMUM_LEASES; transfer++)
+		REQUIRE(leases.Offer(Claim(transfer), Identity(), 1 + 0.01 * double(transfer)));
+	for (uint64_t transfer = 2; transfer <= game::PortalSessionLeases::MAXIMUM_LEASES; transfer++)
+		REQUIRE(arrive(transfer, 2));
+	REQUIRE(leases.Offer(Claim(2), Identity(), 3));
+
+	// Three times the table in one lifetime, each settled before the next.
+	for (uint64_t transfer = 1000; transfer < 1000 + 3 * game::PortalSessionLeases::MAXIMUM_LEASES;
+		 transfer++) {
+		const double now = 3 + 0.01 * double(transfer - 1000);
+		REQUIRE(leases.Offer(Claim(transfer), Identity(), now));
+		REQUIRE(arrive(transfer, now));
+		CHECK(leases.Size() == game::PortalSessionLeases::MAXIMUM_LEASES);
+		if (transfer == 1000) {
+			CHECK_FALSE(leases.Adopted(Claim(3), Identity(), now));
+			CHECK(leases.Adopted(Claim(2), Identity(), now));
+		}
+	}
+	CHECK(leases.Reserve(Claim(1), Identity(), 1, ecs::Entity(53), 6));
+}
+
 TEST_CASE("one portal connection reserves only one transferred player", "[game][portal-session]") {
 	game::PortalSessionLeases leases;
 	REQUIRE(leases.Offer(Claim(1), Identity(), 1));
