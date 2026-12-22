@@ -470,6 +470,14 @@ namespace engine::net::quic {
 		std::array<std::byte, IDENTITY_BYTES> Identity{};
 		bool HasIdentity = false;
 
+		// Whether the peer signed this transcript with that identity.
+		//
+		// **Apart from `HasIdentity`, because a Certificate only names a key.**
+		// Anybody can send a public key, so a client that took a Finished on the
+		// strength of the Certificate alone would accept a relay that simply
+		// left the CertificateVerify out.
+		bool IdentityProved = false;
+
 		// Every handshake message, in order, header included. The key schedule
 		// hashes prefixes of this at four different points, which is why it is
 		// kept whole rather than folded into a running hash.
