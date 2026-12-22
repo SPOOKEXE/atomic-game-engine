@@ -89,9 +89,9 @@ namespace engine::input {
 		void Pad(const scene::InputAutomationEvent &input, const Sink &sink);
 		void LetGo(const Sink &sink);
 
-		// The world whose cancels `SeenCancels` counts.
+		// The world whose withdrawals `SeenWithdrawals` counts.
 		uint64_t World = 0;
-		uint64_t SeenCancels = 0;
+		uint64_t SeenWithdrawals = 0;
 		bool PadConnected = false;
 	};
 }

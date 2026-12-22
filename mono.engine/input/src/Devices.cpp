@@ -400,16 +400,20 @@ namespace engine::input {
 
 	void DeviceAdapter::CancelSynthetic() {
 		const Held automation = std::exchange(HeldBy[1], Held{});
+		const auto cancel = [&](uint8_t device, ControlId control) {
+			if (control.IsValid())
+				Push(device, control, PhysicalEventKind::Cancel, ActionValue::Of(false), true);
+		};
 		for (size_t key = 1; key < static_cast<size_t>(KeyCode::KeyboardCount); key++) {
 			const auto code = static_cast<KeyCode>(key);
 			if (automation.Keys.Has(code) && !HeldBy[0].Keys.Has(code))
-				PushDigital(KEYBOARD_DEVICE, KeyControl(code), false, true);
+				cancel(KEYBOARD_DEVICE, KeyControl(code));
 			if (automation.Places.Has(code) && !HeldBy[0].Places.Has(code))
-				PushDigital(KEYBOARD_DEVICE, ScancodeControl(code), false, true);
+				cancel(KEYBOARD_DEVICE, ScancodeControl(code));
 		}
 		for (uint8_t button = 0; button < static_cast<uint8_t>(PointerButton::Count); button++) {
 			if ((automation.Buttons & ~HeldBy[0].Buttons & (1u << button)) != 0)
-				PushDigital(MOUSE_DEVICE, PointerControl(static_cast<PointerButton>(button)), false, true);
+				cancel(MOUSE_DEVICE, PointerControl(static_cast<PointerButton>(button)));
 		}
 	}
 

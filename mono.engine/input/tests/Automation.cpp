@@ -3,10 +3,13 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/input/Automation.hpp>
 #include <engine/input/Translate.hpp>
+#include <engine/inputactions/Device.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
 
 TEST_SUITE_ID("engine.input.automation")
 TEST_DEPENDS("engine.input.translate")
@@ -171,6 +174,25 @@ TEST_CASE("input held in one world does not follow the player to another", "[aut
 		played.Driver.Drive(other, SCREEN, {}, AutomationRefusal::None, played.Sink());
 		CHECK_FALSE(played.Input.State().IsKeyDown(KeyCode::W));
 	}
+	CHECK(played.Cancelled == 1);
+}
+
+TEST_CASE("what a script that ended held is taken back as a cancel", "[automation]") {
+	Played played;
+	played.Frame();
+	played.Ask({{1, Make(InputAutomationKind::Key, KeyCode::W)}});
+	CHECK(played.Frame().IsKeyDown(KeyCode::W));
+	played.State().ReleaseRuntime(1, played.Tick);
+	CHECK_FALSE(played.Frame().IsKeyDown(KeyCode::W));
+	CHECK(played.Cancelled == 1);
+	const auto &events = played.Input.Devices().Events();
+	CHECK(std::ranges::any_of(events, [](const auto &event) {
+		return event.Kind == engine::inputactions::PhysicalEventKind::Cancel;
+	}));
+	CHECK(std::ranges::none_of(events, [](const auto &event) {
+		return event.Kind == engine::inputactions::PhysicalEventKind::Release;
+	}));
+	played.Frame();
 	CHECK(played.Cancelled == 1);
 }
 

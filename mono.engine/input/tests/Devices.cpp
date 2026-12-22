@@ -96,7 +96,8 @@ namespace {
 				told += "gone:" + std::to_string(event.Device.Index);
 				break;
 			case PhysicalEventKind::Cancel:
-				told += "cancel:" + std::to_string(event.Device.Index);
+				told += event.Control.IsValid() ? PathOf(event.Control) + "!"
+												: "cancel:" + std::to_string(event.Device.Index);
 				break;
 			default: {
 				const core::Vector2 at{event.Value.Frame.Position.X, event.Value.Frame.Position.Y};
@@ -157,7 +158,7 @@ TEST_CASE("keys and the mouse are told once per edge, whoever holds them", "[inp
 		CHECK(Told(input).empty());
 		CHECK(input.State().Down.Has(scene::KeyCode::A));
 		input.CancelSyntheticInput();
-		CHECK(Told(input) == "keyboard/a- keyboard/scancode/q-");
+		CHECK(Told(input) == "keyboard/a! keyboard/scancode/q!");
 		CHECK(input.Devices().Events().front().Origin == EventOrigin::Automation);
 	}
 	SECTION("a key with no name still has a place") {

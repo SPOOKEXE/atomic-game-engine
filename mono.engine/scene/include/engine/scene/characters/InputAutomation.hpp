@@ -209,6 +209,11 @@ namespace engine::scene {
 		uint64_t Cancels() const {
 			return CancelCount;
 		}
+		// Moves each time the host has to take back everything at once: with every
+		// cancel, and when the scripts that held it have ended.
+		uint64_t Withdrawals() const {
+			return CancelCount + EndedCount;
+		}
 		// Why the last cancel happened, or empty.
 		std::string_view CancelReason() const {
 			return LastReason;
@@ -238,12 +243,16 @@ namespace engine::scene {
 		);
 
 		// Forgets what an owner has waiting and releases what it holds.
-		//@{
 		void Release(AutomationOwner owner, uint64_t tick);
+
+		// The same for scripts that have ended, whose input nobody finished: the host
+		// takes back what they held, which cancels an action where a release would
+		// complete it. While another script holds something too, it is a release.
+		//@{
+		void ReleaseScript(AutomationOwner owner, uint64_t tick);
 		void ReleaseRuntime(uint64_t runtime, uint64_t tick);
-		//@}
-		// The same for every script that no longer exists.
 		void ReleaseMissing(const ecs::Store &store, uint64_t tick);
+		//@}
 
 		// Forgets everything at once. The host lets go of the rest.
 		void Cancel(std::string_view reason);
@@ -290,7 +299,7 @@ namespace engine::scene {
 			AutomationOwner Owner;
 			uint64_t Tick = 0;
 		};
-		template <class Matches> void ReleaseWhere(uint64_t tick, const Matches &matches);
+		template <class Matches> void ReleaseWhere(uint64_t tick, bool ended, const Matches &matches);
 		void Note(const AutomationEntry &entry);
 
 		core::Vector2 Size;
@@ -302,6 +311,7 @@ namespace engine::scene {
 		uint64_t CallTick = 0;
 		uint32_t CallCount = 0;
 		uint64_t CancelCount = 0;
+		uint64_t EndedCount = 0;
 		std::string LastReason;
 		uint64_t FedCount = 0;
 		uint64_t FedTick = 0;

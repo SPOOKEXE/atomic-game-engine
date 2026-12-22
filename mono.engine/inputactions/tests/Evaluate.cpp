@@ -1168,6 +1168,26 @@ TEST_CASE("two sources of one write share a keyboard and neither lets go for the
 		CHECK(bench.Heard().empty());
 	}
 
+	// A cancel of one key leaves the source's others down, and says nothing of a key the
+	// other source holds too.
+	for (const size_t stopping : {size_t{0}, size_t{1}}) {
+		CAPTURE(stopping);
+		says(stopping, KeyCode::A, Press);
+		says(stopping, KeyCode::B, Press);
+		says(1 - stopping, KeyCode::A, Press);
+		write({KeyCode::A, KeyCode::B});
+		(void)bench.Heard();
+		says(stopping, KeyCode::A, Cancel);
+		write({KeyCode::A, KeyCode::B});
+		CHECK(bench.Heard().empty());
+		says(stopping, KeyCode::B, Cancel);
+		write({KeyCode::A});
+		CHECK(bench.Heard() == "B:Cancelled");
+		says(1 - stopping, KeyCode::A, Cancel);
+		write({});
+		CHECK(bench.Heard() == "A:Cancelled");
+	}
+
 	// A normal release still is one.
 	says(1, KeyCode::C, Press);
 	write({KeyCode::C});

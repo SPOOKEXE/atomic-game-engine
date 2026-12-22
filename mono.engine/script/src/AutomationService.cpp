@@ -934,7 +934,7 @@ namespace engine::script {
 
 	void StopAutomation(ScriptCall &call, ecs::Entity script) {
 		if (auto *state = call.World().ResourceMutable<AutomationState>())
-			state->Release({call.RuntimeIdentity(), script}, call.World().Time().Tick);
+			state->ReleaseScript({call.RuntimeIdentity(), script}, call.World().Time().Tick);
 	}
 
 	const ServiceSurface &AutomationServiceSurface() {

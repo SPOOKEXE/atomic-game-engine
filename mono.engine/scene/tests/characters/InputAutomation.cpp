@@ -5,6 +5,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <string>
 #include <vector>
@@ -96,17 +97,38 @@ TEST_CASE("a script that ends lets go of its own input and nobody else's", "[aut
 	state.Queue("Space", ATap(KeyCode::Space, 500), 1, 0, SECOND);
 	CHECK(Fed(state, 0) == "W+S+");
 
-	SECTION("by its script") {
-		state.Release(FIRST, 5);
-	}
-	SECTION("by its runtime") {
-		state.ReleaseRuntime(1, 5);
-	}
+	// By its script, or by its runtime.
+	const bool runtime = GENERATE(false, true);
+	const auto end = [&](AutomationOwner owner, uint64_t tick) {
+		if (runtime)
+			state.ReleaseRuntime(owner.Runtime, tick);
+		else
+			state.ReleaseScript(owner, tick);
+	};
+	end(FIRST, 5);
 	CHECK(state.Held().size() == 2);
 	CHECK(Fed(state, 5) == "W-");
 	CHECK(state.Held().size() == 1);
-	CHECK(Fed(state, 500) == "S-");
+	CHECK(state.Withdrawals() == 0);
+
+	// The last one to hold anything ends: the host takes it back, and no script is told
+	// that somebody stopped it.
+	end(SECOND, 6);
+	CHECK_FALSE(state.Active());
+	CHECK(state.Withdrawals() == 1);
 	CHECK(state.Cancels() == 0);
+	// It held nothing any more, so ending it again takes nothing back.
+	end(SECOND, 7);
+	CHECK(state.Withdrawals() == 1);
+}
+
+TEST_CASE("a script that asks for it lets go with a release", "[automation]") {
+	AutomationState state = Playing();
+	state.Queue("W", ATap(KeyCode::W, 500), 1, 0, FIRST);
+	CHECK(Fed(state, 0) == "W+");
+	state.Release(FIRST, 5);
+	CHECK(Fed(state, 5) == "W-");
+	CHECK(state.Withdrawals() == 0);
 }
 
 TEST_CASE("a host that stops automation drops everything once and says why", "[automation]") {

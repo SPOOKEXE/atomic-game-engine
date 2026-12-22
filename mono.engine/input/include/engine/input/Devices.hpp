@@ -51,7 +51,8 @@ namespace engine::input {
 			const SDL_Event &event, bool synthetic, size_t pad, const scene::ControllerState &controllers
 		);
 
-		// Lets go of what only synthetic events hold.
+		// Takes back what only synthetic events hold: a `Cancel` for each such control, so
+		// that an action reads as cancelled and not as let go. The person's stay.
 		void CancelSynthetic();
 
 		// Lets go of everything, cancelling what it was doing.

@@ -176,8 +176,16 @@ namespace engine::scene {
 			Starts.push_back({owner, start});
 	}
 
-	template <class Matches> void AutomationState::ReleaseWhere(uint64_t tick, const Matches &matches) {
+	template <class Matches>
+	void AutomationState::ReleaseWhere(uint64_t tick, bool ended, const Matches &matches) {
 		std::erase_if(Entries, [&](const AutomationEntry &entry) { return matches(entry.Owner); });
+		const bool alone = std::all_of(Holds.begin(), Holds.end(), [&](const AutomationHold &hold) {
+			return matches(hold.Owner);
+		});
+		if (ended && alone && !Holds.empty()) {
+			Holds.clear();
+			EndedCount++;
+		}
 		// The hold stays until its release is fed, which is the next frame.
 		for (const AutomationHold &hold : Holds) {
 			if (matches(hold.Owner)) Entries.push_back({hold.Release, hold.Owner, tick});
@@ -186,16 +194,20 @@ namespace engine::scene {
 	}
 
 	void AutomationState::Release(AutomationOwner owner, uint64_t tick) {
-		ReleaseWhere(tick, [&](const AutomationOwner &other) { return other == owner; });
+		ReleaseWhere(tick, false, [&](const AutomationOwner &other) { return other == owner; });
+	}
+
+	void AutomationState::ReleaseScript(AutomationOwner owner, uint64_t tick) {
+		ReleaseWhere(tick, true, [&](const AutomationOwner &other) { return other == owner; });
 	}
 
 	void AutomationState::ReleaseRuntime(uint64_t runtime, uint64_t tick) {
-		ReleaseWhere(tick, [&](const AutomationOwner &other) { return other.Runtime == runtime; });
+		ReleaseWhere(tick, true, [&](const AutomationOwner &other) { return other.Runtime == runtime; });
 	}
 
 	void AutomationState::ReleaseMissing(const ecs::Store &store, uint64_t tick) {
 		if (!Active()) return;
-		ReleaseWhere(tick, [&](const AutomationOwner &other) {
+		ReleaseWhere(tick, true, [&](const AutomationOwner &other) {
 			return other.Script != ecs::NULL_ENTITY && !store.Alive(other.Script);
 		});
 	}

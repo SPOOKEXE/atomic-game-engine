@@ -846,7 +846,8 @@ namespace engine::inputactions {
 				Arrive(index, std::move(record), EventOrigin::Hardware);
 				continue;
 			}
-			if (event.Kind == PhysicalEventKind::Cancel) {
+			// With a control, it is one that comes up below like any other.
+			if (event.Kind == PhysicalEventKind::Cancel && !event.Control.IsValid()) {
 				if (index < heard.Held.size())
 					CancelHeld(source, index, due);
 				else
@@ -862,12 +863,14 @@ namespace engine::inputactions {
 			}
 			const bool shared = index < heard.Held.size() && row->Storage == ControlStorage::Digital;
 			// Before the masks, so that a key let go behind one is not held for good.
-			if (shared && event.Kind == PhysicalEventKind::Release) heard.Held[index].reset(row->Index);
+			const bool up =
+				event.Kind == PhysicalEventKind::Release || event.Kind == PhysicalEventKind::Cancel;
+			if (shared && up) heard.Held[index].reset(row->Index);
 			if (index == KEYBOARD_DEVICE && !host.Keyboard) continue;
 			if (index == MOUSE_DEVICE && !host.Pointer) continue;
 			if (index >= FIRST_PAD_DEVICE && !host.Gamepads) continue;
 			if (shared) {
-				if (event.Kind == PhysicalEventKind::Release) {
+				if (up) {
 					if (std::ranges::any_of(Heard, [&](const SourceProgress &other) {
 							return other.Held[index].test(row->Index);
 						}))

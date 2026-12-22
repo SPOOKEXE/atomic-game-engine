@@ -227,11 +227,11 @@ namespace engine::input {
 			// What was held was held in the world before.
 			if (World != 0) LetGo(sink);
 			World = store.Identity();
-			SeenCancels = state.Cancels();
+			SeenWithdrawals = state.Withdrawals();
 		}
 		state.Host(surface.Size, blocked);
-		if (SeenCancels != state.Cancels()) {
-			SeenCancels = state.Cancels();
+		if (SeenWithdrawals != state.Withdrawals()) {
+			SeenWithdrawals = state.Withdrawals();
 			LetGo(sink);
 		}
 		if (state.Waiting() == 0) return 0;
