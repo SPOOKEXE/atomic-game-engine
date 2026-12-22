@@ -1384,7 +1384,8 @@ namespace engine::render {
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
-			const bool effectsVisible = Recording.GraphEnabled(core::Name("transparent")) ||
+			const bool effectsVisible = Recording.GraphEnabled(core::Name("particle-meshes")) ||
+										Recording.GraphEnabled(core::Name("transparent")) ||
 										Recording.GraphEnabled(core::Name("transparent-layer"));
 			const Impl::ParticlePreparation prepared =
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
@@ -1427,7 +1428,9 @@ namespace engine::render {
 							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
-		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && (partsCast || plantsCast) &&
+		const bool particlesCast = Prepared.ParticleCount > 0 && State->HasMeshParticles(true);
+		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) &&
+							  (partsCast || plantsCast || particlesCast) &&
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();

@@ -91,6 +91,10 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	engine::effects::ParticleEmitter spark;
 	spark.Texture = Name("spark.atex");
 	store.Set(emitter, spark);
+	engine::effects::ParticleMesh shard;
+	shard.Mesh = Name("shard.amesh");
+	shard.FarMesh = Name("shard-far.amesh");
+	store.Set(emitter, shard);
 
 	const Entity beam = store.Create();
 	engine::effects::Beam bolt;
@@ -154,6 +158,8 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	CHECK(Holds(wanted, "label-hover.atex"));
 	CHECK(Holds(wanted, "label-pressed.atex"));
 	CHECK(Holds(wanted, "spark.atex"));
+	CHECK(Holds(wanted, "shard.amesh"));
+	CHECK(Holds(wanted, "shard-far.amesh"));
 	CHECK(Holds(wanted, "bolt.atex"));
 	CHECK(Holds(wanted, "swoosh.atex"));
 	CHECK(Holds(wanted, "sign.atex"));

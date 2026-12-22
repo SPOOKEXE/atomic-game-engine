@@ -244,6 +244,45 @@ namespace engine::effects {
 			}
 		}
 
+		void WriteMeshes(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *meshes = static_cast<const ParticleMesh *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const ParticleMesh &mesh = meshes[index];
+				writer.WriteName(mesh.Mesh);
+				writer.WriteName(mesh.FarMesh);
+				for (const float value :
+					 {mesh.SpinAxis.X,
+					  mesh.SpinAxis.Y,
+					  mesh.SpinAxis.Z,
+					  mesh.FarDistance,
+					  mesh.MaxDistance,
+					  mesh.Roughness,
+					  mesh.Metalness})
+					writer.WriteFloat(value);
+				writer.WriteBool(mesh.CastShadow);
+			}
+		}
+
+		void ReadMeshes(core::ByteReader &reader, void *destination, size_t count) {
+			auto *meshes = static_cast<ParticleMesh *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				ParticleMesh mesh;
+				mesh.Mesh = reader.ReadName();
+				mesh.FarMesh = reader.ReadName();
+				for (float *value :
+					 {&mesh.SpinAxis.X,
+					  &mesh.SpinAxis.Y,
+					  &mesh.SpinAxis.Z,
+					  &mesh.FarDistance,
+					  &mesh.MaxDistance,
+					  &mesh.Roughness,
+					  &mesh.Metalness})
+					*value = reader.ReadFloat();
+				mesh.CastShadow = reader.ReadBool();
+				meshes[index] = mesh;
+			}
+		}
+
 		// A slot is a position in one process's pool. Restoring it would point an
 		// emitter at whatever block took that number - rule 4's hazard, so nothing
 		// crosses and the reader clears.
@@ -302,6 +341,7 @@ namespace engine::effects {
 			ecs::Components::Register<ParticleEmitter>(
 				"effects.ParticleEmitter", WriteEmitters, ReadEmitters, EMITTER_BYTES
 			);
+			ecs::Components::Register<ParticleMesh>("effects.ParticleMesh", WriteMeshes, ReadMeshes);
 			ecs::Components::Register<EmitterSlot>("effects.EmitterSlot", WriteSlots, ReadSlots);
 			ecs::Components::Register<Beam>("effects.Beam", WriteBeams, ReadBeams);
 			ecs::Components::Register<Trail>("effects.Trail", WriteTrails, ReadTrails);
@@ -403,6 +443,9 @@ namespace engine::effects {
 		{"effects.ParticleEmitter",
 		 "The authored settings of one particle emitter: size, colour, transparency and squash over a "
 		 "particle's life, the spawn shape and rate, and the material and flipbook facts."},
+		{"effects.ParticleMesh",
+		 "Makes an emitter's particles solid meshes: the near and far mesh and their distances, the axis "
+		 "they turn about, roughness, metalness and whether they cast shadows."},
 		{"effects.ParticleSystem",
 		 "Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the "
 		 "free lists that hand slots and blocks out, and last step's statistics.",

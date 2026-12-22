@@ -4298,6 +4298,7 @@ declare interface ParticleEmitter extends Instance {
 	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;
 	Enabled: boolean;
+	FarMesh: string;
 	FlipbookFramerate: NumberRange;
 	FlipbookFrames: number;
 	FlipbookLayout: Enum.ParticleFlipbookLayout;
@@ -4309,6 +4310,13 @@ declare interface ParticleEmitter extends Instance {
 	LockedToPart: boolean;
 	MaxParticles: number;
 	MaxSpeed: number;
+	Mesh: string;
+	MeshCastShadow: boolean;
+	MeshFarDistance: number;
+	MeshMaxDistance: number;
+	MeshMetalness: number;
+	MeshRoughness: number;
+	MeshSpinAxis: Vector3;
 	NoiseFrequency: number;
 	NoiseScrollSpeed: number;
 	NoiseStrength: number;

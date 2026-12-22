@@ -17,6 +17,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "capture/ForwardPicture.hpp"
+#include "capture/PictureLighting.hpp"
 #include "capture/PreparedView.hpp"
 #include "capture/RecordingState.hpp"
 #include "capture/ViewInput.hpp"
@@ -340,6 +341,24 @@ namespace engine::render {
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
 		bool RecordNodeHighlights(const graph::RunContext &context);
+		// Opens the surface images the geometry pass filled, and its depth, to draw more
+		// into them. The caller ends the pass.
+		//
+		// @param formats What they are stored as.
+		// @return Null when the device refused.
+		SDL_GPURenderPass *OpenSurfacePass(TargetFormats &formats);
+		// Particles that are meshes. See `nodes/ParticleMeshNodes.cpp`.
+		bool RecordNodeParticleMeshes(const graph::RunContext &context);
+		// The same particles in a forward picture's open pass, which is primed again
+		// afterwards.
+		void DrawPictureMeshParticles(
+			const ForwardPicture &picture, const LightingUniforms &lighting, SDL_GPURenderPass *pass
+		);
+		// What lights something added to a forward picture. Its `Eye.w` is 0.
+		//
+		// @param lighting What the picture's surfaces were lit with.
+		PictureLighting
+		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		// The plants of the sun's far map, over the parts already in it.
 		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
@@ -547,6 +566,7 @@ namespace engine::render {
 		// `gbuffer` and `transparent`: the material head and the ordered tail.
 		static void RegisterGeometryNodes(ContextNodeTable<ViewRecording> &nodes);
 		static void RegisterFoliageNodes(ContextNodeTable<ViewRecording> &nodes);
+		static void RegisterParticleMeshNodes(ContextNodeTable<ViewRecording> &nodes);
 
 		// `last-frame`, `depth-linearise`, `hzb`, `ssao`, `deferred-lighting`,
 		// `sky`, `dof`, `god-rays`, `bloom` and `tonemap`: the screen-space chain over the material head.

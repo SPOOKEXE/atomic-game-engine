@@ -1685,10 +1685,15 @@ namespace engine::render {
 				batch.LightEmission = emitter.LightEmission;
 				batch.LightInfluence = emitter.LightInfluence;
 				batch.Additive = emitter.Additive;
-				batch.WorldUp = emitter.Orientation == effects::ParticleOrientation::FacingCameraWorldUp;
+				batch.Orientation = emitter.Orientation;
 				batch.SoftParticles = emitter.SoftParticles;
 				batch.Effect = scene::ContentEffectOf(store, entity);
 				batch.Shader = scene::ContentShaderOf(store, entity);
+				if (const auto *mesh = store.Get<effects::ParticleMesh>(entity);
+					mesh && mesh->Mesh.IsValid()) {
+					batch.Mesh = *mesh;
+					batch.Glow = emitter.LightEmission * emitter.Brightness;
+				}
 				frame.Batches.push_back(batch);
 			}
 		);

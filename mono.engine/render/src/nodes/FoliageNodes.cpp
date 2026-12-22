@@ -29,10 +29,7 @@ namespace engine::render {
 		frameNodes.Set(core::Name("foliage"), &ViewRecording::RecordNodeFoliage);
 	}
 
-	bool ViewRecording::RecordNodeFoliage(const graph::RunContext &context) {
-		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera)) return true;
-		ENGINE_PROFILE_CAT("draw foliage", core::ProfileCategory::Render);
-		EnterNamedPass(context.Name);
+	SDL_GPURenderPass *ViewRecording::OpenSurfacePass(TargetFormats &formats) {
 		Live.EmptyGBufferNormals = false;
 		Live.EmptyHardwareDepth = nullptr;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
@@ -47,12 +44,12 @@ namespace engine::render {
 			&pbr.MeshUv,
 		};
 		std::array<SDL_GPUColorTargetInfo, planes.size()> targets{};
-		std::array<SDL_GPUTextureFormat, planes.size()> formats{};
+		std::array<SDL_GPUTextureFormat, planes.size()> stored{};
 		for (size_t plane = 0; plane < planes.size(); ++plane) {
 			targets[plane].texture = planes[plane]->Texture;
 			targets[plane].load_op = SDL_GPU_LOADOP_LOAD;
 			targets[plane].store_op = SDL_GPU_STOREOP_STORE;
-			formats[plane] = planes[plane]->Format;
+			stored[plane] = planes[plane]->Format;
 		}
 		SDL_GPUDepthStencilTargetInfo depth = Live.DepthTarget;
 		depth.load_op = SDL_GPU_LOADOP_LOAD;
@@ -61,18 +58,24 @@ namespace engine::render {
 		SDL_GPURenderPass *const pass =
 			SDL_BeginGPURenderPass(Live.Command, targets.data(), Uint32(targets.size()), &depth);
 		if (pass == nullptr) {
-			ENGINE_ERROR("foliage: SDL_BeginGPURenderPass: {}", SDL_GetError());
-			return false;
+			ENGINE_ERROR("surface images: SDL_BeginGPURenderPass: {}", SDL_GetError());
+			return nullptr;
 		}
 		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
 		SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+		formats = PackTargetFormats(stored, Live.DepthFormat);
+		return pass;
+	}
+
+	bool ViewRecording::RecordNodeFoliage(const graph::RunContext &context) {
+		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera)) return true;
+		ENGINE_PROFILE_CAT("draw foliage", core::ProfileCategory::Render);
+		EnterNamedPass(context.Name);
+		TargetFormats formats;
+		SDL_GPURenderPass *const pass = OpenSurfacePass(formats);
+		if (pass == nullptr) return false;
 		Result.DrawCalls += State->Foliage->Draw(
-			*State,
-			Live.Command,
-			pass,
-			FoliageEye::Camera,
-			Prepared.Matrices.ViewProjection,
-			PackTargetFormats(formats, Live.DepthFormat)
+			*State, Live.Command, pass, FoliageEye::Camera, Prepared.Matrices.ViewProjection, formats
 		);
 		SDL_EndGPURenderPass(pass);
 		return true;

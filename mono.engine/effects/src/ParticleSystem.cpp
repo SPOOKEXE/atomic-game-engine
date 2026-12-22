@@ -443,6 +443,38 @@ namespace engine::effects {
 				   left.QuaternionW == right.QuaternionW;
 		}
 
+		// Settles what the pool's sixteen-bit halves mean for this emitter.
+		//
+		// @return Whether it changed.
+		bool ApplyAttitude(
+			const ecs::Store &store, ecs::Entity entity, const ParticleEmitter &emitter, EmitterBlock &block
+		) {
+			const ParticleMesh *mesh = store.Get<ParticleMesh>(entity);
+			const bool solid = mesh != nullptr && mesh->Mesh.IsValid();
+			const bool along = emitter.Orientation == ParticleOrientation::VelocityParallel ||
+							   emitter.Orientation == ParticleOrientation::VelocityPerpendicular;
+			if (block.Solid == solid && block.AlongVelocity == along) return false;
+			block.Solid = solid;
+			block.AlongVelocity = along;
+			return true;
+		}
+
+		// The two halves of `ParticleInstance::RotationAndCell`, from the turn the
+		// particle has made, the cell its flipbook shows and what it was born with.
+		uint32_t AttitudeOf(
+			const EmitterBlock &block,
+			uint32_t rotation,
+			uint32_t cell,
+			uint32_t born,
+			const Vector3 &velocity
+		) {
+			if (block.Solid)
+				cell = block.AlongVelocity ? PackDirection(velocity) : born;
+			else if (block.AlongVelocity)
+				rotation = PackDirection(velocity);
+			return rotation | (cell << 16);
+		}
+
 		uint32_t FlipbookPhase(const EmitterBlock &block, uint32_t cells, uint64_t seed) {
 			const bool fixed = block.FlipbookPlayback == FlipbookMode::Random;
 			if (!fixed && !block.FlipbookStartRandom) {
@@ -544,7 +576,7 @@ namespace engine::effects {
 
 	// --- the sampled curves --------------------------------------------------
 
-	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out) {
+	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid) {
 		for (uint32_t index = 0; index < CURVE_SAMPLES; index++) {
 			// **The last sample is at time 1 and not at 15/16**, which is off by
 			// one in the direction that shows: a size curve ending at zero would
@@ -555,7 +587,8 @@ namespace engine::effects {
 			out.Size[index] = emitter.Size.Evaluate(age);
 			out.Alpha[index] = 1.0f - emitter.Transparency.Evaluate(age);
 			out.Squash[index] = emitter.Squash.Evaluate(age);
-			out.Colour[index] = PackRgb(emitter.Colour.Evaluate(age), emitter.Brightness);
+			// A mesh's brightness is its glow, and its colour what it reflects.
+			out.Colour[index] = PackRgb(emitter.Colour.Evaluate(age), solid ? 1.0f : emitter.Brightness);
 		}
 	}
 
@@ -764,6 +797,7 @@ namespace engine::effects {
 		store.Observe<scene::VectorField3D>();
 		store.Observe<ecs::Hierarchy>();
 		store.Observe<scene::ContentEffect>();
+		store.Observe<ParticleMesh>();
 	}
 
 	namespace {
@@ -884,9 +918,10 @@ namespace engine::effects {
 		}
 
 		// Folds the authored fields `render::CollectParticleBatches` copies into
-		// a batch, the emitter's `scene::ContentEffect` grade and shader among them. Keep the
-		// two lists the same.
-		uint64_t BatchKeyOf(const ParticleEmitter &emitter, const scene::ContentEffect &content) {
+		// a batch, the emitter's `scene::ContentEffect` grade and shader and its
+		// `ParticleMesh` among them. Keep the two lists the same.
+		uint64_t BatchKeyOf(const ecs::Store &store, ecs::Entity entity, const ParticleEmitter &emitter) {
+			const scene::ContentEffect content = ContentOf(store, entity);
 			uint64_t key = 0xcbf29ce484222325ull;
 			const auto fold = [&key](uint64_t value) {
 				key ^= value;
@@ -902,6 +937,21 @@ namespace engine::effects {
 			fold(emitter.SoftParticles ? 1u : 0u);
 			fold(static_cast<uint64_t>(content.Effect));
 			fold(std::hash<core::Name>{}(content.Shader));
+			if (const ParticleMesh *mesh = store.Get<ParticleMesh>(entity); mesh != nullptr) {
+				fold(std::hash<core::Name>{}(mesh->Mesh));
+				fold(std::hash<core::Name>{}(mesh->FarMesh));
+				for (const float value :
+					 {mesh->SpinAxis.X,
+					  mesh->SpinAxis.Y,
+					  mesh->SpinAxis.Z,
+					  mesh->FarDistance,
+					  mesh->MaxDistance,
+					  mesh->Roughness,
+					  mesh->Metalness,
+					  emitter.Brightness})
+					fold(std::bit_cast<uint32_t>(value));
+				fold(mesh->CastShadow ? 1u : 0u);
+			}
 			return key;
 		}
 	}
@@ -962,6 +1012,7 @@ namespace engine::effects {
 			system->OutsideWorldMembership = store.ComponentMembershipVersion<scene::OutsideWorld>();
 			system->EmitterChangeVersion = store.ComponentChangeVersion<ParticleEmitter>();
 			system->ContentEffectChangeVersion = store.ComponentChangeVersion<scene::ContentEffect>();
+			system->ParticleMeshChangeVersion = store.ComponentChangeVersion<ParticleMesh>();
 			system->EmitterSlotChangeVersion = store.ComponentChangeVersion<EmitterSlot>();
 			system->Statistics.EmitterClaimAttempts = 0;
 			system->EmitterRows = 0;
@@ -1124,7 +1175,7 @@ namespace engine::effects {
 						if (slot->Index == NO_SLOT || slot->Index >= system->Blocks.size()) {
 							return;
 						}
-						const uint64_t batchKey = BatchKeyOf(emitter, ContentOf(store, entity));
+						const uint64_t batchKey = BatchKeyOf(store, entity, emitter);
 						if (system->BatchKeys[slot->Index] != batchKey) {
 							system->BatchKeys[slot->Index] = batchKey;
 							layoutChanged = true;
@@ -1158,7 +1209,8 @@ namespace engine::effects {
 							return;
 						}
 
-						SampleCurves(emitter, block.Curves);
+						(void)ApplyAttitude(store, entity, emitter, block);
+						SampleCurves(emitter, block.Curves, block.Solid);
 						block.CurveRevision++;
 						residentChanged = true;
 						if (ApplyPlayback(store, emitter, block, true, catalogueChanged)) {
@@ -1169,20 +1221,35 @@ namespace engine::effects {
 			}
 		}
 		bool gradesChanged = false;
-		// A grade written on an emitter changes its batch and nothing it simulates.
+		// A grade or a mesh written on an emitter changes its batch. A grade changes
+		// nothing it simulates; a mesh changes only how the pool's bits are read.
+		const auto regrade = [&](ecs::Entity entity) {
+			const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
+			const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
+			if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
+			EmitterBlock &block = system->Blocks[slot->Index];
+			if (ApplyAttitude(store, entity, *emitter, block)) {
+				SampleCurves(*emitter, block.Curves, block.Solid);
+				block.CurveRevision++;
+				block.Revision++;
+				residentChanged = true;
+				gradesChanged = true;
+			}
+			const uint64_t batchKey = BatchKeyOf(store, entity, *emitter);
+			if (system->BatchKeys[slot->Index] != batchKey) {
+				system->BatchKeys[slot->Index] = batchKey;
+				layoutChanged = true;
+				gradesChanged = true;
+			}
+		};
 		VisitWrittenSince<const scene::ContentEffect>(
-			store,
-			system->ContentEffectChangeVersion,
-			[&](ecs::Entity entity, const scene::ContentEffect &effect) {
-				const ParticleEmitter *emitter = store.Get<ParticleEmitter>(entity);
-				const EmitterSlot *slot = store.Get<EmitterSlot>(entity);
-				if (emitter == nullptr || slot == nullptr || slot->Index >= system->BatchKeys.size()) return;
-				const uint64_t batchKey = BatchKeyOf(*emitter, effect);
-				if (system->BatchKeys[slot->Index] != batchKey) {
-					system->BatchKeys[slot->Index] = batchKey;
-					layoutChanged = true;
-					gradesChanged = true;
-				}
+			store, system->ContentEffectChangeVersion, [&](ecs::Entity entity, const scene::ContentEffect &) {
+				regrade(entity);
+			}
+		);
+		VisitWrittenSince<const ParticleMesh>(
+			store, system->ParticleMeshChangeVersion, [&](ecs::Entity entity, const ParticleMesh &) {
+				regrade(entity);
 			}
 		);
 
@@ -1501,7 +1568,8 @@ namespace engine::effects {
 				// is subtracted like any other, so the *steady* rate is unchanged
 				// and only the first particle moves.
 				runtime.Pending = runtime.Enabled && emitter->Rate > 0.0f ? 1.0f : 0.0f;
-				SampleCurves(*emitter, block.Curves);
+				(void)ApplyAttitude(store, entity, *emitter, block);
+				SampleCurves(*emitter, block.Curves, block.Solid);
 				ApplyPlayback(store, *emitter, block);
 				const ecs::Entity parent = store.ParentOf(entity);
 				block.Frame = FrameOfParent(store, parent);
@@ -1530,14 +1598,14 @@ namespace engine::effects {
 					system->SpawnStates[reused] = spawnState;
 					system->RuntimeStates[reused] = runtime;
 					system->FrameParents[reused] = parent;
-					system->BatchKeys[reused] = BatchKeyOf(*emitter, ContentOf(store, entity));
+					system->BatchKeys[reused] = BatchKeyOf(store, entity, *emitter);
 				} else {
 					slot.Index = static_cast<uint32_t>(system->Blocks.size());
 					system->Blocks.push_back(block);
 					system->SpawnStates.push_back(spawnState);
 					system->RuntimeStates.push_back(runtime);
 					system->FrameParents.push_back(parent);
-					system->BatchKeys.push_back(BatchKeyOf(*emitter, ContentOf(store, entity)));
+					system->BatchKeys.push_back(BatchKeyOf(store, entity, *emitter));
 				}
 				if (system->DeviceStepped && !runtime.Enabled) {
 					system->RuntimeStates[slot.Index].DeviceRetiring = true;
@@ -1823,7 +1891,7 @@ namespace engine::effects {
 						// of them. Asking here means those never make the call.
 						const uint32_t cells =
 							std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
-						const bool animated = cells > 1;
+						const bool animated = cells > 1 && !block.Solid;
 						const scene::FlipbookFacts *const timeline = TimelineOf(textures, block);
 
 						// --- age what is alive ---------------------------------
@@ -1906,7 +1974,8 @@ namespace engine::effects {
 								animated ? FlipbookCell(block, timeline, state.Age, state.Lifetime, phase)
 										 : 0u;
 							state.Rotation = rotation | (phase << 16);
-							instance.RotationAndCell = rotation | (cell << 16);
+							instance.RotationAndCell =
+								AttitudeOf(block, rotation, cell, phase, state.Velocity);
 							instance.Colour = WithAlpha(
 								SampleColourCurve(block.Curves.Colour, cursor),
 								SampleCurve(block.Curves.Alpha, cursor)
@@ -2096,8 +2165,11 @@ namespace engine::effects {
 							);
 							const uint32_t cells =
 								std::min<uint32_t>(block.Frames, FlipbookCells(block.Flipbook));
-							const uint32_t phase =
-								cells > 1 ? FlipbookPhase(block, cells, SeedOf(id, index, 15)) : 0u;
+							uint32_t phase = 0;
+							if (block.Solid)
+								phase = static_cast<uint32_t>(Unit(SeedOf(id, index, 15)) * 65536.0f);
+							else if (cells > 1)
+								phase = FlipbookPhase(block, cells, SeedOf(id, index, 15));
 							state.Rotation = (turns & 0xFFFFu) | (phase << 16);
 
 							// The ageing pass has not seen this particle yet, so
@@ -2106,8 +2178,11 @@ namespace engine::effects {
 							instance.Position = state.Position;
 							instance.Slot = bornSlot;
 							const uint32_t cell =
-								cells > 1 ? FlipbookCell(block, timeline, 0.0f, state.Lifetime, phase) : 0u;
-							instance.RotationAndCell = state.Rotation | (cell << 16);
+								cells > 1 && !block.Solid
+									? FlipbookCell(block, timeline, 0.0f, state.Lifetime, phase)
+									: 0u;
+							instance.RotationAndCell =
+								AttitudeOf(block, turns & 0xFFFFu, cell, phase, state.Velocity);
 							instance.Size = bornSize;
 							instance.Colour = bornColour;
 

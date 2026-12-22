@@ -639,6 +639,8 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	link.World.GetMutable<engine::effects::Decal>(decal)->Image = Name("sign.atex");
 	const Entity emitter = make("ParticleEmitter", "Smoke");
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
+	const auto shard = Name("shard.amesh");
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &shard, sizeof(shard)));
 
 	REQUIRE(link.Join());
 	link.Settle();
@@ -651,13 +653,18 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	REQUIRE(sign != nullptr);
 	CHECK(sign->Image == Name("sign.atex"));
 	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
+	REQUIRE(link.Replica.Get<engine::effects::ParticleMesh>(emitter) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh == shard);
 
 	// One switched while a client watches, and one made then.
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;
+	const Name none;
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &none, sizeof(none)));
 	const Entity late = make("Decal", "Late");
 	link.World.GetMutable<engine::effects::Decal>(late)->Image = Name("late.atex");
 	link.Settle();
 	CHECK(link.Replica.Get<engine::effects::ParticleEmitter>(emitter)->Rate == 30.0f);
+	CHECK_FALSE(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh.IsValid());
 	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
 	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
 }

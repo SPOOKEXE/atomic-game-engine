@@ -4618,6 +4618,8 @@ declare extern type ParticleEmitter extends Instance with
 	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
 	Enabled: boolean
+	read FarMesh: string
+	write FarMesh: string?
 	FlipbookFramerate: NumberRange
 	FlipbookFrames: number
 	FlipbookLayout: Enum_ParticleFlipbookLayout
@@ -4629,6 +4631,14 @@ declare extern type ParticleEmitter extends Instance with
 	LockedToPart: boolean
 	MaxParticles: number
 	MaxSpeed: number
+	read Mesh: string
+	write Mesh: string?
+	MeshCastShadow: boolean
+	MeshFarDistance: number
+	MeshMaxDistance: number
+	MeshMetalness: number
+	MeshRoughness: number
+	MeshSpinAxis: Vector3
 	NoiseFrequency: number
 	NoiseScrollSpeed: number
 	NoiseStrength: number

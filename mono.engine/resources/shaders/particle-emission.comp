@@ -246,7 +246,10 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 	float degrees = Between(base, PARAM_ROTATION_RANGE, emitter, particle, 12u);
 	uint rotation = uint(fract(degrees / 360.0 + 1.0) * 65535.0) & 0xFFFFu;
 	uint flags = ParamUint(base, PARAM_FLAGS);
-	if ((flags & 6u) != 0u) {
+	if ((flags & 16u) != 0u) {
+		// A mesh's cell is the attitude it is born with.
+		rotation |= uint(Unit(emitter, particle, 15u) * 65536.0) << 16u;
+	} else if ((flags & 6u) != 0u) {
 		uint cells = ParamUint(base, PARAM_CELLS);
 		uint phase = 0u;
 		if (cells > 1u) {

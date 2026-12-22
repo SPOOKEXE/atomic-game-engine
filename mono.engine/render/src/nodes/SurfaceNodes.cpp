@@ -472,17 +472,17 @@ namespace engine::render {
 					begin = end;
 				}
 			}
-			if (decals && !PaintCaptureDecals(
-							  {.Rows =
-								   {.Depth = target.Depth,
-									.Area = {int(cornerX), int(cornerY), int(entry.Width), int(entry.Height)},
-									.ViewProjection = entry.Matrices.ViewProjection,
-									.TagFilter = filter},
-							   .Colour = target.Colour,
-							   .Eye = entry.Frame.Position},
-							  lighting,
-							  pass
-						  )) {
+			const ForwardPicture picture{
+				.Rows =
+					{.Depth = target.Depth,
+					 .Area = {int(cornerX), int(cornerY), int(entry.Width), int(entry.Height)},
+					 .ViewProjection = entry.Matrices.ViewProjection,
+					 .TagFilter = filter},
+				.Colour = target.Colour,
+				.Eye = entry.Frame.Position
+			};
+			DrawPictureMeshParticles(picture, lighting, pass);
+			if (decals && !PaintCaptureDecals(picture, lighting, pass)) {
 				return false;
 			}
 			// Each recursive capture owns its reflected eye and oblique pane clip.
