@@ -139,7 +139,7 @@ namespace engine::script {
 	}
 
 	void RequireSuspendable(lua_State *state) {
-		if (lua_isyieldable(state) == 0)
+		if (lua_isyieldable(state) == 0 || ContextOf(state).AnswersNow == state)
 			luaL_errorL(state, "this callback has to answer at once and cannot wait; use task.spawn");
 	}
 
@@ -165,6 +165,7 @@ namespace engine::script {
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);
 			context.Actions.DropCallback(reference);
+			context.Devices.DropCallback(reference);
 			context.RenderSteps.DropCallback(reference);
 			context.Subscriptions.DropCallback(reference);
 			context.Callbacks.DropCallback(reference);

@@ -246,6 +246,10 @@ namespace engine::script {
 		// `ChildWaiters.hpp`.
 		ChildWaiters Waiters;
 
+		// The device callbacks of this VM and how far it has read the world's
+		// device transitions. See `VirtualDeviceService.hpp`.
+		VirtualDeviceHost Devices;
+
 		// The context itself, so a callback holding only this can reach the VM.
 		JSContext *Js = nullptr;
 
@@ -310,6 +314,10 @@ namespace engine::script {
 		// the shared instance methods are installed on every instance, and
 		// `Play` is not a name a tween may take from every part in the world.
 		JSClassID TweenClass = 0;
+
+		// The two device handles, whose payload is a `VirtualDeviceHandle`. Indexed
+		// by its kind, and the first is not used.
+		JSClassID DeviceClasses[3] = {};
 
 		// What a bound action's handler is handed as its third argument.
 		//

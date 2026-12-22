@@ -458,6 +458,7 @@ state until v0.19.
 | `scene.VehicleWheel` | 16 | 4 | yes | yes | . | . | . | On a `WheelConstraint`: how far it steers and how much of the vehicle's drive, brake and handbrake torque reaches it. |
 | `scene.ViewEye` | 40 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame used during presentation without changing the camera's authored transform. |
 | `scene.ViewportPoints` | 8 | 4 | yes | . | . | . | yes | Resource: the live camera's image in the logical pixels the interface and the pointer use, on a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved. |
+| `scene.VirtualDeviceRegistry` | 224 | 8 | yes | . | . | . | yes | Resource: the virtual devices scripts and host bridges feed, with their definitions, committed values, status and recent changes, which each script runtime reads with a cursor. Never saved or sent. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
@@ -521,6 +522,7 @@ state until v0.19.
 | `script.TeleportRequestOutbox` | 56 | 8 | yes | . | . | . | yes | Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next monotonic request id. Transient, because an old request must not send after a world is restored. |
 | `script.TextChatState` | 168 | 8 | yes | . | . | . | yes | Per-world singleton chat message state: the recent log, the client's queued sends, the authority's fan-out queue and its rate-limit record. A restored world starts with none. |
 | `script.Translator` | 32 | 8 | yes | . | . | . | . | The locale a `Translator` answers in. One row for each locale a script asked for. Transient and never replicated, because each run and each client makes its own. |
+| `script.VirtualDeviceIngress` | 56 | 8 | yes | . | . | . | yes | Resource: raw samples scripts and host bridges pushed to virtual devices, waiting for the next tick of the script runtime that owns the device. Bounded, and never saved or sent. |
 
 ## `weather`
 
@@ -553,4 +555,4 @@ state until v0.19.
 
 ---
 
-464 components registered by the engine, 0 without a description.
+466 components registered by the engine, 0 without a description.

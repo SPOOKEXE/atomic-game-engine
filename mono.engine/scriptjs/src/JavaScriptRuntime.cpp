@@ -835,7 +835,9 @@ namespace engine::script {
 	}
 
 	void JavaScriptRuntime::StopScript(ecs::Entity instance) {
-		if (instance != ecs::NULL_ENTITY) ReapJsScripts(Context, instance);
+		if (instance == ecs::NULL_ENTITY) return;
+		StopJsDevices(Context, instance);
+		ReapJsScripts(Context, instance);
 	}
 
 	bool JavaScriptRuntime::RenderStepped(float delta) {
@@ -989,6 +991,9 @@ namespace engine::script {
 		// barrier delivers should see the world they already moved.
 		note(PumpJsTweens(Context, delta));
 		PumpDebris(Store, JsOf(Context).Debris, JsOf(Context).Clock);
+
+		// Device samples first, where the Luau side takes them.
+		note(PumpJsDevices(Context));
 
 		// **Input first, and that ordering is the useful one** - the same place
 		// `LuauRuntime::Heartbeat` puts it, and for its reason: a bound action's

@@ -65,6 +65,7 @@
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
@@ -2844,6 +2845,11 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.VirtualDeviceRegistry",
+		 "Resource: the virtual devices scripts and host bridges feed, with their definitions, committed "
+		 "values, status and recent changes, which each script runtime reads with a cursor. Never saved "
+		 "or sent.",
+		 true},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",
@@ -4267,6 +4273,7 @@ namespace engine::scene {
 		// Appended for the same reason: the bodies gravity passes over. Written
 		// at admission and cleared as the tick ends, so nothing is saved.
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
+		RegisterUnsaved<VirtualDeviceRegistry>("scene.VirtualDeviceRegistry");
 	}
 
 	void RegisterSceneClasses() {

@@ -2292,6 +2292,7 @@ namespace engine::script {
 		// `Tween`, and a class registered after the service that answers with one
 		// would be a class id of zero at the first call.
 		OpenJsTweenHandle(context);
+		OpenJsVirtualDeviceHandles(context);
 
 		// **The services, from the catalogue.** `ServiceCatalogue.hpp` carries
 		// the argument: which services exist is one fact and it was two lists,

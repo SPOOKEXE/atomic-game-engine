@@ -506,6 +506,14 @@ namespace engine::script {
 		// supplies only the resume. See `ChildWaiters.hpp`.
 		ChildWaiters Waiters;
 
+		// The device callbacks of this VM and how far it has read the world's
+		// device transitions. See `VirtualDeviceService.hpp`.
+		VirtualDeviceHost Devices;
+
+		// The handler thread that may not wait, while one of its kind runs. See
+		// `AnswersAtOnce`.
+		const lua_State *AnswersNow = nullptr;
+
 		// The bound character controller: registry refs to its functions and
 		// to the reused `ctx` tables, and the step frame `ctx`'s methods act on
 		// while a `Step` runs. See `LuauCharacterController.cpp`.
@@ -1141,6 +1149,21 @@ namespace engine::script {
 
 	// Installs `game`, whose `GetService` is how a Roblox script reaches one.
 	void OpenGame(lua_State *state);
+
+	// Installs the metatables of the device and definition handles.
+	//
+	// @param state The VM.
+	// @since v0.28
+	void OpenVirtualDeviceHandles(lua_State *state);
+
+	// Runs this VM's share of the tick's device work. See `PumpVirtualDevices`.
+	//
+	// @param state The VM.
+	// @return An error message when a handler raised, or empty.
+	std::string PumpLuauDevices(lua_State *state);
+
+	// Ends the devices of a script that stopped.
+	void StopLuauDevices(lua_State *state, ecs::Entity script);
 
 	// Installs the `Tween` metatable and the three methods on a tween handle.
 	//

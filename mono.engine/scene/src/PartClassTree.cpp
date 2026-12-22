@@ -6,6 +6,7 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -494,6 +495,19 @@ namespace engine::scene {
 				swipes[index] = Describe(static_cast<SwipeDirection>(index));
 			}
 			ecs::EnumTable::Register("SwipeDirection", swipes);
+
+			// The names `VirtualDeviceService` takes and answers with.
+			const auto describe = []<class Enum>(Enum) {
+				std::array<std::string_view, static_cast<size_t>(Enum::Count)> names{};
+				for (size_t index = 0; index < names.size(); index++) {
+					names[index] = Describe(static_cast<Enum>(index));
+				}
+				return names;
+			};
+			ecs::EnumTable::Register("VirtualDeviceDefinitions", describe(VirtualDeviceMultiplicity{}));
+			ecs::EnumTable::Register("VirtualDeviceValueType", describe(VirtualDeviceValueType{}));
+			ecs::EnumTable::Register("VirtualDeviceStatus", describe(VirtualDeviceStatus{}));
+
 			ecs::EnumTable::Register(
 				"PreferredInput", std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
 			);

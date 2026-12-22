@@ -943,6 +943,7 @@ namespace engine::script {
 		// looks up a metatable that does not exist yet. The JavaScript runtime
 		// installs its class in the same position.
 		OpenTweenHandle(State);
+		OpenVirtualDeviceHandles(State);
 
 		// **Every service this language binds, from the catalogue.** They used to
 		// be a hand-written call list here, which is how "which services exist"
@@ -1674,7 +1675,9 @@ namespace engine::script {
 	}
 
 	void LuauRuntime::StopScript(ecs::Entity instance) {
-		if (instance != ecs::NULL_ENTITY) ReapLuauSources(State, instance);
+		if (instance == ecs::NULL_ENTITY) return;
+		StopLuauDevices(State, instance);
+		ReapLuauSources(State, instance);
 	}
 
 	void LuauRuntime::FireOriginMoved(const core::Vector3 &shift) {
@@ -1866,6 +1869,10 @@ namespace engine::script {
 			note(PumpTweens(State, delta));
 			PumpDebris(Store, ContextOf(State).Debris, ContextOf(State).Clock);
 		}
+
+		// Device samples before anything a player does this tick, so that a handler
+		// of either sees the same committed values.
+		note(PumpLuauDevices(State));
 
 		// **Taken before a single handler runs, so the span cannot dangle**: a
 		// `DeliverGuiEvents` arriving mid-pass could reallocate the live vector.

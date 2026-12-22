@@ -3740,7 +3740,7 @@
 			"superclass": "Instance",
 			"tags": ["NotCreatable","DeclarationOnly"],
 			"members": [
-				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
 				{"kind":"property","name":"JobId","type":"string","writable":false},
 				{"kind":"property","name":"PlaceId","type":"string","writable":false},
 				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
@@ -5109,6 +5109,100 @@
 			]
 		},
 		{
+			"name": "VirtualDevice",
+			"members": [
+				{"kind":"property","name":"DefinitionName","type":"string","writable":true},
+				{"kind":"method","name":"Destroy","parameters":[],"returns":"()"},
+				{"kind":"method","name":"Disconnect","parameters":[{"name":"reason","type":"string?"}],"returns":"()"},
+				{"kind":"method","name":"GetDiagnostics","parameters":[],"returns":"VirtualDeviceDiagnostics"},
+				{"kind":"method","name":"GetLatestSample","parameters":[],"returns":"{ [string]: any }?"},
+				{"kind":"method","name":"GetStatus","parameters":[],"returns":"VirtualDeviceStatusSnapshot"},
+				{"kind":"method","name":"GetValue","parameters":[{"name":"field","type":"string"}],"returns":"any"},
+				{"kind":"property","name":"IsProducer","type":"boolean","writable":true},
+				{"kind":"property","name":"LocalPlayer","type":"number","writable":true},
+				{"kind":"property","name":"Name","type":"string","writable":true},
+				{"kind":"event","name":"OnDataReceived","type":"VirtualDeviceDataSignal","parameters":[{"name":"sample","type":"{ [string]: any }"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"event","name":"OnError","type":"VirtualDeviceErrorSignal","parameters":[{"name":"problem","type":"VirtualDeviceError"}]},
+				{"kind":"event","name":"OnStatusChanged","type":"VirtualDeviceStatusSignal","parameters":[{"name":"status","type":"Enum.VirtualDeviceStatus"},{"name":"reason","type":"string"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"event","name":"OnValueChanged","type":"VirtualDeviceValueSignal","parameters":[{"name":"field","type":"string"},{"name":"value","type":"any"},{"name":"previous","type":"any"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"property","name":"PreprocessData","type":"((raw: any, source: VirtualDeviceSource) -> { [string]: any }?)?","writable":true},
+				{"kind":"method","name":"PushData","parameters":[{"name":"raw","type":"any"},{"name":"source","type":"VirtualDeviceSource?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"SetProfile","parameters":[{"name":"profile","type":"VirtualDeviceProfile?"}],"returns":"()"}
+			]
+		},
+		{
+			"name": "VirtualDeviceConnectedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceDataSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceDefinition",
+			"members": [
+				{"kind":"method","name":"CreateDevice","parameters":[{"name":"name","type":"string?"},{"name":"options","type":"VirtualDeviceCreateOptions?"}],"returns":"VirtualDevice"},
+				{"kind":"method","name":"Destroy","parameters":[],"returns":"()"},
+				{"kind":"property","name":"Fields","type":"{VirtualDeviceFieldInfo}","writable":true},
+				{"kind":"property","name":"Multiplicity","type":"Enum.VirtualDeviceDefinitions","writable":true},
+				{"kind":"property","name":"Name","type":"string","writable":true},
+				{"kind":"property","name":"Revision","type":"number","writable":true}
+			]
+		},
+		{
+			"name": "VirtualDeviceDisconnectedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceErrorSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(problem: VirtualDeviceError) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(problem: VirtualDeviceError) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceService",
+			"members": [
+				{"kind":"method","name":"DefineDevice","parameters":[{"name":"name","type":"string"},{"name":"multiplicity","type":"Enum.VirtualDeviceDefinitions"},{"name":"schema","type":"{ [string]: VirtualDeviceFieldSchema }"},{"name":"options","type":"{ Revision: number? }?"}],"returns":"VirtualDeviceDefinition"},
+				{"kind":"method","name":"GetDefinition","parameters":[{"name":"name","type":"string"}],"returns":"VirtualDeviceDefinition?"},
+				{"kind":"method","name":"GetDefinitions","parameters":[],"returns":"{VirtualDeviceDefinition}"},
+				{"kind":"method","name":"GetDevice","parameters":[{"name":"definition","type":"string"},{"name":"name","type":"string?"},{"name":"localPlayer","type":"number?"}],"returns":"VirtualDevice?"},
+				{"kind":"method","name":"GetDevices","parameters":[{"name":"filter","type":"{ Definition: string?, LocalPlayer: number?, Status: Enum.VirtualDeviceStatus? }?"}],"returns":"{VirtualDevice}"},
+				{"kind":"event","name":"OnDeviceConnected","type":"VirtualDeviceConnectedSignal","parameters":[{"name":"device","type":"VirtualDevice"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"event","name":"OnDeviceDisconnected","type":"VirtualDeviceDisconnectedSignal","parameters":[{"name":"device","type":"VirtualDevice"},{"name":"reason","type":"string"},{"name":"info","type":"VirtualDeviceEventInfo"}]}
+			],
+			"tags": ["Service"]
+		},
+		{
+			"name": "VirtualDeviceStatusSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceValueSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "WeatherSample",
 			"members": [
 				{"kind":"property","name":"ChargeSeparation","type":"number","writable":true},
@@ -6418,6 +6512,33 @@
 			]
 		},
 		{
+			"name": "VirtualDeviceDefinitions",
+			"items": [
+				{"name":"Singleton","value":0},
+				{"name":"Multiple","value":1}
+			]
+		},
+		{
+			"name": "VirtualDeviceStatus",
+			"items": [
+				{"name":"Created","value":0},
+				{"name":"Connected","value":1},
+				{"name":"Stale","value":2},
+				{"name":"Disconnected","value":3},
+				{"name":"Destroyed","value":4}
+			]
+		},
+		{
+			"name": "VirtualDeviceValueType",
+			"items": [
+				{"name":"Boolean","value":0},
+				{"name":"Scalar","value":1},
+				{"name":"Vector2","value":2},
+				{"name":"Vector3","value":3},
+				{"name":"Pose","value":4}
+			]
+		},
+		{
 			"name": "VolumeChannel",
 			"items": [
 				{"name":"Fog","value":0},
@@ -6771,6 +6892,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "VirtualDeviceService",
+			"type": "VirtualDeviceService",
+			"capabilities": ["input"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Workspace",
 			"type": "Workspace",
 			"capabilities": [],
@@ -7081,6 +7209,11 @@
 			"name": "Vector3",
 			"kind": "library",
 			"datatype": "Vector3"
+		},
+		{
+			"name": "VirtualDeviceService",
+			"kind": "value",
+			"type": "VirtualDeviceService"
 		},
 		{
 			"name": "World",
@@ -7748,7 +7881,7 @@
 		},
 		{
 			"name": "GetServiceMethod",
-			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VirtualDeviceService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
 		},
 		{
 			"name": "LocalizationEntry",
@@ -8305,6 +8438,7 @@
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"VRService","type":"VRService"},
+				{"name":"VirtualDeviceService","type":"VirtualDeviceService"},
 				{"name":"Workspace","type":"Workspace"},
 				{"name":"WorldStreamingService","type":"WorldStreamingService"}
 			]
@@ -8346,6 +8480,141 @@
 				{"name":"Distance","type":"number"},
 				{"name":"Position","type":"Vector3"},
 				{"name":"Triangle","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceCreateOptions",
+			"fields": [
+				{"name":"ExternalSource","type":"string?"},
+				{"name":"LocalPlayer","type":"number?"},
+				{"name":"Profile","type":"VirtualDeviceProfile?"},
+				{"name":"ServerLocal","type":"boolean?"},
+				{"name":"StaleAfterTicks","type":"number?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceDiagnostics",
+			"fields": [
+				{"name":"Accepted","type":"number"},
+				{"name":"Cancellations","type":"number"},
+				{"name":"Dropped","type":"number"},
+				{"name":"LastMessage","type":"string?"},
+				{"name":"LastRefusal","type":"string?"},
+				{"name":"Pending","type":"number"},
+				{"name":"PendingBytes","type":"number"},
+				{"name":"Ranges","type":"{ [string]: { Max: number, Min: number } }"},
+				{"name":"Refused","type":"number"},
+				{"name":"Rejected","type":"number"},
+				{"name":"Reordered","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceError",
+			"fields": [
+				{"name":"Message","type":"string"},
+				{"name":"Reason","type":"string"},
+				{"name":"Tick","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceEventInfo",
+			"fields": [
+				{"name":"Admission","type":"number?"},
+				{"name":"Cancelled","type":"boolean"},
+				{"name":"Definition","type":"string"},
+				{"name":"Device","type":"string"},
+				{"name":"LocalPlayer","type":"number"},
+				{"name":"Reason","type":"string?"},
+				{"name":"SchemaRevision","type":"number"},
+				{"name":"Sequence","type":"number"},
+				{"name":"Session","type":"number"},
+				{"name":"SourceSequence","type":"number?"},
+				{"name":"SourceSession","type":"string?"},
+				{"name":"SourceTimestamp","type":"number?"},
+				{"name":"Tick","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldInfo",
+			"fields": [
+				{"name":"Default","type":"any"},
+				{"name":"Max","type":"number?"},
+				{"name":"Min","type":"number?"},
+				{"name":"Name","type":"string"},
+				{"name":"Optional","type":"boolean"},
+				{"name":"Space","type":"string?"},
+				{"name":"Type","type":"Enum.VirtualDeviceValueType"},
+				{"name":"Units","type":"string?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldProfile",
+			"fields": [
+				{"name":"Deadzone","type":"number?"},
+				{"name":"DebounceTicks","type":"number?"},
+				{"name":"From","type":"string?"},
+				{"name":"Offset","type":"(Vector2 | Vector3 | number)?"},
+				{"name":"Press","type":"number?"},
+				{"name":"Release","type":"number?"},
+				{"name":"Scale","type":"(Vector2 | Vector3 | number)?"},
+				{"name":"Transform","type":"CFrame?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldSchema",
+			"fields": [
+				{"name":"Default","type":"(CFrame | Vector2 | Vector3 | VirtualDevicePose | boolean | number)?"},
+				{"name":"Max","type":"number?"},
+				{"name":"Min","type":"number?"},
+				{"name":"Optional","type":"boolean?"},
+				{"name":"Space","type":"string?"},
+				{"name":"Type","type":"Enum.VirtualDeviceValueType"},
+				{"name":"Units","type":"string?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldValue",
+			"type": "CFrame | Vector2 | Vector3 | VirtualDevicePose | boolean | number"
+		},
+		{
+			"name": "VirtualDevicePose",
+			"fields": [
+				{"name":"CFrame","type":"CFrame"},
+				{"name":"OrientationValid","type":"boolean?"},
+				{"name":"PositionValid","type":"boolean?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceProfile",
+			"fields": [
+				{"name":"Fields","type":"{ [string]: VirtualDeviceFieldProfile }?"},
+				{"name":"Name","type":"string"}
+			]
+		},
+		{
+			"name": "VirtualDeviceSource",
+			"fields": [
+				{"name":"SourceSequence","type":"number?"},
+				{"name":"SourceSession","type":"string?"},
+				{"name":"SourceTimestamp","type":"number?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceStatusSnapshot",
+			"fields": [
+				{"name":"ExternalSource","type":"string?"},
+				{"name":"LastDataAgeTicks","type":"number?"},
+				{"name":"LastDataTick","type":"number?"},
+				{"name":"Profile","type":"string?"},
+				{"name":"Reason","type":"string"},
+				{"name":"Sequence","type":"number?"},
+				{"name":"ServerLocal","type":"boolean?"},
+				{"name":"Session","type":"number?"},
+				{"name":"SourceSequence","type":"number?"},
+				{"name":"SourceSession","type":"string?"},
+				{"name":"StaleAfterTicks","type":"number?"},
+				{"name":"Status","type":"Enum.VirtualDeviceStatus"},
+				{"name":"StatusTick","type":"number?"}
 			]
 		}
 	]

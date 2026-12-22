@@ -71,6 +71,9 @@ namespace engine::script {
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
 
+	// The script whose code is running, or null.
+	ecs::Entity JsExecutingScript(JSContext *);
+
 	// Rewrites the compiled chunk names `RegisterJsSource` made, and the lines a
 	// source map covers, into script paths an author can open.
 	std::string NameJsSources(JSContext *context, std::string text);
@@ -558,6 +561,20 @@ namespace engine::script {
 	//
 	// @since v0.16
 	void OpenJsTweenHandle(JSContext *context);
+
+	// Registers the classes of the device and definition handles, the twin of
+	// `OpenVirtualDeviceHandles`.
+	//
+	// @since v0.28
+	void OpenJsVirtualDeviceHandles(JSContext *context);
+
+	// Runs this VM's share of the tick's device work. See `PumpVirtualDevices`.
+	//
+	// @return An error message when a handler threw, or empty.
+	std::string PumpJsDevices(JSContext *context);
+
+	// Ends the devices of a script that stopped.
+	void StopJsDevices(JSContext *context, ecs::Entity script);
 
 	// One `Tween` object for a tween's entity.
 	//

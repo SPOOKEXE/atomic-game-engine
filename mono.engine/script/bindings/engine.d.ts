@@ -1044,6 +1044,9 @@ declare namespace Enum {
 	interface VerticalAlignment extends EnumItem { readonly __enum: "VerticalAlignment"; }
 	interface VerticalScrollBarPosition extends EnumItem { readonly __enum: "VerticalScrollBarPosition"; }
 	interface ViewportUpdateMode extends EnumItem { readonly __enum: "ViewportUpdateMode"; }
+	interface VirtualDeviceDefinitions extends EnumItem { readonly __enum: "VirtualDeviceDefinitions"; }
+	interface VirtualDeviceStatus extends EnumItem { readonly __enum: "VirtualDeviceStatus"; }
+	interface VirtualDeviceValueType extends EnumItem { readonly __enum: "VirtualDeviceValueType"; }
 	interface VolumeChannel extends EnumItem { readonly __enum: "VolumeChannel"; }
 	interface VolumeShape extends EnumItem { readonly __enum: "VolumeShape"; }
 	interface WeatherBoundary extends EnumItem { readonly __enum: "WeatherBoundary"; }
@@ -1933,6 +1936,24 @@ declare namespace Enum {
 		readonly EveryFrame: ViewportUpdateMode;
 		readonly FixedRate: ViewportUpdateMode;
 		readonly Manual: ViewportUpdateMode;
+	};
+	const VirtualDeviceDefinitions: {
+		readonly Singleton: VirtualDeviceDefinitions;
+		readonly Multiple: VirtualDeviceDefinitions;
+	};
+	const VirtualDeviceStatus: {
+		readonly Created: VirtualDeviceStatus;
+		readonly Connected: VirtualDeviceStatus;
+		readonly Stale: VirtualDeviceStatus;
+		readonly Disconnected: VirtualDeviceStatus;
+		readonly Destroyed: VirtualDeviceStatus;
+	};
+	const VirtualDeviceValueType: {
+		readonly Boolean: VirtualDeviceValueType;
+		readonly Scalar: VirtualDeviceValueType;
+		readonly Vector2: VirtualDeviceValueType;
+		readonly Vector3: VirtualDeviceValueType;
+		readonly Pose: VirtualDeviceValueType;
 	};
 	const VolumeChannel: {
 		readonly Fog: VolumeChannel;
@@ -6462,6 +6483,216 @@ declare interface Debris {
 	AddItem(instance: Instance, lifetime?: number): void;
 }
 
+// --- virtual devices -------------------------------------------------------
+
+// A pose whose position and orientation are tracked apart. A CFrame alone
+// stands for a pose with both valid.
+interface VirtualDevicePose { CFrame: CFrame; PositionValid?: boolean; OrientationValid?: boolean; }
+
+// What one field of a virtual device may hold.
+type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose;
+
+// One field of a schema. Min and Max clamp a scalar. A required field with no
+// value in a sample refuses that sample.
+interface VirtualDeviceFieldSchema {
+	Type: Enum.VirtualDeviceValueType;
+	Default?: VirtualDeviceFieldValue;
+	Optional?: boolean;
+	Min?: number;
+	Max?: number;
+	Units?: string;
+	Space?: string;
+}
+
+// A field as `definition.Fields` lists it, in schema order.
+interface VirtualDeviceFieldInfo {
+	readonly Name: string;
+	readonly Type: Enum.VirtualDeviceValueType;
+	readonly Default: VirtualDeviceFieldValue;
+	readonly Optional: boolean;
+	readonly Min?: number;
+	readonly Max?: number;
+	readonly Units?: string;
+	readonly Space?: string;
+}
+
+// How one field is corrected after preprocessing. From, Press, Release and
+// DebounceTicks turn a scalar into a boolean that does not flicker.
+interface VirtualDeviceFieldProfile {
+	Scale?: number | Vector2 | Vector3;
+	Offset?: number | Vector2 | Vector3;
+	Deadzone?: number;
+	Transform?: CFrame;
+	From?: string;
+	Press?: number;
+	Release?: number;
+	DebounceTicks?: number;
+}
+
+interface VirtualDeviceProfile { Name: string; Fields?: Record<string, VirtualDeviceFieldProfile>; }
+
+// Which sample of which capture session this is. A sequence that does not grow
+// within one session is counted as reordered and dropped.
+interface VirtualDeviceSource {
+	SourceSequence?: number;
+	SourceTimestamp?: number;
+	SourceSession?: string;
+	[name: string]: unknown;
+}
+
+interface VirtualDeviceCreateOptions {
+	StaleAfterTicks?: number;
+	LocalPlayer?: number;
+	ExternalSource?: string;
+	ServerLocal?: boolean;
+	Profile?: VirtualDeviceProfile;
+}
+
+// What a signal says beside the values.
+interface VirtualDeviceEventInfo {
+	readonly Tick: number;
+	readonly Definition: string;
+	readonly Device: string;
+	readonly LocalPlayer: number;
+	readonly SchemaRevision: number;
+	readonly Sequence: number;
+	readonly Session: number;
+	readonly Cancelled: boolean;
+	readonly Reason?: string;
+	readonly Admission?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly SourceTimestamp?: number;
+}
+
+interface VirtualDeviceStatusSnapshot {
+	readonly Status: Enum.VirtualDeviceStatus;
+	readonly Reason: string;
+	readonly StatusTick?: number;
+	readonly LastDataTick?: number;
+	readonly LastDataAgeTicks?: number;
+	readonly StaleAfterTicks?: number;
+	readonly Sequence?: number;
+	readonly Session?: number;
+	readonly SourceSession?: string;
+	readonly SourceSequence?: number;
+	readonly Profile?: string;
+	readonly ExternalSource?: string;
+	readonly ServerLocal?: boolean;
+}
+
+interface VirtualDeviceDiagnostics {
+	readonly Accepted: number;
+	readonly Rejected: number;
+	readonly Dropped: number;
+	readonly Reordered: number;
+	readonly Refused: number;
+	readonly Cancellations: number;
+	readonly Pending: number;
+	readonly PendingBytes: number;
+	readonly LastRefusal?: string;
+	readonly LastMessage?: string;
+	readonly Ranges: Readonly<Record<string, { Min: number; Max: number }>>;
+}
+
+interface VirtualDeviceError { readonly Reason: string; readonly Message: string; readonly Tick: number; }
+
+type VirtualDeviceSample = Readonly<Record<string, VirtualDeviceFieldValue>>;
+
+declare interface VirtualDeviceConnectedSignal {
+	Connect(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDisconnectedSignal {
+	Connect(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceDataSignal {
+	Connect(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (sample: VirtualDeviceSample, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceValueSignal {
+	Connect(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (field: string, value: VirtualDeviceFieldValue, previous: VirtualDeviceFieldValue, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceStatusSignal {
+	Connect(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+	Once(handler: (status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) => void): RBXScriptConnection;
+}
+
+declare interface VirtualDeviceErrorSignal {
+	Connect(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+	Once(handler: (problem: VirtualDeviceError) => void): RBXScriptConnection;
+}
+
+// One virtual device. The handle `CreateDevice` returns may write. Every other
+// handle only reads, and a write through it throws `NotOwner`.
+declare interface VirtualDevice {
+	readonly Name: string;
+	readonly DefinitionName: string;
+	readonly LocalPlayer: number;
+	readonly IsProducer: boolean;
+	// Turns raw data into a record of the schema's fields, once for each sample.
+	// It may not wait. Null means raw data already is that record.
+	PreprocessData:
+		| ((raw: any, source: VirtualDeviceSource) => Record<string, VirtualDeviceFieldValue> | null | undefined)
+		| null;
+	// One accepted sample, before the changed values are told.
+	readonly OnDataReceived: VirtualDeviceDataSignal;
+	// One changed field, in schema order.
+	readonly OnValueChanged: VirtualDeviceValueSignal;
+	readonly OnStatusChanged: VirtualDeviceStatusSignal;
+	readonly OnError: VirtualDeviceErrorSignal;
+	// Queues raw data for the next tick. False and a reason when a limit refuses it.
+	PushData(raw: any, source?: VirtualDeviceSource): [boolean, string | null];
+	GetLatestSample(): VirtualDeviceSample | null;
+	GetValue(field: string): VirtualDeviceFieldValue;
+	GetStatus(): VirtualDeviceStatusSnapshot;
+	GetDiagnostics(): VirtualDeviceDiagnostics;
+	SetProfile(profile?: VirtualDeviceProfile | null): void;
+	// Puts every field back to its default. The next sample connects it again.
+	Disconnect(reason?: string): void;
+	Destroy(): void;
+	// Whether two handles name one device.
+	Equals(other: VirtualDevice): boolean;
+}
+
+declare interface VirtualDeviceDefinition {
+	readonly Name: string;
+	readonly Multiplicity: Enum.VirtualDeviceDefinitions;
+	readonly Revision: number;
+	readonly Fields: readonly VirtualDeviceFieldInfo[];
+	// A Singleton takes no name. A Multiple needs one.
+	CreateDevice(name?: string | null, options?: VirtualDeviceCreateOptions): VirtualDevice;
+	Destroy(): void;
+	// Whether two handles name one definition.
+	Equals(other: VirtualDeviceDefinition): boolean;
+}
+
+// Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare interface VirtualDeviceService {
+	readonly OnDeviceConnected: VirtualDeviceConnectedSignal;
+	readonly OnDeviceDisconnected: VirtualDeviceDisconnectedSignal;
+	DefineDevice(
+		name: string,
+		multiplicity: Enum.VirtualDeviceDefinitions,
+		schema: Record<string, VirtualDeviceFieldSchema>,
+		options?: { Revision?: number },
+	): VirtualDeviceDefinition;
+	GetDefinitions(): VirtualDeviceDefinition[];
+	GetDefinition(name: string): VirtualDeviceDefinition | null;
+	GetDevices(filter?: {
+		Definition?: string;
+		LocalPlayer?: number;
+		Status?: Enum.VirtualDeviceStatus;
+	}): VirtualDevice[];
+	GetDevice(definition: string, name?: string | null, localPlayer?: number): VirtualDevice | null;
+}
+
 // --- the globals -----------------------------------------------------------
 
 declare const MessagingService: MessagingService;
@@ -6472,6 +6703,7 @@ declare const RunService: RunService;
 declare const ComputeService: ComputeService;
 declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
+declare const VirtualDeviceService: VirtualDeviceService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -6740,6 +6972,7 @@ declare const game: Instance & {
 		(service: "ComputeService"): ComputeService;
 		(service: "UpdateCadenceService"): UpdateCadenceService;
 		(service: "AffordanceService"): AffordanceService;
+		(service: "VirtualDeviceService"): VirtualDeviceService;
 		(service: "ProceduralService"): ProceduralService;
 		(service: "DataSceneService"): DataSceneService;
 		(service: "MessagingService"): MessagingService;

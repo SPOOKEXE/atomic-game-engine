@@ -9,16 +9,16 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 455
+components = 457
 classes = 236
 properties = 4911
-enums = 134
+enums = 137
 functions = 292
 
-services = 23
-service_methods = 225
+services = 24
+service_methods = 230
 service_properties = 14
-service_signals = 33
+service_signals = 35
 
 ["components"."ecs.AttributeTable"]
 name = "ecs.AttributeTable"
@@ -4664,6 +4664,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.VirtualDeviceRegistry"]
+name = "scene.VirtualDeviceRegistry"
+kind = "Data"
+size = 224
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.Visual"]
 name = "scene.Visual"
 kind = "Data"
@@ -5350,6 +5362,18 @@ described = false
 
 ["components"."script.Translator"]
 name = "script.Translator"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."script.VirtualDeviceIngress"]
+name = "script.VirtualDeviceIngress"
 kind = "Data"
 size = 32
 alignment = 8
@@ -70383,6 +70407,51 @@ kind = "Signal"
 languages = ["Luau", "JavaScript"]
 filter = "UserCFrameChanged"
 
+["services"."VirtualDeviceService"]
+name = "VirtualDeviceService"
+availability = "Always"
+languages = ["Luau", "JavaScript"]
+required_capabilities = ["input"]
+surface = true
+method_count = 5
+property_count = 0
+signal_count = 2
+
+["services"."VirtualDeviceService"."methods"."DefineDevice"]
+name = "DefineDevice"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VirtualDeviceService"."methods"."GetDefinitions"]
+name = "GetDefinitions"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VirtualDeviceService"."methods"."GetDefinition"]
+name = "GetDefinition"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VirtualDeviceService"."methods"."GetDevices"]
+name = "GetDevices"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VirtualDeviceService"."methods"."GetDevice"]
+name = "GetDevice"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VirtualDeviceService"."signals"."OnDeviceConnected"]
+name = "OnDeviceConnected"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+
+["services"."VirtualDeviceService"."signals"."OnDeviceDisconnected"]
+name = "OnDeviceDisconnected"
+kind = "Signal"
+languages = ["Luau", "JavaScript"]
+
 ["enums"."ActuatorType"]
 name = "ActuatorType"
 items = ["None", "Motor", "Servo"]
@@ -70886,6 +70955,18 @@ items = ["Right", "Left"]
 ["enums"."ViewportUpdateMode"]
 name = "ViewportUpdateMode"
 items = ["OnChange", "EveryFrame", "FixedRate", "Manual"]
+
+["enums"."VirtualDeviceDefinitions"]
+name = "VirtualDeviceDefinitions"
+items = ["Singleton", "Multiple"]
+
+["enums"."VirtualDeviceStatus"]
+name = "VirtualDeviceStatus"
+items = ["Created", "Connected", "Stale", "Disconnected", "Destroyed"]
+
+["enums"."VirtualDeviceValueType"]
+name = "VirtualDeviceValueType"
+items = ["Boolean", "Scalar", "Vector2", "Vector3", "Pose"]
 
 ["enums"."VolumeChannel"]
 name = "VolumeChannel"

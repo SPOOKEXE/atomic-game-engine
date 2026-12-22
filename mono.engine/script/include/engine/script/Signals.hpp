@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -574,6 +575,23 @@ namespace engine::script {
 		SoundStopped,
 		SoundDidLoop,
 		SoundEnded,
+
+		// `VirtualDeviceService.OnDeviceConnected(device, metadata)` - a virtual
+		// device took its first valid sample, or its first after a cancellation.
+		// Fired by `PumpVirtualDevices` at the head of the beat.
+		//
+		// @since v0.28
+		VirtualDeviceConnected,
+		// `VirtualDeviceService.OnDeviceDisconnected(device, reason, metadata)`.
+		VirtualDeviceDisconnected,
+		// `device.OnDataReceived(sample, metadata)`. The subject is the device.
+		VirtualDeviceData,
+		// `device.OnValueChanged(field, now, before, metadata)`.
+		VirtualDeviceValue,
+		// `device.OnStatusChanged(status, reason, metadata)`.
+		VirtualDeviceStatusChanged,
+		// `device.OnError(info)`.
+		VirtualDeviceError,
 		//@}
 	};
 
@@ -783,6 +801,13 @@ namespace engine::script {
 		// @param subject  The instance being dropped.
 		// @param released Appended with every callable to release.
 		void DropSubject(ecs::Entity subject, std::vector<CallbackRef> &released);
+
+		// The same for a subject that is a handle and not an instance.
+		//
+		// @param kinds Every signal the handle has.
+		void DropSubject(
+			ecs::Entity subject, std::span<const SignalKind> kinds, std::vector<CallbackRef> &released
+		);
 
 		// Empties the table and reports every callable to release.
 		//

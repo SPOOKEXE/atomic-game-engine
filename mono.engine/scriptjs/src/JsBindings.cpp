@@ -1971,10 +1971,14 @@ namespace engine::script {
 		return table;
 	}
 
+	ecs::Entity JsExecutingScript(JSContext *context) {
+		const auto *origin = ExecutingJsSource(context);
+		return origin != nullptr ? origin->Source : JsOf(context).RetainingSource;
+	}
+
 	CallbackRef Retain(JSContext *context, JSValueConst value) {
 		JsContext &bound = JsOf(context);
-		const auto *origin = ExecutingJsSource(context);
-		const auto source = origin != nullptr ? origin->Source : bound.RetainingSource;
+		const ecs::Entity source = JsExecutingScript(context);
 
 		// A recycled slot when there is one. Without this a game that connects
 		// and disconnects every frame grows `Callables` by one index per frame
@@ -2069,6 +2073,7 @@ namespace engine::script {
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
+			bound.Devices.DropCallback(reference);
 			bound.Subscriptions.DropCallback(reference);
 			bound.Scopes.DropCallback(static_cast<uint64_t>(reference));
 			bound.WaitTicks.erase(reference);

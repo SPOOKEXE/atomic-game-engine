@@ -1291,6 +1291,15 @@ end
 declare extern type Enum_ViewportUpdateMode extends EnumItem with
 end
 
+declare extern type Enum_VirtualDeviceDefinitions extends EnumItem with
+end
+
+declare extern type Enum_VirtualDeviceStatus extends EnumItem with
+end
+
+declare extern type Enum_VirtualDeviceValueType extends EnumItem with
+end
+
 declare extern type Enum_VolumeChannel extends EnumItem with
 end
 
@@ -2196,6 +2205,24 @@ declare Enum: {
 		EveryFrame: Enum_ViewportUpdateMode,
 		FixedRate: Enum_ViewportUpdateMode,
 		Manual: Enum_ViewportUpdateMode,
+	},
+	VirtualDeviceDefinitions: {
+		Singleton: Enum_VirtualDeviceDefinitions,
+		Multiple: Enum_VirtualDeviceDefinitions,
+	},
+	VirtualDeviceStatus: {
+		Created: Enum_VirtualDeviceStatus,
+		Connected: Enum_VirtualDeviceStatus,
+		Stale: Enum_VirtualDeviceStatus,
+		Disconnected: Enum_VirtualDeviceStatus,
+		Destroyed: Enum_VirtualDeviceStatus,
+	},
+	VirtualDeviceValueType: {
+		Boolean: Enum_VirtualDeviceValueType,
+		Scalar: Enum_VirtualDeviceValueType,
+		Vector2: Enum_VirtualDeviceValueType,
+		Vector3: Enum_VirtualDeviceValueType,
+		Pose: Enum_VirtualDeviceValueType,
 	},
 	VolumeChannel: {
 		Fog: Enum_VolumeChannel,
@@ -6822,6 +6849,208 @@ declare extern type WeatherVortexSample with
 	Influence: number
 end
 
+-- --- virtual devices -------------------------------------------------------
+
+-- What one field of a virtual device may hold.
+export type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose
+
+-- A pose whose position and orientation are tracked apart. A CFrame alone
+-- stands for a pose with both valid.
+export type VirtualDevicePose = { CFrame: CFrame, PositionValid: boolean?, OrientationValid: boolean? }
+
+-- One field of a schema. Min and Max clamp a scalar. A required field with no
+-- value in a sample refuses that sample.
+export type VirtualDeviceFieldSchema = {
+	Type: Enum_VirtualDeviceValueType,
+	Default: VirtualDeviceFieldValue?,
+	Optional: boolean?,
+	Min: number?,
+	Max: number?,
+	Units: string?,
+	Space: string?,
+}
+
+-- A field as `definition.Fields` lists it, in schema order.
+export type VirtualDeviceFieldInfo = {
+	read Name: string,
+	read Type: Enum_VirtualDeviceValueType,
+	read Default: any,
+	read Optional: boolean,
+	read Min: number?,
+	read Max: number?,
+	read Units: string?,
+	read Space: string?,
+}
+
+-- How one field is corrected after preprocessing. From, Press, Release and
+-- DebounceTicks turn a scalar into a boolean that does not flicker.
+export type VirtualDeviceFieldProfile = {
+	Scale: (number | Vector2 | Vector3)?,
+	Offset: (number | Vector2 | Vector3)?,
+	Deadzone: number?,
+	Transform: CFrame?,
+	From: string?,
+	Press: number?,
+	Release: number?,
+	DebounceTicks: number?,
+}
+
+export type VirtualDeviceProfile = { Name: string, Fields: { [string]: VirtualDeviceFieldProfile }? }
+
+-- Which sample of which capture session this is. A sequence that does not grow
+-- within one session is counted as reordered and dropped.
+export type VirtualDeviceSource = {
+	SourceSequence: number?,
+	SourceTimestamp: number?,
+	SourceSession: string?,
+	[string]: any,
+}
+
+export type VirtualDeviceCreateOptions = {
+	StaleAfterTicks: number?,
+	LocalPlayer: number?,
+	ExternalSource: string?,
+	ServerLocal: boolean?,
+	Profile: VirtualDeviceProfile?,
+}
+
+-- What a signal says beside the values.
+export type VirtualDeviceEventInfo = {
+	read Tick: number,
+	read Definition: string,
+	read Device: string,
+	read LocalPlayer: number,
+	read SchemaRevision: number,
+	read Sequence: number,
+	read Session: number,
+	read Cancelled: boolean,
+	read Reason: string?,
+	read Admission: number?,
+	read SourceSession: string?,
+	read SourceSequence: number?,
+	read SourceTimestamp: number?,
+}
+
+export type VirtualDeviceStatusSnapshot = {
+	read Status: Enum_VirtualDeviceStatus,
+	read Reason: string,
+	read StatusTick: number?,
+	read LastDataTick: number?,
+	read LastDataAgeTicks: number?,
+	read StaleAfterTicks: number?,
+	read Sequence: number?,
+	read Session: number?,
+	read SourceSession: string?,
+	read SourceSequence: number?,
+	read Profile: string?,
+	read ExternalSource: string?,
+	read ServerLocal: boolean?,
+}
+
+export type VirtualDeviceDiagnostics = {
+	read Accepted: number,
+	read Rejected: number,
+	read Dropped: number,
+	read Reordered: number,
+	read Refused: number,
+	read Cancellations: number,
+	read Pending: number,
+	read PendingBytes: number,
+	read LastRefusal: string?,
+	read LastMessage: string?,
+	read Ranges: { [string]: { Min: number, Max: number } },
+}
+
+export type VirtualDeviceError = { read Reason: string, read Message: string, read Tick: number }
+
+declare extern type VirtualDeviceConnectedSignal with
+	function Connect(self, handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceDisconnectedSignal with
+	function Connect(self, handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceDataSignal with
+	function Connect(self, handler: (sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceValueSignal with
+	function Connect(self, handler: (field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceStatusSignal with
+	function Connect(self, handler: (status: Enum_VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+	function Once(self, handler: (status: Enum_VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()): RBXScriptConnection
+end
+
+declare extern type VirtualDeviceErrorSignal with
+	function Connect(self, handler: (problem: VirtualDeviceError) -> ()): RBXScriptConnection
+	function Once(self, handler: (problem: VirtualDeviceError) -> ()): RBXScriptConnection
+end
+
+-- One virtual device. The handle `CreateDevice` returns may write. Every other
+-- handle only reads, and a write through it raises `NotOwner`.
+declare extern type VirtualDevice with
+	Name: string
+	DefinitionName: string
+	LocalPlayer: number
+	IsProducer: boolean
+	-- Turns raw data into a record of the schema's fields, once for each sample.
+	-- It may not wait. Nil means raw data already is that record.
+	PreprocessData: ((raw: any, source: VirtualDeviceSource) -> { [string]: any }?)?
+	-- One accepted sample, before the changed values are told.
+	OnDataReceived: VirtualDeviceDataSignal
+	-- One changed field, in schema order.
+	OnValueChanged: VirtualDeviceValueSignal
+	OnStatusChanged: VirtualDeviceStatusSignal
+	OnError: VirtualDeviceErrorSignal
+	-- Queues raw data for the next tick. False and a reason when a limit refuses it.
+	function PushData(self, raw: any, source: VirtualDeviceSource?): (boolean, string?)
+	function GetLatestSample(self): { [string]: any }?
+	function GetValue(self, field: string): any
+	function GetStatus(self): VirtualDeviceStatusSnapshot
+	function GetDiagnostics(self): VirtualDeviceDiagnostics
+	function SetProfile(self, profile: VirtualDeviceProfile?): ()
+	-- Puts every field back to its default. The next sample connects it again.
+	function Disconnect(self, reason: string?): ()
+	function Destroy(self): ()
+end
+
+declare extern type VirtualDeviceDefinition with
+	Name: string
+	Multiplicity: Enum_VirtualDeviceDefinitions
+	Revision: number
+	Fields: { VirtualDeviceFieldInfo }
+	-- A Singleton takes no name. A Multiple needs one.
+	function CreateDevice(self, name: string?, options: VirtualDeviceCreateOptions?): VirtualDevice
+	function Destroy(self): ()
+end
+
+-- Input devices a script makes: a hand tracker, a wheel, a gesture model.
+declare extern type VirtualDeviceService with
+	OnDeviceConnected: VirtualDeviceConnectedSignal
+	OnDeviceDisconnected: VirtualDeviceDisconnectedSignal
+	function DefineDevice(
+		self,
+		name: string,
+		multiplicity: Enum_VirtualDeviceDefinitions,
+		schema: { [string]: VirtualDeviceFieldSchema },
+		options: { Revision: number? }?
+	): VirtualDeviceDefinition
+	function GetDefinitions(self): { VirtualDeviceDefinition }
+	function GetDefinition(self, name: string): VirtualDeviceDefinition?
+	function GetDevices(
+		self,
+		filter: { Definition: string?, LocalPlayer: number?, Status: Enum_VirtualDeviceStatus? }?
+	): { VirtualDevice }
+	function GetDevice(self, definition: string, name: string?, localPlayer: number?): VirtualDevice?
+end
+
 -- --- the globals -----------------------------------------------------------
 
 declare MessagingService: MessagingService
@@ -6833,6 +7062,7 @@ declare RunService: RunService
 declare ComputeService: ComputeService
 declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
+declare VirtualDeviceService: VirtualDeviceService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -7433,6 +7663,7 @@ type Services = {
 	ComputeService: ComputeService,
 	UpdateCadenceService: UpdateCadenceService,
 	AffordanceService: AffordanceService,
+	VirtualDeviceService: VirtualDeviceService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,
