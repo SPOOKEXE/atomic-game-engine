@@ -1,5 +1,6 @@
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/ChunkStore.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/collision/ConvexHull.hpp>
@@ -164,7 +165,9 @@ namespace engine::game {
 	) {
 		size_t baked = 0;
 		for (const assets::AssetEntry &entry : manifest.Assets()) {
-			if (entry.Kind != assets::AssetKind::Mesh) {
+			// Nothing collides with a level of detail: every machine reads the
+			// one base mesh.
+			if (entry.Kind != assets::AssetKind::Mesh || !assets::IsAuthored(entry.Name)) {
 				continue;
 			}
 

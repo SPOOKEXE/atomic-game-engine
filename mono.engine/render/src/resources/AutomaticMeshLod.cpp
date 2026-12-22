@@ -58,7 +58,8 @@ namespace engine::render {
 		world::Universe &universe,
 		std::span<const world::WorldId> worlds,
 		const core::Name &base,
-		const assets::MeshData &mesh
+		const assets::MeshData &mesh,
+		const std::function<bool(const core::Name &)> &elsewhere
 	) {
 		std::vector<AutomaticMeshLodArtifact> generated;
 		if (!base.IsValid() || !mesh.IsValid()) return generated;
@@ -82,7 +83,7 @@ namespace engine::render {
 							const core::Name name = scene::AutoMeshLodArtifactName(
 								base, level, automatic.Ratios[slot], automatic.Strategy
 							);
-							if (!name.IsValid()) continue;
+							if (!name.IsValid() || (elsewhere && elsewhere(name))) continue;
 							ratios[count] = automatic.Ratios[slot];
 							names[count++] = name;
 						}
