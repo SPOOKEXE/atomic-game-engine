@@ -1,7 +1,9 @@
 #include <engine/core/Clock.hpp>
+#include <engine/core/Random.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/ViewerLocale.hpp>
+#include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/scene/Components.hpp>
@@ -217,6 +219,16 @@ namespace loadtest {
 		auto leg = std::make_unique<Leg>();
 		leg->Socket = net::MakeUdpTransport(0);
 		if (leg->Socket == nullptr) return nullptr;
+		if (!Options.Networks.empty()) {
+			leg->Socket = std::make_unique<net::LossyTransport>(
+				std::move(leg->Socket),
+				net::SettingsFor(
+					Options.Networks[Ordinal % Options.Networks.size()],
+					net::LinkEnd::Client,
+					core::Random::Bits(Ordinal * 256 + Dialled++, Options.NetworkSeed)
+				)
+			);
+		}
 		replication::ConnectorSettings settings;
 		settings.ClientIdentity = &*Identity;
 		settings.ServerIdentity = pinned;

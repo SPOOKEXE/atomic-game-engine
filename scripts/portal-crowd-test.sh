@@ -13,15 +13,21 @@
 #
 # The loop has one path for both directions, so a quarter of the clients walk it.
 #
+# A fifth argument is a network profile for the clients, as `loadtest
+# --net-profile` takes it; more than one, separated by spaces, are handed out in
+# turn.
+#
 # What it leaves behind, in .cache/portal-crowd/: the clients' report and the
 # servers' output of each scene.
 
 set -euo pipefail
 
-build=${1:?usage: portal-crowd-test.sh BUILD CLIENTS CROSSINGS SECONDS}
+build=${1:?usage: portal-crowd-test.sh BUILD CLIENTS CROSSINGS SECONDS [NETWORKS]}
 clients=${2:?}
 crossings=${3:?}
 seconds=${4:?}
+networks=()
+for network in ${5:-}; do networks+=(--net-profile "$network"); done
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 out="$root/.cache/portal-crowd"
@@ -79,7 +85,7 @@ walk() {
 	echo "portal crowd: $count clients through $doors doors of $scene"
 	local status=0
 	timeout $((seconds + 30)) "$harness" \
-		--travel "$doors" --ports "$ports" --clients "$count" --seconds "$seconds" \
+		--travel "$doors" --ports "$ports" --clients "$count" --seconds "$seconds" "${networks[@]}" \
 		> "$report" 2>&1 || status=$?
 	stop
 	rm -rf "$store"
