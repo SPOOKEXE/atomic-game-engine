@@ -78,7 +78,8 @@ namespace {
 		}
 		void Move(Entity row, float x) {
 			World.Set(row, scene::Transform{CFrame(Vector3{x, 5.0f, 5.0f})});
-			for (int tick = 0; tick < 4; tick++)
+			// One step offers it, and the next finds it still here.
+			for (int tick = 0; tick < 8; tick++)
 				Systems.Tick(World, 1.0f / 60.0f);
 		}
 	};
@@ -88,12 +89,12 @@ namespace {
 	}
 }
 
-TEST_CASE("a loaded world becomes one shard and its borders are closed", "[game][shards]") {
+TEST_CASE("a loaded world becomes one shard and stops what no other one takes", "[game][shards]") {
 	const CellTable table = HalvesOf("Town");
 	Town home, other;
 	std::string error;
-	const auto first = game::OpenWorldShard(home.World, table, 0, error);
-	const auto second = game::OpenWorldShard(other.World, table, 1, error);
+	const auto first = game::OpenWorldShard(home.World, table, 0, 1, error);
+	const auto second = game::OpenWorldShard(other.World, table, 1, 2, error);
 	INFO(error);
 	REQUIRE(first.has_value());
 	REQUIRE(second.has_value());
@@ -122,6 +123,8 @@ TEST_CASE("a loaded world becomes one shard and its borders are closed", "[game]
 	CHECK_FALSE(home.Rests(home.West));
 	CHECK_FALSE(other.Rests(other.East));
 	other.Move(other.East, -0.5f);
+	CHECK_FALSE(other.Rests(other.East));
+	other.Move(other.East, -2.0f);
 	CHECK(other.Rests(other.East));
 	CHECK(other.Rests(other.Kept));
 
@@ -132,18 +135,18 @@ TEST_CASE("a loaded world becomes one shard and its borders are closed", "[game]
 	Store back("Town");
 	core::ByteReader reader(saved.Bytes());
 	REQUIRE(back.Load(reader));
-	CHECK(game::OpenWorldShard(back, table, 1, error) == second);
+	CHECK(game::OpenWorldShard(back, table, 1, 3, error) == second);
 	CHECK(back.Alive(other.East));
 	CHECK(back.Has<scene::Suspended>(other.East));
-	CHECK_FALSE(game::OpenWorldShard(back, table, 0, error).has_value());
-	CHECK_FALSE(game::OpenWorldShard(back, HalvesOf("Town", "x:0,9"), 1, error).has_value());
+	CHECK_FALSE(game::OpenWorldShard(back, table, 0, 1, error).has_value());
+	CHECK_FALSE(game::OpenWorldShard(back, HalvesOf("Town", "x:0,9"), 1, 2, error).has_value());
 }
 
 TEST_CASE("a world that cannot be split says why and is left as it was", "[game][shards]") {
 	const CellTable table = HalvesOf("Town");
 	std::string error;
 	const auto refused = [&](Town &town, std::string_view reason) {
-		CHECK_FALSE(game::OpenWorldShard(town.World, table, 1, error).has_value());
+		CHECK_FALSE(game::OpenWorldShard(town.World, table, 1, 2, error).has_value());
 		INFO(error);
 		CHECK(error.find(reason) != std::string::npos);
 		CHECK(town.World.Alive(town.West));
@@ -168,9 +171,9 @@ TEST_CASE("a world that cannot be split says why and is left as it was", "[game]
 	// nothing to refuse.
 	joined.Set(joined.West, "Anchored", true);
 	joined.Set(joined.East, "Anchored", true);
-	CHECK(game::OpenWorldShard(joined.World, table, 1, error).has_value());
+	CHECK(game::OpenWorldShard(joined.World, table, 1, 2, error).has_value());
 	Town whole;
-	CHECK_FALSE(game::OpenWorldShard(whole.World, table, 2, error).has_value());
+	CHECK_FALSE(game::OpenWorldShard(whole.World, table, 2, 3, error).has_value());
 }
 
 TEST_CASE("a box over the cut is in the shard its centre is in, with all that is in it", "[game][shards]") {
@@ -191,8 +194,8 @@ TEST_CASE("a box over the cut is in the shard its centre is in, with all that is
 	CellTable table = HalvesOf("Town");
 	REQUIRE(table.PlaceGroups(scene::StreamingSpaceOf(home.World)));
 	std::string error;
-	const auto first = game::OpenWorldShard(home.World, table, 0, error);
-	const auto second = game::OpenWorldShard(other.World, table, 1, error);
+	const auto first = game::OpenWorldShard(home.World, table, 0, 1, error);
+	const auto second = game::OpenWorldShard(other.World, table, 1, 2, error);
 	INFO(error);
 	REQUIRE(first.has_value());
 	REQUIRE(second.has_value());
@@ -208,13 +211,13 @@ TEST_CASE("a box over the cut is in the shard its centre is in, with all that is
 
 	// A box a script makes is owned by where its centre is.
 	Town late;
-	REQUIRE(game::OpenWorldShard(late.World, HalvesOf("Town"), 0, error).has_value());
+	REQUIRE(game::OpenWorldShard(late.World, HalvesOf("Town"), 0, 1, error).has_value());
 	for (const float middle : {1.0f, -1.0f}) {
 		const Entity box = late.Make("StreamingRegion", "tent", late.Workspace);
 		late.Set(box, "Position", Vector3{middle, 5.0f, 5.0f});
 		late.Set(box, "Size", Vector3{18.0f, 10.0f, 10.0f});
 		late.Set(box, "Group", true);
-		for (int tick = 0; tick < 4; tick++)
+		for (int tick = 0; tick < 8; tick++)
 			late.Systems.Tick(late.World, 1.0f / 60.0f);
 		CHECK(late.Rests(late.West) == (middle > 0.0f));
 		late.World.DestroyInstance(box);

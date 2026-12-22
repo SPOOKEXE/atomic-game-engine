@@ -496,6 +496,13 @@ namespace engine::replication {
 		Drop(static_cast<size_t>(found - Peers.begin()));
 	}
 
+	void Listener::DisconnectAll(double nowSeconds) {
+		while (!Peers.empty()) {
+			Peers.back().Wire->Disconnect(nowSeconds);
+			Drop(Peers.size() - 1);
+		}
+	}
+
 	void Listener::OnAdmitted(std::function<void(ClientId)> handler) {
 		Admitted_ = std::move(handler);
 	}

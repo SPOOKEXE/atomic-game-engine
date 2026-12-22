@@ -21,6 +21,8 @@
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/world/Postbox.hpp>
 
+#include "ShardSets.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -65,6 +67,11 @@ namespace engine::scene {
 		constexpr float STORED_MARGIN = 4.0f;
 		// How much further than it is put back a spilled cell is read ahead.
 		constexpr float READ_AHEAD = 1.25f;
+		// How far past a border a body is before it changes shard, in metres. It has to
+		// come as far back to return, so standing on the line does nothing.
+		constexpr float SHARD_BAND = 1.0f;
+		// Ticks before a set that nobody took is offered again.
+		constexpr uint64_t OFFER_AGAIN = 64;
 
 		// One subtree with rows that simulate.
 		struct SimulatedSubtree {
@@ -104,6 +111,14 @@ namespace engine::scene {
 			std::vector<std::pair<uint64_t, uint32_t>> Owners;
 			// What simulates and is always loaded, which no cell holds.
 			std::vector<Entity> Lasting;
+			// In a shard, the sets that are in another shard's cells: by the root that
+			// leads each, since when, and the shard it is to go to while it is offered.
+			struct Outside {
+				Entity Root;
+				uint64_t Since = 0;
+				std::optional<uint32_t> To;
+			};
+			std::vector<Outside> Leaving;
 
 			// What a step needs to know of each entry of `CellActivities::Cells`
 			// without asking its declaration, and what those entries were made from.
@@ -448,6 +463,65 @@ namespace engine::scene {
 			// cell is the home shard's.
 			bool IsForeign(const WorldShard &shard, const CellCoordinate &cell) const {
 				return cell == NOWHERE ? !shard.IsHome() : !shard.Owns(cell, Space);
+			}
+
+			// The shard whose cells hold a subtree well past the border, or nothing.
+			std::optional<uint32_t> ShardPast(
+				const WorldShard &shard, const SimulatedSubtree &subtree, const CellCoordinate &cell
+			) const {
+				if (cell == NOWHERE) return shard.IsHome() ? std::nullopt : std::optional<uint32_t>(0);
+				const auto *placed = Store.Get<Transform>(subtree.Lead);
+				if (placed == nullptr || shard.Owns(cell, Space)) return std::nullopt;
+				for (int axis = 0; axis < 6; axis++) {
+					core::Vector3 near = placed->Frame.Position;
+					(axis / 2 == 0 ? near.X : axis / 2 == 1 ? near.Y : near.Z) +=
+						axis % 2 == 0 ? SHARD_BAND : -SHARD_BAND;
+					const auto beside = Space.OwnerOf(near);
+					if (beside && shard.Owns(*beside, Space)) return std::nullopt;
+				}
+				return shard.Table.OwnerOf(cell, Space).Shard;
+			}
+
+			// Stops what is in the cells of other shards, and picks what is to go there.
+			//
+			// The first moving subtree of a set says where all of it is. A set with a
+			// player in it, or with nothing that moves, stays and stops.
+			void Border(const WorldShard &shard, std::vector<uint8_t> &runs) {
+				std::vector<uint8_t> played(Subtrees.Subtrees.size(), 0);
+				EachPlayedSubtree([&](size_t at) { played[Subtrees.Subtrees[at].Set] = 1; });
+				std::vector<uint8_t> led(Subtrees.Subtrees.size(), 0);
+				std::vector<uint8_t> foreign(Subtrees.Subtrees.size(), 0);
+				std::vector<SimulatedSubtrees::Outside> leaving;
+				for (size_t at = 0; at < Cells.size(); at++) {
+					const SimulatedSubtree &subtree = Subtrees.Subtrees[at];
+					const uint32_t set = subtree.Set;
+					if (subtree.Lead == NULL_ENTITY || played[set] != 0) {
+						foreign[set] |= IsForeign(shard, Cells[at]) ? 1 : 0;
+						continue;
+					}
+					if (std::exchange(led[set], uint8_t{1}) != 0) continue;
+					const std::optional<uint32_t> to = ShardPast(shard, subtree, Cells[at]);
+					if (!to) continue;
+					const auto known = std::find_if(
+						Subtrees.Leaving.begin(),
+						Subtrees.Leaving.end(),
+						[&](const SimulatedSubtrees::Outside &before) { return before.Root == subtree.Root; }
+					);
+					SimulatedSubtrees::Outside next{subtree.Root, Tick, to};
+					if (known != Subtrees.Leaving.end()) {
+						// It was offered, and it is still here.
+						runs[set] = 0;
+						next.Since = known->Since;
+						if (Tick - known->Since < OFFER_AGAIN)
+							next.To.reset();
+						else
+							next.Since = Tick;
+					}
+					leaving.push_back(next);
+				}
+				Subtrees.Leaving = std::move(leaving);
+				for (size_t set = 0; set < runs.size(); set++)
+					if (foreign[set] != 0 && led[set] == 0) runs[set] = 0;
 			}
 
 			bool Runs(const CellCoordinate &cell) const {
@@ -800,10 +874,8 @@ namespace engine::scene {
 				for (size_t at = 0; at < Cells.size(); at++)
 					if (Runs(Cells[at])) runs[Subtrees.Subtrees[at].Set] = 1;
 				EachPlayedSubtree([&](size_t at) { runs[Subtrees.Subtrees[at].Set] = 1; });
-				// A shard's borders are closed, so a set stops where any of it got out.
 				if (const auto *shard = Store.Resource<WorldShard>()) {
-					for (size_t at = 0; at < Cells.size(); at++)
-						if (IsForeign(*shard, Cells[at])) runs[Subtrees.Subtrees[at].Set] = 0;
+					Border(*shard, runs);
 					if (!shard->IsHome())
 						for (const Entity row : Subtrees.Lasting)
 							if (!Store.Has<Suspended>(row)) Store.Set(row, Suspended{});
@@ -1166,6 +1238,73 @@ namespace engine::scene {
 			AppendViewerInterest(store, settings, true, out);
 		AppendLeaseInterest(store, NULL_ENTITY, true, out);
 		AppendWindowInterest(store, settings, out);
+	}
+
+	void TakeLeavingSets(ecs::Store &store, size_t most, std::vector<LeavingSet> &out) {
+		auto *held = store.ResourceMutable<SimulatedSubtrees>();
+		if (held == nullptr || std::none_of(held->Leaving.begin(), held->Leaving.end(), [](const auto &set) {
+				return set.To.has_value();
+			}))
+			return;
+		SimulatedSubtrees subtrees = std::move(*held);
+		RefreshSubtrees(store, subtrees);
+		std::sort(subtrees.Leaving.begin(), subtrees.Leaving.end(), [](const auto &left, const auto &right) {
+			return left.Root.Id < right.Root.Id;
+		});
+		for (SimulatedSubtrees::Outside &outside : subtrees.Leaving) {
+			if (!outside.To || out.size() >= most) continue;
+			LeavingSet set{*std::exchange(outside.To, std::nullopt), {}};
+			const auto leader = std::lower_bound(
+				subtrees.Subtrees.begin(),
+				subtrees.Subtrees.end(),
+				outside.Root,
+				[](const SimulatedSubtree &subtree, Entity root) { return subtree.Root.Id < root.Id; }
+			);
+			// A script may have destroyed it since.
+			if (leader == subtrees.Subtrees.end() || leader->Root != outside.Root) continue;
+			for (const SimulatedSubtree &subtree : subtrees.Subtrees)
+				if (subtree.Set == leader->Set) set.Roots.push_back(subtree.Root);
+
+			// A joint goes with its two parts, and holds them here when one stays.
+			bool whole = true;
+			const auto look = [&](Entity joint, Entity a, Entity b) {
+				const auto goes = [&](Entity part) {
+					const auto *row = OwnerOf(subtrees, part);
+					return row != nullptr && subtrees.Subtrees[row->second].Set == leader->Set;
+				};
+				if (goes(a) != goes(b)) whole = false;
+				if (!goes(a) || !whole) return;
+				const Entity root = StreamedRootOf(store, joint);
+				if (std::find(set.Roots.begin(), set.Roots.end(), root) != set.Roots.end() ||
+					std::find(set.Roots.begin(), set.Roots.end(), joint) != set.Roots.end())
+					return;
+				// One straight under Workspace is in no cell, and goes by itself. The copy
+				// the other shard loaded makes way for it.
+				if (root == joint || root == NULL_ENTITY)
+					set.Roots.push_back(joint);
+				else
+					whole = false;
+			};
+			store.Each<const Constraint>([&](Entity row, const Constraint &joint) {
+				Entity a, b;
+				if (joint.Enabled && JointBodies(store, joint, a, b)) look(row, a, b);
+			});
+			store.Each<const WeldConstraint>([&](Entity row, const WeldConstraint &weld) {
+				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
+			});
+			store.Each<const JointInstance>([&](Entity row, const JointInstance &weld) {
+				if (weld.Enabled) look(row, weld.Part0, weld.Part1);
+			});
+			if (whole)
+				out.push_back(std::move(set));
+			else
+				ENGINE_WARN_EVERY(
+					10.0,
+					"'{}' is joined to something that stays, so it stops at the border of its shard",
+					store.InstanceNameOf(outside.Root).Text()
+				);
+		}
+		*store.ResourceMutable<SimulatedSubtrees>() = std::move(subtrees);
 	}
 
 	void WakeEveryCell(ecs::Store &store) {

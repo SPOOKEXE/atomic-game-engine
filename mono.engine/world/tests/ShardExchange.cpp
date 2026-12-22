@@ -63,7 +63,7 @@ namespace {
 				HostLink link(std::move(far), Name(name));
 				Universe worlds;
 				TickExchangeHost exchange(worlds);
-				exchange.SetShardOpener([&](WorldId, const CellTable &, uint32_t) -> std::optional<uint64_t> {
+				exchange.SetShardOpener([&](WorldId, const CellTable &, uint32_t, uint32_t) -> std::optional<uint64_t> {
 					Opened++;
 					return Digest.load();
 				});
@@ -159,6 +159,8 @@ TEST_CASE("a host runs a shard only under the grant and the table the driver nam
 		command.Frame = ++frame;
 		command.FrameSeconds = 1.0f / 60.0f;
 		command.Shards = std::move(shards);
+		for (ShardStamp &stamp : command.Shards)
+			stamp.Block = static_cast<uint32_t>(stamp.Run);
 		if (told) command.Tables = {Encoded(table)};
 		const uint64_t before = worlds.StatisticsOf(town).Ticks;
 		const TickExchangeResult begun = host.Handle(command);
@@ -189,7 +191,7 @@ TEST_CASE("a host runs a shard only under the grant and the table the driver nam
 	// Without the table, and then with nothing here that could open a shard.
 	CHECK_FALSE(run({{"Town", 1, 1}}, false));
 	CHECK_FALSE(run({{"Town", 1, 1}}, true));
-	host.SetShardOpener([&](WorldId, const CellTable &, uint32_t shard) -> std::optional<uint64_t> {
+	host.SetShardOpener([&](WorldId, const CellTable &, uint32_t shard, uint32_t) -> std::optional<uint64_t> {
 		opened++;
 		return 10 + shard;
 	});

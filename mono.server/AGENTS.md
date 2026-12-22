@@ -100,9 +100,20 @@ When a host dies, its worlds return elsewhere from the last checkpoint
 ([`world`](../mono.engine/world/AGENTS.md) has placement). The game has to know that:
 
 - Scripts run again from their first line on a restored world and must look for what is already there.
-- Everything since the checkpoint is gone. A body that left through a portal in that time exists in both worlds.
+- Everything since the checkpoint is gone. A body that left through a portal in that time exists in both worlds. One that
+  went from shard to shard of a split world does not: the driver's transfer log puts the shard right.
 - The portal journal is under that host's own `--datastore-root`, so a transfer open on the dead host is ended and not
   resumed.
+
+## Split worlds
+
+`--split-world` runs one world as several shards ([plan](../docs/system-plans/distributed-world-sim.md)).
+
+- A server that listens serves one shard, so with `--listen` every shard but the home shard is a `--remote-world`.
+- A player waits without a body in the shard they joined when `scene::SpawnShardOf` names another, and is sent there with
+  the teleport handoff.
+- A host that got no Begin for two seconds drops its clients: the world may be running elsewhere.
+- Scripts and clients read the world's name, never a shard's. `Server::ServerInstanceOf` is the place that says so.
 
 ## Shutdown order
 

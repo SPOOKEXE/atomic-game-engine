@@ -211,6 +211,7 @@ state until v0.19.
 | `scene.AnimationTrack` | 48 | 8 | yes | yes | . | . | . | One clip playing on one animator: its play head, speed, current and target weight, fade time and time left in the fade, loop count, priority, loop flag, blend mode, and whether it is running or stopping. |
 | `scene.AnimationTrackLayer` | 40 | 8 | yes | . | . | . | . | A track's optional bone mask (saved bone names and their revision) and sync group, on tracks that use either. |
 | `scene.Animator` | 16 | 8 | yes | yes | . | . | . | On an `Animator` instance: which rig it poses, whether the root channel moves the body and by how much, and whether the pose may be evaluated less often at distance. |
+| `scene.AnimatorSamples` | 56 | 8 | yes | . | . | . | yes | What each Animator read out of its clips this frame besides bones: named curves and how fast the clips travel. Never saved or sent. |
 | `scene.Atmosphere` | 40 | 4 | yes | yes | . | . | . | Per-world scattering authored on an `Atmosphere` instance under `Lighting`: the air's colour and decay, its density and offset, and the sun's glare and horizon haze. Presentation only. |
 | `scene.AtmosphereProcedural` | 24 | 4 | yes | . | . | . | . | Extra scattering controls on an `AtmosphereProcedural` instance: planet and atmosphere scale, Rayleigh and Mie strength, and bounded integration quality for the resident environment compute pass. |
 | `scene.Attachment` | 56 | 4 | yes | yes | . | . | . | A named point on a part: the authored local `Frame` plus the `WorldFrame` every host recomposes each tick. The cache puts an emitter and a lamp where their part is, and its reported write is what signals a change. |
@@ -225,6 +226,7 @@ state until v0.19.
 | `scene.Bounds` | 12 | 4 | yes | yes | . | . | . | Half the extent of a part on each local axis. Render culling reads it every frame, the broad phase every tick, and the `Size` property writes it. |
 | `scene.BreakGroup` | 12 | 4 | yes | yes | . | . | . | How a structure of welded pieces comes apart: whether it breaks by itself, how many fallen pieces it may have and how long they stay. |
 | `scene.BreakLimits` | 12 | 4 | yes | yes | . | . | . | The push from one part and the sustained force from all of them that a part stands before physics reports it broken. Read when a step publishes its contacts. |
+| `scene.Buoyancy` | 12 | 4 | yes | yes | . | . | . | Under a part, how that part answers water: its displaced volume, its drag, or nothing at all. |
 | `scene.CFrameValue` | 28 | 4 | yes | yes | . | . | . | The coordinate frame stored by a `CFrameValue` instance. |
 | `scene.Camera` | 40 | 4 | yes | yes | . | . | . | The lens: vertical field of view, near plane and far plane. It deliberately holds no aspect ratio, because that is a fact about a window and not about the world; plain Camera instances are local to their viewer. |
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
@@ -285,9 +287,15 @@ state until v0.19.
 | `scene.EditableMeshCollision` | 24 | 8 | yes | . | . | . | yes | Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so a mesh a script is still editing is baked once per change and not once per tick. |
 | `scene.EditableMeshFit` | 24 | 4 | yes | . | . | . | . | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine. |
 | `scene.EyeWorld` | 16 | 8 | . | . | yes | . | yes | The far world the active camera's eye is in after it left through a cross-world mouth, there only while it is away. |
+| `scene.FaceBlends` | 56 | 8 | yes | . | . | . | yes | How far each shape of each face has come in, between frames; never saved. |
+| `scene.FaceController` | 36 | 4 | yes | . | yes | . | . | On a `FaceController` under a part: its expression, mouth shape and blinking. |
+| `scene.FacePoses` | 24 | 8 | yes | . | . | . | . | The face shapes one `FaceController` adds to or puts in place of the built-in ones. |
+| `scene.FaceSpeech` | 40 | 8 | yes | . | . | . | . | The line a `FaceController` is saying: timed mouth shapes from a tick. |
 | `scene.FallHeight` | 4 | 4 | yes | yes | . | . | yes | Resource: the height below which moving bodies are removed and characters die. Set through the `workspace.FallenPartsDestroyHeight` property. |
 | `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
+| `scene.FootLockController` | 56 | 8 | yes | . | yes | . | . | On a `FootLockController`: keeps planted feet where they landed and fits the stride to the body's speed. |
+| `scene.FootLocks` | 56 | 8 | yes | . | . | . | yes | Where each `FootLockController` is holding each foot; never saved or sent. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
 | `scene.GpuBodyField` | 664 | 8 | yes | . | . | . | . | On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the recent bursts and pushes asked of it. The bodies exist only on the device that draws them. |
 | `scene.GpuParticleField` | 152 | 8 | yes | . | . | . | . | Authored configuration for a generic device-local particle field, including spawn samples, bounds, velocity response, visual layers and styles; live particle positions stay on the GPU. |
@@ -330,7 +338,13 @@ state until v0.19.
 | `scene.MeshDeformer` | 20 | 4 | yes | . | . | . | . | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers. |
 | `scene.MeshSoftBody` | 72 | 4 | yes | yes | . | . | . | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look. |
 | `scene.MeshTracker` | 16 | 8 | yes | yes | . | . | . | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours. |
+| `scene.MorphPoses` | 64 | 8 | yes | . | . | . | yes | The morph target weights each part shows this frame; never saved or sent. |
+| `scene.MorphTargets` | 24 | 8 | yes | . | . | . | . | Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how much. |
+| `scene.MorphWeights` | 24 | 8 | yes | . | . | . | . | The morph target weights authored on a part; a target not listed keeps the mesh's own default. |
 | `scene.Motion` | 24 | 4 | yes | yes | . | 12 | . | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it. |
+| `scene.MotionDatabase` | 32 | 8 | yes | . | . | . | . | On a `MotionDatabase` instance: the baked pose library a `MotionMatcher` searches. Stays with the authority. |
+| `scene.MotionMatcher` | 56 | 8 | yes | yes | . | . | . | The searching half of a `MotionMatcher` track: which library, what movement to follow and how often to look. |
+| `scene.MotionMatcherState` | 68 | 4 | yes | . | . | . | yes | What a `MotionMatcher` is doing on the machine that searches: its planned movement, its last cost and how often it has changed clip. |
 | `scene.MotorJoint` | 8 | 8 | yes | yes | . | . | . | On a `Motor6D`: the `Bone` its animated rig moves the joined part with, or null while the motor is a plain weld. |
 | `scene.MotorRigState` | 24 | 8 | yes | . | . | . | yes | Resource: the joint table versions the last motor rig scan saw. Never saved or replicated. |
 | `scene.NetworkOwner` | 8 | 8 | yes | yes | . | . | . | Which `Player` simulates this body; a null handle means the server does. `ReclaimAbandonedOwnership` scans it every tick and clears owners that have gone. |
@@ -377,6 +391,7 @@ state until v0.19.
 | `scene.RenderPose` | 80 | 8 | yes | yes | . | . | yes | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
 | `scene.Rendered` | 4 | 1 | yes | yes | . | . | yes | Marks exactly the entities a draw list should contain, added and removed only by `SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes. |
 | `scene.RenderedSignature` | 136 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
+| `scene.RetargetProfile` | 32 | 8 | yes | . | . | . | . | On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one rig's clips for the other. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
 | `scene.RigidBody` | 40 | 4 | yes | yes | . | . | . | Mass, linear and angular damping, body kind and collision detection mode of a physics body. Gravity queries it every tick and the contact solver reads it per contact. |
 | `scene.RootMotionClips` | 168 | 8 | yes | . | . | . | yes | Per-world root-joint curves and clip timelines (length and markers) the simulation reads for root motion and the track clock. Not saved: hosts record them again from the content they hold. |
@@ -390,8 +405,9 @@ state until v0.19.
 | `scene.ShaderLens` | 32 | 4 | yes | . | . | . | . | A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. Its lens shader name and numeric controls are authored world data; the renderer resolves a bounded value snapshot before presentation. |
 | `scene.ShaderSource` | 40 | 8 | yes | . | . | . | . | The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision bumped on every write so a compiler knows when to rebuild. |
 | `scene.ShapedColliders` | 248 | 8 | yes | . | . | . | yes | Resource: the colliders whose shape is built from an editable mesh, and the geometry wanted as a compound, kept from what changed. Derived from the colliders. Never saved or sent. |
+| `scene.ShardPassenger` | 88 | 8 | yes | yes | . | . | yes | On a `Player` in a shard: the secret its client claims it with in the next shard, whether the client can go there yet, and the last input it had. Saved and never sent. |
 | `scene.Simulated` | 0 | 1 | . | . | . | . | yes | Tag meaning physics owns this body's motion. `Anchored = false` adds it and `Anchored = true` removes it; every dynamic query filters on its presence. |
-| `scene.SimulatedSubtrees` | 480 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
+| `scene.SimulatedSubtrees` | 504 | 8 | yes | . | . | . | yes | Resource: the subtrees that simulate, which of them joints connect, and the cell list they are checked against. Derived from the tree. Never saved or sent. |
 | `scene.Skeleton` | 12 | 4 | yes | . | . | . | . | On a skinned drawable: what the file called the rig, and how many palette slots the mesh's vertex joint indices may name. `Bone` rows under it are the joints. |
 | `scene.SkinContact` | 56 | 4 | yes | . | . | . | . | Makes its parent part's skin dent where contactors press it: softness, falloff, rim bulge, recovery, self contact and the pressure and memory channels it writes. |
 | `scene.SkinContactLog` | 32 | 8 | . | . | . | . | yes | Resource: contactors that began touching a SkinContact, numbered so every script runtime fires `Touched` once for each. Not saved. |
@@ -462,6 +478,15 @@ state until v0.19.
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
 | `scene.VolumeFieldSample` | 4 | 4 | . | . | . | . | yes | The density factor a field-sourced `Volume` last sampled, written each tick by `weather.volumes` and multiplied in by `ResolveVolumes`. Derived on both sides, so never saved or replicated. |
 | `scene.VolumeSource` | 16 | 8 | yes | . | . | . | . | On a `Volume`: the `WeatherCompute` whose sample at the volume's centre scales its density each tick, the channel read (fog, humidity, condensate, rain or debris) and a scale. A `WeatherVortex` shapes the medium point by point instead. |
+| `scene.WaterAppearance` | 64 | 4 | yes | yes | . | . | . | How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore. |
+| `scene.WaterBalance` | 24 | 4 | yes | yes | . | . | . | What fills and empties a WaterBody: catchment, inflow, evaporation and the levels it stays between. |
+| `scene.WaterBody` | 56 | 4 | yes | yes | . | . | . | A body of water: its shape, size, level, current, density and how hard it pushes. `engine::water` floats bodies in it and the renderer draws it. |
+| `scene.WaterCells` | 28 | 4 | yes | yes | . | . | . | How a Simulated WaterBody is stepped as shallow water: its cells, its ground, its edges and what soaks away. |
+| `scene.WaterLedger` | 8 | 8 | yes | yes | . | . | . | The authority's running account of one WaterBody: rain and inflow not yet worth a change of level. Saved, never sent. |
+| `scene.WaterPoint` | 12 | 4 | yes | yes | . | . | . | One point a river runs through: width, depth and speed there. |
+| `scene.WaterSource` | 12 | 4 | yes | yes | . | . | . | A spring or a drain: cubic metres a second into the water it stands in. |
+| `scene.WaterTile` | 514 | 2 | yes | yes | . | . | . | Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority. |
+| `scene.WaterWaves` | 44 | 4 | yes | yes | . | . | . | The waves on a WaterBody: calm, an authored swell or a sea raised by the weather's wind. Physics and the picture sum the same waves. |
 | `scene.WeatherAcceptedDefinition` | 416 | 8 | yes | . | . | . | yes | Canonical accepted weather controls for unfinished ticks; pending desired edits remain on the authored provider. |
 | `scene.WeatherClock` | 136 | 8 | yes | . | yes | . | yes | Accepted per-provider weather epoch, integer tick, phase and cumulative wind anchor, independent of local world elapsed time. |
 | `scene.WeatherClockEstimate` | 200 | 8 | yes | . | yes | . | yes | Local-only receipt and RTT estimate for weather display time; saved state resets it and canonical weather clocks remain authoritative. |
@@ -474,7 +499,7 @@ state until v0.19.
 | `scene.WheelState` | 64 | 8 | yes | yes | . | . | yes | What physics last found of a wheel: what it stands on, how far it is turned, how fast it rolls, what its suspension carries and how much it slips. Not sent to clients. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
 | `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
-| `scene.WorldShard` | 112 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
+| `scene.WorldShard` | 184 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
 | `scene.WormholeCrossingLog` | 32 | 8 | . | . | . | . | yes | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded. |
 | `scene.WormholeFarCasts` | 2320 | 8 | . | . | yes | . | yes | Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far world, and the host's answers from the last frame. |
@@ -522,6 +547,13 @@ state until v0.19.
 | `script.TextChatState` | 168 | 8 | yes | . | . | . | yes | Per-world singleton chat message state: the recent log, the client's queued sends, the authority's fan-out queue and its rate-limit record. A restored world starts with none. |
 | `script.Translator` | 32 | 8 | yes | . | . | . | . | The locale a `Translator` answers in. One row for each locale a script asked for. Transient and never replicated, because each run and each client makes its own. |
 
+## `water`
+
+| component | size | align | save | raw | pad | wire | hidden | what it is for |
+|---|---|---|---|---|---|---|---|---|
+| `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
+| `water.State` | 72 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, and the water it asked. Derived on each machine; never saved or sent. |
+
 ## `weather`
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
@@ -553,4 +585,4 @@ state until v0.19.
 
 ---
 
-464 components registered by the engine, 0 without a description.
+491 components registered by the engine, 0 without a description.

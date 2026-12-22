@@ -488,6 +488,9 @@ namespace engine::scene {
 
 	// The same, standing them wherever `FindSpawn` says for *them*.
 	//
+	// Null in a shard of a split world when that place is another shard's, and the
+	// host then sends the player there. See `SpawnShardOf`.
+	//
 	// **The player is handed to `FindSpawn`, so a side decides where they
 	// appear** - see the two-argument overload of that function.
 	//

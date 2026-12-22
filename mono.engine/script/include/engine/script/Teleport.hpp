@@ -105,6 +105,8 @@ namespace engine::script {
 		// The `TeleportOptions` this came from, or null. Handed back with a
 		// failure so a script can retry the same call.
 		ecs::Entity Options;
+		// `Place` is another shard of this world. The engine sets it and no script.
+		bool Shard = false;
 	};
 
 	// The server a group was sent to.
@@ -308,7 +310,8 @@ namespace engine::script {
 	InstanceNameParts SplitInstanceName(std::string_view instance);
 
 	// The server instance a world's scripts are standing on: its own name, or on
-	// a client the name of the server world it mirrors. `game.JobId`.
+	// a client the name of the server world it mirrors. `game.JobId`. Every shard
+	// of a split world answers with the world's name.
 	std::string_view ServerInstanceOf(const ecs::Store &store);
 
 	// Sends a group to one server, all together or not at all.
@@ -331,6 +334,13 @@ namespace engine::script {
 		const ScriptValue *data,
 		TeleportRefusal &refusal
 	);
+
+	// Sends a player whose spawn is another shard's to that shard, with the teleport
+	// data they came with. See `scene::SpawnShardOf`.
+	//
+	// @param refusal Set when they could not be sent.
+	// @return Whether they are on their way.
+	bool SendToSpawnShard(ecs::Store &store, ecs::Entity player, TeleportRefusal &refusal);
 
 	// Whether a player has an unsettled teleport.
 	bool IsTeleporting(const ecs::Store &store, ecs::Entity player);

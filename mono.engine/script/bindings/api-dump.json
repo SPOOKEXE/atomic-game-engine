@@ -13,6 +13,7 @@
 				{"kind":"method","name":"AddTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"AddTriangle","parameters":[{"name":"a","type":"number"},{"name":"b","type":"number"},{"name":"c","type":"number"}],"returns":"number?"},
 				{"kind":"method","name":"AddVertex","parameters":[{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"},{"name":"uv","type":"Vector2?"}],"returns":"number"},
+				{"kind":"method","name":"AddWater","parameters":[{"name":"cubicMetres","type":"number"},{"name":"position","type":"Vector3?"},{"name":"radius","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"AdjustSpeed","parameters":[{"name":"speed","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"AdjustWeight","parameters":[{"name":"weight","type":"number"},{"name":"fadeTime","type":"number?"}],"returns":"()"},
 				{"kind":"event","name":"AncestryChanged","type":"AncestrySignal","parameters":[{"name":"instance","type":"Instance"},{"name":"parent","type":"Instance"}]},
@@ -23,6 +24,8 @@
 				{"kind":"method","name":"BakePieces","parameters":[{"name":"part","type":"Instance"},{"name":"divisions","type":"Vector3"},{"name":"foundation","type":"Instance?"}],"returns":"number"},
 				{"kind":"method","name":"Break","parameters":[],"returns":"number"},
 				{"kind":"method","name":"BreakPiece","parameters":[{"name":"piece","type":"Instance"}],"returns":"number"},
+				{"kind":"method","name":"Build","parameters":[{"name":"rig","type":"Instance?"},{"name":"options","type":"MotionBuildOptions?"}],"returns":"()"},
+				{"kind":"method","name":"BuildLocomotion","parameters":[{"name":"rig","type":"Instance?"},{"name":"maximumError","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"BulkMoveTo","parameters":[{"name":"parts","type":"{Instance}"},{"name":"placements","type":"{CFrame}"}],"returns":"()"},
 				{"kind":"method","name":"BulkPivotTo","parameters":[{"name":"parts","type":"{Instance}"},{"name":"targets","type":"{CFrame}"}],"returns":"()"},
 				{"kind":"event","name":"Changed","type":"ChangedSignal","parameters":[{"name":"property","type":"string"}]},
@@ -37,6 +40,7 @@
 				{"kind":"method","name":"ClearCache","parameters":[],"returns":"()"},
 				{"kind":"method","name":"ClearChain","parameters":[],"returns":"()"},
 				{"kind":"method","name":"Clone","parameters":[],"returns":"Instance"},
+				{"kind":"method","name":"Compress","parameters":[{"name":"rig","type":"Instance?"},{"name":"maximumError","type":"number?"}],"returns":"number"},
 				{"kind":"method","name":"CutTo","parameters":[{"name":"frame","type":"CFrame"}],"returns":"boolean"},
 				{"kind":"event","name":"DescendantAdded","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"DescendantRemoving","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
@@ -75,8 +79,10 @@
 				{"kind":"method","name":"GetAttributeChangedSignal","parameters":[{"name":"name","type":"string"}],"returns":"PropertyChangedSignal"},
 				{"kind":"method","name":"GetAttributes","parameters":[],"returns":"{ [string]: CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string }"},
 				{"kind":"method","name":"GetBoneInterpolations","parameters":[{"name":"alpha","type":"number?"}],"returns":"{{ Current: CFrame, Index: number, Interpolated: CFrame?, Previous: CFrame }}"},
+				{"kind":"method","name":"GetBones","parameters":[],"returns":"{{ Adjust: CFrame, Source: string, Target: string }}"},
 				{"kind":"method","name":"GetChain","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetChildren","parameters":[],"returns":"{Instance}"},
+				{"kind":"method","name":"GetClips","parameters":[],"returns":"{{ Duration: number, Frames: number, Looped: boolean, Name: string }}"},
 				{"kind":"method","name":"GetComponent","parameters":[{"name":"component","type":"string"}],"returns":"{ [string]: any }?"},
 				{"kind":"method","name":"GetComponents","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetConstraintForce","parameters":[],"returns":"number"},
@@ -96,9 +102,13 @@
 				{"kind":"method","name":"GetInput","parameters":[{"name":"name","type":"string"}],"returns":"(Color3 | boolean | number | string)?"},
 				{"kind":"method","name":"GetLatticeNodes","parameters":[{"name":"region","type":"number"}],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetLinearVelocity","parameters":[],"returns":"Vector3"},
+				{"kind":"method","name":"GetLocomotionRig","parameters":[],"returns":"{{ Name: string, Parent: number, Rest: CFrame }}"},
 				{"kind":"method","name":"GetMarkerReachedSignal","parameters":[{"name":"name","type":"string"}],"returns":"MarkerReachedSignal"},
 				{"kind":"method","name":"GetMarkers","parameters":[],"returns":"{{ Name: string, Time: number }}"},
 				{"kind":"method","name":"GetMask","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetMatchInfo","parameters":[],"returns":"MotionMatchInfo"},
+				{"kind":"method","name":"GetMorphTargets","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetMorphWeight","parameters":[{"name":"target","type":"string"}],"returns":"number"},
 				{"kind":"method","name":"GetNetworkOwner","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"GetParticle","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
 				{"kind":"method","name":"GetParticlePieces","parameters":[],"returns":"{number}"},
@@ -112,9 +122,12 @@
 				{"kind":"method","name":"GetPlayers","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetPoints","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetPortalTransit","parameters":[],"returns":"(number, CFrame, number)"},
+				{"kind":"method","name":"GetPose","parameters":[{"name":"name","type":"string"}],"returns":"{ [string]: number }"},
+				{"kind":"method","name":"GetPoses","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetPropertyChangedSignal","parameters":[{"name":"property","type":"string"}],"returns":"PropertyChangedSignal"},
 				{"kind":"method","name":"GetRenderCFrame","parameters":[],"returns":"CFrame"},
 				{"kind":"method","name":"GetStretch","parameters":[],"returns":"{number}"},
+				{"kind":"method","name":"GetSurfaceAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"WaterSample?"},
 				{"kind":"method","name":"GetTags","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetTargetError","parameters":[],"returns":"number?"},
 				{"kind":"method","name":"GetTornCount","parameters":[],"returns":"number"},
@@ -123,7 +136,9 @@
 				{"kind":"method","name":"GetVertexPositions","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetVertexSkin","parameters":[{"name":"vertex","type":"number"}],"returns":"{ Joints: {number}, Weights: {number} }?"},
 				{"kind":"method","name":"GetVertexVelocity","parameters":[{"name":"vertex","type":"number"}],"returns":"Vector3?"},
+				{"kind":"method","name":"GetVolume","parameters":[],"returns":"number"},
 				{"kind":"method","name":"GetVolumeRatio","parameters":[],"returns":"number?"},
+				{"kind":"method","name":"GetWaterContact","parameters":[],"returns":"{ Body: Instance, Impact: number, Submerged: number, SurfaceHeight: number }?"},
 				{"kind":"method","name":"GetWetness","parameters":[{"name":"at","type":"(Vector2 | Vector3)?"}],"returns":"{ Covered: number, Drops: number, Film: number, Readings: number, Soak: number }"},
 				{"kind":"method","name":"HasComponent","parameters":[{"name":"component","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"HasTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
@@ -134,10 +149,13 @@
 				{"kind":"method","name":"IsAncestorOf","parameters":[{"name":"descendant","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"IsDescendantOf","parameters":[{"name":"ancestor","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"IsKeepingWorldAwake","parameters":[],"returns":"boolean"},
+				{"kind":"method","name":"IsSpeaking","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"KeepWorldAwake","parameters":[{"name":"reason","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"LetWorldSleep","parameters":[],"returns":"()"},
 				{"kind":"method","name":"LoadAnimation","parameters":[{"name":"animation","type":"Instance"}],"returns":"Instance"},
 				{"kind":"method","name":"LoadCharacter","parameters":[],"returns":"Instance?"},
+				{"kind":"method","name":"LoadMotionMatcher","parameters":[{"name":"database","type":"Instance"}],"returns":"Instance"},
+				{"kind":"method","name":"MatchRigs","parameters":[{"name":"source","type":"Instance?"},{"name":"target","type":"Instance?"}],"returns":"number"},
 				{"kind":"method","name":"Mend","parameters":[],"returns":"number"},
 				{"kind":"event","name":"MouseButton1Click","type":"GuiSignal","parameters":[]},
 				{"kind":"event","name":"MouseButton1Down","type":"GuiSignal","parameters":[]},
@@ -176,13 +194,16 @@
 				{"kind":"property","name":"Replicates","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"method","name":"Reset","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"Resize","parameters":[{"name":"width","type":"number"},{"name":"height","type":"number"}],"returns":"boolean"},
+				{"kind":"method","name":"Retarget","parameters":[{"name":"animation","type":"Instance"},{"name":"parent","type":"Instance?"}],"returns":"Instance"},
 				{"kind":"method","name":"Sample","parameters":[{"name":"positionMetres","type":"Vector3"},{"name":"groundHeightMetres","type":"number?"}],"returns":"WeatherSample?"},
 				{"kind":"method","name":"SampleVortex","parameters":[{"name":"positionMetres","type":"Vector3"}],"returns":"WeatherVortexSample?"},
+				{"kind":"method","name":"Say","parameters":[{"name":"cues","type":"{{ Time: number, Viseme: string, Weight: number? }}?"},{"name":"duration","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"SetAngularVelocity","parameters":[{"name":"velocity","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAnimationData","parameters":[{"name":"data","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetAppliedForce","parameters":[{"name":"force","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAppliedTorque","parameters":[{"name":"torque","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAttribute","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string)?"}],"returns":"()"},
+				{"kind":"method","name":"SetBone","parameters":[{"name":"source","type":"string"},{"name":"target","type":"string?"},{"name":"adjust","type":"CFrame?"}],"returns":"()"},
 				{"kind":"method","name":"SetBones","parameters":[{"name":"bones","type":"{Instance}"}],"returns":"()"},
 				{"kind":"method","name":"SetChain","parameters":[{"name":"bones","type":"{Instance}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetComponent","parameters":[{"name":"component","type":"string"},{"name":"values","type":"{ [string]: any }?"}],"returns":"()"},
@@ -200,8 +221,11 @@
 				{"kind":"method","name":"SetMask","parameters":[{"name":"bones","type":"{string}?"},{"name":"includeDescendants","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialParameter","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(Color3 | Rect | Vector2 | Vector3 | number)?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialTexture","parameters":[{"name":"name","type":"string"},{"name":"content","type":"(string | {string})?"}],"returns":"()"},
+				{"kind":"method","name":"SetMorphTarget","parameters":[{"name":"name","type":"string"},{"name":"vertices","type":"{number}?"},{"name":"positions","type":"{Vector3}?"},{"name":"normals","type":"{Vector3}?"}],"returns":"()"},
+				{"kind":"method","name":"SetMorphWeight","parameters":[{"name":"target","type":"string"},{"name":"weight","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"SetNetworkOwner","parameters":[{"name":"player","type":"Instance?"}],"returns":"()"},
 				{"kind":"method","name":"SetPoints","parameters":[{"name":"points","type":"{Vector3}"}],"returns":"()"},
+				{"kind":"method","name":"SetPose","parameters":[{"name":"name","type":"string"},{"name":"weights","type":"{ [string]: number }?"}],"returns":"()"},
 				{"kind":"method","name":"SetRestOffsets","parameters":[{"name":"region","type":"number"},{"name":"direction","type":"Vector3"},{"name":"offsets","type":"{Vector3}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetSpawnSamples","parameters":[{"name":"samples","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetTileTextures","parameters":[{"name":"slot","type":"string"},{"name":"tiles","type":"{string}?"}],"returns":"()"},
@@ -844,6 +868,8 @@
 				{"kind":"property","name":"Animation","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"BlendMode","type":"Enum.AnimationBlendMode","writable":true,"valueType":"Enum.AnimationBlendMode","storage":"field"},
 				{"kind":"property","name":"FadeTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"InPlace","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Inertial","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"IsPlaying","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Length","type":"number","writable":false,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"Looped","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
@@ -1841,6 +1867,159 @@
 				{"kind":"property","name":"TurbulenceMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"UpdraftMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"UpperWindMetresPerSecond","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterBody",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Absorption","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"AngularDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BedRoughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Calming","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Catchment","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CellSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DynamicLevel","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Evaporation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Fetch","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Filled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Flow","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"Foam","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FoamColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"FormDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Headroom","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Inflow","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Level","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LinearDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LowestLevel","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"OpenEdges","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"OverflowLevel","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RainScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Refraction","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Ripples","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Shape","type":"Enum.WaterShape","writable":true,"valueType":"Enum.WaterShape","storage":"field"},
+				{"kind":"property","name":"ShoreFade","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShoreFoamDepth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"Soak","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Turbidity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveCount","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"WaveDirection","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveLength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveModel","type":"Enum.WaterWaveModel","writable":true,"valueType":"Enum.WaterWaveModel","storage":"field"},
+				{"kind":"property","name":"WaveSeed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"WaveSpread","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveSteepness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WetShore","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WindInfluence","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WindSpeed","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterPoint",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Depth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Speed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Width","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterSource",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Rate","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterTile",
+			"superclass": "Instance",
+			"tags": ["NotCreatable"],
+			"members": []
+		},
+		{
+			"name": "Buoyancy",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"DragScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"VolumeScale","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "MotionDatabase",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"DataSize","type":"number","writable":false,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
+			"name": "MotionMatcher",
+			"superclass": "AnimationTrack",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"ChangeThreshold","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Database","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"DesiredFacing","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"DesiredVelocity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"FollowCharacter","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Responsiveness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SearchInterval","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TransitionTime","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "RetargetProfile",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"DataSize","type":"number","writable":false,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
+			"name": "FaceController",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"BlinkRate","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BlinkSeed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Expression","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"ExpressionTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ExpressionWeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Viseme","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"VisemeTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"VisemeWeight","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "FootLockController",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"BallOffset","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"BlendTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"LeftContact","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"LeftFoot","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"LockFeet","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ReleaseDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RightContact","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"RightFoot","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"StrideWarp","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Weight","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{
@@ -3268,6 +3447,7 @@
 				{"kind":"method","name":"GetPartsInPart","parameters":[{"name":"part","type":"Instance"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"GetRainExposure","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
 				{"kind":"method","name":"GetServerTimeNow","parameters":[],"returns":"number"},
+				{"kind":"method","name":"GetWaterAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"WaterSample?"},
 				{"kind":"method","name":"GetWormholeArm","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"{ EntryDistance: number, ExitDirection: Vector3?, ExitLength: number?, ExitPosition: Vector3?, ExitWorld: string?, Exits: boolean, FarDistance: number? }?"},
 				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"property","name":"MaxSurfaces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
@@ -6435,6 +6615,24 @@
 			]
 		},
 		{
+			"name": "WaterShape",
+			"items": [
+				{"name":"Ocean","value":0},
+				{"name":"Rectangle","value":1},
+				{"name":"Ellipse","value":2},
+				{"name":"River","value":3},
+				{"name":"Simulated","value":4}
+			]
+		},
+		{
+			"name": "WaterWaveModel",
+			"items": [
+				{"name":"Calm","value":0},
+				{"name":"Swell","value":1},
+				{"name":"WindSea","value":2}
+			]
+		},
+		{
 			"name": "WeatherBoundary",
 			"items": [
 				{"name":"Periodic","value":0},
@@ -6908,7 +7106,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"Buoyancy\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceController\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FootLockController\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"MotionDatabase\" | \"MotionMatcher\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RetargetProfile\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WaterBody\" | \"WaterPoint\" | \"WaterSource\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -7492,6 +7690,7 @@
 				{"name":"BoolValue","type":"BoolValue"},
 				{"name":"BoxHandleAdornment","type":"BoxHandleAdornment"},
 				{"name":"BreakGroup","type":"BreakGroup"},
+				{"name":"Buoyancy","type":"Buoyancy"},
 				{"name":"CFrameValue","type":"CFrameValue"},
 				{"name":"Camera","type":"Camera"},
 				{"name":"CanvasGroup","type":"CanvasGroup"},
@@ -7516,9 +7715,11 @@
 				{"name":"DockWidgetPluginGui","type":"DockWidgetPluginGui"},
 				{"name":"EditableImage","type":"EditableImage"},
 				{"name":"EditableMesh","type":"EditableMesh"},
+				{"name":"FaceController","type":"FaceController"},
 				{"name":"FaceInstance","type":"FaceInstance"},
 				{"name":"FogEffect","type":"FogEffect"},
 				{"name":"Folder","type":"Folder"},
+				{"name":"FootLockController","type":"FootLockController"},
 				{"name":"Frame","type":"Frame"},
 				{"name":"GodRaysEffect","type":"GodRaysEffect"},
 				{"name":"GpuBodyField","type":"GpuBodyField"},
@@ -7550,6 +7751,8 @@
 				{"name":"MeshTracker","type":"MeshTracker"},
 				{"name":"Model","type":"Model"},
 				{"name":"ModuleScript","type":"ModuleScript"},
+				{"name":"MotionDatabase","type":"MotionDatabase"},
+				{"name":"MotionMatcher","type":"MotionMatcher"},
 				{"name":"Motor6D","type":"Motor6D"},
 				{"name":"NodeCanvas","type":"NodeCanvas"},
 				{"name":"NodeCanvasGroup","type":"NodeCanvasGroup"},
@@ -7573,6 +7776,7 @@
 				{"name":"RemoteFunction","type":"RemoteFunction"},
 				{"name":"RenderCamera","type":"RenderCamera"},
 				{"name":"RenderPass","type":"RenderPass"},
+				{"name":"RetargetProfile","type":"RetargetProfile"},
 				{"name":"RigKeypoint","type":"RigKeypoint"},
 				{"name":"RopeConstraint","type":"RopeConstraint"},
 				{"name":"ScreenGui","type":"ScreenGui"},
@@ -7646,6 +7850,9 @@
 				{"name":"VideoFrame","type":"VideoFrame"},
 				{"name":"ViewportFrame","type":"ViewportFrame"},
 				{"name":"Volume","type":"Volume"},
+				{"name":"WaterBody","type":"WaterBody"},
+				{"name":"WaterPoint","type":"WaterPoint"},
+				{"name":"WaterSource","type":"WaterSource"},
 				{"name":"WeatherCompute","type":"WeatherCompute"},
 				{"name":"WeatherVortex","type":"WeatherVortex"},
 				{"name":"Weld","type":"Weld"},
@@ -7800,6 +8007,38 @@
 				{"name":"Submeshes","type":"{{ FirstIndex: number, IndexCount: number }}"},
 				{"name":"VertexCount","type":"number"},
 				{"name":"Vertices","type":"buffer"}
+			]
+		},
+		{
+			"name": "MotionBuildOptions",
+			"fields": [
+				{"name":"ContactWeight","type":"number?"},
+				{"name":"EndingWeight","type":"number?"},
+				{"name":"FootPositionWeight","type":"number?"},
+				{"name":"FootVelocityWeight","type":"number?"},
+				{"name":"HipVelocityWeight","type":"number?"},
+				{"name":"Hips","type":"string?"},
+				{"name":"LeftContact","type":"string?"},
+				{"name":"LeftFoot","type":"string?"},
+				{"name":"Looped","type":"{string}?"},
+				{"name":"RightContact","type":"string?"},
+				{"name":"RightFoot","type":"string?"},
+				{"name":"SampleRate","type":"number?"},
+				{"name":"TrajectoryDirectionWeight","type":"number?"},
+				{"name":"TrajectoryPositionWeight","type":"number?"}
+			]
+		},
+		{
+			"name": "MotionMatchInfo",
+			"fields": [
+				{"name":"Changes","type":"number"},
+				{"name":"Clip","type":"string"},
+				{"name":"Compared","type":"number"},
+				{"name":"Cost","type":"number"},
+				{"name":"Searches","type":"number"},
+				{"name":"Speed","type":"number"},
+				{"name":"Time","type":"number"},
+				{"name":"Velocity","type":"Vector3"}
 			]
 		},
 		{
@@ -8346,6 +8585,18 @@
 				{"name":"Distance","type":"number"},
 				{"name":"Position","type":"Vector3"},
 				{"name":"Triangle","type":"number"}
+			]
+		},
+		{
+			"name": "WaterSample",
+			"fields": [
+				{"name":"Body","type":"Instance"},
+				{"name":"Depth","type":"number"},
+				{"name":"Height","type":"number"},
+				{"name":"Normal","type":"Vector3"},
+				{"name":"Rapids","type":"number"},
+				{"name":"RestHeight","type":"number"},
+				{"name":"Velocity","type":"Vector3"}
 			]
 		}
 	]

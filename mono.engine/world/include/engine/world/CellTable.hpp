@@ -120,6 +120,12 @@ namespace engine::world {
 		// the place its centre is at.
 		CellOwner OwnerOf(const CellUnit &unit, const CellSpace &space) const;
 
+		// Whether a unit was placed or moved by itself, so its owner is not only a
+		// matter of where it is.
+		bool Names(const CellUnit &unit) const {
+			return HomeOf(unit) != nullptr || MovedEntryOf(unit) != nullptr;
+		}
+
 		// Gives a unit to another shard.
 		//
 		// @param unit     The unit.

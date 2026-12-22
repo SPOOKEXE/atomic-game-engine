@@ -3,9 +3,9 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, the rest is v0.28.** "What slice 1a
-does" and "What exists" describe the code. The rest is proposed unless it says
-otherwise.
+**Status: approved. Slice 1a is built in v0.27, and 1b and 2a in v0.28. The rest is
+v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
+The rest is proposed unless it says otherwise.
 
 ## The idea
 
@@ -45,18 +45,20 @@ signal when it moves.
 | Checkpoints | `world/Checkpoint.hpp` | A whole world, 256 MB at most, in 256 KB pieces, one a tick. Held in the driver's memory |
 | One tick over all hosts | `world/src/DriverExchange.cpp` | Begin, then Collect, Serve and Apply for each round, then End. A host that coordinates ticks runs none without the driver |
 | Data swapped inside a tick | `world/TickExchange.hpp` | Named channels and a fixed-step barrier between simulation and physics, 256 messages and 1 MB each. Only tests use them |
-| Handing a body over | `script/PortalTransfer.hpp` | Offer, Ready, Commit, Done. Fence, body identity, journal, exact-once input |
+| Handing a body over | `script/PortalTransfer.hpp` | Between two worlds: Offer, Ready, Commit, Done. Fence, body identity, journal, exact-once input |
+| Handing a set over | `world/ShardTransfer.hpp`, `scene/streaming/ShardCrossing.hpp` | Between two shards: a body and all that is joined to it, between two ticks, with its handles |
 | Handing a client over | `game/PortalSession.hpp`, `mono.client/src/ClientPortal.cpp` | A second connection warmed early, one-use capability, prediction carried across |
 | Cells | `world/CellGrid.hpp`, `scene/streaming/` | Stable names, ownership by subtree, resting and stored cells |
-| A cell as bytes | `ecs::Store::Shelve`, `world/CellSpill.hpp` | Keeps everything, velocities and handles too. Only the same store reads it back today |
+| A cell as bytes | `ecs::Store::Shelve`, `world/CellSpill.hpp` | Keeps everything, velocities and handles too. Another shard of the same world reads it back too |
 | Cells for each client | `mono.server/src/CellInterest.cpp` | Each player is sent the cells near it |
 | Origin | `world/WorldOrigin.hpp` | Whole steps. Cell names do not change when it moves |
 
 Gaps found while reading:
 
 - A restored world can hold a body that had already left for another world.
-  `mono.server/AGENTS.md` says so.
-- A transfer carries one subtree: 128 nodes, 256 KB, 16 active for each world.
+  `mono.server/AGENTS.md` says so. Slice 2a closed this between shards.
+- A transfer carries one subtree: 128 nodes, 256 KB, 16 active for each world. Slice
+  2a does not use it between shards.
 - Driver and hosts polled with 1 ms sleeps at every phase, so a tick paid that
   several times before any work. Slice 1a closed this.
 - A `RecordedBarrier` holds bus envelopes and a clock sample. It does not hold
@@ -304,7 +306,7 @@ threads of the driver. A host that joins needs the same flag, or it is refused a
 another game.
 
 - **Closed borders.** A body that gets into a cell of another shard stops there with
-  its velocity kept, and so does its script. Nothing is handed over.
+  its velocity kept, and so does its script. Slice 2a opened them.
 - **Groups.** The driver reads the groups of the world when it starts, gives each to
   the shard its centre is in, and sends that with the table. One over a cut is whole on
   one side. Moving its region later does not change its owner. A group a script makes
@@ -341,17 +343,68 @@ Against an ordinary store of the same build a bare lookup is 9 to 17 percent slo
 about 1 ns, which is over the 2 percent limit. The other rows are within it.
 `just handle-range-bench` runs it.
 
-Left open here, to settle before players or crossings:
+Left open here, and settled in 1b and 2a below: the 2 seconds without a driver, handles
+minted by a dead run, the name a script reads as its place, and the numbers of regions
+made at run time.
 
-- A host that hears nothing from its driver for 2 seconds does not stop serving
-  clients yet, as it has none. This belongs to 1b.
-- A shard that comes back from a checkpoint may mint handles its dead run minted after
-  that checkpoint. Nothing outside the shard holds one in 1a. Slice 2a has to skip
-  past them.
-- A script on another shard than home reads `Town~1` as its place.
-- A region a script makes at run time exists only in the shard that made it, and two
-  shards can give such groups the same number. One that takes the number of a
-  destroyed region also takes its owner. Slice 2a has to number them apart.
+## What slice 1b does
+
+- **A server that listens serves one shard**, so with `--listen` every shard but the
+  home shard has to be a `--remote-world`. It is refused at start otherwise.
+- **Players go to their spawn.** A client dials the driver as before and joins the home
+  shard. If the spawn is in a cell of another shard, no body is made. The player is sent
+  to that shard's host with the handoff `TeleportService` uses. Until that shard has a
+  host the player waits, and is tried again every tick.
+- **When the host dies** the client returns to the driver and is sent on once the shard
+  runs again.
+- **Two seconds without Begin** and a host lets its clients go. It serves new ones after
+  the next Begin.
+- **One name.** `game.JobId`, `game.PlaceId` and the world a client is told are `Town` in
+  every shard.
+
+## What slice 2a does
+
+A body crosses with everything joined to it, once its foremost part is 1 m past the
+border.
+
+1. At the end of its tick the source seals the set with `Store::Shelve` and offers it in
+   the answer to End. The seal is part of the shard, so a checkpoint made now has it.
+2. The driver reads the set into an empty store, checks who owns its handles, orders all
+   offers by shard name and first handle, and appends them to its transfer log. **That
+   entry is the decision.**
+3. `Settle`, ahead of the next Begin, tells both shards. The source forgets the set and
+   the destination takes it in. No tick runs with the set in both or in neither.
+4. An offer nobody took is put back at the next Begin. It stops at the border and is
+   offered again after 64 ticks.
+
+**This is not `PortalTransfer`**, which the plan first named. That sends five one-way
+messages over several ticks with the body standing still, carries one subtree of 128
+nodes, gives new handles, and keeps its decision in a journal on the host's disk, which
+is gone when that host is. Between shards all of it passes the driver inside one tick
+anyway, so the driver can decide, as "Ownership" asks.
+
+- **After a crash.** Each shard keeps the place in the log of the last entry it took in,
+  and its checkpoint has it. A new run is given every later entry before its first tick.
+  An entry goes when both shards have a checkpoint that covers it. If the log does not
+  reach back far enough, because the checkpoint was not trusted and the shard started
+  from the file, what is another shard's by now is removed from it. What had come to it
+  is lost.
+- **Dead handles.** Every run of a shard mints from a block of handles no run had. There
+  are 127 for one world, and then a new run is refused with an error.
+- **Regions made at run time** are numbered from a span each shard has for itself, and a
+  number the table names is skipped.
+- **Stops at the border**, counted and logged: a set with a player in it until 2b, one
+  joined to something that stays, one over 4,096 instances or 512 KB, and one that holds
+  something no save carries.
+- **Not handed over:** something anchored that a script moves over the border. It stays
+  with the shard it was in.
+- A handle that left keeps a slot in the shard that minted it, until that shard starts
+  again.
+
+**A fault of 1a, closed here.** A host lost in the middle of an exchange round made the
+driver cancel the tick, and every world on every other host then faulted for good. A
+world that had said nothing in the exchange now finishes that tick alone and is one
+ahead, which "Ticks and determinism" allows.
 
 ## Phases
 
@@ -360,8 +413,8 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | Slice | What it adds | The test that proves it |
 |---|---|---|
 | **1a First slice** | Cell table, epochs, handle ranges, two shards in a fixed split, closed borders, no players | `server` e2e: two threads, and then two host processes, run halves of one town for 600 ticks. Every authored handle is live once. A host is paused, replaced and resumed, and its late messages change nothing |
-| 1b | Players are sent to the shard that owns their spawn | `mono.server`: kill a host with players on it, they return to a whole world |
-| 2a | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
+| **1b** | Players are sent to the shard that owns their spawn | `mono.server`: kill a host with players on it, they return to a whole world |
+| **2a** | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
 | 2b | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
 | 3 | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
 | 4 | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |

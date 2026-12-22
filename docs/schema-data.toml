@@ -4859,7 +4859,7 @@ described = false
 ["components"."scene.WorldShard"]
 name = "scene.WorldShard"
 kind = "Data"
-size = 112
+size = 184
 alignment = 8
 trivial = false
 serialisable = true

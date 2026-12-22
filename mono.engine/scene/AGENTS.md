@@ -202,6 +202,11 @@ another world.
   authority, client prediction and a wormhole throat.
 - A stored cell's handles are alive and have no class. Ask `IsRegionLoaded`
   before you rely on ground being there.
+- In a shard, `CellSimulation` says what is past the border and `ShardCrossing` hands
+  it over: a body with everything joined to it, sealed by `Store::Shelve`. Something
+  anchored that a script moves over the border stays with its shard.
+- What a shard gave away leaves a dead handle behind if that shard minted it, so the
+  handle is not used again. Each costs a slot until the shard starts again.
 
 ## Check a change
 

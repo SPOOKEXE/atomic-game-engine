@@ -120,8 +120,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"split-world",
 		"WORLD=AXIS:CELLS",
-		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 (experimental, "
-		"without players)"
+		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 "
+		"(experimental)"
 	);
 	arguments.Value(
 		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"

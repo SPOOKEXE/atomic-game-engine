@@ -299,6 +299,9 @@ namespace engine::replication {
 		// @param nowSeconds The current time.
 		void Disconnect(ClientId client, double nowSeconds);
 
+		// `Disconnect` for everybody, for a host that has to stop serving.
+		void DisconnectAll(double nowSeconds);
+
 		// Applies the state every client sent for the entities it owns.
 		//
 		// **A host calls this once per tick, before its simulation runs.** What

@@ -72,6 +72,8 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
@@ -2365,7 +2367,8 @@ namespace server {
 					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
 				if (settings != nullptr && !settings->CharacterAutoLoads) {
 					ENGINE_INFO("server: {} joined without a body - CharacterAutoLoads is off", name);
-				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY) {
+				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY &&
+						   !engine::scene::SpawnShardOf(store, player).IsValid()) {
 					ENGINE_WARN("server: '{}' has no character - the world has no Workspace", name);
 				}
 
@@ -4005,6 +4008,7 @@ namespace server {
 		PollNow = nowSeconds;
 		PumpPortalSessions(nowSeconds);
 		PumpTeleportHandoffs(nowSeconds);
+		SendPlayersToSpawn(nowSeconds);
 		RetireWhenEmpty(nowSeconds);
 
 		// Inbound first, so an acknowledgement that arrived this tick is counted
@@ -4437,7 +4441,10 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
-			if (Split) HostExchange->SetShardOpener(ShardOpening());
+			if (Split) {
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+			}
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;
@@ -4497,6 +4504,8 @@ namespace server {
 				response.Signal = engine::world::HostSignal::TickExchangeResult;
 				response.ExchangeResult = HostExchange->Handle(frame.ExchangeCommand);
 				const auto operation = frame.ExchangeCommand.Operation;
+				if (operation == engine::world::TickExchangeOperation::Begin)
+					BegunAt = engine::core::Clock::Seconds();
 				if (response.ExchangeResult.Success && PublishedHostFrame != frame.ExchangeCommand.Frame &&
 					(operation == engine::world::TickExchangeOperation::End ||
 					 operation == engine::world::TickExchangeOperation::Cancel)) {
@@ -5026,6 +5035,7 @@ namespace server {
 						linked = false;
 						break;
 					}
+					(void)StopServingWithoutDriver(engine::core::Clock::Seconds());
 					ENGINE_PROFILE_CAT("host driver phase wait", engine::core::ProfileCategory::Idle);
 					Link->Wait(std::chrono::milliseconds(1));
 				} while (true);

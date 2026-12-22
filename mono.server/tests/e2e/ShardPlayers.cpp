@@ -1,0 +1,127 @@
+// Players of a split town are where their spawn is.
+//
+// The driver serves the west half and a host the east half, which has the spawn.
+// The host is killed with a player on it, and then its driver goes quiet.
+
+#include "../fixtures/ShardTown.hpp"
+
+#include <engine/testing/Suite.hpp>
+
+TEST_SUITE_ID("server.e2e.shardplayers")
+TEST_TIER("e2e")
+TEST_DEPENDS("server.e2e.worldshards")
+TEST_DEPENDS("server.teleport-handoff")
+
+namespace {
+	using namespace engine;
+	using namespace shard_town;
+
+	// Counts, and says which world the script was told it is in.
+	constexpr const char *CLOCK = R"(
+local part = script.Parent
+part:SetAttribute("World", game.JobId)
+part:SetAttribute("Place", game.PlaceId)
+part:SetAttribute("Starts", (part:GetAttribute("Starts") or 0) + 1)
+game:GetService("RunService").Heartbeat:Connect(function()
+	part:SetAttribute("Count", (part:GetAttribute("Count") or 0) + 1)
+end)
+)";
+}
+
+TEST_CASE("players of a split town go to the shard of their spawn and back when its host dies", "[server][hosts][shards]") {
+	if (!std::filesystem::exists(ServerProgram())) SKIP("the server program was not built into this preset");
+	const auto game = SaveTown("server-e2e-shard-players.agame", [](Store &store, Entity workspace) {
+		for (int cell = -2; cell < 2; cell++)
+			(void)Block(
+				store,
+				"floor" + std::to_string(cell + 2),
+				workspace,
+				{static_cast<float>(cell) * 20.0f + 10.0f, 1.0f, 10.0f},
+				{18.0f, 1.0f, 18.0f}
+			);
+		const Entity pad = Make(store, "SpawnLocation", "pad", workspace);
+		Put(store, pad, "Size", Vector3{4.0f, 1.0f, 4.0f});
+		Put(store, pad, "Position", Vector3{30.0f, 2.0f, 10.0f});
+		Put(store, pad, "Anchored", true);
+		const Entity clock = Block(store, "clock", workspace, {24.0f, 4.0f, 4.0f}, {1.0f, 1.0f, 1.0f});
+		Script(store, clock, "clock.luau", CLOCK);
+	});
+
+	server::Options options = TownOptions(game);
+	options.Listening = true;
+	{
+		// A server that listens serves one world.
+		server::Server crowded;
+		CHECK_FALSE(crowded.Initialise(options));
+	}
+	options.RemoteWorlds = {"Town~1"};
+	server::Server driver;
+	REQUIRE(driver.Initialise(options));
+	parallel::Process first, second;
+	Join(first, driver, "first", game, true);
+
+	// Dialled before the shard has a host, so it waits in the half it came to.
+	Player player(driver.ListeningOn().Port);
+	const auto whole = [&] {
+		return player.World == "Town~1" && player.Stands() && player.Count("floor2") == 1 &&
+			   player.Count("floor3") == 1 && player.Count("clock") == 1 && player.Count("pad") == 1;
+	};
+	const auto counted = [&] { return player.Attribute("clock", "Count").Double; };
+	REQUIRE(Until(driver, {&player}, [&] { return whole() && counted() > 60; }));
+	CHECK(player.Port != driver.ListeningOn().Port);
+	CHECK(player.Lost == 0);
+	// The script has a world and no shard, and so has the client.
+	CHECK(player.Attribute("clock", "World").String == "Town");
+	CHECK(player.Attribute("clock", "Place").String == "Town");
+	player.Replica->SetResource(world::Replica{.Active = true, .Of = Name(player.World), .View = {}});
+	CHECK(script::ServerInstanceOf(*player.Replica) == "Town");
+	const auto stands = [&](Entity who) {
+		const Entity body = scene::CharacterOf(*player.Replica, who);
+		const auto *rig = player.Replica->Get<scene::Character>(body);
+		return player.Replica->Get<scene::Transform>(rig->Root)->Frame.Position.X;
+	};
+	CHECK(stands(player.Self) > 25.0f);
+	// Nobody is left behind in the half the player came through.
+	REQUIRE(Until(driver, {&player}, [&] {
+		size_t left = 1;
+		driver.Enter([&](Store &store) { left = scene::PlayerCount(store); });
+		return left == 0;
+	}));
+
+	Join(second, driver, "second", game, true);
+	REQUIRE(Until(driver, {&player}, [&] {
+		return driver.Hosts()->Hosts().StatusOf(Name("second")).Linked;
+	}));
+	const double before = counted();
+	first.Kill();
+	REQUIRE(Until(driver, {&player}, [&] { return player.Lost > 0; }, 60));
+	REQUIRE(Until(driver, {&player}, [&] { return whole() && counted() > before + 60; }));
+	CHECK(driver.Hosts()->Shards()[1].Host == Name("second"));
+	// From the copy, and with nobody in it who is not there.
+	CHECK(player.Attribute("clock", "Starts").Double == 2);
+	CHECK(scene::PlayerCount(*player.Replica) == 1);
+
+	// The driver begins no tick. The host lets the player go after two seconds,
+	// long before the connection would have timed out.
+	const int lost = player.Lost;
+	const auto quiet = std::chrono::steady_clock::now();
+	while (player.Lost == lost && std::chrono::steady_clock::now() - quiet < std::chrono::seconds(10)) {
+		player.Poll();
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	const auto waited = std::chrono::steady_clock::now() - quiet;
+	CHECK(player.Lost == lost + 1);
+	CHECK(waited > std::chrono::milliseconds(1500));
+	CHECK(waited < std::chrono::seconds(5));
+	// And serves again when the driver is back.
+	REQUIRE(Until(driver, {&player}, whole));
+	CHECK(driver.Hosts()->Shards()[1].Host == Name("second"));
+
+	driver.Shutdown();
+	for (auto *host : {&first, &second}) {
+		host->Kill();
+		host->Wait();
+	}
+	std::error_code ignored;
+	std::filesystem::remove(game, ignored);
+}

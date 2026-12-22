@@ -1470,6 +1470,8 @@ namespace engine::replication {
 		std::span<std::optional<uint64_t>> resourceHashes
 	) const {
 		ecs::Store scratch("replica");
+		// Or one instance of a high block would stand for every slot below it.
+		if (store.HandlesSplit()) (void)scratch.SplitHandles(0);
 		std::fill(resourceHashes.begin(), resourceHashes.end(), std::nullopt);
 
 		for (const ecs::Entity entity : entities) {

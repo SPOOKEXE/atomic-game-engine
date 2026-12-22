@@ -376,8 +376,9 @@ namespace server {
 		//
 		// The shards are the worlds `Town`, `Town~1` and so on. One that
 		// `RemoteWorlds` names runs on a host, and the others here on threads of
-		// their own. Experimental: the borders are closed and nobody can join. A
-		// host that joins has to be given the same value.
+		// their own. With `Listening` all but the first have to be on hosts. A
+		// player goes to the shard their spawn is in, and a body to the one it moves
+		// into. Experimental. A host that joins has to be given the same value.
 		std::string SplitWorld;
 
 		// How many reserved servers may run at once. Each is a host process
@@ -993,11 +994,20 @@ namespace server {
 		bool DistributeShards();
 		// Makes a prepared world the shard its name says it is.
 		//
+		// @param block The block of handles it mints from.
 		// @return The digest of what it loaded, or nothing when it is refused.
 		std::optional<uint64_t>
-		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table);
+		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table, uint32_t block);
 		// What the tick exchange opens shards with. It starts their scripts too.
 		engine::world::ShardOpener ShardOpening();
+		// Sends every player whose next body belongs in another shard to it, and asks
+		// again while that shard cannot take them.
+		void SendPlayersToSpawn(double nowSeconds);
+		// On a host that runs a shard: lets its clients go once the driver has begun no
+		// tick for two seconds, because the shard may run elsewhere by now.
+		//
+		// @return Whether it did.
+		bool StopServingWithoutDriver(double nowSeconds);
 
 		// Dials the driver at `Settings.JoinAddress` and takes over the rates it
 		// answers with. Waits up to half a minute for a driver that is not up.
@@ -1595,6 +1605,9 @@ namespace server {
 		// from it, and its table from the driver.
 		std::optional<engine::world::CellTable> Split;
 		std::string SplitDocument;
+		double SpawnRetryAt = 0.0;
+		// When the driver last began a tick here.
+		double BegunAt = 0.0;
 
 		// The channel to the driver this process joined, until `Link` takes it.
 		std::unique_ptr<engine::parallel::Channel> JoinedChannel;

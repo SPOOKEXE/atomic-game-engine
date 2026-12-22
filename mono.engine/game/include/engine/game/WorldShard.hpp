@@ -23,14 +23,18 @@ namespace engine::game {
 	//
 	// Runs on a world as it was loaded, with its cells assigned and before a script
 	// has run. A shard that came back from a checkpoint is open already, and only
-	// takes the newer table.
+	// takes the newer table and block.
 	//
 	// Refused, with a reason an author or operator can act on: a world that does not
 	// stream, one whose origin may move, and a joint or weld between two shards.
 	//
+	// @param block The block of handles this run of the shard mints from. No other
+	//              shard and no earlier run may have had it.
 	// @param error Receives the reason.
 	// @return A digest of every handle that was loaded, which is the same on every
 	//         shard of one world. Nothing when refused. The world is as it was then.
 	std::optional<uint64_t>
-	OpenWorldShard(ecs::Store &store, const world::CellTable &table, uint32_t shard, std::string &error);
+	OpenWorldShard(
+		ecs::Store &store, const world::CellTable &table, uint32_t shard, uint32_t block, std::string &error
+	);
 }
