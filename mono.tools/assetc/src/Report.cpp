@@ -1,7 +1,11 @@
+#include <engine/assets/LocalStore.hpp>
 #include <engine/core/Log.hpp>
 
 #include <assetc/Bake.hpp>
+#include <filesystem>
 #include <nlohmann/json.hpp>
+#include <string>
+#include <unordered_map>
 
 namespace assetc {
 
@@ -50,6 +54,19 @@ namespace assetc {
 		}
 		// A name from a file is any bytes, and a report must still be JSON.
 		return out.dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n";
+	}
+
+	void NameImportedFiles(Report &report, const engine::assets::LocalPaths &paths) {
+		if (report.Notes.empty()) return;
+		// The last import of a file wins, as it does for the resolver.
+		std::unordered_map<std::string, std::string> authored;
+		for (engine::assets::LogEntry &entry : engine::assets::ReadLog(paths))
+			if (!entry.Hash.empty() && !entry.Subject.empty())
+				authored[std::move(entry.Hash)] = std::move(entry.Subject);
+		for (Note &note : report.Notes)
+			if (const auto known = authored.find(std::filesystem::path(note.File).stem().string());
+				known != authored.end())
+				note.File = known->second;
 	}
 
 	void LogNotes(const Report &report) {

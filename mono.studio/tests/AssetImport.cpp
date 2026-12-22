@@ -168,11 +168,12 @@ TEST_CASE("a folder dropped on the editor is copied, cooked and handed over by f
 			  return asset.Kind == AssetKind::Texture &&
 					 asset.Texture.Format == engine::assets::TextureFormat::RGBA8_LINEAR;
 		  }) == 1);
-	// The findings name the file, the empty one included.
+	// The findings name the author's file and not the store's, the empty one
+	// included.
 	REQUIRE(first.Report.Notes.size() >= 2);
 	CHECK(first.Report.Notes.front().File.ends_with("empty.png"));
 	CHECK(std::any_of(first.Report.Notes.begin(), first.Report.Notes.end(), [](const assetc::Note &note) {
-		return note.File.ends_with(".fbx") && note.Severity == engine::bake::ImportSeverity::Error &&
+		return note.File.ends_with("art/broken.fbx") && note.Severity == engine::bake::ImportSeverity::Error &&
 			   !note.Reason.empty();
 	}));
 	CHECK(fs::exists(desk.Store().Baked / "@desktop"));

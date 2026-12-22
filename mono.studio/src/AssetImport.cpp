@@ -316,6 +316,7 @@ namespace studio {
 					};
 				assetc::Report report = assetc::Bake(settings, result.Failure);
 				if (!result.Failure.empty()) co_return result;
+				if (job.Request.Folder.empty()) assetc::NameImportedFiles(report, job.Paths);
 				stopped = report.Cancelled;
 
 				for (size_t index = 0; index < report.Assets.size(); index++) {

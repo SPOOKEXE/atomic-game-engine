@@ -15,6 +15,10 @@
 #include <string>
 #include <vector>
 
+namespace engine::assets {
+	struct LocalPaths;
+}
+
 namespace engine::bake {
 	class ImporterRegistry;
 }
@@ -388,6 +392,12 @@ namespace assetc {
 	//
 	// @since v0.28
 	std::string ReportJson(const Report &report);
+
+	// Gives each finding of a cook of `paths.Raw` the path its file was imported
+	// from. The store calls every file by its hash, which tells an author nothing.
+	//
+	// @since v0.28
+	void NameImportedFiles(Report &report, const engine::assets::LocalPaths &paths);
 
 	// Writes every finding to the log at its own level.
 	//

@@ -378,11 +378,12 @@ int main(int argc, char **argv) {
 	const size_t shaders = BakeShaders(paths.Raw, paths.Baked);
 
 	std::string bakeFailure;
-	const assetc::Report baked = assetc::Bake(baking, bakeFailure);
+	assetc::Report baked = assetc::Bake(baking, bakeFailure);
 	if (!bakeFailure.empty()) {
 		ENGINE_ERROR("bake: {}", bakeFailure);
 		return 1;
 	}
+	assetc::NameImportedFiles(baked, paths);
 	if (!assetc::FinishCook(arguments, baked)) return 1;
 	if (shaders > 0) {
 		ENGINE_INFO("compiled {} shader(s) to SPIR-V", shaders);
