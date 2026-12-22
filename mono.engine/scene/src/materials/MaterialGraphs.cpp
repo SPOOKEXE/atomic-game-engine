@@ -720,18 +720,28 @@ namespace engine::scene {
 			}
 		};
 
-		// Value noise in 0..1, smooth between lattice points. Guarded, because a
-		// graph and a graph it includes may both bring it.
+		// Value noise in 0..1, smooth between lattice points. Two cells reach the corner they
+		// share by different sums, so the hash is on whole numbers: any rounding there would
+		// show as a straight edge between them. Guarded, because a graph and a graph it includes
+		// may both bring it.
 		constexpr std::string_view NOISE = R"(#ifndef ENGINE_GRAPH_NOISE
 #define ENGINE_GRAPH_NOISE
-float EngineGraphHash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+float EngineGraphHash(ivec2 p) {
+	uvec2 v = uvec2(p) * 1664525u + 1013904223u;
+	v.x += v.y * 1664525u;
+	v.y += v.x * 1664525u;
+	v ^= v >> 16u;
+	v.x += v.y * 1664525u;
+	v.y += v.x * 1664525u;
+	v ^= v >> 16u;
+	return float(v.x >> 8u) / 16777215.0;
 }
 float EngineGraphNoise(vec2 p) {
-	vec2 cell = floor(p), f = fract(p);
+	vec2 base = floor(p), f = p - base;
+	ivec2 cell = ivec2(base);
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(EngineGraphHash(cell), EngineGraphHash(cell + vec2(1, 0)), u.x),
-			   mix(EngineGraphHash(cell + vec2(0, 1)), EngineGraphHash(cell + vec2(1, 1)), u.x), u.y);
+	return mix(mix(EngineGraphHash(cell), EngineGraphHash(cell + ivec2(1, 0)), u.x),
+			   mix(EngineGraphHash(cell + ivec2(0, 1)), EngineGraphHash(cell + ivec2(1, 1)), u.x), u.y);
 }
 #endif
 )";

@@ -16,6 +16,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -113,6 +114,12 @@ namespace studio {
 
 		template <typename Function> static void Enter(Editor &editor, Function &&function) {
 			editor.Universe->Enter(editor.Active, std::forward<Function>(function));
+		}
+
+		// The flat shape, standing to face the camera.
+		static void Flat(Editor &editor) {
+			editor.MaterialPreviewShape = 2;
+			editor.MaterialPreviewTurning = false;
 		}
 
 		static const std::string &Error(const Editor &editor) {
@@ -295,4 +302,45 @@ TEST_CASE(
 	CHECK_FALSE(Probe::Publish(editor, seed, status));
 	CHECK(status.starts_with("not baked: "));
 	CHECK(std::filesystem::file_size(stored) == goodBake);
+}
+
+TEST_CASE("a graph's noise runs on across the borders of its cells", "[studio][material][gpu][.]") {
+	using Probe = studio::MaterialPreviewProbe;
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor));
+	Probe::SelectGraph(
+		editor,
+		"node n = noise uv 8\noutput Albedo = vec3 0 0 0\noutput Roughness = 1\noutput Emissive = vec3 n n "
+		"n\n"
+	);
+	Probe::Flat(editor);
+	int drawn = 0;
+	for (int frame = 0; frame < 60 && drawn < 2; ++frame)
+		drawn += Probe::Frame(editor) ? 1 : 0;
+	INFO(Probe::Error(editor));
+	REQUIRE(drawn == 2);
+	const auto picture = Probe::Picture(editor);
+	REQUIRE(picture.Width > 0);
+	if (const char *folder = std::getenv("MONO_RENDER_PREVIEW_DIR")) {
+		std::vector<std::byte> png;
+		std::string failure;
+		REQUIRE(engine::imagecodec::EncodePng(picture.Width, picture.Height, picture.Pixels, png, failure));
+		std::ofstream(std::filesystem::path(folder) / "graph-noise.png", std::ios::binary)
+			.write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+	}
+	const auto at = [&](uint32_t x, uint32_t y) {
+		return std::to_integer<int>(picture.Pixels[(size_t(y) * picture.Width + x) * 4]);
+	};
+	// Inside the plane, which fills the middle of the picture. A cell is over twenty pixels wide.
+	int steepest = 0, lowest = 255, highest = 0;
+	for (uint32_t y = picture.Height * 3 / 8; y < picture.Height * 5 / 8; ++y)
+		for (uint32_t x = picture.Width * 3 / 8; x < picture.Width * 5 / 8; ++x) {
+			steepest =
+				std::max({steepest, std::abs(at(x, y) - at(x + 1, y)), std::abs(at(x, y) - at(x, y + 1))});
+			lowest = std::min(lowest, at(x, y));
+			highest = std::max(highest, at(x, y));
+		}
+	INFO("steepest step " << steepest << ", from " << lowest << " to " << highest);
+	CHECK(highest - lowest > 80);
+	CHECK(steepest < 30);
 }
