@@ -1,5 +1,6 @@
 // Gives a saved document of version 3 or older the nodes whose passes other
-// nodes used to run inside themselves, so it draws the frame it was saved with.
+// nodes used to run inside themselves, so it draws the frame it was saved with,
+// and the foliage pass the default frame has gained since.
 
 #include "PipelineInternal.hpp"
 
@@ -268,6 +269,39 @@ namespace engine::graph {
 				split(node, "transparent");
 		}
 
+		// The default frame draws foliage into the surface planes straight after the
+		// geometry pass, and a saved copy of an older one gains that pass with it.
+		void AddFoliage(Upgrade &upgrade) {
+			for (const SavedNode &geometry : upgrade.NodesOf("gbuffer")) {
+				std::vector<Edit> lines;
+				std::vector<Edit> written;
+				bool whole = true;
+				for (const char *port : {"albedo", "normal", "material", "emissive", "depth"})
+					if (const Edit *plane = upgrade.Port(geometry, EditKind::Writes, port))
+						lines.push_back(Reads(plane->Target, port));
+					else
+						whole = false;
+				if (!whole) continue;
+				for (const char *port : {"mesh-uv", "object-ids", "semantic-ids", "part-ids"})
+					if (const Edit *plane = upgrade.Port(geometry, EditKind::Writes, port))
+						lines.push_back(Reads(plane->Target, port));
+				for (const char *port :
+					 {"albedo",
+					  "normal",
+					  "material",
+					  "emissive",
+					  "mesh-uv",
+					  "object-ids",
+					  "semantic-ids",
+					  "part-ids",
+					  "depth"})
+					if (const Edit *plane = upgrade.Port(geometry, EditKind::Writes, port))
+						written.push_back(Writes(plane->Target, port));
+				lines.insert(lines.end(), written.begin(), written.end());
+				upgrade.Insert(geometry.End, geometry, "foliage", "foliage", std::move(lines));
+			}
+		}
+
 		// `ssao` traced at half the resolution and widened the result itself.
 		void SplitOcclusion(Upgrade &upgrade) {
 			for (const SavedNode &ssao : upgrade.NodesOf("ssao")) {
@@ -296,6 +330,7 @@ namespace engine::graph {
 	void StateHiddenPasses(PipelineDocument &document) {
 		Upgrade upgrade(document);
 		SplitLocalShadows(upgrade);
+		AddFoliage(upgrade);
 		SplitOcclusion(upgrade);
 		SplitReflections(upgrade);
 		SplitHighlights(upgrade);

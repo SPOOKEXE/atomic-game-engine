@@ -1,0 +1,61 @@
+#pragma once
+
+// What a frame carries of the world's `FoliageField`s.
+//
+// The plants themselves are not copied: a view holds the handles of the batches,
+// which are immutable, and the renderer keeps their plants on the device for as
+// long as some view shows them.
+//
+// @tier L12 · client
+
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/CFrame.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+
+#include <cstdint>
+#include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::render {
+	// The most fields one world draws.
+	inline constexpr size_t MAXIMUM_FOLIAGE_FIELDS = 4096;
+
+	// One field as a frame sees it.
+	struct FoliageFieldView {
+		ecs::Entity Source = ecs::NULL_ENTITY;
+		core::CFrame Frame;
+		// The batches, and which of `Species` each one is.
+		//@{
+		std::vector<scene::FoliageBatch> Batches;
+		std::vector<uint32_t> SpeciesOf;
+		//@}
+		// The names the batches ask for and what each one means here. A name nobody
+		// carries has no mesh, so its batches draw nothing until somebody does.
+		//@{
+		std::vector<core::Name> Names;
+		std::vector<scene::FoliageSpecies> Species;
+		// A signature of each species, by which fields share one.
+		std::vector<uint64_t> SpeciesKeys;
+		//@}
+		// The box round the plants' origins in the field's frame.
+		core::Vector3 Minimum;
+		core::Vector3 Maximum;
+		// Whether any plant casts a shadow.
+		bool Casts = false;
+		// A signature of everything above but `Frame` and `Source`. Never zero.
+		uint64_t Revision = 0;
+		// The change versions this was read at, for the collector alone.
+		//@{
+		uint64_t BatchesRead = 0;
+		uint64_t SpeciesRead = 0;
+		//@}
+	};
+
+	// Builds what a generator owes, then lists a world's drawn fields into a list
+	// kept between frames. A field nobody changed copies nothing.
+	void CollectFoliage(ecs::Store &store, std::vector<FoliageFieldView> &fields);
+}

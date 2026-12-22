@@ -3742,6 +3742,9 @@ namespace studio {
 					auto &obstacles = State->BodyObstacles[view.ParticleWorldName];
 					engine::render::CollectGpuBodyObstacles(store, bodies, obstacles);
 					view.BodyObstacles = &obstacles;
+					auto &foliage = State->Foliage[view.ParticleWorldName];
+					engine::render::CollectFoliage(store, foliage);
+					view.Foliage = foliage;
 					ENGINE_PROFILE_CAT("effect lights and volumes", engine::core::ProfileCategory::Render);
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;

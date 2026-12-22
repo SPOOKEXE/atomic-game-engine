@@ -87,7 +87,11 @@ namespace client {
 						  : scene->Frame->Bodies;
 		view.BodyObstacles =
 			scene == nullptr || scene->Frame == nullptr ? nullptr : &scene->Frame->BodyObstacles;
+		view.Foliage = scene == nullptr || scene->Frame == nullptr
+						   ? std::span<const engine::render::FoliageFieldView>{}
+						   : scene->Frame->Foliage;
 		if (scene == nullptr) return;
+		view.Wind = scene->View.Wind;
 		// The weather's falling rain and what it wets, as the scene's camera
 		// layers bound them; the particles are borrowed from those layers,
 		// which outlive the frame.

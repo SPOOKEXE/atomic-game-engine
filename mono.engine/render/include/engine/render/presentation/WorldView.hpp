@@ -174,6 +174,8 @@ namespace engine::render {
 		std::vector<GpuBodyFieldView> Bodies;
 		// The colliders those fields meet.
 		GpuBodyObstacles BodyObstacles;
+		// The world's plants, as handles to batches that never change.
+		std::vector<FoliageFieldView> Foliage;
 		// Bytes this packet has copied out of the store since it was made. A quiet
 		// collection adds none.
 		//@{

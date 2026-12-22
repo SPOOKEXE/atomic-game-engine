@@ -64,6 +64,8 @@ namespace engine::render {
 		// @return The bounds of every row, whatever survived.
 		core::AABB RunEntityNodes();
 		void FitSunShadow(const core::AABB &worldBounds);
+		// Widens the sun's domain by the plants near the eye.
+		void FitFoliageShadow();
 
 		// Splits the camera's order into its plain, mirror and blended runs.
 		void PartitionCameraRows();
@@ -82,6 +84,8 @@ namespace engine::render {
 		void PackLights();
 		void OpenTimings();
 		void PrepareEffects();
+		// Culls the view's plants for the camera and the sun's maps.
+		void PrepareFoliage();
 		void PrepareShadowsAndInterface();
 
 		// Points the colour, window and depth targets at this view's textures and

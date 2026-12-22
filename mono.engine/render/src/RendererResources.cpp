@@ -8,6 +8,7 @@
 #include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/BakeShader.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
@@ -526,7 +527,9 @@ namespace engine::render {
 		uint64_t AnimationSignatureOf(const RendererAccess::Impl &state, double seconds, bool drawnOnly) {
 			const uint64_t textures = state.Textures.AnimationSignature(seconds, drawnOnly);
 			const uint64_t bodies = BodyMotionSignature(state, seconds);
-			return bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+			const uint64_t foliage = FoliageMotionSignature(state, seconds);
+			const uint64_t moving = bodies == 0 ? textures : scene::MixSignature(textures, bodies);
+			return foliage == 0 ? moving : scene::MixSignature(moving, foliage);
 		}
 	}
 

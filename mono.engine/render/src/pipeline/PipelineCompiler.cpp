@@ -115,6 +115,7 @@ namespace engine::render {
 		std::vector<ImageUse> SettleImages(graph::RenderGraph &pipeline) {
 			static constexpr std::array made{
 				std::string_view("gbuffer"),
+				std::string_view("foliage"),
 				std::string_view("depth-linearise"),
 				std::string_view("depth-validity"),
 				std::string_view("depth-peel"),
@@ -699,6 +700,7 @@ namespace engine::render {
 				std::string_view("tessellated-draw"),
 				std::string_view("forward"),
 				std::string_view("gbuffer"),
+				std::string_view("foliage"),
 				std::string_view("depth-peel"),
 				std::string_view("transparent-layer"),
 				std::string_view("transparent"),

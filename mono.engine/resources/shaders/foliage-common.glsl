@@ -1,0 +1,44 @@
+// Rows the foliage passes share with `render/src/foliage/FoliageDevice.hpp`.
+
+// One plant, as `scene::FoliageInstance` lays it out.
+struct FoliagePlant {
+	vec4 PositionScale;
+	// The turn as signed 16 bit x y z w, the tint, then wind weight and phase.
+	uvec4 Packed;
+};
+
+// One batch in one frame.
+struct FoliageBatch {
+	// Where its field stands and how it is turned.
+	vec4 Position;
+	vec4 Rotation;
+	// The first plant, how many, and the species row.
+	uvec4 Range;
+};
+
+struct FoliageSpecies {
+	// The middle of the mesh from the plant's origin, and its radius.
+	vec4 Centre;
+	// Metres at which each level after the first starts, for scale one.
+	vec4 Starts;
+	// Height, reach from the trunk, metres past which it is hidden, and the share
+	// of a level's distance it fades over.
+	vec4 Shape;
+	// Metres of lean and of flutter in a wind of 10 m/s.
+	vec4 Wind;
+	// How many levels there are, and the first one's bucket.
+	uvec4 Levels;
+};
+
+// A visible plant's second word: its batch, how far its fade has come, and
+// whether it is the level coming in.
+const uint FOLIAGE_BATCH_MASK = 0xFFFFFu;
+const uint FOLIAGE_FADE_STEPS = 63u;
+
+vec4 FoliageRotation(uvec4 packed) {
+	return normalize(vec4(unpackSnorm2x16(packed.x), unpackSnorm2x16(packed.y)));
+}
+
+vec3 FoliageTurn(vec4 quaternion, vec3 point) {
+	return point + 2.0 * cross(quaternion.xyz, cross(quaternion.xyz, point) + quaternion.w * point);
+}

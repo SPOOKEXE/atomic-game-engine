@@ -35,8 +35,9 @@ namespace engine::render {
 				if (pipeline.Graph.FindResourceDesc(resource)->Kind == graph::ResourceKind::Depth)
 					depth = node.Kind == core::Name("shadow")		   ? pipeline.Formats.Shadow
 							: node.Kind == core::Name("local-shadows") ? pipeline.Formats.LocalShadows
-							: node.Kind == core::Name("gbuffer")	   ? pipeline.Formats.Depth
-																	   : StoredFormat(pipeline, resource);
+							: node.Kind == core::Name("gbuffer") || node.Kind == core::Name("foliage")
+								? pipeline.Formats.Depth
+								: StoredFormat(pipeline, resource);
 			const auto add = [&](std::span<const SDL_GPUTextureFormat> kept,
 								 std::span<const SDL_GPUTextureFormat> stored) {
 				const std::array pairs{
@@ -56,9 +57,9 @@ namespace engine::render {
 				add({}, {});
 				continue;
 			}
-			// The geometry pass always has every attachment, whether or not the
+			// The surface passes always have every attachment, whether or not the
 			// document names them all.
-			if (node.Kind == core::Name("gbuffer")) {
+			if (node.Kind == core::Name("gbuffer") || node.Kind == core::Name("foliage")) {
 				add(GBufferTargets({}), GBufferTargets(pipeline.Formats));
 				continue;
 			}
