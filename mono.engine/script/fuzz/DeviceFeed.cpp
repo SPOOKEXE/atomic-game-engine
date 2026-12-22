@@ -3,6 +3,7 @@
 // over its limits. An input that begins as a recording does is read as one.
 
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/devices/VirtualDeviceTrace.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
