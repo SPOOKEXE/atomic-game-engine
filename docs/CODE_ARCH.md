@@ -64,7 +64,7 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture`; `WriteModulePages.cmake` | script, not a target |
 | `sourcecheck` | the source-text architecture rules (§11) | yes, links nothing |
 | `testrunner` | the selective test runner, library and main | yes |
-| `benchrunner` | selective microbenchmarks over `testrunner`'s discovery, and demo-impact reports | no |
+| `benchrunner` | selective microbenchmarks over `testrunner`'s discovery, and version impact reports | no |
 | `assetc` | the asset compiler: bakes sources into a content store | yes |
 | `contentimport` | brings named content into the local store, repeatably | no, client-gated |
 | `loadtest` | many real replication clients in one process | yes |

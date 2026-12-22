@@ -171,8 +171,6 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 | `weather-metal` | On a Mac with Xcode: compile the generated MSL with Apple's compiler, run the weather suite, and run the GPU weather cases on the Metal device. Logs and captures go to `.cache/build/release-tests/weather-metal/`. |
 | `check-pr` | Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it. |
 | `check` | Run `check-pr`, then `test-slow`. Use before a release. |
-| `regression-check [baseline]` | Run `check`, then `demo-impact` against the baseline. Default: `origin/v0.26.2`. |
-| `demo-impact-recorded` | Check that `docs/VERSION_IMPACT.md` measures the version in `VERSION`. |
 | `test-architecture` | Check declared dependency layers. |
 | `source-check` | Check source-level architecture rules. |
 | `deps-check` | Check dependency records. |
@@ -416,9 +414,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `cloth-replay-bench [demo] [repeats] [only] [solver] [directory]` | Run captured steps again: CPU time, stretch, depth and a hash of the answer for each cloth, then time and counts by solver phase. `only` keeps files whose name holds it; `solver` is `vbd` or `xpbd`. Defaults: `ClothBench`, `20`, empty, empty, `.cache/cloth-steps`. |
 | `device-cloth-bench [samples]` | Measure sheets of cloth solved on the CPU against the same ones on a headless device. Needs a GPU. Default: `1`. |
 | `demo-bench [label]` | Capture the fixed demo set in three separate fifteen-second processes each, on the `profile` preset. Default: `current`. |
-| `demo-impact [baseline] [document]` | Build this version and the baseline, run every demo on both, and write the comparison. Run once per version. See [RELEASING.md](docs/RELEASING.md). Defaults: `origin/v0.26.2`, `docs/VERSION_IMPACT.md`. |
-| `demo-impact-check` | Test the comparison parser and its aggregation, without a demo run. |
-| `demo-impact-report <current> [baseline] [document]` | Compare an existing capture with the baseline stored in the document. Defaults: `docs/VERSION_IMPACT.md`, `docs/VERSION_IMPACT.md`. |
+| `version-impact [baseline]` | Build this version and a baseline, run every demo on both, and write the comparison to `docs/version-impacts/<timestamp>-<version>-version-impact.md`, which git ignores. A demo that costs more is reported and does not fail the run. Default: the newest release tag before `VERSION`. |
 | `engine-stress-bench [samples] [gpu]` | Run every module's stress target and print one table. Set `gpu` to `1` to add the GPU suites. Defaults: `5`, `0`. |
 | `audio-window-panel-bench [samples]` | Measure the Audio window observer and its cache paths. Default: `5`. |
 | `datastore-sqlite-bench [samples]` | Measure saving a complete DataStore snapshot to a disposable SQLite file. Default: `5`. |
