@@ -126,7 +126,8 @@ namespace engine::game {
 		// Bundle fetches started, and those that were a retry.
 		uint64_t Requests = 0;
 		uint64_t Retries = 0;
-		// Cells published and failed.
+		// Cells checked, published and failed.
+		uint64_t Prepared = 0;
 		uint64_t Published = 0;
 		uint64_t Failed = 0;
 		// Cooling cells wanted again before they were let go.

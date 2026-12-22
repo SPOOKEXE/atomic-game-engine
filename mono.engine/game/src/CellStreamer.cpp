@@ -476,6 +476,7 @@ namespace engine::game {
 				continue;
 			}
 			cell.Incoming.Prepared = std::move(arrival.Prepared);
+			Counted.Prepared++;
 			if (cell.Roots.empty()) Step(cell, CellState::Staged);
 		}
 	}
@@ -1014,6 +1015,7 @@ namespace engine::game {
 				Cell &cell = Cells[arrived[at]];
 				cell.Incoming.Bytes = {};
 				cell.Incoming.Prepared = std::move(prepared[at]);
+				Counted.Prepared++;
 				Step(cell, CellState::Staged);
 			}
 
