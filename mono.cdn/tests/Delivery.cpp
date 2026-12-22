@@ -517,8 +517,11 @@ TEST_CASE("a manifest signed by the wrong key is refused", "[cdn][delivery][e2e]
 	client->UseGrant(world.Token());
 
 	const RequestId id = client->Request("meshes/rock.mesh");
+	CHECK_FALSE(client->Exhausted());
 	CHECK(world.Settle(*client, id) == RequestState::Failed);
 	CHECK_FALSE(client->Ready());
+	// Nothing is left to ask, which is what a caller waiting for content needs.
+	CHECK(client->Exhausted());
 	// Parsed and did not verify, which is counted apart from a source being
 	// down: one is an operational event and the other is an attack or
 	// corruption.
@@ -533,6 +536,8 @@ TEST_CASE("an asset the manifest does not describe fails", "[cdn][delivery][e2e]
 
 	const RequestId id = client->Request("meshes/nonexistent.mesh");
 	CHECK(world.Settle(*client, id) == RequestState::Failed);
+	// One name was missing, not the catalogue.
+	CHECK_FALSE(client->Exhausted());
 }
 
 // --- the source list -------------------------------------------------------

@@ -165,6 +165,10 @@ namespace engine::delivery {
 				Grant.assign(token.begin(), token.end());
 			}
 
+			bool Exhausted() const override {
+				return CatalogueExhausted && !Ready();
+			}
+
 			bool Ready() const override {
 				// Both halves. A manifest without the dictionary its groups
 				// were compressed against is a catalogue this client can read
