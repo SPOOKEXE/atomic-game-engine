@@ -121,8 +121,8 @@ namespace {
 			host.Input = &Input.State();
 			host.Controllers = &Input.Controllers();
 			host.Touches = &Input.Touches();
-			host.Devices = &Input.Devices().Devices();
-			host.Events = Input.Devices().Events();
+			host.Sources[0].Devices = &Input.Devices().Devices();
+			host.Sources[0].Events = Input.Devices().Events();
 			host.Nanoseconds = Clock;
 			host.PresentSeconds = Elapsed;
 			Actions.Feed(host);

@@ -152,7 +152,8 @@ namespace engine::inputactions {
 		Connected,
 		Disconnected,
 		//@}
-		// Every level of the device goes neutral and its actions are cancelled.
+		// Every level of the device goes neutral and its actions are cancelled. With a
+		// control, that one alone.
 		Cancel,
 		// The window lost focus: every hardware device is cancelled.
 		FocusLost,

@@ -13,6 +13,7 @@
 #include <engine/inputactions/InputActions.hpp>
 #include <engine/scene/characters/Input.hpp>
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -37,15 +38,12 @@ namespace engine::inputactions {
 	// before the component table is sealed.
 	void RegisterInputActionClasses();
 
-	// What a host's adapter knows, beside the rows it has just written.
+	// What a host's adapters know, beside the rows it has just written.
 	//
 	// @since v0.28
 	struct HardwareInput {
-		// The adapter's devices and their events since the last write.
-		//@{
-		const DeviceRegistry *Devices = nullptr;
-		std::span<const PhysicalEvent> Events;
-		//@}
+		// The hardware first, then automation. See `InputSource`.
+		std::array<InputSource, MAXIMUM_INPUT_SOURCES> Sources{};
 		// Which devices this world hears.
 		//@{
 		bool Keyboard = true;

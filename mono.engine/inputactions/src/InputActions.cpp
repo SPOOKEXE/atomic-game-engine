@@ -506,9 +506,10 @@ namespace engine::inputactions {
 	}
 
 	void InputActions::MirrorDevices(const HostInput &host) {
-		if (host.Devices == nullptr) return;
+		const DeviceRegistry *devices = host.Sources[0].Devices;
+		if (devices == nullptr) return;
 		for (uint8_t index = FIRST_PAD_DEVICE; index < FIRST_FREE_DEVICE; index++) {
-			const DeviceRecord &theirs = host.Devices->At(index);
+			const DeviceRecord &theirs = devices->At(index);
 			DeviceRecord &ours = Registry.At(index);
 			if (!theirs.Connected) {
 				// A pad only a world row shows is not the adapter's to remove.
@@ -542,10 +543,21 @@ namespace engine::inputactions {
 		Enqueue(event, 0.0, processed);
 	}
 
+	void InputActions::RowSays(uint8_t device, size_t bit, bool down) {
+		if (down) {
+			// Nobody said who, so it is the person's.
+			Heard[0].Held[device].set(bit);
+			return;
+		}
+		for (SourceProgress &heard : Heard)
+			heard.Held[device].reset(bit);
+	}
+
 	void InputActions::ReconcileKeys(const HostInput &host) {
 		const scene::InputState &input = *host.Input;
 		const auto set = [&](size_t bit, ControlId control, bool down, bool processed) {
 			if (FrameLevels[KEYBOARD_DEVICE].Has(KeyBit(bit)) == down) return;
+			RowSays(KEYBOARD_DEVICE, bit, down);
 			Derive(
 				KEYBOARD_DEVICE,
 				control,
@@ -589,6 +601,7 @@ namespace engine::inputactions {
 			const bool down =
 				rowed ? (input.Buttons & (1u << button)) != 0 : held && host.Pointer && input.Focused;
 			if (held == down) continue;
+			RowSays(MOUSE_DEVICE, button, down);
 			Derive(
 				MOUSE_DEVICE,
 				PointerControl(static_cast<PointerButton>(button)),
@@ -762,28 +775,63 @@ namespace engine::inputactions {
 		return host.InterfaceTakes && host.InterfaceTakes(host.Input->MousePosition);
 	}
 
-	void InputActions::Feed(const HostInput &host) {
-		PresentSeconds = host.PresentSeconds;
-		const bool focused = host.Input == nullptr || host.Input->Focused;
-		if (focused != Focused) {
-			Focused = focused;
-			PhysicalEvent event;
-			event.Kind = focused ? PhysicalEventKind::FocusGained : PhysicalEventKind::FocusLost;
-			Enqueue(event, 0.0, false);
-		}
+	void InputActions::CancelHeld(size_t source, uint8_t device, double due) {
+		std::bitset<256> &mine = Heard[source].Held[device];
+		std::bitset<256> others;
+		for (size_t other = 0; other < Heard.size(); other++)
+			if (other != source) others |= Heard[other].Held[device];
 
-		// Events first, then whatever of them the world's rows do not agree with.
+		PhysicalEvent event;
+		event.Device = Registry.At(device).Handle;
+		event.Kind = PhysicalEventKind::Cancel;
+		event.Origin = source == 0 ? EventOrigin::Hardware : EventOrigin::Automation;
+		// The hardware also answers for its motion, and for what no event explained.
+		if (source == 0 && others.none()) {
+			mine.reset();
+			return Enqueue(event, due, false);
+		}
+		for (size_t bit = 0; bit < mine.size(); bit++) {
+			const bool held =
+				source == 0 ? FrameLevels[device].Has(static_cast<uint8_t>(bit)) : mine.test(bit);
+			if (!held || others.test(bit)) continue;
+			event.Control = device == MOUSE_DEVICE ? PointerControl(static_cast<PointerButton>(bit))
+							: bit < KEYBOARD_KEYS
+								? KeyControl(static_cast<KeyCode>(bit))
+								: ScancodeControl(static_cast<KeyCode>(bit - KEYBOARD_KEYS));
+			Enqueue(event, due, false);
+		}
+		mine.reset();
+	}
+
+	void InputActions::TakeEvents(const HostInput &host, size_t source) {
+		const InputSource &from = host.Sources[source];
+		SourceProgress &heard = Heard[source];
+		// Losing the window has cancelled everything already.
+		if (!Focused) heard.Held = {};
+		// A write with no source at all only reads the rows again, for a second tick of
+		// one frame, and says nothing about who is here.
+		if (source != 0 && from.Devices == nullptr && host.Sources[0].Devices != nullptr) {
+			for (uint8_t device = 0; device < heard.Held.size(); device++)
+				CancelHeld(source, device, 0.0);
+		}
 		uint8_t lastKey = 0;
-		for (const PhysicalEvent &event : host.Events) {
+		for (PhysicalEvent event : from.Events) {
 			// A host may write one frame's input twice.
 			if (event.Sequence != 0) {
-				if (event.Sequence <= SequenceRead) continue;
-				SequenceRead = event.Sequence;
+				if (event.Sequence <= heard.Sequence) continue;
+				heard.Sequence = event.Sequence;
 			}
 			const uint8_t index = event.Device.Index;
 			if (index >= FIRST_FREE_DEVICE || !event.Value.Finite()) {
 				Counts.Refused++;
 				continue;
+			}
+			if (source != 0) {
+				// Its pads are the controller row's to say.
+				if (index >= FIRST_PAD_DEVICE || event.Kind == PhysicalEventKind::Connected ||
+					event.Kind == PhysicalEventKind::Disconnected)
+					continue;
+				event.Device = Registry.At(index).Handle;
 			}
 			const double due = DueOf(event.Nanoseconds);
 			if (event.Kind == PhysicalEventKind::Disconnected) {
@@ -791,15 +839,18 @@ namespace engine::inputactions {
 				continue;
 			}
 			if (event.Kind == PhysicalEventKind::Connected) {
-				if (host.Devices == nullptr || Registry.Find(event.Device) != nullptr) continue;
-				DeviceRecord record = host.Devices->At(index);
+				if (from.Devices == nullptr || Registry.Find(event.Device) != nullptr) continue;
+				DeviceRecord record = from.Devices->At(index);
 				record.Handle = event.Device;
 				Depart(index, EventOrigin::Hardware, due);
 				Arrive(index, std::move(record), EventOrigin::Hardware);
 				continue;
 			}
 			if (event.Kind == PhysicalEventKind::Cancel) {
-				Enqueue(event, due, false);
+				if (index < heard.Held.size())
+					CancelHeld(source, index, due);
+				else
+					Enqueue(event, due, false);
 				continue;
 			}
 			// Focus is the row's to say.
@@ -809,9 +860,22 @@ namespace engine::inputactions {
 				Counts.Refused++;
 				continue;
 			}
+			const bool shared = index < heard.Held.size() && row->Storage == ControlStorage::Digital;
+			// Before the masks, so that a key let go behind one is not held for good.
+			if (shared && event.Kind == PhysicalEventKind::Release) heard.Held[index].reset(row->Index);
 			if (index == KEYBOARD_DEVICE && !host.Keyboard) continue;
 			if (index == MOUSE_DEVICE && !host.Pointer) continue;
 			if (index >= FIRST_PAD_DEVICE && !host.Gamepads) continue;
+			if (shared) {
+				if (event.Kind == PhysicalEventKind::Release) {
+					if (std::ranges::any_of(Heard, [&](const SourceProgress &other) {
+							return other.Held[index].test(row->Index);
+						}))
+						continue;
+				} else {
+					heard.Held[index].set(row->Index);
+				}
+			}
 			bool processed = false;
 			if (index == KEYBOARD_DEVICE) {
 				processed = host.Typing;
@@ -830,6 +894,21 @@ namespace engine::inputactions {
 			}
 			Enqueue(event, due, processed);
 		}
+	}
+
+	void InputActions::Feed(const HostInput &host) {
+		PresentSeconds = host.PresentSeconds;
+		const bool focused = host.Input == nullptr || host.Input->Focused;
+		if (focused != Focused) {
+			Focused = focused;
+			PhysicalEvent event;
+			event.Kind = focused ? PhysicalEventKind::FocusGained : PhysicalEventKind::FocusLost;
+			Enqueue(event, 0.0, false);
+		}
+
+		// Events first, then whatever of them the world's rows do not agree with.
+		for (size_t source = 0; source < host.Sources.size(); source++)
+			TakeEvents(host, source);
 		MirrorDevices(host);
 		if (host.Input != nullptr) {
 			ReconcileKeys(host);
@@ -934,7 +1013,8 @@ namespace engine::inputactions {
 			if (!frame) Counts.Stale++;
 			return;
 		}
-		if (event.Kind == PhysicalEventKind::Disconnected || event.Kind == PhysicalEventKind::Cancel) {
+		if (event.Kind == PhysicalEventKind::Disconnected ||
+			(event.Kind == PhysicalEventKind::Cancel && !event.Control.IsValid())) {
 			ClearLevels(held);
 			if (event.Kind == PhysicalEventKind::Disconnected) held.Generation = 0;
 			return cancel([owner](uint8_t slot) { return slot == owner; });
@@ -995,8 +1075,9 @@ namespace engine::inputactions {
 				view.PressOrder[control] = NextOrder++;
 				view.Processed[control] = queued.Processed ? 1 : 0;
 				if (frame) view.Tapped[control] = 1;
-			} else if (event.Kind == PhysicalEventKind::Release) {
+			} else if (event.Kind == PhysicalEventKind::Release || event.Kind == PhysicalEventKind::Cancel) {
 				released = control;
+				if (event.Kind == PhysicalEventKind::Cancel) view.Tapped[control] = 0;
 			}
 		};
 		if (row == nullptr) {
@@ -1007,7 +1088,7 @@ namespace engine::inputactions {
 		if (changed == NO_INDEX) return;
 		if (!frame) {
 			const bool press = event.Kind == PhysicalEventKind::Press;
-			Pass(index, false, {press ? changed : NO_INDEX, false});
+			Pass(index, false, {press ? changed : NO_INDEX, event.Kind == PhysicalEventKind::Cancel});
 			// The tick has still to say what became of it.
 			view.Settled = false;
 		}

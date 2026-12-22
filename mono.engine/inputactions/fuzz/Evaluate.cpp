@@ -69,6 +69,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 	scene::InputState keys;
 	scene::ControllerState pads;
 	std::vector<PhysicalEvent> events;
+	std::vector<PhysicalEvent> automated;
 	std::vector<DeviceHandle> sources;
 	std::vector<uint64_t> tokens;
 	double elapsed = 0.0;
@@ -79,12 +80,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 		HostInput host;
 		host.Input = &keys;
 		host.Controllers = &pads;
-		host.Devices = &devices;
-		host.Events = events;
+		host.Sources[0].Devices = &devices;
+		host.Sources[0].Events = events;
+		// A second source that comes and goes.
+		if (!automated.empty()) host.Sources[1] = {&devices, automated};
 		host.Nanoseconds = clock;
 		host.PresentSeconds = elapsed;
 		actions.Feed(host);
 		events.clear();
+		automated.clear();
 	};
 	while (in.Size > 0) {
 		const uint8_t step = in.Next();
@@ -96,7 +100,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 			event.Kind = static_cast<PhysicalEventKind>(in.Next() % 9);
 			event.Nanoseconds = clock += in.Next();
 			event.Value = ActionValue::Of(core::Vector2{in.Number(), in.Number()});
-			if (events.size() < 64) events.push_back(event);
+			std::vector<PhysicalEvent> &into = clock % 3 == 0 ? automated : events;
+			if (into.size() < 64) into.push_back(event);
 			break;
 		}
 		case 1:

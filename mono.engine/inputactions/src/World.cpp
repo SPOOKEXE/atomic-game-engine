@@ -117,8 +117,7 @@ namespace engine::inputactions {
 			host.Input = store.Resource<scene::InputState>();
 			host.Controllers = store.Resource<scene::ControllerState>();
 			host.Touches = store.Resource<scene::TouchState>();
-			host.Devices = hardware.Devices;
-			host.Events = hardware.Events;
+			host.Sources = hardware.Sources;
 			host.Keyboard = hardware.Keyboard;
 			host.Pointer = hardware.Pointer;
 			host.Gamepads = hardware.Gamepads;
@@ -217,7 +216,7 @@ namespace engine::inputactions {
 		if (world == nullptr) return;
 		world->Hosted = true;
 		world->Fresh = true;
-		Feed(store, *world, hardware, hardware.Devices == nullptr);
+		Feed(store, *world, hardware, hardware.Sources[0].Devices == nullptr);
 	}
 
 	InputActions *ActionsOf(ecs::Store &store) {

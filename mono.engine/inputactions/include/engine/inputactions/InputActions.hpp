@@ -25,6 +25,7 @@
 #include <engine/inputactions/State.hpp>
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -63,6 +64,36 @@ namespace engine::inputactions {
 		EventOrigin Origin = EventOrigin::Script;
 	};
 
+	// The most producers one write carries: the hardware and one automation.
+	inline constexpr size_t MAXIMUM_INPUT_SOURCES = 2;
+
+	// One producer of physical events, such as a translator.
+	//
+	// The first is the hardware, and its gamepads are the world's. A later one shares
+	// the keyboard, the mouse and the touch screen.
+	//
+	// **A control is let go of when nobody holds it.** While another source still does,
+	// neither a release nor a `Cancel` of this one says anything. After that a release
+	// completes an action and a `Cancel` cancels it, whichever source it came from. A
+	// later source that is missing from a write has been taken away, which cancels what
+	// it held.
+	//
+	// The gamepads of a later source are heard from the controller row, because the host
+	// chooses which place they take there. A press of one that begins and ends between
+	// two writes of that row is therefore not heard.
+	//
+	// The host merges what a source holds into the world's rows, which stay the
+	// authority, and keeps each source at one place in the list: the event numbers of
+	// each are counted apart. Within a write the first source's events come first.
+	//
+	// @since v0.28
+	struct InputSource {
+		// Its devices, or null for none.
+		const DeviceRegistry *Devices = nullptr;
+		// What they did since the last write, in order.
+		std::span<const PhysicalEvent> Events;
+	};
+
 	// What a host knows at one input write.
 	//
 	// The three world rows are always the authority on what is held: whatever the
@@ -84,12 +115,8 @@ namespace engine::inputactions {
 		//
 		// arch-waiver ecs-copy: borrowed for one `Feed`, as `Input` is.
 		const scene::TouchState *Touches = nullptr;
-		// The adapter's devices and what they did since the last write, or null and
-		// empty for a host with rows only.
-		//@{
-		const DeviceRegistry *Devices = nullptr;
-		std::span<const PhysicalEvent> Events;
-		//@}
+		// Who produced this write's input. See `InputSource`.
+		std::array<InputSource, MAXIMUM_INPUT_SOURCES> Sources{};
 		// Which devices this world hears. Events of the others are dropped.
 		//@{
 		bool Keyboard = true;
@@ -431,7 +458,10 @@ namespace engine::inputactions {
 		struct Evaluation;
 
 		// Feeding.
+		void TakeEvents(const HostInput &host, size_t source);
+		void CancelHeld(size_t source, uint8_t device, double due);
 		void MirrorDevices(const HostInput &host);
+		void RowSays(uint8_t device, size_t bit, bool down);
 		void ReconcileKeys(const HostInput &host);
 		void ReconcilePointer(const HostInput &host);
 		void ReconcilePads(const HostInput &host);
@@ -491,8 +521,14 @@ namespace engine::inputactions {
 		size_t QueueCount = 0;
 		double LastDue = 0.0;
 		uint64_t PreviousNanoseconds = 0;
-		// The last host event read.
-		uint64_t SequenceRead = 0;
+		// What each source of the host was heard to do.
+		struct SourceProgress {
+			// The last event read.
+			uint64_t Sequence = 0;
+			// The keys and mouse buttons it holds, by `ControlDescription::Index`.
+			std::array<std::bitset<256>, 2> Held;
+		};
+		std::array<SourceProgress, MAXIMUM_INPUT_SOURCES> Heard;
 		double PresentSeconds = 0.0;
 		uint64_t TouchesRead = 0;
 		uint32_t PrimaryContact = 0;

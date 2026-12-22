@@ -585,7 +585,7 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 		constexpr uint64_t EPOCH = 5'000'000'000ull;
 		// The first write only sets the clock.
 		HostInput host;
-		host.Devices = &devices;
+		host.Sources[0].Devices = &devices;
 		host.Nanoseconds = EPOCH;
 		host.PresentSeconds = start;
 		bench.Actions.Feed(host);
@@ -602,7 +602,7 @@ TEST_CASE("one timed fixture gives one set of tick samples at every frame rate",
 				event.Value = script[next].Value;
 				events.push_back(event);
 			}
-			host.Events = events;
+			host.Sources[0].Events = events;
 			host.Nanoseconds = EPOCH + static_cast<uint64_t>(now * 1e9);
 			host.PresentSeconds = start + before;
 			bench.Actions.Feed(host);
@@ -1066,4 +1066,181 @@ TEST_CASE("a quiet player costs no evaluation", "[inputactions]") {
 	CHECK_FALSE(bench.Actions.Trace()[1].Bound);
 	bench.Actions.SetTracing(false);
 	CHECK(bench.Actions.Trace().empty());
+}
+
+TEST_CASE("two sources of one write share a keyboard and neither lets go for the other", "[inputactions]") {
+	Bench bench(
+		R"({"name": "A", "bindings": ["keyboard/a"]}, {"name": "B", "bindings": ["keyboard/b"]},
+		   {"name": "Charge", "bindings": [{"control": "keyboard/c", "interaction": "Release"}]},
+		   {"name": "Shoot", "bindings": ["mouse/button/primary"]},
+		   {"name": "Turn", "type": "Vector2", "bindings": ["mouse/delta"]})"
+	);
+	const DeviceRegistry person;
+	const DeviceRegistry automation;
+	std::array<std::vector<PhysicalEvent>, MAXIMUM_INPUT_SOURCES> events;
+	std::array<uint64_t, MAXIMUM_INPUT_SOURCES> sequence{};
+	const auto says = [&](size_t source, KeyCode key, PhysicalEventKind kind) {
+		PhysicalEvent event;
+		event.Sequence = ++sequence[source];
+		event.Device = person.At(KEYBOARD_DEVICE).Handle;
+		event.Control = KeyControl(key);
+		event.Kind = kind;
+		event.Value = ActionValue::Of(kind == PhysicalEventKind::Press);
+		events[source].push_back(event);
+	};
+	const auto write = [&](std::initializer_list<KeyCode> down) {
+		bench.Input.Down = {};
+		for (const KeyCode key : down)
+			bench.Input.Down.Set(key, true);
+		HostInput host;
+		host.Input = &bench.Input;
+		host.Controllers = &bench.Pads;
+		host.Sources = {InputSource{&person, events[0]}, InputSource{&automation, events[1]}};
+		host.PresentSeconds = bench.Elapsed;
+		bench.Actions.Feed(host);
+		// A frame may be written twice, and the second time says nothing new.
+		bench.Actions.Feed(host);
+		for (auto &list : events)
+			list.clear();
+		bench.Tick();
+	};
+	using enum PhysicalEventKind;
+
+	// The numbers of the two overlap, and both are heard.
+	for (int filler = 0; filler < 5; filler++) {
+		says(0, KeyCode::Z, Press);
+		says(0, KeyCode::Z, Release);
+	}
+	says(0, KeyCode::A, Press);
+	says(1, KeyCode::B, Press);
+	says(1, KeyCode::B, Release);
+	write({KeyCode::A});
+	CHECK(bench.Heard() == "A:Started A:Performed B:Started B:Performed B:Completed");
+
+	// Automation presses what the person holds, and lets go of it.
+	says(1, KeyCode::A, Press);
+	write({KeyCode::A});
+	says(1, KeyCode::A, Release);
+	write({KeyCode::A});
+	CHECK(bench.Heard().empty());
+	CHECK(bench.On("A"));
+
+	// The other way round, and the last one to let go completes it.
+	says(1, KeyCode::A, Press);
+	write({KeyCode::A});
+	says(0, KeyCode::A, Release);
+	write({KeyCode::A});
+	CHECK(bench.Heard().empty());
+	says(1, KeyCode::A, Release);
+	write({});
+	CHECK(bench.Heard() == "A:Completed");
+
+	const auto stops = [&](size_t source, uint8_t device = KEYBOARD_DEVICE) {
+		PhysicalEvent stop;
+		stop.Sequence = ++sequence[source];
+		stop.Device = person.At(device).Handle;
+		stop.Kind = Cancel;
+		events[source].push_back(stop);
+	};
+	// Either source stops while both hold A and it alone holds B and C. A stays on
+	// with nothing said, and neither B nor the charge reads as let go.
+	for (const size_t stopping : {size_t{0}, size_t{1}}) {
+		CAPTURE(stopping);
+		const size_t other = 1 - stopping;
+		says(stopping, KeyCode::A, Press);
+		says(stopping, KeyCode::B, Press);
+		says(stopping, KeyCode::C, Press);
+		says(other, KeyCode::A, Press);
+		write({KeyCode::A, KeyCode::B, KeyCode::C});
+		(void)bench.Heard();
+		stops(stopping);
+		write({KeyCode::A});
+		CHECK(bench.Heard() == "B:Cancelled Charge:Cancelled");
+		CHECK(bench.On("A"));
+		bench.Tick(3);
+		CHECK(bench.Heard().empty());
+		// Now nobody else holds it.
+		stops(other);
+		write({});
+		CHECK(bench.Heard() == "A:Cancelled");
+		CHECK_FALSE(bench.On("Charge"));
+		bench.Tick(3);
+		CHECK(bench.Heard().empty());
+	}
+
+	// A normal release still is one.
+	says(1, KeyCode::C, Press);
+	write({KeyCode::C});
+	says(1, KeyCode::C, Release);
+	write({});
+	// Letting go is what performs it, for one tick.
+	bench.Tick();
+	CHECK(bench.Heard() == "Charge:Started Charge:Performed Charge:Completed");
+
+	// A press and a stop inside one write.
+	says(1, KeyCode::B, Press);
+	stops(1);
+	write({});
+	CHECK(bench.Heard() == "B:Started B:Performed B:Cancelled");
+
+	// A mouse button goes the same way.
+	PhysicalEvent button;
+	button.Sequence = ++sequence[1];
+	button.Device = person.At(MOUSE_DEVICE).Handle;
+	button.Control = FindControl("mouse/button/primary");
+	button.Kind = Press;
+	button.Value = ActionValue::Of(true);
+	events[1].push_back(button);
+	bench.Input.Buttons = 1;
+	write({});
+	bench.Input.Buttons = 0;
+	stops(1, MOUSE_DEVICE);
+	write({});
+	CHECK(bench.Heard() == "Shoot:Started Shoot:Performed Shoot:Cancelled");
+
+	// A second tick of one frame reads the rows with no source named, and nobody has
+	// left. A real write without the source means it has.
+	says(0, KeyCode::A, Press);
+	says(1, KeyCode::A, Press);
+	says(1, KeyCode::C, Press);
+	write({KeyCode::A, KeyCode::C});
+	(void)bench.Heard();
+	HostInput again;
+	again.Input = &bench.Input;
+	again.Controllers = &bench.Pads;
+	again.PresentSeconds = bench.Elapsed;
+	bench.Actions.Feed(again);
+	bench.Tick();
+	CHECK(bench.Heard().empty());
+	says(1, KeyCode::A, Release);
+	write({KeyCode::A, KeyCode::C});
+	CHECK(bench.Heard().empty());
+	bench.Input.Down.Set(KeyCode::C, false);
+	again.Sources[0].Devices = &person;
+	bench.Actions.Feed(again);
+	bench.Tick();
+	CHECK(bench.Heard() == "Charge:Cancelled");
+	CHECK(bench.On("A"));
+
+	// The window goes, and both let go once.
+	says(1, KeyCode::B, Press);
+	write({KeyCode::A, KeyCode::B});
+	(void)bench.Heard();
+	bench.Input.Focused = false;
+	write({});
+	CHECK(bench.Heard() == "A:Cancelled B:Cancelled");
+	bench.Input.Focused = true;
+
+	// Motion of both adds up.
+	for (size_t source = 0; source < events.size(); source++) {
+		PhysicalEvent motion;
+		motion.Sequence = ++sequence[source];
+		motion.Device = person.At(MOUSE_DEVICE).Handle;
+		motion.Control = FindControl("mouse/delta");
+		motion.Kind = Motion;
+		motion.Value = ActionValue::Of(core::Vector2{2.0f, 1.0f});
+		events[source].push_back(motion);
+	}
+	write({});
+	CHECK(bench.Of("Turn").Value.AsVector2() == core::Vector2{4.0f, 2.0f});
 }
