@@ -1821,10 +1821,12 @@ local function LadderStation(): ((number) -> ())?
 	-- The frame: legs at the corners and a rim along each held edge, which
 	-- nothing meets, as the deform case has none.
 	local frame: { Part } = {}
-	for k, corner in { Vector3.new(-1, 0, -1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, 1) } do
+	local frameCorners: { Vector3 } = { Vector3.new(-1, 0, -1), Vector3.new(1, 0, -1), Vector3.new(-1, 0, 1), Vector3.new(1, 0, 1) }
+	for k, corner in frameCorners do
 		table.insert(frame, Block(`LadderLeg{k}`, LADDER + corner * (LADDER_SIZE / 2 + 0.25) + Vector3.new(0, LADDER_HEIGHT / 2, 0), Vector3.new(0.4, LADDER_HEIGHT, 0.4), IRON))
 	end
-	for k, side in { Vector3.new(0, 0, -1), Vector3.new(0, 0, 1), Vector3.new(-1, 0, 0), Vector3.new(1, 0, 0) } do
+	local frameSides: { Vector3 } = { Vector3.new(0, 0, -1), Vector3.new(0, 0, 1), Vector3.new(-1, 0, 0), Vector3.new(1, 0, 0) }
+	for k, side in frameSides do
 		local long = if side.X == 0 then Vector3.new(LADDER_SIZE + 0.9, 0.3, 0.3) else Vector3.new(0.3, 0.3, LADDER_SIZE + 0.9)
 		table.insert(frame, Block(`LadderRim{k}`, LADDER + side * (LADDER_SIZE / 2 + 0.25) + Vector3.new(0, LADDER_HEIGHT, 0), long, IRON))
 	end
