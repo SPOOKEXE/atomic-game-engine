@@ -315,6 +315,22 @@ mouth.Parent = workspace
 		pump();
 	REQUIRE(returned.Link->Joined());
 	(void)exchange(destination, proceed, game::PortalSessionKind::Crossed);
+	// The body turns round before its client has claimed it, steered through the
+	// world it left, and is sealed for the way back while nobody can be asked.
+	std::optional<script::PortalTransferReceipt> turned;
+	for (int tick = 0;
+		 tick < walkTicks && (!turned || turned->Stage != script::PortalTransferStage::Prepared);
+		 ++tick) {
+		(void)destination.Link->Submit(destination.Link->Applied(), walk, now);
+		pump();
+		host.Enter([&](ecs::Store &store) {
+			turned = script::PortalTransferOfPlayer(
+				store, script::PortalTransferPlayer(store, returnOffer.Claim.Transfer)
+			);
+		});
+	}
+	REQUIRE(turned);
+	REQUIRE(turned->Stage == script::PortalTransferStage::Prepared);
 	resume = proceed;
 	resume.Kind = game::PortalSessionKind::Resume;
 	const auto returnedReady = exchange(returned, resume, game::PortalSessionKind::Ready);
@@ -341,6 +357,33 @@ mouth.Parent = workspace
 	resume.Kind = game::PortalSessionKind::Commit;
 	const auto returnedCommit = exchange(returned, resume, game::PortalSessionKind::Committed);
 	CHECK(returnedCommit.Player == returnedReady.Player);
+	// Now that it has a client, the client is offered that crossing. Turning it
+	// down gives the body back to this world.
+	game::PortalSessionMessage lateOffer;
+	for (int tick = 0; tick < walkTicks && lateOffer.Kind != game::PortalSessionKind::Transfer; ++tick) {
+		pump();
+		for (const auto &reply : returned.Replies)
+			if (reply.Kind == game::PortalSessionKind::Transfer) lateOffer = reply;
+	}
+	REQUIRE(lateOffer.Kind == game::PortalSessionKind::Transfer);
+	CHECK(lateOffer.Claim.Transfer == turned->Id);
+	game::PortalSessionMessage stay;
+	stay.Kind = game::PortalSessionKind::Refused;
+	stay.Attempt = lateOffer.Attempt;
+	stay.Claim = lateOffer.Claim;
+	stay.Diagnostic = "staying";
+	REQUIRE(returned.Link->SendUser(game::EncodePortalSession(stay), now));
+	bool held = true;
+	for (int tick = 0; tick < 300 && held; ++tick) {
+		pump();
+		host.Enter([&](ecs::Store &store) {
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, returnedReady.Player));
+			REQUIRE(rig);
+			const auto *rider = store.Get<scene::WormholeRider>(rig->Root);
+			held = rider != nullptr && rider->Sealed;
+		});
+	}
+	CHECK_FALSE(held);
 	for (int tick = 0; tick < 300 && destination.Replica.Alive(ready.Player); ++tick)
 		pump();
 	CHECK_FALSE(destination.Replica.Alive(ready.Player));

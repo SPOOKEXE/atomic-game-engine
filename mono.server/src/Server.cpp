@@ -3435,7 +3435,12 @@ namespace server {
 		for (const auto &[client, receipt] : receipts) {
 			auto found = PortalDepartures.find(client.Index);
 			if (found == PortalDepartures.end()) {
-				if (receipt.Stage != script::PortalTransferStage::Preparing) continue;
+				// A body can turn back into the door before its client has claimed
+				// it. The source seals it without that client, which is asked here
+				// once it has a player.
+				if (receipt.Stage != script::PortalTransferStage::Preparing &&
+					receipt.Stage != script::PortalTransferStage::Prepared)
+					continue;
 				const auto identity = Replication->IdentityOf(client);
 				const auto secret = network::SessionKey::Draw();
 				if (!identity || !secret ||
