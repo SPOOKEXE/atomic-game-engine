@@ -24,6 +24,9 @@ How the engine fits together, what its components hold and how its behavior is c
 - @subpage md_docs_2engine_2INPUT
 
   Input path from SDL to scripts.
+- @subpage md_docs_2engine_2MATERIAL__GRAPHS
+
+  Surfaces made from nodes, their instances and how many shaders they compile.
 
 @htmlonly
 </div>
