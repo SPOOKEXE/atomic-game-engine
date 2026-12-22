@@ -100,7 +100,7 @@ all of them.
 | live | Bytes the VM held when the iteration ended |
 | engine | The engine's own heap on the same thread |
 
-Three points help you read them.
+Four points help you read them.
 
 - **Released memory often belongs to an earlier iteration.** Garbage waits for
   the collector.
@@ -110,6 +110,9 @@ Three points help you read them.
   return, loop turn and allocation, and near 100 ns more for each iteration. The
   profiler row shows how much was subtracted. Compare iterations with each other
   rather than with an unmeasured run.
+- **A busy computer makes compute larger.** The clock keeps running when the
+  system gives the processor to another program. Compare `steps` when two runs
+  must agree.
 - **Engine costs need a build with the heap profiler.** A build without it shows
   `n/a`, never zero.
 
