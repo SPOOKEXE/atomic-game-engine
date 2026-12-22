@@ -428,7 +428,8 @@ namespace client {
 			ENGINE_WARN("video: {} does not play: {}", opened.Name.Text(), opened.Failure);
 			return;
 		}
-		if (Opened.HeldBytes() + opened.Video->HeldBytes() > MAXIMUM_VIDEO_HELD_BYTES) {
+		if (Opened.Count() >= MAXIMUM_OPEN_VIDEOS ||
+			Opened.HeldBytes() + opened.Video->HeldBytes() > MAXIMUM_VIDEO_HELD_BYTES) {
 			for (const engine::core::Name name : Opened.ReleaseUnused()) {
 				if (const auto packaged = Packaged.find(name.Id()); packaged != Packaged.end()) {
 					packaged->second.Opened = false;
@@ -436,6 +437,10 @@ namespace client {
 					Released.push_back(name);
 				}
 			}
+		}
+		if (Opened.Count() >= MAXIMUM_OPEN_VIDEOS) {
+			ENGINE_WARN("video: {} does not play: {} are already open", opened.Name.Text(), Opened.Count());
+			return;
 		}
 		if (Opened.HeldBytes() + opened.Video->HeldBytes() > MAXIMUM_VIDEO_HELD_BYTES) {
 			ENGINE_WARN(

@@ -78,6 +78,13 @@ namespace client {
 	// @since v0.28
 	inline constexpr size_t MAXIMUM_VIDEO_HELD_BYTES = 512u * 1024u * 1024u;
 
+	// The most videos one program keeps open. Each read from disk holds a file
+	// handle, and a process has few. Past this, videos no element names go first,
+	// then a new video does not open.
+	//
+	// @since v0.28
+	inline constexpr size_t MAXIMUM_OPEN_VIDEOS = 128;
+
 	// The most pixels one world's videos decode into at once, which is sixteen
 	// 1080p pictures. An element past it stays blank until another lets go.
 	//

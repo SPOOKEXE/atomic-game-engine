@@ -518,6 +518,29 @@ TEST_CASE("open videos stay inside one memory budget", "[videos]") {
 	CHECK(library.Catalogue().HeldBytes() <= client::MAXIMUM_VIDEO_HELD_BYTES);
 }
 
+TEST_CASE("a game that names videos without end keeps only so many open", "[videos]") {
+	client::VideoLibrary library;
+	library.DecodeInline();
+	const auto bytes = std::as_bytes(std::span(engine::video::fixtures::RAMP));
+	const std::vector<std::byte> file(bytes.begin(), bytes.end());
+	std::vector<LoadedVideo> playing;
+	for (size_t index = 0; index < client::MAXIMUM_OPEN_VIDEOS; ++index) {
+		const Name name("wall-" + std::to_string(index) + ".mpg");
+		library.Open(name, file, {});
+		REQUIRE(library.Catalogue().Find(name) != nullptr);
+		playing.push_back(*library.Catalogue().Find(name));
+	}
+	library.Open(Name("late.mpg"), file, {});
+	CHECK(library.Catalogue().Find(Name("late.mpg")) == nullptr);
+	CHECK(library.Catalogue().Count() == client::MAXIMUM_OPEN_VIDEOS);
+
+	// The ones nobody plays any more make room.
+	playing.resize(1);
+	library.Open(Name("late.mpg"), file, {});
+	CHECK(library.Catalogue().Find(Name("late.mpg")) != nullptr);
+	CHECK(library.Catalogue().Count() == 2);
+}
+
 TEST_CASE("a wall of videos decodes only so many pictures at once", "[videos]") {
 	Screen screen;
 	screen.Arrive();
