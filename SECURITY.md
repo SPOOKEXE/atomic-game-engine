@@ -40,6 +40,9 @@ Out of scope: bugs that need a hostile local user who already has code
 execution, and anything that requires the developer to deliberately disable a
 sandbox on their own machine.
 
+[`docs/SECURITY_SURFACE.md`](docs/SECURITY_SURFACE.md) lists each entry point, what
+it can reach, its limits, and the gaps that are still open.
+
 ---
 
 ## The control surface is a third boundary, and it is opt-in for that reason
