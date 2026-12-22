@@ -451,27 +451,73 @@ namespace engine::gui {
 		return found.size();
 	}
 
+	namespace {
+		// Calls `visit(collector, transform)` for every collector drawn on the screen.
+		template <class Visit> void EachScreenCollector(const Store &store, const Visit &visit) {
+			// `Each` has no const overload; the walk reads `Layer` and nothing
+			// else, as `LivePointerAccess` above reads through the same cast.
+			const_cast<Store &>(store).Each<const Layer>([&](Entity collector, const Layer &layer) {
+				if (!layer.Enabled || store.Get<SpatialCanvas>(collector) != nullptr ||
+					store.Get<Surface>(collector) != nullptr || store.Get<Billboard>(collector) != nullptr ||
+					IsPlayerGuiSource(store, collector))
+					return;
+				// `Resolved` is in the collector's logical canvas; the draw maps it.
+				const auto *transform = store.Get<CanvasTransform>(collector);
+				visit(
+					collector,
+					transform != nullptr && transform->Scale.X != 0.0f && transform->Scale.Y != 0.0f
+						? *transform
+						: CanvasTransform{}
+				);
+			});
+		}
+
+		// The point in a collector's own canvas.
+		Vector2 InCanvas(const CanvasTransform &transform, const Vector2 &point) {
+			return Vector2{
+				(point.X - transform.Origin.X) / transform.Scale.X,
+				(point.Y - transform.Origin.Y) / transform.Scale.Y,
+			};
+		}
+
+		// Fills in one element, or answers false when none of it can be seen.
+		bool SeenElement(
+			const Store &store, const CanvasTransform &transform, Entity instance, ScreenElement &out
+		) {
+			const Resolved *resolved = store.Get<Resolved>(instance);
+			if (resolved == nullptr || !resolved->Rendered || store.Get<Element>(instance) == nullptr)
+				return false;
+			const Vector2 &corner = resolved->AbsolutePosition;
+			const Vector2 low{
+				std::max(corner.X, resolved->Clip.Min.X), std::max(corner.Y, resolved->Clip.Min.Y)
+			};
+			const Vector2 high{
+				std::min(corner.X + resolved->AbsoluteSize.X, resolved->Clip.Max.X),
+				std::min(corner.Y + resolved->AbsoluteSize.Y, resolved->Clip.Max.Y)
+			};
+			if (high.X <= low.X || high.Y <= low.Y) return false;
+			const auto onScreen = [&](const Vector2 &point) {
+				return Vector2{
+					point.X * transform.Scale.X + transform.Origin.X,
+					point.Y * transform.Scale.Y + transform.Origin.Y,
+				};
+			};
+			out = {
+				instance,
+				core::Rect{onScreen(low), onScreen(high)},
+				resolved->Order,
+				Reaches(store, instance) == Reach::Hit
+			};
+			return true;
+		}
+	}
+
 	bool ScreenTakesInputAt(const Store &store, const Vector2 &point) {
 		bool taken = false;
 		std::vector<Entity> found;
-		// `Each` has no const overload; the walk reads `Layer` and nothing
-		// else, as `LivePointerAccess` above reads through the same cast.
-		const_cast<Store &>(store).Each<const Layer>([&](Entity collector, const Layer &layer) {
-			if (taken || !layer.Enabled || store.Get<SpatialCanvas>(collector) != nullptr ||
-				store.Get<Surface>(collector) != nullptr || store.Get<Billboard>(collector) != nullptr ||
-				IsPlayerGuiSource(store, collector))
-				return;
-			// `Resolved` is in the collector's logical canvas; undo the map the
-			// draw applies.
-			Vector2 local = point;
-			if (const auto *transform = store.Get<CanvasTransform>(collector);
-				transform != nullptr && transform->Scale.X != 0.0f && transform->Scale.Y != 0.0f) {
-				local = Vector2{
-					(point.X - transform->Origin.X) / transform->Scale.X,
-					(point.Y - transform->Origin.Y) / transform->Scale.Y,
-				};
-			}
-			ElementsAt(store, collector, local, found);
+		EachScreenCollector(store, [&](Entity collector, const CanvasTransform &transform) {
+			if (taken) return;
+			ElementsAt(store, collector, InCanvas(transform, point), found);
 			for (const Entity element : found) {
 				const Scrolling *scrolling = store.Get<Scrolling>(element);
 				if (Reaches(store, element) != Reach::Through ||
@@ -482,6 +528,64 @@ namespace engine::gui {
 			}
 		});
 		return taken;
+	}
+
+	Entity ScreenTargetAt(const Store &store, const Vector2 &point) {
+		Entity target;
+		int32_t front = 0;
+		std::vector<Entity> found;
+		EachScreenCollector(store, [&](Entity collector, const CanvasTransform &transform) {
+			ElementsAt(store, collector, InCanvas(transform, point), found);
+			for (const Entity element : found) {
+				if (Reaches(store, element) == Reach::Through) continue;
+				const int32_t order = store.Get<Resolved>(element)->Order;
+				if (target == NULL_ENTITY || order > front) {
+					target = element;
+					front = order;
+				}
+				// The first of a collector is the one in front.
+				return;
+			}
+		});
+		return target;
+	}
+
+	void ScreenElements(const Store &store, Entity root, std::vector<ScreenElement> &out) {
+		ENGINE_PROFILE_CAT("gui screen elements", engine::core::ProfileCategory::Interface);
+		out.clear();
+		std::vector<Entity> pending;
+		EachScreenCollector(store, [&](Entity collector, const CanvasTransform &transform) {
+			Entity from = collector;
+			if (root != NULL_ENTITY && root != collector) {
+				// Inside this collector, or a container of it.
+				if (store.IsDescendantOf(root, collector))
+					from = root;
+				else if (!store.IsDescendantOf(collector, root))
+					return;
+			}
+			store.EachChild(from, [&](Entity child) { pending.push_back(child); });
+			while (!pending.empty()) {
+				const Entity node = pending.back();
+				pending.pop_back();
+				if (IsPlayerGuiSource(store, node)) continue;
+				store.EachChild(node, [&](Entity child) { pending.push_back(child); });
+				ScreenElement element;
+				if (SeenElement(store, transform, node, element)) out.push_back(element);
+			}
+		});
+		std::sort(out.begin(), out.end(), [](const ScreenElement &left, const ScreenElement &right) {
+			return left.Order != right.Order ? left.Order > right.Order
+											 : left.Instance.Id > right.Instance.Id;
+		});
+	}
+
+	bool ScreenElementOf(const Store &store, Entity element, ScreenElement &out) {
+		bool seen = false;
+		EachScreenCollector(store, [&](Entity collector, const CanvasTransform &transform) {
+			if (!seen && store.IsDescendantOf(element, collector))
+				seen = SeenElement(store, transform, element, out);
+		});
+		return seen;
 	}
 
 	namespace {

@@ -43,6 +43,7 @@
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/Intent.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
@@ -2857,6 +2858,10 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.AutomationState",
+		 "Resource: the emulated input a world's scripts asked for and have not been fed yet, and what "
+		 "it holds down. The host feeds it to its input adapter. Never saved or sent.",
+		 true},
 		{"scene.VirtualDeviceRegistry",
 		 "Resource: the virtual devices scripts and host bridges feed, with their definitions, committed "
 		 "values, status and recent changes, which each script runtime reads with a cursor. Never saved "
@@ -4303,6 +4308,7 @@ namespace engine::scene {
 		ecs::Components::Register<HostDerived>("scene.HostDerived");
 		// Appended for the same reason: plants held as batches.
 		RegisterFoliageComponents();
+		RegisterUnsaved<AutomationState>("scene.AutomationState");
 	}
 
 	void RegisterSceneClasses() {

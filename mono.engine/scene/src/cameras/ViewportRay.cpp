@@ -51,4 +51,22 @@ namespace engine::scene {
 		const core::Vector3 direction = viewport.Frame.VectorToWorldSpace(local).Unit();
 		return core::Ray{viewport.Frame.Position + direction * depth, direction};
 	}
+
+	float WorldToViewportPoint(
+		const CameraViewport &viewport, const core::Vector3 &position, core::Vector2 &point
+	) {
+		point = viewport.Size * 0.5f;
+		if (viewport.Size.X <= 0.0f || viewport.Size.Y <= 0.0f || viewport.FieldOfViewRadians <= 0.0f)
+			return 0.0f;
+		const core::Vector3 local = viewport.Frame.PointToObjectSpace(position);
+		const float depth = -local.Z;
+		if (depth <= 0.0f) return depth;
+		const float halfHeight = std::tan(viewport.FieldOfViewRadians * 0.5f) * depth;
+		const float halfWidth = halfHeight * viewport.Size.X / viewport.Size.Y;
+		point = core::Vector2{
+			(local.X / halfWidth + 1.0f) * 0.5f * viewport.Size.X,
+			(1.0f - local.Y / halfHeight) * 0.5f * viewport.Size.Y
+		};
+		return depth;
+	}
 }

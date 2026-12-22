@@ -73,3 +73,29 @@ TEST_CASE(
 	const ecs::Entity plain = store.Create();
 	CHECK_FALSE(scene::ResolveCameraViewport(store, plain, viewport));
 }
+
+TEST_CASE("a world position is drawn at the pixel whose ray reaches it", "[viewport]") {
+	using namespace engine;
+	using Catch::Approx;
+	scene::CameraViewport viewport;
+	viewport.Frame = core::CFrame::LookAt(core::Vector3{4, 6, 9}, core::Vector3{-3, 1, -8});
+	viewport.FieldOfViewRadians = 1.1f;
+	viewport.Size = core::Vector2{1280, 720};
+
+	for (const core::Vector2 pixel :
+		 {core::Vector2{0, 0}, core::Vector2{640, 360}, core::Vector2{1111, 77}}) {
+		const core::Ray ray = scene::ViewportPointToRay(viewport, pixel, 25.0f);
+		core::Vector2 back;
+		CHECK(scene::WorldToViewportPoint(viewport, ray.Origin, back) > 0.0f);
+		CHECK(back.X == Approx(pixel.X).margin(0.05));
+		CHECK(back.Y == Approx(pixel.Y).margin(0.05));
+	}
+
+	core::Vector2 point;
+	const core::Vector3 behind = viewport.Frame.PointToWorldSpace(core::Vector3{1, 0, 5});
+	CHECK(scene::WorldToViewportPoint(viewport, behind, point) == Approx(-5.0f).margin(0.001));
+	CHECK(point == core::Vector2{640, 360});
+
+	viewport.Size = {};
+	CHECK(scene::WorldToViewportPoint(viewport, core::Vector3{}, point) == 0.0f);
+}
