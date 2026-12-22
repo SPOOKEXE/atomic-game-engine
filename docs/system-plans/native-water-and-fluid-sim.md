@@ -1,36 +1,99 @@
 # Water and fluid simulation plan
 
-You have weather, clouds, tornadoes, precipitation and physical particles. A dedicated water system would make a lot of sense.
+Goal: a game places a sea, a lake or a river, and what is drawn is what a boat floats on. Rain fills it, wind raises
+it, and where a flood matters a bounded region runs real shallow water.
 
-<img src="https://images.openai.com/static-rsc-4/gZQ6cBCoszRvjuHF1mBc42uRHHzAHasKwHyshUa0lXVsG0x4KxkSZOiUefhOP7onRATRuUAat3Oq-7Vm8OcaRy_7brInCq2PV7gNxPBZrBFohJAq5Jn_190-jYOXn84oic_aQHCow0JvNl4S2Wo-U1ypw8hssdr5tJMMH32WYBou1sVgtqm_IxWJUuT8ZAxF?purpose=fullsize">
-<img src="https://images.openai.com/static-rsc-4/a06UDSVP4dBFmTVsv4jfdpp9lmJtq1-3wW2bcQ8NOjhL4k3ODEJL5-MyUL1zrzpwk8LSAOl3I_g2ee92xgu0Gy-sw1K5zrGVraBomE77dxdSp6BYsgWELxkVUQq9w5rYvA2GGb-OJ5sN_7x4sSVIuUsNhX51NqVXGQKxyLQgOb-E08G2k7wLwva68OkzC8su?purpose=fullsize">
-<img src="https://images.openai.com/static-rsc-4/i7D94-pBqR4kTHxkONWSmo57MIwqOCBOhLvmNj4Rr4mFug0Nb5lk0s9-kBM2dbJqxJ_QSPk5hpN26_ZYg4BdXIKikTFYL0v_NjpJi3uSVcW1i1Az_N7TMoIoPEBO80DtTHU5CEoFkpFpdlA5IL1AkjYsItr3H2-TGnGGMVgiYFa55bFGjtEEWfhkl0yypNmS?purpose=fullsize">
+**The rule that settles new cases:** one definition is read twice. Physics and the picture take the same waves, the same
+channel and the same clock, and neither reads the other's result. A fixed tick never reads a GPU value.
 
-I'd design it as a collection of composable systems.
+**The second rule:** the authority owns water. It moves levels, pushes bodies and steps the shallow-water grid. A client
+is sent the outcome and draws finer detail over it that nothing depends on.
 
-Water rendering
-- Ocean surfaces.
-- Lakes and ponds.
-- Rivers and streams.
-- Gerstner waves and other wave models.
-- Shoreline foam and wave interaction.
-- Underwater rendering and light absorption.
-- Water reflections and refraction.
-- Dynamic wetness.
-Water simulation
-- Water flow fields.
-- Water depth and volume.
-- Buoyancy and drag.
-- Object displacement.
-- River flow and currents.
-- Rain accumulation and runoff.
-- Flooding and water-level changes.
-Advanced extensions
-- GPU shallow-water simulation.
-- Interactions with terrain.
-- Boats and floating objects.
-- Waterfalls and rapids.
-- Water interaction with debris and particles.
-I'd avoid starting with an expensive full fluid solver. Start with analytic waves, water-body definitions and physically useful buoyancy. Introduce localised shallow-water simulation later.
+## The seam other work joins
 
-An especially good integration would be sharing environmental fields with your existing weather system. Rain, wind, temperature and precipitation could affect water naturally.
+| what | name | where |
+|---|---|---|
+| component | `scene.WaterBody`, with `scene.WaterWaves`, `scene.WaterAppearance` beside it | `mono.engine/scene/include/engine/scene/environment/WaterBody.hpp` |
+| height, normal and velocity, processor | `water::EvaluateWaves` for one wave set, `water::CurrentWater(store).At(place)` for the world | `mono.engine/water/include/engine/water/Waves.hpp`, `WaterField.hpp` |
+| the same, shader | `WaterWaves` | `mono.engine/resources/shaders/engine-water.glsl` |
+| **where ripples go** | `WaterMicroNormal`, called once per water pixel after the waves and before any light | `mono.engine/resources/shaders/water-micro-normal.glsl` |
+| its strength | `WaterAppearance::Ripples`, 0 to 2 | the component header |
+
+`WaterMicroNormal` is given the world position, the wave normal, the current, the wind at 10 m, a wrapped clock, the
+metres a pixel covers and the strength. It returns a unit normal. Ripples are drawn and never felt, so replacing the
+function body changes no physics and needs no other edit.
+
+## What exists
+
+| id | part | where | what it gives |
+|---|---|---|---|
+| K1 | gravity as a `PreSimulation` system over `scene.Motion` | `scene/src/environment/Gravity.cpp` | the slot the water push runs in, right after it |
+| K2 | assemblies: welded parts solved as one body | `physics/src/Assemblies.hpp` | `physics::MovingBodyOf` and `PushBody` read and move a whole one |
+| K3 | the solver gathers only bodies something touches | `physics/src/Solve.cpp`, "gather" | a floater touching nothing never sleeps there, so the water step lays it down |
+| K4 | weather queries: wind, rain rate, temperature at a place | `weather/include/engine/weather/Runtime.hpp` | waves, levels and ripples, with no second weather |
+| K5 | the authority's clock on a replica | `world::AuthorityTick`, `scene::ServerClock` | both ends draw the same wave at the same moment |
+| K6 | `SurfaceWetness`, its strokes and shaders | `scene/environment/SurfaceWetness.hpp` | a part that goes in comes out wet |
+| K7 | world-scope and view-scope graph nodes, composites, frame counters | `graph/src/PipelineLibrary.cpp`, `render/src/nodes` | the water subgraph |
+
+## Decisions
+
+- **Waves are a sum of at most 16 trochoidal waves.** Two models make the set: `Swell`, authored height and length, and
+  `WindSea`, a JONSWAP spectrum read at fixed wavelengths. Wind changes amplitudes only, so a rising wind never makes a
+  wave jump. An FFT ocean is not used: physics would need the same transform on the processor each tick.
+- **Phases are reduced in double on the processor.** Neither the shader nor `EvaluateWaves` ever sees a large time or a
+  large world.
+- **The sideways reach is bounded**, so the surface never folds and the height over a place has one answer, found by
+  four Newton steps.
+- **Buoyancy cuts a shape into cells** and is integrated implicitly with the rise and the speed. An explicit step throws
+  a light body out of the water.
+- **Water pushes assemblies, not parts.** A cabin welded to a hull is ballast, and so is an engine under the floor.
+- **A river is its `WaterPoint` children**: a Catmull-Rom line in plan, straight in height, with a width, a depth and a
+  speed at each. Slope and Froude number make the white water, so a waterfall is a steep piece and not another object.
+- **Levels move in millimetres.** Rain, inflow, evaporation and overflow gather in `scene.WaterLedger`, which is saved
+  and never sent, and `Level` is written when a millimetre has gathered.
+- **Shallow water is the virtual pipe scheme** on a bounded grid: heights in cells, flows between them. It conserves
+  volume exactly, cannot go below the bed, and is the same sums on the processor and in a compute shader.
+- **The grid's bed comes from downward physics rays** against what is solid, so bricks, meshes and baked terrain all work.
+- **A client's grid is steered by the authority's.** Heights are sent in tiles, quantised to centimetres, under a
+  byte limit a tick. The device steps between them at frame rate.
+
+Rejected: smoothed particles for the body of a lake (cost follows volume, not surface), a height field per lake (a sea
+would need one the size of the world), buoyancy from the drawn mesh (a client would decide physics).
+
+## Joins
+
+| with | who owns what | when one side is missing |
+|---|---|---|
+| physics | water adds to `Motion` before the step and wakes through `SetSleeping`. Physics knows nothing of water | no water: the system returns after one count |
+| weather | read through `QueryWeather` only | the authored wind, no rain, 20 °C |
+| replication | `WaterBody` rows go as ordinary components. `WaterLedger` stays at home | a client with no water step still draws |
+| renderer | `SyncWater` copies the compiled bodies and last tick's wet bodies once a frame | no `water` node in the pipeline: nothing is drawn, physics is unchanged |
+| scripts | `Workspace:GetWaterAt`, `WaterBody:GetSurface`, and every property | |
+| particles | physical particles ask the same field | they fall as they did |
+
+## Slices
+
+| id | what | done when |
+|---|---|---|
+| W1 | definitions, waves, field, buoyancy, levels, the push hook | `engine.water.step`: a box and a welded boat rest within 2 mm for 40 s after a 20 s settle, at the depth their mass asks for |
+| W2 | the shader twin | `engine.render.water-waves-gpu`: heights agree within 1 mm and normals within 0.001 on a device |
+| W3 | the surface: sea, lake, river; depth, refraction, absorption, reflection, foam, rapids | captures of the demo from above, at the shore and at the fall |
+| W4 | under the surface, and shores that stay wet | a capture from below, one of the wet line |
+| W5 | shallow water on the processor: terrain, sources, rain, bodies | volume kept to a part in a million over 60 s, a dam break at the speed theory gives |
+| W6 | the same on the device | the two grids agree within 5 mm after 300 steps |
+| W7 | scripts, Studio, the guide, the demo, a bench | `just bindings-check`, `just components-check`, `just water-bench` |
+
+## Costs to measure
+
+`just water-bench` writes them, and nothing below is a promise until it has: one water step with 100, 1,000 and 4,000
+floating boxes; compiling a river of 128 points; one 128 x 128 shallow-water step; the surface node at 1920 x 1080.
+
+## Limits
+
+16 waves a body, 128 points a river, 1,024 cross-sections, 256 x 256 cells a simulated region, 8 regions a world. Every
+authored number is clamped or refused where it is read, and `engine.water.step` runs on numbers that are not numbers.
+
+## Not here
+
+Swimming (the character controller owns it), breaking waves that curl over, caustics, water inside a moving hull, more
+than one height over one place, and ripple physics.
