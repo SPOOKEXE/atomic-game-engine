@@ -47,6 +47,8 @@
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -114,6 +116,7 @@ namespace {
 			engine::physics::RegisterPhysicsComponents();
 			(void)engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 
 			REQUIRE(engine::scene::InstallServices(World) != NULL_ENTITY);
@@ -665,6 +668,46 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
 }
 
+// Plants never cross: the recipe does, and a harvest does.
+TEST_CASE(
+	"a planted layer arrives as its recipe and a harvest follows it", "[client][replication][vegetation]"
+) {
+	using namespace engine::vegetation;
+	Link link;
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const Entity layer = link.World.CreateInstance(VegetationLayerClass(), "Copse");
+	REQUIRE(link.World.SetParent(layer, workspace));
+	link.World.GetMutable<VegetationLayer>(layer)->Species = "Garden Birch";
+	link.World.GetMutable<VegetationLayer>(layer)->Seed = 12;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	REQUIRE(StoreSpecies(link.World, birch) != NULL_ENTITY);
+	// What the authority streams for itself must stay there.
+	const Entity trunk = link.World.Create();
+	link.World.Set(trunk, VegetationRow{layer, 77});
+
+	REQUIRE(link.Join());
+	link.Settle();
+	REQUIRE(link.Replica.Get<VegetationLayer>(layer) != nullptr);
+	CHECK(*link.Replica.Get<VegetationLayer>(layer) == *link.World.Get<VegetationLayer>(layer));
+	SpeciesRecipe held;
+	REQUIRE(FindSpecies(link.Replica, "Garden Birch", held));
+	CHECK(held.Height == 7.5f);
+	CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
+
+	const engine::core::Vector3 taken{4.0f, 1.0f, -3.0f};
+	REQUIRE(ClearVegetation(link.World, layer, taken, 5.0f));
+	link.World.GetMutable<VegetationLayer>(layer)->Season = 0.5f;
+	link.Settle();
+	REQUIRE(link.Replica.Get<VegetationClearings>(layer) != nullptr);
+	CHECK(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+	CHECK(link.Replica.Get<VegetationLayer>(layer)->Season == 0.5f);
+	REQUIRE(RestoreVegetation(link.World, layer) == 1);
+	link.Settle();
+	CHECK_FALSE(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+}
+
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {
 	Link link;
 
@@ -1119,6 +1162,7 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 	engine::scene::RegisterSceneClasses();
 	(void)engine::gui::RegisterGuiClasses();
 	engine::effects::RegisterEffectClasses();
+	engine::vegetation::RegisterVegetationClasses();
 	(void)engine::script::ScriptClass();
 	std::vector<std::string_view> crossing;
 	for (const engine::replication::ReplicatedComponent &row :

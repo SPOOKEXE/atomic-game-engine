@@ -73,6 +73,8 @@
 #include <engine/script/NodeGraphService.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/weather/StatefulRuntime.hpp>
@@ -915,6 +917,9 @@ namespace client {
 		engine::game::RegisterWeatherGroundSystem(scheduler);
 		engine::game::RegisterPhysicalParticleSystem(scheduler);
 		engine::scene::RegisterTerrainSystem(scheduler);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Presented
+		);
 
 		// The script has now finished authoring `StarterGui`. Clone that completed
 		// template rather than the empty service that existed before it ran. An
@@ -1164,6 +1169,7 @@ namespace client {
 		engine::ecs::Components::Document(CLIENT_COMPONENT_DOCS);
 
 		engine::weather::RegisterWeatherRuntimeComponents();
+		engine::vegetation::RegisterVegetationClasses();
 		// **The simulation's components, registered here because this program
 		// was the only one not doing it.** `mono.server` calls this from
 		// `Simulation.cpp` and `mono.studio` from `Editor.cpp`; the client

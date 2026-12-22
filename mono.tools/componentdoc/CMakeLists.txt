@@ -16,6 +16,7 @@ target_link_libraries(componentdoc PRIVATE
 	Engine::world
 	Engine::scene
 	Engine::weather
+	Engine::vegetation
 	Engine::gui
 	Engine::physics
 	Engine::effects

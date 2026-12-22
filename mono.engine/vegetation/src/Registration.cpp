@@ -197,6 +197,33 @@ namespace engine::vegetation {
 			return property;
 		}
 
+		// Where plants were taken from, so that a saved world, a clone and an undo
+		// remember it.
+		PropertyDescriptor ClearingsProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("Clearings");
+			property.Type = ecs::PropertyType::String;
+			property.Size = sizeof(std::string);
+			property.Reads = &ecs::ComponentSet::Intern({Components::Of<VegetationClearings>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const auto *held = store.Get<VegetationClearings>(instance);
+				if (held == nullptr) return false;
+				*static_cast<std::string *>(out) =
+					held->Spheres.empty() ? std::string() : WriteClearingText(*held);
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				if (!store.Has<VegetationLayer>(instance)) return false;
+				const auto &text = *static_cast<const std::string *>(value);
+				VegetationClearings next;
+				if (!text.empty() && !ReadClearingText(text, next)) return false;
+				store.Set(instance, std::move(next));
+				return true;
+			};
+			return property;
+		}
+
 		constexpr ecs::PropertyDoc LAYER_DOCS[] = {
 			{"Mask",
 			 "The painted surface mask it grows on. Empty grows on the ground Workspace.Terrain generates."},
@@ -223,6 +250,8 @@ namespace engine::vegetation {
 			{"MossColor", "Ground cover colour in damp shade."},
 			{"ColdColor", "Ground cover colour where it is near freezing."},
 			{"Collide", "Whether tree trunks stop characters and rays."},
+			{"Clearings",
+			 "The places plants were taken from, as [[x,y,z,radius],...]. VegetationService writes it."},
 			{"Enabled", "Whether it grows. Turning it off removes its plants."},
 		};
 		constexpr ecs::PropertyDoc SPECIES_DOCS[] = {
@@ -275,6 +304,7 @@ namespace engine::vegetation {
 			Classes::Property<&VegetationLayer::MossColour>(layer, "MossColor");
 			Classes::Property<&VegetationLayer::ColdColour>(layer, "ColdColor");
 			Classes::Property<&VegetationLayer::Collide>(layer, "Collide");
+			Classes::Computed(layer, ClearingsProperty());
 			Classes::Property<&VegetationLayer::Enabled>(layer, "Enabled");
 			Classes::Document(layer, LAYER_DOCS);
 			const auto tag = [&](std::string_view group, std::initializer_list<std::string_view> names) {
@@ -294,7 +324,7 @@ namespace engine::vegetation {
 				 "WaterLevel"});
 			tag("Appearance", {"LushColor", "DryColor", "MossColor", "ColdColor", "Wind"});
 			tag("Rendering", {"ViewDistance", "GroundDistance", "DetailScale"});
-			tag("Behavior", {"Enabled", "Collide"});
+			tag("Behavior", {"Enabled", "Collide", "Clearings"});
 
 			const ClassId species = Classes::Register(
 				"VegetationSpecies", instance, std::array{Components::Of<VegetationSpecies>()}

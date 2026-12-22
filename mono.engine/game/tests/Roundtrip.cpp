@@ -36,6 +36,8 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -441,6 +443,73 @@ TEST_CASE("a saved world holds the recipe of its ground and none of the chunks",
 			[&](Entity, const engine::scene::TerrainChunk &, const engine::scene::HostDerived &) { marked++; }
 		);
 		CHECK(marked == streamed);
+	});
+}
+
+TEST_CASE(
+	"a saved world holds the recipe of its plants, what was taken and none of the plants", "[game][roundtrip]"
+) {
+	using namespace engine::vegetation;
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Garden");
+	const WorldId source = worlds.Create(settings);
+	const auto rows = [](Store &store) { return store.Query<const VegetationRow>().Count(); };
+	const auto grow = [](Store &store) {
+		const Entity eye = store.Create();
+		store.Set(eye, engine::scene::Transform{});
+		store.SetResource(engine::scene::ActiveCamera{eye});
+		for (int tick = 0; tick < 400; tick++) {
+			store.AdvanceTick(1.0f / 60.0f);
+			(void)engine::scene::StreamTerrain(store, 1000);
+			StreamVegetation(store, VegetationRole::Colliders);
+		}
+	};
+	const Vector3 taken{4.0f, 0.0f, -3.0f};
+	size_t grown = 0;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	worlds.Enter(source, [&](Store &store) {
+		engine::scene::Terrain &ground = engine::scene::TerrainOf(store);
+		ground.Generator = Name("Hills");
+		ground.ViewDistance = 100.0f;
+		ground.Enabled = true;
+		REQUIRE(StoreSpecies(store, birch) != NULL_ENTITY);
+		const Entity layer = store.CreateInstance(VegetationLayerClass(), "Copse");
+		REQUIRE(store.SetParent(layer, engine::scene::WorkspaceOf(store)));
+		VegetationLayer &recipe = *store.GetMutable<VegetationLayer>(layer);
+		recipe.Species = "Garden Birch";
+		recipe.Seed = 9;
+		recipe.Density = 3.0f;
+		REQUIRE(ClearVegetation(store, layer, taken, 5.0f));
+		grow(store);
+		grown = rows(store);
+	});
+	REQUIRE(grown > 0);
+
+	std::string error;
+	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document.find("VegetationTrunk") == std::string::npos);
+	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		CHECK(rows(store) == 0);
+		const Entity layer = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Copse");
+		REQUIRE(layer != NULL_ENTITY);
+		CHECK(store.Get<VegetationLayer>(layer)->Seed == 9);
+		CHECK(store.Get<VegetationLayer>(layer)->Density == 3.0f);
+		REQUIRE(store.Get<VegetationClearings>(layer) != nullptr);
+		CHECK(IsCleared(*store.Get<VegetationClearings>(layer), taken));
+		SpeciesRecipe held;
+		REQUIRE(FindSpecies(store, "Garden Birch", held));
+		CHECK(held.Height == 7.5f);
+		grow(store);
+		CHECK(rows(store) == grown);
 	});
 }
 

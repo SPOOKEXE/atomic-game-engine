@@ -7,7 +7,9 @@
 #include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <nlohmann/json.hpp>
 
 namespace engine::vegetation {
 
@@ -25,6 +27,12 @@ namespace engine::vegetation {
 			while (!text.empty() && (text.back() == ' ' || text.back() == '\t'))
 				text.remove_suffix(1);
 			return text;
+		}
+
+		bool Usable(const VegetationClearing &clearing) {
+			return std::isfinite(clearing.Centre.X) && std::isfinite(clearing.Centre.Y) &&
+				   std::isfinite(clearing.Centre.Z) && clearing.Radius > 0.0f &&
+				   clearing.Radius <= MAXIMUM_CLEARING_RADIUS;
 		}
 	}
 
@@ -173,6 +181,33 @@ namespace engine::vegetation {
 		const size_t forgotten = held->Spheres.size();
 		store.Set(layer, VegetationClearings{});
 		return forgotten;
+	}
+
+	std::string WriteClearingText(const VegetationClearings &clearings) {
+		nlohmann::json rows = nlohmann::json::array();
+		for (const VegetationClearing &clearing : clearings.Spheres)
+			rows.push_back({clearing.Centre.X, clearing.Centre.Y, clearing.Centre.Z, clearing.Radius});
+		return rows.dump();
+	}
+
+	bool ReadClearingText(std::string_view text, VegetationClearings &out) {
+		if (text.size() > MAXIMUM_CLEARING_TEXT) return false;
+		const nlohmann::json rows = nlohmann::json::parse(text, nullptr, false);
+		if (!rows.is_array() || rows.size() > MAXIMUM_CLEARINGS) return false;
+		VegetationClearings read;
+		for (const nlohmann::json &row : rows) {
+			if (!row.is_array() || row.size() != 4) return false;
+			std::array<float, 4> numbers{};
+			for (size_t index = 0; index < numbers.size(); ++index) {
+				if (!row[index].is_number()) return false;
+				numbers[index] = static_cast<float>(row[index].get<double>());
+			}
+			const VegetationClearing clearing{{numbers[0], numbers[1], numbers[2]}, numbers[3]};
+			if (!Usable(clearing)) return false;
+			read.Spheres.push_back(clearing);
+		}
+		out = std::move(read);
+		return true;
 	}
 
 	bool IsCleared(const VegetationClearings &clearings, const Vector3 &position) {

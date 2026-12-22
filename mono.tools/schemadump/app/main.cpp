@@ -21,6 +21,7 @@
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -190,6 +191,7 @@ namespace {
 		engine::gui::RegisterGuiComponents();
 		engine::physics::RegisterPhysicsComponents();
 		engine::effects::RegisterEffectComponents();
+		engine::vegetation::RegisterVegetationComponents();
 		engine::graph::RegisterPipelineComponents();
 		engine::script::RegisterScriptComponents();
 		engine::replication::RegisterReplicationComponents();
@@ -202,6 +204,7 @@ namespace {
 		(void)engine::script::ScriptClass();
 		engine::effects::RegisterEffectClasses();
 		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 	}
 
 	std::map<uint32_t, std::string> ComponentNames() {

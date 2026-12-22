@@ -27,6 +27,7 @@
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <array>
@@ -234,6 +235,7 @@ namespace engine::examples {
 		// them.
 		effects::RegisterEffectClasses();
 		inputactions::RegisterInputActionClasses();
+		vegetation::RegisterVegetationClasses();
 
 		scene::RegisterSceneComponents();
 

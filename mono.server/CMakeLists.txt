@@ -23,6 +23,7 @@ mono_add_library(server
 		Engine::effects
 		Engine::inputactions
 		Engine::weather
+		Engine::vegetation
 
 		# L13, `shared`. The Model Context Protocol surface, opened only when
 		# `--mcp-port` asks for it.

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -94,6 +95,8 @@ namespace engine::vegetation {
 	inline constexpr size_t MAXIMUM_CLEARINGS = 1024;
 	// The widest one clearing may be.
 	inline constexpr float MAXIMUM_CLEARING_RADIUS = 256.0f;
+	// The longest text `ReadClearingText` looks at.
+	inline constexpr size_t MAXIMUM_CLEARING_TEXT = 128 * 1024;
 
 	// Where a layer's plants were removed: harvested, burnt or bulldozed. Apart
 	// from the layer, so taking a flower does not send the whole recipe again.
@@ -101,6 +104,8 @@ namespace engine::vegetation {
 	// @since v0.28
 	struct VegetationClearings {
 		std::vector<VegetationClearing> Spheres;
+
+		bool operator==(const VegetationClearings &) const = default;
 	};
 
 	// A species recipe held by the world, by its instance's name.
@@ -168,6 +173,16 @@ namespace engine::vegetation {
 	//
 	// @return How many clearings were forgotten.
 	size_t RestoreVegetation(ecs::Store &store, ecs::Entity layer);
+
+	// Clearings as text, `[[x,y,z,radius],...]`: how a saved document, a clone and
+	// an undo record carry them.
+	std::string WriteClearingText(const VegetationClearings &clearings);
+
+	// Reads that back.
+	//
+	// @return False, changing nothing, for text that is not such a list, holds a
+	//         number `ClearVegetation` refuses or more than `MAXIMUM_CLEARINGS`.
+	bool ReadClearingText(std::string_view text, VegetationClearings &out);
 
 	// Whether a root position was cleared.
 	bool IsCleared(const VegetationClearings &clearings, const core::Vector3 &position);

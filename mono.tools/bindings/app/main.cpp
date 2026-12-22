@@ -40,6 +40,7 @@
 #include <engine/script/Instances.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <algorithm>
 #include <apidump/ApiDump.hpp>
@@ -9519,6 +9520,7 @@ int main(int argc, char **argv) {
 	// what a script can name.
 	engine::effects::RegisterEffectClasses();
 	engine::inputactions::RegisterInputActionClasses();
+	engine::vegetation::RegisterVegetationClasses();
 
 	// **And the 2D tree, which a game file can carry and a script can build.**
 	// A manifest that stopped at `Part` and `Script` would leave every

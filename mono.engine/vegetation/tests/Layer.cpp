@@ -134,6 +134,43 @@ TEST_CASE("clearings swallow each other and stop at their limit", "[vegetation][
 	CHECK_FALSE(ClearVegetation(store, garden.Layer, {std::nanf(""), 0.0f, 0.0f}, 5.0f));
 	CHECK_FALSE(ClearVegetation(store, garden.Layer, {0.0f, 0.0f, 0.0f}, 0.0f));
 	CHECK_FALSE(ClearVegetation(store, store.Create(), {0.0f, 0.0f, 0.0f}, 5.0f));
+	// As a document, a clone and an undo carry them.
+	std::string text;
+	REQUIRE(store.GetProperty(garden.Layer, Name("Clearings"), &text, sizeof(text)));
+	CHECK(text == "[[10.0,0.0,0.0,40.0]]");
+	const Entity twin = store.CloneInstance(garden.Layer);
+	REQUIRE(store.Get<VegetationClearings>(twin) != nullptr);
+	CHECK(*store.Get<VegetationClearings>(twin) == *store.Get<VegetationClearings>(garden.Layer));
+	const auto set = [&](const std::string &value) {
+		return store.SetProperty(twin, Name("Clearings"), &value, sizeof(value));
+	};
+	const std::string thirds = "[[0.3333333432674408,-2.5,1e3,7],[1,2,3,0.5]]";
+	CHECK(set(thirds));
+	const VegetationClearings read = *store.Get<VegetationClearings>(twin);
+	REQUIRE(read.Spheres.size() == 2);
+	CHECK(read.Spheres[0] == VegetationClearing{{1.0f / 3.0f, -2.5f, 1000.0f}, 7.0f});
+	VegetationClearings again;
+	CHECK(ReadClearingText(WriteClearingText(read), again));
+	CHECK(again == read);
+	std::string many = "[[0,0,0,1]";
+	for (size_t index = 0; index < MAXIMUM_CLEARINGS; ++index)
+		many += ",[0,0,0,1]";
+	for (const std::string &bad :
+		 {std::string("["),
+		  std::string("{}"),
+		  std::string("[[1,2,3]]"),
+		  std::string("[[1,2,3,0]]"),
+		  std::string("[[1,2,3,257]]"),
+		  std::string("[[1e300,2,3,4]]"),
+		  std::string("[[1,2,\"3\",4]]"),
+		  many + "]",
+		  std::string(MAXIMUM_CLEARING_TEXT + 1, '[')}) {
+		CAPTURE(bad.substr(0, 40));
+		CHECK_FALSE(set(bad));
+	}
+	CHECK(*store.Get<VegetationClearings>(twin) == read);
+	CHECK(set(""));
+	CHECK(store.Get<VegetationClearings>(twin)->Spheres.empty());
 	CHECK(RestoreVegetation(store, garden.Layer) == 1);
 	CHECK(count() == 0);
 	for (size_t index = 0; index < MAXIMUM_CLEARINGS; ++index)

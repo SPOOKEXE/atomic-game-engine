@@ -58,6 +58,7 @@ mono_add_library(client
 		Engine::effects
 		Engine::inputactions
 		Engine::weather
+		Engine::vegetation
 
 		# L8, `shared`. Named because `client/src/Scene.cpp` includes
 		# `physics/Characters.hpp` and `physics/Query.hpp` and calls

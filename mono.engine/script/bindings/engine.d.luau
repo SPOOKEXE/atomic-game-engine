@@ -4792,6 +4792,53 @@ declare extern type InputActionMap extends ValueBase with
 	Value: string
 end
 
+declare extern type VegetationLayer extends Instance with
+	read Biome: string
+	write Biome: string?
+	Clearings: string
+	ClimateScale: number
+	ColdColor: Color3
+	Collide: boolean
+	Density: number
+	DetailScale: number
+	DryColor: Color3
+	Enabled: boolean
+	Fertility: number
+	FertilityVariation: number
+	GroundDistance: number
+	LapseRate: number
+	LushColor: Color3
+	read Mask: string
+	write Mask: string?
+	Moisture: number
+	MoistureVariation: number
+	MossColor: Color3
+	Season: number
+	Seed: number
+	Species: string
+	Temperature: number
+	TemperatureVariation: number
+	ViewDistance: number
+	WaterLevel: number
+	Wind: number
+end
+
+declare extern type VegetationSpecies extends Instance with
+	Recipe: string
+end
+
+declare extern type VegetationMesh extends Instance with
+end
+
+declare extern type VegetationMaterial extends Instance with
+end
+
+declare extern type VegetationPlant extends MeshPart with
+end
+
+declare extern type VegetationTrunk extends Part with
+end
+
 declare extern type GuiBase extends Instance with
 end
 
@@ -8461,6 +8508,8 @@ type CreatableInstances = {
 	Texture: Texture,
 	ProjectedDecal: ProjectedDecal,
 	InputActionMap: InputActionMap,
+	VegetationLayer: VegetationLayer,
+	VegetationSpecies: VegetationSpecies,
 	SelectionBox: SelectionBox,
 	SelectionSphere: SelectionSphere,
 	BoxHandleAdornment: BoxHandleAdornment,

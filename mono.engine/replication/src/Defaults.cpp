@@ -77,6 +77,17 @@ namespace engine::replication {
 			return false;
 		}
 
+		// The authored half of vegetation. The plants, and the log of what happened
+		// to them, are each machine's own.
+		constexpr std::string_view VEGETATION_COMPONENTS[] = {
+			"vegetation.VegetationLayer", "vegetation.VegetationClearings", "vegetation.VegetationSpecies"
+		};
+		bool PartOfVegetation(std::string_view component) {
+			for (const std::string_view named : VEGETATION_COMPONENTS)
+				if (component == named) return true;
+			return false;
+		}
+
 		bool UnderASharedPrefix(std::string_view component) {
 			for (const std::string_view prefix : SHARED_PREFIXES) {
 				if (component.starts_with(prefix)) {
@@ -278,7 +289,8 @@ namespace engine::replication {
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
 			   component == "scene.SurfaceMasks" || component == "scene.GpuBodyField" ||
 			   component == "scene.FoliageField" || component == "scene.WeatherAcceptedDefinition" ||
-			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint" ||
+			   PartOfVegetation(component);
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -318,7 +330,7 @@ namespace engine::replication {
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// What a machine derives for itself, every other machine derives too.
-		if (component == "scene.HostDerived") return true;
+		if (component == "scene.HostDerived" || component == "vegetation.VegetationRow") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted
@@ -630,7 +642,8 @@ namespace engine::replication {
 									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
 									  name == "scene.FallHeight" || name == "scene.SurfaceMaskTable";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
-									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name);
+									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name) ||
+									PartOfVegetation(name);
 				if (!shared || LocalToTheClient(name)) {
 					continue;
 				}

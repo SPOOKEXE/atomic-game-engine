@@ -41,6 +41,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -1845,6 +1846,7 @@ namespace engine::game {
 		// other document-wide registrations rather than behind a client setup
 		// path that happens to draw ribbons.
 		effects::RegisterEffectClasses();
+		vegetation::RegisterVegetationClasses();
 
 		// `InputActionMap`, which a project keeps under `ReplicatedStorage`.
 		inputactions::RegisterInputActionClasses();

@@ -29,6 +29,7 @@ mono_add_library(game
 		# fixed-step barrier and solves them once before either world publishes.
 		Engine::physics
 		Engine::weather
+		Engine::vegetation
 
 		# L7. `scene::RegisterSceneClasses` is what makes `Part` a name a
 		# document can carry. Named rather than left to a caller: a reader that

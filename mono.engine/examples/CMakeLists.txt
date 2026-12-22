@@ -37,6 +37,7 @@ mono_add_library(examples
 		# every program but the client, which registered them on its own path.
 		Engine::effects
 		Engine::inputactions
+		Engine::vegetation
 
 		# Synchronize authored colliders before startup Heartbeat when physics is prepared.
 		Engine::physics

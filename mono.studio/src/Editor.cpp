@@ -82,6 +82,7 @@
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/ui/Fonts.hpp>
 #include <engine/ui/Theme.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/weather/Clock.hpp>
 
 #include <SDL3/SDL.h>
@@ -4322,6 +4323,7 @@ namespace studio {
 		engine::physics::RegisterPhysicsSystems(systems);
 		engine::weather::RegisterWeatherClockSystem(systems);
 		engine::scene::RegisterTerrainSystem(systems);
+		engine::vegetation::RegisterVegetationSystem(systems, engine::vegetation::VegetationRole::Presented);
 		engine::game::RegisterWeatherGroundSystem(systems);
 		engine::game::RegisterPhysicalParticleSystem(systems);
 

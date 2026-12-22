@@ -4454,6 +4454,51 @@ declare interface InputActionMap extends ValueBase {
 	Value: string;
 }
 
+declare interface VegetationLayer extends Instance {
+	Biome: string;
+	Clearings: string;
+	ClimateScale: number;
+	ColdColor: Color3;
+	Collide: boolean;
+	Density: number;
+	DetailScale: number;
+	DryColor: Color3;
+	Enabled: boolean;
+	Fertility: number;
+	FertilityVariation: number;
+	GroundDistance: number;
+	LapseRate: number;
+	LushColor: Color3;
+	Mask: string;
+	Moisture: number;
+	MoistureVariation: number;
+	MossColor: Color3;
+	Season: number;
+	Seed: number;
+	Species: string;
+	Temperature: number;
+	TemperatureVariation: number;
+	ViewDistance: number;
+	WaterLevel: number;
+	Wind: number;
+}
+
+declare interface VegetationSpecies extends Instance {
+	Recipe: string;
+}
+
+declare interface VegetationMesh extends Instance {
+}
+
+declare interface VegetationMaterial extends Instance {
+}
+
+declare interface VegetationPlant extends MeshPart {
+}
+
+declare interface VegetationTrunk extends Part {
+}
+
 declare interface GuiBase extends Instance {
 }
 
@@ -7740,6 +7785,8 @@ declare const Instance: {
 		(className: "Texture", parent?: Instance): Texture;
 		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
 		(className: "InputActionMap", parent?: Instance): InputActionMap;
+		(className: "VegetationLayer", parent?: Instance): VegetationLayer;
+		(className: "VegetationSpecies", parent?: Instance): VegetationSpecies;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;

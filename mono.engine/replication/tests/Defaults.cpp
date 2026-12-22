@@ -249,6 +249,12 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.SurfaceWetnessReading"));
 	CHECK_FALSE(LocalToTheClient("scene.SurfaceWetness"));
 
+	// A layer of plants crosses as its recipe and each machine grows its own.
+	for (const char *authored :
+		 {"vegetation.VegetationLayer", "vegetation.VegetationClearings", "vegetation.VegetationSpecies"})
+		CHECK_FALSE(LocalToTheClient(authored));
+	CHECK(LocalToTheClient("vegetation.VegetationRow"));
+
 	// **The interface half of the same rule, and `gui.Canvas` is the row that
 	// was missing from it.** `gui::Layout` writes the canvas rectangle and
 	// `gui.Resolved` in one block, off the same local viewport; only one of the
