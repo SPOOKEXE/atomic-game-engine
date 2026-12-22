@@ -129,6 +129,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - SPIR-V to MSL is `Engine::msl`. Do not move it here: a build tool calls it too.
 - Authored shaders are fragment stage only. A vertex stage would bind authors to
   the private instance layout.
+- A module from a game or a content origin passes `src/resources/ShaderAdmission.hpp`
+  before SDL sees it: `AdmitShaderModule` for words this process did not compile, and
+  `ReachesOnlyItsSlots` with the counts the pipeline declares. A driver checks neither.
 
 ## Mirrors and surfaces
 

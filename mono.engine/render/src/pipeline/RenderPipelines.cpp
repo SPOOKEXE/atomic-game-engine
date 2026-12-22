@@ -14,6 +14,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 
@@ -1732,6 +1733,8 @@ namespace engine::render {
 			if (shader == nullptr) ENGINE_ERROR("shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
 		};
+		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = SURFACE_FRAGMENT_SAMPLERS, .Uniforms = 3}))
+			return false;
 		SDL_GPUShader *fragment = create(spirv);
 		if (fragment == nullptr) return false;
 
@@ -1749,6 +1752,14 @@ namespace engine::render {
 			// The full-format stages also read the post-skin stage's rows.
 			constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
 			for (size_t stage = 0; stage < variant.Vertex.size(); ++stage) {
+				if (!ReachesOnlyItsSlots(
+						name.Text(),
+						vertexWords[stage],
+						{.ReadBuffers = STORAGE[stage], .Uniforms = UNIFORMS[stage]}
+					)) {
+					ReleaseVariant(variant);
+					return false;
+				}
 				SDL_GPUShaderCreateInfo info{};
 				info.code = reinterpret_cast<const Uint8 *>(vertexWords[stage].data());
 				info.code_size = vertexWords[stage].size() * sizeof(uint32_t);
@@ -1991,7 +2002,11 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::GraphShaderCode(
-		const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+		const graph::Node &node,
+		ShaderStage stage,
+		const ShaderSlots &slots,
+		std::vector<uint8_t> &bytes,
+		std::string &entryPoint
 	) const {
 		bytes.clear();
 		entryPoint = Binary.EntryPoint;
@@ -2014,27 +2029,24 @@ namespace engine::render {
 			if (const auto held = GraphShaders.find(std::string(shaderName)); held != GraphShaders.end()) {
 				for (const GraphShaderModule &module : held->second) {
 					if (module.Stage != stage) continue;
+					std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
+					std::memcpy(words.data(), module.SpirV.data(), words.size() * sizeof(uint32_t));
+					if (!ReachesOnlyItsSlots(shaderName, words, slots)) return false;
 					if (Binary.Form == resources::ShaderForm::Msl) {
-						if (!module.Msl.empty()) {
-							bytes = module.Msl;
-						} else {
-							std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
-							std::memcpy(words.data(), module.SpirV.data(), words.size() * sizeof(uint32_t));
-							msl::Translation translated = msl::Translate(words);
-							if (translated.Failed) {
-								ENGINE_WARN(
-									"graph shader '{}' cannot be translated to MSL: {}",
-									shaderName,
-									translated.Error
-								);
-								return false;
-							}
-							bytes.assign(translated.Source.begin(), translated.Source.end());
+						msl::Translation translated = msl::Translate(words);
+						if (translated.Failed) {
+							ENGINE_WARN(
+								"graph shader '{}' cannot be translated to MSL: {}",
+								shaderName,
+								translated.Error
+							);
+							return false;
 						}
+						bytes.assign(translated.Source.begin(), translated.Source.end());
 					} else {
 						bytes = module.SpirV;
+						entryPoint = module.EntryPoint;
 					}
-					if (!module.EntryPoint.empty()) entryPoint = module.EntryPoint;
 					return !bytes.empty();
 				}
 				ENGINE_WARN(
@@ -2060,6 +2072,7 @@ namespace engine::render {
 			ENGINE_WARN("shader for '{}': {}", node.Name.Text(), compiled.Error);
 			return false;
 		}
+		if (!ReachesOnlyItsSlots(node.Name.Text(), compiled.SpirV, slots)) return false;
 
 		if (Binary.Form == resources::ShaderForm::Msl) {
 			msl::Translation translated = msl::Translate(compiled.SpirV);
@@ -2104,7 +2117,9 @@ namespace engine::render {
 		std::vector<uint8_t> bytes;
 		std::string entryPoint;
 		SDL_GPUShader *fragment = nullptr;
-		if (GraphShaderCode(node, ShaderStage::Fragment, bytes, entryPoint)) {
+		if (GraphShaderCode(
+				node, ShaderStage::Fragment, {.Samplers = samplers, .Uniforms = 1}, bytes, entryPoint
+			)) {
 			SDL_GPUShaderCreateInfo shader{};
 			shader.code = bytes.data();
 			shader.code_size = bytes.size();
@@ -2175,7 +2190,8 @@ namespace engine::render {
 		std::vector<uint8_t> bytes;
 		std::string entryPoint;
 		SDL_GPUComputePipeline *built = nullptr;
-		if (GraphShaderCode(node, ShaderStage::Compute, bytes, entryPoint)) {
+		const ShaderSlots slots{samplers, readStorage, storage, uniforms};
+		if (GraphShaderCode(node, ShaderStage::Compute, slots, bytes, entryPoint)) {
 			SDL_GPUComputePipelineCreateInfo info{};
 			info.code = bytes.data();
 			info.code_size = bytes.size();
@@ -2294,16 +2310,22 @@ namespace engine::render {
 					return held.Stage == module.Stage;
 				}))
 				continue;
+			// Only the SPIR-V is taken. It can be checked, and a Metal device gets
+			// the engine's own translation of it: Metal source from an asset is
+			// text nothing here can vouch for.
 			for (const assets::ShaderPayload &payload : variant.Payloads) {
+				if (payload.Backend != "spirv") continue;
 				const auto *first = reinterpret_cast<const uint8_t *>(payload.Bytes.data());
-				if (payload.Backend == "spirv") {
-					module.SpirV.assign(first, first + payload.Bytes.size());
-					module.EntryPoint = payload.EntryPoint;
-				} else if (payload.Backend == "msl") {
-					module.Msl.assign(first, first + payload.Bytes.size());
-				}
+				module.SpirV.assign(first, first + payload.Bytes.size());
+				module.EntryPoint = payload.EntryPoint;
 			}
 			if (module.SpirV.empty() || module.SpirV.size() % sizeof(uint32_t) != 0) continue;
+			std::vector<uint32_t> words(module.SpirV.size() / sizeof(uint32_t));
+			std::memcpy(words.data(), module.SpirV.data(), module.SpirV.size());
+			if (const auto refused = AdmitShaderModule(words, module.Stage, module.EntryPoint)) {
+				failure = *refused;
+				return false;
+			}
 			modules.push_back(std::move(module));
 		}
 		if (modules.empty()) {

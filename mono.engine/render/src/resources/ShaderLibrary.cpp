@@ -1,4 +1,5 @@
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
@@ -269,6 +270,8 @@ namespace engine::render {
 		candidate.SpirV.reserve(payload->Bytes.size() / 4);
 		while (reader.Remaining() != 0)
 			candidate.SpirV.push_back(reader.ReadUInt32());
+		if (const auto error = AdmitShaderModule(candidate.SpirV, ShaderStage::Fragment, "main"))
+			return error;
 		if (const auto error = AdmitCookedMaterialInterface(candidate.SpirV)) return error;
 		candidate.Capabilities = InspectShaderCapabilities(candidate.SpirV);
 		candidate.CodeHash = assets::Hasher::Of(std::as_bytes(std::span(candidate.SpirV)));

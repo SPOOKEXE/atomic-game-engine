@@ -13,11 +13,14 @@
 #include "resources/BakeShader.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "resources/TextureBand.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/Resample.hpp>
+#include <engine/assets/TextureSequence.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -74,7 +77,6 @@
 #include <iterator>
 #include <limits>
 #include <optional>
-#include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
 #include <string>
 #include <tuple>
@@ -685,14 +687,9 @@ namespace engine::render {
 		}
 
 		bool ValidCapturedLensProgram(std::span<const uint32_t> words) {
-			spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_0);
-			if (!validator.Validate(words.data(), words.size())) return false;
+			if (AdmitShaderModule(words, ShaderStage::Fragment, "main")) return false;
 			try {
 				spirv_cross::Compiler module(words.data(), words.size());
-				const auto entries = module.get_entry_points_and_stages();
-				if (entries.size() != 1 || entries[0].execution_model != spv::ExecutionModelFragment ||
-					entries[0].name != "main")
-					return false;
 				const auto resources = module.get_shader_resources();
 				if (!resources.storage_buffers.empty() || !resources.storage_images.empty() ||
 					!resources.subpass_inputs.empty() || !resources.atomic_counters.empty() ||
@@ -861,6 +858,7 @@ namespace engine::render {
 
 	TargetPipeline Renderer::Impl::CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv) {
 		ENGINE_PROFILE_CAT("lens pipeline create", core::ProfileCategory::Render);
+		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = 2, .Uniforms = 1})) return {};
 		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
 		std::string translated;
 		if (toMsl) {
@@ -949,6 +947,8 @@ namespace engine::render {
 			uint32_t samplers,
 			uint32_t uniforms
 		) {
+			if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = samplers, .Uniforms = uniforms}))
+				return nullptr;
 			std::string translated;
 			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
 			if (toMsl) {
@@ -986,7 +986,11 @@ namespace engine::render {
 			std::span<const uint32_t> spirv,
 			uint32_t samplers
 		) {
-			if (spirv.empty()) return nullptr;
+			if (spirv.empty() ||
+				!ReachesOnlyItsSlots(
+					name.Text(), spirv, {.Samplers = samplers, .WriteTextures = 1, .Uniforms = 1}
+				))
+				return nullptr;
 			std::string translated;
 			const bool toMsl = binary.Form == resources::ShaderForm::Msl;
 			if (toMsl) {
@@ -1328,6 +1332,10 @@ namespace engine::render {
 			std::ranges::equal(held->second.Images, images) && (held->second.Compute != nullptr) == compute)
 			return true;
 		if (images.size() > scene::MAX_PASS_IMAGES) return false;
+		if (!ReachesOnlyItsSlots(
+				name.Text(), spirv, {.Samplers = 10, .WriteTextures = compute ? 1u : 0u, .Uniforms = 1}
+			))
+			return false;
 		std::string translated;
 		const bool toMsl = State->Binary.Form == resources::ShaderForm::Msl;
 		if (toMsl) {
@@ -1431,6 +1439,7 @@ namespace engine::render {
 		if (held != State->PostProcessPipelines.end() && held->second.Shader == name &&
 			held->second.CodeHash == hash)
 			return true;
+		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = 1})) return false;
 
 		const bool toMsl = State->Binary.Form == resources::ShaderForm::Msl;
 		std::string translated;

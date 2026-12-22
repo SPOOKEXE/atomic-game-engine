@@ -2,6 +2,7 @@
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/Primitives.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 
 #include <engine/core/Log.hpp>
@@ -546,6 +547,9 @@ namespace engine::render {
 		if (!name.IsValid() || spirv.empty() || Device == nullptr || Pipeline == nullptr) {
 			return false;
 		}
+
+		// Checked against the counts the shader object declares below.
+		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = 1, .Uniforms = 1})) return false;
 
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
 		const ShaderBinary binary = ShaderBinaryFor(gpu);

@@ -2,6 +2,7 @@
 #include "RendererState.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderAdmission.hpp"
 
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Log.hpp>
@@ -29,6 +30,8 @@ namespace engine::render {
 		const auto hash = assets::Hasher::Of(std::as_bytes(spirv));
 		auto &held = BakePipelines[ShaderVariantKey(name, owner)];
 		if (held.Pipeline != nullptr && held.CodeHash == hash) return true;
+		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = SURFACE_FRAGMENT_SAMPLERS, .Uniforms = 3}))
+			return false;
 		SDL_GPUShaderCreateInfo info{};
 		info.code = reinterpret_cast<const Uint8 *>(spirv.data());
 		info.code_size = spirv.size() * sizeof(uint32_t);

@@ -37,6 +37,7 @@
 #include "resources/InstanceResidency.hpp"
 #include "resources/LodSelection.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
 #include "resources/TextureDraw.hpp"
@@ -1384,7 +1385,6 @@ namespace engine::render {
 			ShaderStage Stage = ShaderStage::Fragment;
 			std::string EntryPoint;
 			std::vector<uint8_t> SpirV;
-			std::vector<uint8_t> Msl;
 		};
 		std::unordered_map<std::string, std::vector<GraphShaderModule>> GraphShaders;
 
@@ -1393,7 +1393,11 @@ namespace engine::render {
 		void ReleaseGraphPipelines();
 
 		bool GraphShaderCode(
-			const graph::Node &node, ShaderStage stage, std::vector<uint8_t> &bytes, std::string &entryPoint
+			const graph::Node &node,
+			ShaderStage stage,
+			const ShaderSlots &slots,
+			std::vector<uint8_t> &bytes,
+			std::string &entryPoint
 		) const;
 		SDL_GPUGraphicsPipeline *GraphRasterFor(
 			const InstalledPipeline &pipeline,
