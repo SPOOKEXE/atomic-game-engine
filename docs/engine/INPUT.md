@@ -1,7 +1,8 @@
 # Input
 
 How a key, a click or a mouse move gets from the OS to a GUI element and to a
-script, in the shipped client and in a Studio viewport.
+script, in the shipped client and in a Studio viewport. Named actions, bindings and
+contexts are in [INPUT_ACTIONS.md](INPUT_ACTIONS.md).
 
 ## The path
 
@@ -43,6 +44,10 @@ script, in the shipped client and in a Studio viewport.
      GuiButton.Activated, MouseEnter ...                    UserInputService.InputBegan / Ended,
                                                             InputChanged, bound actions
 ```
+
+`Client::WriteInput` and `Editor::DrivePlayer` end with
+`inputactions::FeedInputActions`, which gives the same frame's input to the
+world's named actions.
 
 ## Rules
 
