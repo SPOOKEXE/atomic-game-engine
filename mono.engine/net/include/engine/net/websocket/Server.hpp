@@ -12,61 +12,70 @@
 // @tier L11 · shared
 
 #include <engine/net/Endpoint.hpp>
+#include <engine/net/websocket/Connection.hpp>
 
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace engine::net::websocket {
 
-	// Stable identity for one accepted peer.
-	using ConnectionId = uint64_t;
-
-	// Resource limits for a WebSocket listener.
+	// How a WebSocket listener is bounded and whom it answers.
 	struct ServerSettings {
-		// The maximum number of handshaken and handshaking peers together.
+		// The maximum number of handshaken and handshaking peers together. A
+		// peer past it is dropped at accept.
 		size_t MaximumConnections = 10000;
 
-		// Maximum payload in one data frame.
-		size_t MaximumFrameBytes = 1024u * 1024u;
+		// The bounds each peer is held to.
+		ConnectionLimits Limits;
 
-		// Number of Asio worker threads. One keeps callback order deterministic.
-		size_t WorkerThreads = 1;
+		// Browser origins that may connect, `https://example.com`, or `*` for
+		// any. A request naming another origin gets a 403. A peer that names
+		// none is not a browser and is let through: without this rule any web
+		// page could drive a listener on the visitor's own machine.
+		std::vector<std::string> Origins;
 	};
 
-	// Events delivered in connection order by the server worker.
-	struct Callbacks {
-		// Connection, frame, and disconnection handlers.
-		//@{
-		std::function<void(ConnectionId)> Open;
-		std::function<void(ConnectionId, std::span<const std::byte>, bool)> Message;
-		std::function<void(ConnectionId)> Close;
-		//@}
-	};
-
-	// Owns a running asynchronous WebSocket listener.
+	// Owns a running asynchronous WebSocket listener. Destroying it closes every
+	// connection and joins the worker.
 	class Server {
 	  public:
 		virtual ~Server() = default;
 
 		// Returns the bound local endpoint.
 		virtual Endpoint Local() const = 0;
-		// Reports whether the listener remains open.
-		virtual bool Open() const = 0;
+
 		// Returns the current peer count.
 		virtual size_t Connections() const = 0;
 
-		// Queues one server-to-client frame without blocking the caller.
-		virtual bool
+		// Queues one message without blocking the caller. Safe from any thread.
+		virtual SendResult
 		Send(ConnectionId connection, std::span<const std::byte> payload, bool binary = false) = 0;
 
-		// Closes a peer asynchronously. Repeated calls are harmless.
-		virtual void Close(ConnectionId connection) = 0;
+		// Starts the close handshake with a peer. Repeated calls are harmless.
+		//
+		// @param connection The peer.
+		// @param code The code to send.
+		// @param reason The reason, cut to `MAXIMUM_CLOSE_REASON_BYTES`.
+		virtual void
+		Close(ConnectionId connection, uint16_t code = close::NORMAL, std::string_view reason = {}) = 0;
 	};
 
-	// Starts a listener on `port`, returning null when setup fails.
-	std::unique_ptr<Server> Listen(uint16_t port, Callbacks callbacks, const ServerSettings &settings = {});
+	// Starts a listener.
+	//
+	// @param local The address and port to bind. Port zero takes a free one.
+	// @param callbacks What to call on the worker thread.
+	// @param settings The bounds and the admitted origins.
+	// @param[out] error Why it failed. Optional.
+	// @return The listener, or null when the address cannot be bound.
+	std::unique_ptr<Server> Listen(
+		const Endpoint &local,
+		Callbacks callbacks,
+		const ServerSettings &settings = {},
+		std::string *error = nullptr
+	);
 }
