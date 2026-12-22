@@ -1306,7 +1306,9 @@ namespace engine::render {
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
 							   : Impl::ParticlePreparation{};
 			const Impl::GpuParticleFieldPreparation fieldPrepared =
-				effectsVisible ? State->PrepareGpuParticleFields(source, Live.Command, Live.TimingSlot)
+				effectsVisible ? State->PrepareGpuParticleFields(
+									 source, Owner.CurrentLighting(), Live.Command, Live.TimingSlot
+								 )
 							   : Impl::GpuParticleFieldPreparation{};
 			Prepared.ParticleCount = prepared.Count + fieldPrepared.Count;
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;

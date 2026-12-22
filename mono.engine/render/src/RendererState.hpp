@@ -2267,12 +2267,19 @@ namespace engine::render {
 			uint32_t Dispatches = 0;
 			uint32_t Count = 0;
 		};
-		GpuParticleFieldPreparation
-		PrepareGpuParticleFields(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
+		// `lighting` is what this view is drawn in, which `View::Lighting` holds only for a view that
+		// overrides it: the client gives its own to `SetLighting`.
+		GpuParticleFieldPreparation PrepareGpuParticleFields(
+			const View &view,
+			const scene::WorldLighting &lighting,
+			SDL_GPUCommandBuffer *command,
+			uint32_t timingSlot
+		);
 		// Refreshes a weather population's precipitation map and describes it. False while the
 		// weather's field is not on the device.
 		bool PrepareLocalPrecipitation(
 			const View &view,
+			const scene::Environment &environment,
 			const GpuParticleFieldView &source,
 			SDL_GPUCommandBuffer *command,
 			GpuParticleFieldWorld &state,
@@ -2281,6 +2288,7 @@ namespace engine::render {
 		);
 		GpuParticleFieldPreparation PrepareGpuParticleField(
 			const View &view,
+			const scene::WorldLighting &lighting,
 			const GpuParticleFieldView &source,
 			bool weather,
 			SDL_GPUCommandBuffer *command,
