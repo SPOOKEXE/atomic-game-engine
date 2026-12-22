@@ -40,6 +40,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace engine::ecs {
@@ -206,15 +207,31 @@ namespace engine::scene {
 		size_t Refused = 0;
 	};
 
+	// The paint instances had before an edit, for whoever undoes it. One history
+	// handed to many edits keeps what was there before the first.
+	struct MaskHistory {
+		struct Row {
+			ecs::Entity Holder;
+			// Nothing for an instance that wore no masks.
+			std::optional<SurfaceMasks> Before;
+		};
+		std::vector<Row> Rows;
+
+		// Remembers an instance's paint, unless it already does.
+		void Keep(const ecs::Store &store, ecs::Entity holder);
+	};
+
 	// Presses a brush at every stamp, as one edit.
 	//
 	// @param surfaces The parts painted, or empty for every part in Workspace
 	//                 the brush reaches. A terrain chunk stands for the terrain.
+	// @param history  Told of every instance about to be painted, when given.
 	MaskEdit PaintSurfaces(
 		ecs::Store &store,
 		const MaskBrush &brush,
 		std::span<const MaskStamp> stamps,
-		std::span<const ecs::Entity> surfaces = {}
+		std::span<const ecs::Entity> surfaces = {},
+		MaskHistory *history = nullptr
 	);
 
 	// Gives every cell of a part one weight.
@@ -239,6 +256,14 @@ namespace engine::scene {
 	// @return False for an instance that cannot be painted, a size outside the
 	//         limits, or paint that would not fit.
 	bool SetMaskCellSize(ecs::Store &store, ecs::Entity surface, float cellSize);
+
+	// The text that turns `before` into `after` when it is written to an
+	// instance's `SurfaceMasks` property. Null is an unpainted instance.
+	//
+	// It names only the tiles that differ, so a stroke over a large terrain is a
+	// small undo record, and strokes two people make at once on different tiles
+	// both stand. Paint laid on another grid is given whole.
+	std::string SurfaceMaskPatch(const SurfaceMasks *before, const SurfaceMasks *after);
 
 	// Whether an instance can be painted: a `BasePart`, or `Workspace.Terrain`.
 	bool CanWearMasks(const ecs::Store &store, ecs::Entity instance);

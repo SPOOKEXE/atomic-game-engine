@@ -5,6 +5,8 @@
 
 #include <engine/scene/SurfaceMasks.hpp>
 
+#include <string>
+
 namespace engine::core {
 	class ByteReader;
 	class ByteWriter;
@@ -17,14 +19,33 @@ namespace engine::scene::detail {
 	// Whether a name can be a mask's: valid, and not longer than that.
 	bool IsMaskName(const core::Name &mask);
 
-	// @param revisions Writes each layer's revision. A file leaves them out, so
-	//                  the same paint is the same bytes.
-	void WriteSurfaceMasks(core::ByteWriter &writer, const SurfaceMasks &masks, bool revisions);
+	// Who the bytes are for.
+	enum class MaskForm : uint8_t {
+		// A document. It has no revisions, so the same paint is the same bytes.
+		File,
+		// Another process, which has to see what changed.
+		Peer,
+		// The changed tiles of one edit, where a bare tile is one to take away.
+		Patch,
+	};
 
-	// Reads what `WriteSurfaceMasks` wrote with the same `revisions`.
+	void WriteSurfaceMasks(core::ByteWriter &writer, const SurfaceMasks &masks, MaskForm form);
+
+	// Reads what `WriteSurfaceMasks` wrote in the same form.
 	//
 	// @return False for bytes no writer makes, with `out` unpainted.
-	bool ReadSurfaceMasks(core::ByteReader &reader, SurfaceMasks &out, bool revisions);
+	bool ReadSurfaceMasks(core::ByteReader &reader, SurfaceMasks &out, MaskForm form);
+
+	// The text of the `SurfaceMasks` property: all of an instance's paint, or the
+	// tiles of a patch.
+	std::string SaveMasks(const SurfaceMasks &masks);
+	std::string SavePatch(const SurfaceMasks &patch);
+
+	// Puts the tiles of a patch on an instance.
+	//
+	// @return False, with nothing changed on the instance, when its paint is on
+	//         another grid or would not fit.
+	bool ApplyMaskPatch(ecs::Store &store, ecs::Entity instance, const SurfaceMasks &patch);
 
 	void WriteSurfaceMaskRows(core::ByteWriter &writer, const SurfaceMaskTable &table);
 	bool ReadSurfaceMaskRows(core::ByteReader &reader, SurfaceMaskTable &out);

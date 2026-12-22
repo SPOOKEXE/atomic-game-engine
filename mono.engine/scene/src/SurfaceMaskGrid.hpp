@@ -284,6 +284,13 @@ namespace engine::scene::detail {
 	// the instance carries as many as it may.
 	SurfaceMaskLayer *LayerForWriting(SurfaceMasks &masks, const core::Name &mask);
 
+	// The tiles of every layer together.
+	size_t TilesOf(const SurfaceMasks &masks);
+
+	// Writes an instance's masks, or takes the row away when nothing is left that
+	// the defaults do not say.
+	void StoreMasks(ecs::Store &store, ecs::Entity holder, SurfaceMasks masks);
+
 	// The next value of `SurfaceMaskTable::NextRevision`, taken.
 	uint64_t TakeMaskRevision(ecs::Store &store);
 }

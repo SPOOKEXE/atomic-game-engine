@@ -25,6 +25,8 @@ namespace engine::scene {
 
 		constexpr std::string_view PAINT_PREFIX = "surface-masks:";
 		constexpr std::string_view PACKED_PAINT_PREFIX = "surface-masks-zstd:";
+		constexpr std::string_view PATCH_PREFIX = "surface-mask-patch:";
+		constexpr std::string_view PACKED_PATCH_PREFIX = "surface-mask-patch-zstd:";
 		constexpr std::string_view COLOURS_PREFIX = "surface-mask-colours:";
 		constexpr std::string_view PACKED_COLOURS_PREFIX = "surface-mask-colours-zstd:";
 		// The most bytes the paint of one instance is: a varying key, a mark and
@@ -36,12 +38,12 @@ namespace engine::scene {
 		void WriteMaskRows(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *rows = static_cast<const SurfaceMasks *>(source);
 			for (size_t index = 0; index < count; index++)
-				detail::WriteSurfaceMasks(writer, rows[index], true);
+				detail::WriteSurfaceMasks(writer, rows[index], detail::MaskForm::Peer);
 		}
 		void ReadMaskRows(core::ByteReader &reader, void *destination, size_t count) {
 			auto *rows = static_cast<SurfaceMasks *>(destination);
 			for (size_t index = 0; index < count; index++)
-				if (!detail::ReadSurfaceMasks(reader, rows[index], true)) reader.Fail();
+				if (!detail::ReadSurfaceMasks(reader, rows[index], detail::MaskForm::Peer)) reader.Fail();
 		}
 		void WriteTables(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *tables = static_cast<const SurfaceMaskTable *>(source);
@@ -69,6 +71,20 @@ namespace engine::scene {
 			return property;
 		}
 
+		// Reads the paint in a saved text of either kind.
+		bool ReadPaint(
+			const std::string &text,
+			std::string_view prefix,
+			std::string_view packed,
+			detail::MaskForm form,
+			SurfaceMasks &masks
+		) {
+			std::vector<std::byte> bytes;
+			if (!detail::DecodeSavedBlob(text, prefix, packed, PAINT_LIMIT, bytes)) return false;
+			core::ByteReader reader(bytes);
+			return detail::ReadSurfaceMasks(reader, masks, form) && reader.Remaining() == 0;
+		}
+
 		// Puts saved paint on an instance. A layer that is what was there keeps its
 		// revision, so undoing one mask's stroke reports no other mask as changed.
 		bool RestorePaint(ecs::Store &store, ecs::Entity instance, const std::string &text) {
@@ -78,12 +94,12 @@ namespace engine::scene {
 				if (held != nullptr) store.Remove<SurfaceMasks>(instance);
 				return true;
 			}
-			std::vector<std::byte> bytes;
-			if (!detail::DecodeSavedBlob(text, PAINT_PREFIX, PACKED_PAINT_PREFIX, PAINT_LIMIT, bytes))
-				return false;
-			core::ByteReader reader(bytes);
 			SurfaceMasks masks;
-			if (!detail::ReadSurfaceMasks(reader, masks, false) || reader.Remaining() != 0) return false;
+			if (text.starts_with(PATCH_PREFIX) || text.starts_with(PACKED_PATCH_PREFIX))
+				return ReadPaint(text, PATCH_PREFIX, PACKED_PATCH_PREFIX, detail::MaskForm::Patch, masks) &&
+					   detail::ApplyMaskPatch(store, instance, masks);
+			if (!ReadPaint(text, PAINT_PREFIX, PACKED_PAINT_PREFIX, detail::MaskForm::File, masks))
+				return false;
 			const bool sameGrid =
 				held != nullptr && held->CellSize == masks.CellSize && held->PaintedSize == masks.PaintedSize;
 			for (SurfaceMaskLayer &layer : masks.Layers) {
@@ -103,11 +119,8 @@ namespace engine::scene {
 			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) {
 				std::string &text = *static_cast<std::string *>(out);
 				text.clear();
-				if (const SurfaceMasks *masks = store.Get<SurfaceMasks>(instance)) {
-					core::ByteWriter writer;
-					detail::WriteSurfaceMasks(writer, *masks, false);
-					text = detail::EncodeSavedBlob(PACKED_PAINT_PREFIX, writer.Bytes());
-				}
+				if (const SurfaceMasks *masks = store.Get<SurfaceMasks>(instance))
+					text = detail::SaveMasks(*masks);
 				return true;
 			};
 			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) {
@@ -205,6 +218,20 @@ namespace engine::scene {
 			 "The world's surface mask names and colours as saved text, for documents; scripts use "
 			 "MaskService."},
 		};
+	}
+
+	namespace detail {
+		std::string SaveMasks(const SurfaceMasks &masks) {
+			core::ByteWriter writer;
+			WriteSurfaceMasks(writer, masks, MaskForm::File);
+			return EncodeSavedBlob(PACKED_PAINT_PREFIX, writer.Bytes());
+		}
+
+		std::string SavePatch(const SurfaceMasks &patch) {
+			core::ByteWriter writer;
+			WriteSurfaceMasks(writer, patch, MaskForm::Patch);
+			return EncodeSavedBlob(PACKED_PATCH_PREFIX, writer.Bytes());
+		}
 	}
 
 	void RegisterSurfaceMaskComponents() {

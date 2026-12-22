@@ -15,6 +15,27 @@
 #include <numbers>
 
 namespace engine::scene {
+	namespace detail {
+		size_t TilesOf(const SurfaceMasks &masks) {
+			size_t tiles = 0;
+			for (const SurfaceMaskLayer &layer : masks.Layers)
+				tiles += layer.Keys.size();
+			return tiles;
+		}
+
+		void StoreMasks(ecs::Store &store, ecs::Entity holder, SurfaceMasks masks) {
+			if (masks.Layers.empty() && masks.CellSize == DEFAULT_MASK_CELL_SIZE) {
+				store.Remove<SurfaceMasks>(holder);
+				return;
+			}
+			if (SurfaceMasks *held = store.GetMutable<SurfaceMasks>(holder)) {
+				*held = std::move(masks);
+			} else {
+				store.Set(holder, masks);
+			}
+		}
+	}
+
 	namespace {
 		// How far past sideways a triangle still counts as facing the brush, as
 		// the cosine: just under a right angle, so the walls of a block whose top
@@ -56,13 +77,6 @@ namespace engine::scene {
 			const core::Vector3 change = (bounds->HalfExtent * 2.0f - masks.PaintedSize).Abs();
 			const core::Vector3 slack = masks.PaintedSize * 1e-3f;
 			return change.X > slack.X || change.Y > slack.Y || change.Z > slack.Z;
-		}
-
-		size_t TilesOf(const SurfaceMasks &masks) {
-			size_t tiles = 0;
-			for (const SurfaceMaskLayer &layer : masks.Layers)
-				tiles += layer.Keys.size();
-			return tiles;
 		}
 
 		enum class Merge : uint8_t { Changed, Same, Refused };
@@ -120,7 +134,8 @@ namespace engine::scene {
 				fresh++;
 			}
 			if (!changed) return Merge::Same;
-			if (TilesOf(masks) - before + merged.Keys.size() > MAXIMUM_MASK_TILES) return Merge::Refused;
+			if (detail::TilesOf(masks) - before + merged.Keys.size() > MAXIMUM_MASK_TILES)
+				return Merge::Refused;
 
 			if (merged.Keys.empty()) {
 				std::erase_if(masks.Layers, [&](const SurfaceMaskLayer &layer) {
@@ -132,20 +147,6 @@ namespace engine::scene {
 			if (into == nullptr) return Merge::Refused;
 			*into = std::move(merged);
 			return Merge::Changed;
-		}
-
-		// Writes an instance's masks, or takes the row away when nothing is left
-		// that the defaults do not say.
-		void StoreMasks(ecs::Store &store, ecs::Entity holder, SurfaceMasks masks) {
-			if (masks.Layers.empty() && masks.CellSize == DEFAULT_MASK_CELL_SIZE) {
-				store.Remove<SurfaceMasks>(holder);
-				return;
-			}
-			if (SurfaceMasks *held = store.GetMutable<SurfaceMasks>(holder)) {
-				*held = std::move(masks);
-			} else {
-				store.Set(holder, masks);
-			}
 		}
 
 		// The weight a tile's cell has in paint laid over another size or cell.
@@ -291,7 +292,7 @@ namespace engine::scene {
 				edit.Refused++;
 				return;
 			case Merge::Changed:
-				StoreMasks(store, holder, std::move(masks));
+				detail::StoreMasks(store, holder, std::move(masks));
 				edit.Surfaces++;
 				return;
 			}
@@ -451,11 +452,18 @@ namespace engine::scene {
 		}
 	}
 
+	void MaskHistory::Keep(const ecs::Store &store, ecs::Entity holder) {
+		if (std::ranges::find(Rows, holder, &Row::Holder) != Rows.end()) return;
+		const SurfaceMasks *held = store.Get<SurfaceMasks>(holder);
+		Rows.push_back({holder, held != nullptr ? std::optional(*held) : std::nullopt});
+	}
+
 	MaskEdit PaintSurfaces(
 		ecs::Store &store,
 		const MaskBrush &brush,
 		std::span<const MaskStamp> stamps,
-		std::span<const ecs::Entity> surfaces
+		std::span<const ecs::Entity> surfaces,
+		MaskHistory *history
 	) {
 		ENGINE_PROFILE("paint surfaces");
 		MaskEdit edit;
@@ -526,6 +534,7 @@ namespace engine::scene {
 			if (refused) {
 				edit.Refused++;
 			} else if (masks) {
+				if (history != nullptr) history->Keep(store, holder);
 				Commit(store, holder, std::move(*masks), brush.Mask, scratch, brush.Mode, edit);
 			}
 		}
@@ -617,7 +626,7 @@ namespace engine::scene {
 		std::erase_if(masks.Layers, [&](const SurfaceMaskLayer &layer) {
 			return !mask.IsValid() || layer.Mask == mask;
 		});
-		StoreMasks(store, holder, std::move(masks));
+		detail::StoreMasks(store, holder, std::move(masks));
 		return true;
 	}
 
@@ -631,14 +640,14 @@ namespace engine::scene {
 			SurfaceMasks masks = Unpainted(store, holder);
 			masks.CellSize = cellSize;
 			if (held != nullptr || cellSize != DEFAULT_MASK_CELL_SIZE)
-				StoreMasks(store, holder, std::move(masks));
+				detail::StoreMasks(store, holder, std::move(masks));
 			return true;
 		}
 		if (held->CellSize == cellSize) return true;
 		const core::Vector3 size = Unpainted(store, holder).PaintedSize;
 		std::optional<SurfaceMasks> next = LaidAnew(*held, cellSize, size, detail::TakeMaskRevision(store));
 		if (!next) return false;
-		StoreMasks(store, holder, std::move(*next));
+		detail::StoreMasks(store, holder, std::move(*next));
 		return true;
 	}
 }

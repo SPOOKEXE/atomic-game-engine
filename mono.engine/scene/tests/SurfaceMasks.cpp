@@ -84,7 +84,7 @@ namespace {
 
 	std::vector<std::byte> BytesOf(const SurfaceMasks &masks) {
 		ByteWriter writer;
-		detail::WriteSurfaceMasks(writer, masks, false);
+		detail::WriteSurfaceMasks(writer, masks, detail::MaskForm::File);
 		return {writer.Bytes().begin(), writer.Bytes().end()};
 	}
 	std::vector<std::byte> PaintOf(const Store &store, Entity part) {
@@ -94,7 +94,7 @@ namespace {
 	bool Decodes(std::span<const std::byte> bytes) {
 		ByteReader reader(bytes);
 		SurfaceMasks masks;
-		return detail::ReadSurfaceMasks(reader, masks, false);
+		return detail::ReadSurfaceMasks(reader, masks, detail::MaskForm::File);
 	}
 
 	// A mesh of a hill, `cells` squares a side over `side` metres, on a part of
@@ -319,7 +319,7 @@ TEST_CASE("the bytes of paint round trip and hostile ones are refused", "[scene]
 	{
 		ByteReader reader(good);
 		SurfaceMasks back;
-		REQUIRE(detail::ReadSurfaceMasks(reader, back, false));
+		REQUIRE(detail::ReadSurfaceMasks(reader, back, detail::MaskForm::File));
 		CHECK(reader.Remaining() == 0);
 		CHECK(BytesOf(back) == good);
 	}
@@ -336,7 +336,7 @@ TEST_CASE("the bytes of paint round trip and hostile ones are refused", "[scene]
 			bad[random() % bad.size()] = static_cast<std::byte>(random());
 		ByteReader reader(bad);
 		SurfaceMasks masks;
-		if (!detail::ReadSurfaceMasks(reader, masks, false)) {
+		if (!detail::ReadSurfaceMasks(reader, masks, detail::MaskForm::File)) {
 			CHECK(masks.Layers.empty());
 			continue;
 		}
@@ -613,4 +613,87 @@ TEST_CASE("the saved text carries paint, its removal and its colours", "[scene][
 		CHECK_FALSE(put(other, opened, paint, bad));
 	CHECK(text(other, opened, paint) == two);
 	CHECK_FALSE(put(other, opened, names, std::string("Mine")));
+}
+
+TEST_CASE("a patch carries one edit there and back and leaves other tiles alone", "[scene][surface-masks]") {
+	Store store("surface_masks.patch");
+	InstallServices(store);
+	const Entity block = Block(store, {40.0f, 2.0f, 40.0f});
+	store.SetParent(block, WorkspaceOf(store));
+	const Name property("SurfaceMasks");
+	const auto text = [&] {
+		std::string held;
+		REQUIRE(store.GetProperty(block, property, &held, sizeof(held)));
+		return held;
+	};
+	const auto write = [&](const std::string &value) {
+		return store.SetPropertyAuthored(block, property, &value, sizeof(value));
+	};
+	const auto press = [&](const MaskBrush &brush, const Vector3 &at, MaskHistory &history) {
+		const MaskStamp stamp{at, UP};
+		return PaintSurfaces(store, brush, {&stamp, 1}, {}, &history);
+	};
+	const auto patches = [&](const MaskHistory &history) {
+		REQUIRE(history.Rows.size() == 1);
+		REQUIRE(history.Rows[0].Holder == block);
+		const SurfaceMasks *before = history.Rows[0].Before ? &*history.Rows[0].Before : nullptr;
+		const SurfaceMasks *after = store.Get<SurfaceMasks>(block);
+		return std::pair{SurfaceMaskPatch(after, before), SurfaceMaskPatch(before, after)};
+	};
+
+	// The first stroke on a bare part, taken off and put back.
+	MaskHistory first;
+	(void)press(Brush(3.0f), {-10.0f, 1.0f, 0.0f}, first);
+	const auto [undoFirst, redoFirst] = patches(first);
+	const std::string one = text();
+	CHECK(write(undoFirst));
+	CHECK(store.Get<SurfaceMasks>(block) == nullptr);
+	CHECK(write(redoFirst));
+	CHECK(text() == one);
+
+	// Two presses of one stroke keep what was there before both.
+	MaskHistory second;
+	(void)press(Brush(3.0f), {10.0f, 1.0f, 0.0f}, second);
+	(void)press(Brush(3.0f), {10.0f, 1.0f, 4.0f}, second);
+	const auto [undoSecond, redoSecond] = patches(second);
+	const std::string both = text();
+	// Half its radius has full strength, which covers the stroke's 7 metres and
+	// stops short of the first one, 17 metres off.
+	MaskBrush erase = Brush(16.0f);
+	erase.Mode = MaskBrushMode::Erase;
+	MaskHistory third;
+	(void)press(erase, {10.0f, 1.0f, 0.0f}, third);
+	const auto [undoThird, redoThird] = patches(third);
+	const std::string erased = text();
+	CHECK(erased == one);
+	CHECK(write(undoThird));
+	CHECK(text() == both);
+	CHECK(write(redoThird));
+	CHECK(text() == erased);
+	CHECK(write(undoThird));
+
+	// Somebody else's stroke, on other tiles, stays when this one is undone.
+	MaskBrush rock = Brush(2.0f);
+	rock.Mask = ROCK;
+	(void)Press(store, rock, {10.0f, 1.0f, 0.0f});
+	(void)Press(store, Brush(2.0f), {0.0f, 1.0f, -15.0f});
+	const uint64_t rockRevision = store.Get<SurfaceMasks>(block)->Find(ROCK)->Revision;
+	CHECK(write(undoSecond));
+	CHECK(SampleSurfaceMask(store, block, GRASS, {10.0f, 1.0f, 0.0f}, UP) == 0.0f);
+	CHECK(SampleSurfaceMask(store, block, GRASS, {0.0f, 1.0f, -15.0f}, UP) == Approx(1.0f));
+	CHECK(SampleSurfaceMask(store, block, GRASS, {-10.0f, 1.0f, 0.0f}, UP) == Approx(1.0f));
+	CHECK(SampleSurfaceMask(store, block, ROCK, {10.0f, 1.0f, 0.0f}, UP) == Approx(1.0f));
+	CHECK(store.Get<SurfaceMasks>(block)->Find(ROCK)->Revision == rockRevision);
+
+	// A patch says places on one grid, so on another it is refused. Between two
+	// grids the text is all of the paint.
+	const SurfaceMasks coarse = *store.Get<SurfaceMasks>(block);
+	REQUIRE(SetMaskCellSize(store, block, 1.0f));
+	const std::string anew = text();
+	CHECK_FALSE(write(redoSecond));
+	CHECK(text() == anew);
+	CHECK(SurfaceMaskPatch(&coarse, store.Get<SurfaceMasks>(block)) == anew);
+	CHECK(write(SurfaceMaskPatch(store.Get<SurfaceMasks>(block), &coarse)));
+	CHECK(store.Get<SurfaceMasks>(block)->CellSize == coarse.CellSize);
+	CHECK(SurfaceMaskPatch(nullptr, nullptr).empty());
 }

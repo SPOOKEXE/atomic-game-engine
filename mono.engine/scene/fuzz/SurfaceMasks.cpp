@@ -28,10 +28,10 @@ namespace {
 		Require(std::ranges::equal(writer.Bytes(), bytes.first(bytes.size() - reader.Remaining())));
 	}
 
-	void CheckPaint(std::span<const std::byte> bytes, bool revisions) {
+	void CheckPaint(std::span<const std::byte> bytes, detail::MaskForm form) {
 		ByteReader reader(bytes);
 		SurfaceMasks masks;
-		if (!detail::ReadSurfaceMasks(reader, masks, revisions)) {
+		if (!detail::ReadSurfaceMasks(reader, masks, form)) {
 			Require(masks.Layers.empty());
 			return;
 		}
@@ -44,7 +44,7 @@ namespace {
 		}
 		Require(masks.Layers.size() <= MAXIMUM_SURFACE_MASKS && tiles <= MAXIMUM_MASK_TILES);
 		ByteWriter writer;
-		detail::WriteSurfaceMasks(writer, masks, revisions);
+		detail::WriteSurfaceMasks(writer, masks, form);
 		RequireSame(bytes, reader, writer);
 	}
 
@@ -89,29 +89,35 @@ namespace {
 			);
 			Require(file.good());
 		};
-		ByteWriter saved, sent, rows;
-		detail::WriteSurfaceMasks(saved, masks, false);
-		detail::WriteSurfaceMasks(sent, masks, true);
+		ByteWriter saved, sent, rows, changed;
+		detail::WriteSurfaceMasks(saved, masks, detail::MaskForm::File);
+		detail::WriteSurfaceMasks(sent, masks, detail::MaskForm::Peer);
 		detail::WriteSurfaceMaskRows(rows, table);
+		masks.Layers[0].Tiles[0] = {};
+		detail::WriteSurfaceMasks(changed, masks, detail::MaskForm::Patch);
 		write("saved", 0, saved);
 		write("sent", 1, sent);
 		write("rows", 2, rows);
+		write("patch", 3, changed);
 	}
 }
 
-// The first byte picks the reader, so one corpus covers all three.
+// The first byte picks the reader, so one corpus covers all four.
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 	if (size == 0) return 0;
 	const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(data + 1), size - 1);
-	switch (data[0] % 3) {
+	switch (data[0] % 4) {
 	case 0:
-		CheckPaint(bytes, false);
+		CheckPaint(bytes, detail::MaskForm::File);
 		break;
 	case 1:
-		CheckPaint(bytes, true);
+		CheckPaint(bytes, detail::MaskForm::Peer);
+		break;
+	case 2:
+		CheckRows(bytes);
 		break;
 	default:
-		CheckRows(bytes);
+		CheckPaint(bytes, detail::MaskForm::Patch);
 		break;
 	}
 	return 0;

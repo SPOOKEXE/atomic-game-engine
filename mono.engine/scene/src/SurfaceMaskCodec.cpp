@@ -54,9 +54,9 @@ namespace engine::scene::detail {
 			return core::Name(text);
 		}
 
-		bool ReadLayer(core::ByteReader &reader, SurfaceMaskLayer &layer, size_t room, bool revisions) {
+		bool ReadLayer(core::ByteReader &reader, SurfaceMaskLayer &layer, size_t room, MaskForm form) {
 			layer.Mask = ReadMaskName(reader);
-			layer.Revision = revisions ? reader.ReadUInt64() : 0;
+			layer.Revision = form == MaskForm::Peer ? reader.ReadUInt64() : 0;
 			const uint32_t count = reader.ReadUInt32();
 			// Every tile has at least a byte of key and one of weight, so a count
 			// the bytes cannot hold is refused before memory is asked for.
@@ -73,10 +73,11 @@ namespace engine::scene::detail {
 				const uint8_t one = reader.ReadUInt8();
 				if (one == MIXED) {
 					if (!reader.ReadRaw(tile.Weights.data(), tile.Weights.size())) return false;
-					// One weight has one spelling, and a bare tile none.
-					if (std::ranges::all_of(tile.Weights, [&](uint8_t weight) {
-							return weight == tile.Weights[0];
-						}))
+					// One weight has one spelling, and only a patch has a bare tile.
+					if (std::ranges::all_of(
+							tile.Weights, [&](uint8_t weight) { return weight == tile.Weights[0]; }
+						) &&
+						(form != MaskForm::Patch || tile.Weights[0] != 0))
 						return false;
 				} else {
 					tile.Weights.fill(one);
@@ -92,7 +93,7 @@ namespace engine::scene::detail {
 		return mask.IsValid() && mask.Text().size() <= MAXIMUM_MASK_NAME;
 	}
 
-	void WriteSurfaceMasks(core::ByteWriter &writer, const SurfaceMasks &masks, bool revisions) {
+	void WriteSurfaceMasks(core::ByteWriter &writer, const SurfaceMasks &masks, MaskForm form) {
 		writer.WriteUInt8(LAYOUT);
 		writer.WriteFloat(masks.CellSize);
 		writer.WriteFloat(masks.PaintedSize.X);
@@ -101,14 +102,16 @@ namespace engine::scene::detail {
 		writer.WriteUInt8(static_cast<uint8_t>(masks.Layers.size()));
 		for (const SurfaceMaskLayer &layer : masks.Layers) {
 			writer.WriteString(layer.Mask.Text());
-			if (revisions) writer.WriteUInt64(layer.Revision);
+			if (form == MaskForm::Peer) writer.WriteUInt64(layer.Revision);
 			writer.WriteUInt32(static_cast<uint32_t>(layer.Keys.size()));
 			uint64_t before = 0;
 			for (size_t index = 0; index < layer.Keys.size(); index++) {
 				WriteVarying(writer, layer.Keys[index] - before);
 				before = layer.Keys[index];
 				const auto &weights = layer.Tiles[index].Weights;
-				if (std::ranges::all_of(weights, [&](uint8_t weight) { return weight == weights[0]; })) {
+				const bool even =
+					std::ranges::all_of(weights, [&](uint8_t weight) { return weight == weights[0]; });
+				if (even && weights[0] != MIXED) {
 					writer.WriteUInt8(weights[0]);
 				} else {
 					writer.WriteUInt8(MIXED);
@@ -118,7 +121,7 @@ namespace engine::scene::detail {
 		}
 	}
 
-	bool ReadSurfaceMasks(core::ByteReader &reader, SurfaceMasks &out, bool revisions) {
+	bool ReadSurfaceMasks(core::ByteReader &reader, SurfaceMasks &out, MaskForm form) {
 		out = {};
 		SurfaceMasks masks;
 		if (reader.ReadUInt8() != LAYOUT) return false;
@@ -134,7 +137,7 @@ namespace engine::scene::detail {
 		size_t room = MAXIMUM_MASK_TILES;
 		for (uint8_t index = 0; index < layers; index++) {
 			SurfaceMaskLayer layer;
-			if (!ReadLayer(reader, layer, room, revisions)) return false;
+			if (!ReadLayer(reader, layer, room, form)) return false;
 			if (!masks.Layers.empty() && !(masks.Layers.back().Mask.Text() < layer.Mask.Text())) return false;
 			room -= layer.Keys.size();
 			masks.Layers.push_back(std::move(layer));
