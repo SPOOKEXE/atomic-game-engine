@@ -137,6 +137,13 @@ TEST_CASE("library calls spend the step budget their work costs", "[script][sand
 	CHECK(cost(Language::Luau, luau, "buffer.fill(b, 0, 1)") > 10000);
 	CHECK(cost(Language::Luau, luau, "buffer.copy(b, 0, b, 1, 799999)") > 10000);
 	CHECK(cost(Language::Luau, luau, "string.find(s, n, 1, true)") > 10000);
+	// Nothing is there to move, and every index is still looked at.
+	CHECK(cost(Language::Luau, luau, "table.move({}, -100000, -1, -200000, {})") > 10000);
+	// A short needle that nearly matches everywhere, and one that is found at once.
+	CHECK(cost(Language::Luau, luau, "string.find(s, string.rep('a', 200) .. 'b', 1, true)") > 10000);
+	CHECK(cost(Language::Luau, luau, "string.find(s, string.rep('a', 200) .. 'b')") > 10000);
+	CHECK(cost(Language::Luau, luau, "string.split(s, string.rep('a', 200) .. 'b')") > 10000);
+	CHECK(cost(Language::Luau, luau, "for i = 1, 1000 do string.find(s, 'aa', i, true) end") < 10000);
 	CHECK(cost(Language::Luau, luau, "local v = table.create(100000, 0)") > 10000);
 	// Ordinary calls stay as cheap as they look.
 	CHECK(

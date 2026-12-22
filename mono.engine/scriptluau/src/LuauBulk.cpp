@@ -20,11 +20,12 @@ namespace engine::script {
 
 	namespace {
 		// A numeric argument as a count, however wrong it is: the library
-		// function reports a bad argument itself.
+		// function reports a bad argument itself. Read as an integer the way the
+		// library reads it, so no number is one thing here and another there.
 		uint64_t Count(lua_State *state, int index, uint64_t otherwise) {
 			if (lua_isnoneornil(state, index)) return otherwise;
-			const double value = lua_tonumber(state, index);
-			return value > 0.0 ? uint64_t(std::min(value, 4294967296.0)) : 0;
+			const int value = lua_tointeger(state, index);
+			return value > 0 ? uint64_t(value) : 0;
 		}
 
 		uint64_t Length(lua_State *state, int index) {
@@ -61,7 +62,9 @@ namespace engine::script {
 		}
 
 		uint64_t MoveCost(lua_State *state) {
-			return (Past(Count(state, 3, 0), Count(state, 2, 0)) + 1) / 2;
+			// Both ends may be below zero, and what lies there is walked as well.
+			const int64_t moved = int64_t(lua_tointeger(state, 3)) - lua_tointeger(state, 2) + 1;
+			return moved > 0 ? (uint64_t(moved) + 1) / 2 : 0;
 		}
 
 		uint64_t FindInTableCost(lua_State *state) {
@@ -84,6 +87,10 @@ namespace engine::script {
 			return Length(state, 1) / 8;
 		}
 
+		uint64_t PlainCost(uint64_t searched, uint64_t needle) {
+			return searched * needle / 256;
+		}
+
 		// A long needle can almost match at every position, and `%b` walks to the
 		// end from every position. Short patterns are counted by the matcher.
 		uint64_t SearchCost(lua_State *state) {
@@ -92,11 +99,36 @@ namespace engine::script {
 			size_t needleLength = 0;
 			const char *needle = lua_tolstring(state, 2, &needleLength);
 			const uint64_t text = Length(state, 1);
-			uint64_t cost = needleLength < LONG_NEEDLE ? 0 : text * needleLength / 256;
+			uint64_t cost = needleLength < LONG_NEEDLE ? 0 : PlainCost(text, needleLength);
 			if (text >= LONG_TEXT &&
 				std::string_view(needle, needleLength).find("%b") != std::string_view::npos)
 				cost += text * text / 1024;
 			return cost;
+		}
+
+		// A plain search does not go through the matcher, so a short needle is
+		// charged here, for as far as the search will get and no further: a script
+		// that steps through a long text one word at a time is not charged for the
+		// whole of it at every word.
+		uint64_t FindCost(lua_State *state) {
+			if (lua_type(state, 1) != LUA_TSTRING || lua_type(state, 2) != LUA_TSTRING) return 0;
+			size_t textLength = 0, needleLength = 0;
+			const char *text = lua_tolstring(state, 1, &textLength);
+			const char *needle = lua_tolstring(state, 2, &needleLength);
+			const std::string_view wanted(needle, needleLength);
+			const bool plain =
+				lua_toboolean(state, 4) || wanted.find_first_of("^$*+?.([%-") == std::string_view::npos;
+			if (!plain || needleLength >= 256) return SearchCost(state);
+			int64_t from = lua_isnoneornil(state, 3) ? 1 : lua_tointeger(state, 3);
+			if (from < 0) from += int64_t(textLength) + 1;
+			const size_t start = size_t(std::max<int64_t>(from, 1) - 1);
+			if (start >= textLength) return 0;
+			const size_t found = std::string_view(text, textLength).find(wanted, start);
+			return PlainCost((found == std::string_view::npos ? textLength : found) - start, needleLength);
+		}
+
+		uint64_t SplitCost(lua_State *state) {
+			return PlainCost(Length(state, 1), lua_isnoneornil(state, 2) ? 1 : Length(state, 2));
 		}
 
 		struct BulkFunction {
@@ -118,11 +150,11 @@ namespace engine::script {
 			{LUA_BUFFERLIBNAME, "copy", CopyCost},
 			{LUA_UTF8LIBNAME, "len", TextCost},
 			{LUA_UTF8LIBNAME, "offset", TextCost},
-			{LUA_STRLIBNAME, "find", SearchCost},
+			{LUA_STRLIBNAME, "find", FindCost},
 			{LUA_STRLIBNAME, "match", SearchCost},
 			{LUA_STRLIBNAME, "gmatch", SearchCost},
 			{LUA_STRLIBNAME, "gsub", SearchCost},
-			{LUA_STRLIBNAME, "split", SearchCost},
+			{LUA_STRLIBNAME, "split", SplitCost},
 		};
 
 		// Same frame, same arguments: Luau's function cannot tell it was reached
