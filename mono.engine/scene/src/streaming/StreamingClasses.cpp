@@ -109,7 +109,9 @@ namespace engine::scene {
 		}
 
 		// A property that is one value of one component, through a getter and a
-		// setter that may refuse.
+		// setter that may refuse. A getter written inside a template takes
+		// `const auto &`: MSVC drops the const from a parameter that names the
+		// template's own type.
 		template <class Component, class Value, auto Read, auto Write>
 		PropertyDescriptor StreamingField(std::string_view name, PropertyType type) {
 			PropertyDescriptor property;
@@ -186,7 +188,7 @@ namespace engine::scene {
 			PropertyDescriptor property = StreamingField<
 				Component,
 				core::Name,
-				[](const Component &row) {
+				[](const auto &row) {
 					return core::Name(
 						CELL_SIMULATIONS[std::min<size_t>(static_cast<size_t>(row.Simulation), 4)]
 					);

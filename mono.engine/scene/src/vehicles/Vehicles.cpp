@@ -97,7 +97,8 @@ namespace engine::scene {
 		template <> constexpr ecs::PropertyType TYPE_OF<core::Name> = ecs::PropertyType::Name;
 
 		// A property of `Row` read by `Read`, and written by `Write` unless that is
-		// null.
+		// null. A reader written inside a template takes `const auto &`: MSVC drops
+		// the const from a parameter that names the template's own type.
 		template <class Row, class Value, auto Read, auto Write = nullptr>
 		PropertyDescriptor RowProperty(std::string_view name) {
 			PropertyDescriptor property;
@@ -135,7 +136,7 @@ namespace engine::scene {
 			return RowProperty<
 				Row,
 				float,
-				[](const Row &row) { return row.*Member * DEGREES; },
+				[](const auto &row) { return row.*Member * DEGREES; },
 				[](Row &row, float value) {
 					if (std::isfinite(value))
 						row.*Member = std::clamp(value, Low.Value(), High.Value()) / DEGREES;
@@ -144,7 +145,7 @@ namespace engine::scene {
 
 		template <class Row, float Row::*Member, ecs::Bound Scale = 1.0f>
 		PropertyDescriptor ReadOnly(std::string_view name) {
-			return RowProperty<Row, float, [](const Row &row) { return row.*Member * Scale.Value(); }>(name);
+			return RowProperty<Row, float, [](const auto &row) { return row.*Member * Scale.Value(); }>(name);
 		}
 
 		// What the driver of a controller asks for now.
