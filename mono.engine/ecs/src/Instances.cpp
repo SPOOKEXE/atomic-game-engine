@@ -1273,9 +1273,11 @@ namespace engine::ecs {
 		const Entity left = node->PreviousSibling;
 		const Entity right = node->NextSibling;
 		const Entity before = beside->PreviousSibling;
-		if (left != NULL_ENTITY) MutableNodeOf(state, left)->NextSibling = right;
-		if (right != NULL_ENTITY) MutableNodeOf(state, right)->PreviousSibling = left;
-		if (before != NULL_ENTITY) MutableNodeOf(state, before)->NextSibling = instance;
+		// Looked up rather than trusted: a destroyed sibling, or a restored slice
+		// of a world, leaves links that name nothing here.
+		if (Hierarchy *link = MutableNodeOf(state, left)) link->NextSibling = right;
+		if (Hierarchy *link = MutableNodeOf(state, right)) link->PreviousSibling = left;
+		if (Hierarchy *link = MutableNodeOf(state, before)) link->NextSibling = instance;
 		MutableNodeOf(state, sibling)->PreviousSibling = instance;
 		Hierarchy *moving = MutableNodeOf(state, instance);
 		moving->PreviousSibling = before;

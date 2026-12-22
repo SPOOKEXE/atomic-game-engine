@@ -464,6 +464,18 @@ namespace engine::ecs {
 		State->Directory.AdoptAll(batch);
 	}
 
+	bool Store::CanCreateAt(std::span<const Entity> entities) const {
+		if (entities.empty()) return true;
+		std::vector<uint32_t> indices;
+		indices.reserve(entities.size());
+		for (const Entity entity : entities) {
+			const uint32_t index = EntityId::Of(entity).Index;
+			if (SparseSet::IsPredicted(index)) return false;
+			indices.push_back(index);
+		}
+		return State->Directory.CoveredWith(indices) <= MAXIMUM_ADOPTED_SLOTS;
+	}
+
 	bool Store::Reserve(Entity entity) {
 		RequireOwningThread("Reserve");
 

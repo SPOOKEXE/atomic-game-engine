@@ -245,6 +245,12 @@ namespace engine::ecs {
 
 	bool Archetype::Read(core::ByteReader &reader, size_t rows, std::span<const ComponentId> order) {
 		Ids.clear();
+		// Every row opens with its handle, so a count past the bytes left is a
+		// lie told before anything is allocated.
+		if (rows > reader.Remaining() / sizeof(uint64_t)) {
+			reader.Fail();
+			return false;
+		}
 		Ids.reserve(rows);
 
 		for (size_t row = 0; row < rows; row++) {

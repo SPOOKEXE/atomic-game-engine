@@ -101,6 +101,100 @@ namespace engine::ecs {
 			return true;
 		}
 
+		// Whether every walk of a restored tree ends.
+		//
+		// Parents and siblings are walked everywhere on the promise that this
+		// process linked them. Links out of a stream made no such promise: a
+		// parent that is its own ancestor, or a sibling list that rejoins itself,
+		// hangs the first system that walks it.
+		//
+		// A link to something that is not here is allowed, because a slice of a
+		// world and a world that destroyed a child both hold some, and every walk
+		// stops at one.
+		bool TreeIsSound(const StoreState &state) {
+			const ComponentId hierarchy = Components::Assigned<Hierarchy>();
+			if (!hierarchy.IsValid()) return true;
+
+			// One flat index per row that has a node, by its table's first.
+			std::vector<size_t> first(state.Tables.size(), 0);
+			std::vector<const Column *> columns(state.Tables.size(), nullptr);
+			size_t count = 0;
+			for (size_t table = 0; table < state.Tables.size(); table++) {
+				first[table] = count;
+				columns[table] = state.Tables[table].Find(hierarchy);
+				if (columns[table] != nullptr) count += state.Tables[table].Rows();
+			}
+			constexpr size_t NOWHERE = std::numeric_limits<size_t>::max();
+			struct Place {
+				size_t Flat = NOWHERE;
+				const Hierarchy *Node = nullptr;
+			};
+			const auto find = [&](Entity entity) -> Place {
+				const EntityId key = EntityId::Of(entity);
+				const EntityLocation *at =
+					entity == NULL_ENTITY ? nullptr : state.Directory.Locate(key.Index, key.Generation);
+				if (at == nullptr || at->Archetype == EntityLocation::NO_ARCHETYPE ||
+					columns[at->Archetype] == nullptr)
+					return {};
+				return {
+					first[at->Archetype] + at->Row,
+					static_cast<const Hierarchy *>(columns[at->Archetype]->At(at->Row))
+				};
+			};
+
+			// 0 not seen, 1 on the walk being made, 2 known to reach a root.
+			std::vector<uint8_t> climbed(count, 0);
+			std::vector<bool> listed(count, false);
+			std::vector<size_t> walk;
+			for (size_t table = 0; table < state.Tables.size(); table++) {
+				if (columns[table] == nullptr) continue;
+				for (size_t row = 0; row < state.Tables[table].Rows(); row++) {
+					const Entity self = state.Tables[table].EntityAt(row);
+					const Place start = find(self);
+					const Hierarchy &node = *start.Node;
+
+					const Place next = find(node.NextSibling);
+					if (next.Node != nullptr &&
+						(next.Node->PreviousSibling != self || next.Node->Parent != node.Parent))
+						return false;
+					const Place head = find(node.FirstChild);
+					if (head.Node != nullptr &&
+						(head.Node->Parent != self || find(head.Node->PreviousSibling).Node != nullptr))
+						return false;
+					const Place tail = find(node.LastChild);
+					if (tail.Node != nullptr &&
+						(tail.Node->Parent != self || find(tail.Node->NextSibling).Node != nullptr))
+						return false;
+
+					walk.clear();
+					Place at = start;
+					while (at.Node != nullptr && climbed[at.Flat] == 0) {
+						climbed[at.Flat] = 1;
+						walk.push_back(at.Flat);
+						at = find(at.Node->Parent);
+					}
+					if (at.Node != nullptr && climbed[at.Flat] == 1) return false;
+					for (const size_t flat : walk)
+						climbed[flat] = 2;
+				}
+			}
+
+			// Each next names one previous, so a list can only fail to end by
+			// closing on itself, and a ring is the one shape with no first row.
+			for (size_t table = 0; table < state.Tables.size(); table++) {
+				if (columns[table] == nullptr) continue;
+				for (size_t row = 0; row < state.Tables[table].Rows(); row++) {
+					Place at = find(state.Tables[table].EntityAt(row));
+					if (find(at.Node->PreviousSibling).Node != nullptr) continue;
+					while (at.Node != nullptr) {
+						listed[at.Flat] = true;
+						at = find(at.Node->NextSibling);
+					}
+				}
+			}
+			return std::find(listed.begin(), listed.end(), false) == listed.end();
+		}
+
 		// Keep the receiver's local branches separate from the incoming sibling
 		// chains. Their rows and internal links remain in the receiving store.
 		std::vector<LocalBranch>
@@ -715,6 +809,7 @@ namespace engine::ecs {
 			const uint32_t tableCount = reader.ReadUInt32();
 			for (uint32_t index = 0; index < tableCount && !reader.Failed(); index++) {
 				const uint32_t members = reader.ReadUInt32();
+				if (members > reader.Remaining() / sizeof(uint32_t)) return refuse();
 				std::vector<ComponentId> ids;
 				ids.reserve(members);
 				for (uint32_t member = 0; member < members && !reader.Failed(); member++) {
@@ -745,8 +840,22 @@ namespace engine::ecs {
 				const Archetype &restored = state.Tables.back();
 				for (size_t row = 0; row < restored.Rows(); row++) {
 					const EntityId key = EntityId::Of(restored.EntityAt(row));
+					// A row for a handle the directory does not hold, or a second
+					// row for one it does, leaves a table and the directory
+					// disagreeing about an entity, and every reader of one trusts
+					// the other.
+					const EntityLocation *held = state.Directory.Locate(key.Index, key.Generation);
+					if (held == nullptr || held->Archetype != EntityLocation::NO_ARCHETYPE) {
+						ENGINE_ERROR("store '{}': snapshot has a row its directory does not.", name);
+						return refuse();
+					}
 					state.Directory.Relocate(key.Index, EntityLocation{table, static_cast<uint32_t>(row)});
 				}
+			}
+
+			if (!TreeIsSound(state)) {
+				ENGINE_ERROR("store '{}': snapshot has a tree that does not close.", name);
+				return refuse();
 			}
 
 			const uint32_t resourceCount = reader.ReadUInt32();
@@ -1073,6 +1182,21 @@ namespace engine::ecs {
 					continue;
 				}
 				const Column *column = scratch.Tables[from.Archetype].Find(id);
+				if (id == hierarchy) {
+					// Only links the snapshot was checked with. One that names
+					// nothing there could name an instance of the receiver's own.
+					Hierarchy links = *static_cast<const Hierarchy *>(column->At(from.Row));
+					for (Entity *link :
+						 {&links.Parent,
+						  &links.FirstChild,
+						  &links.LastChild,
+						  &links.NextSibling,
+						  &links.PreviousSibling}) {
+						if (HierarchyOf(scratch, *link, hierarchy) == nullptr) *link = NULL_ENTITY;
+					}
+					SetComponent(state, entity, id, &links);
+					continue;
+				}
 				SetComponent(state, entity, id, column->At(from.Row));
 			}
 		}

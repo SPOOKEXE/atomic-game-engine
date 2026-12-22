@@ -425,6 +425,11 @@ namespace engine::ecs {
 		// @param batch The indices to adopt, ascending and each named once.
 		void AdoptAll(std::span<const Adoption> batch);
 
+		// How many slots the directory would hold memory for once every one of
+		// `indices` was adopted. Pages are filled from the start of a region, so
+		// one far index costs as much as all of those below it.
+		size_t CoveredWith(std::span<const uint32_t> indices) const;
+
 		// One past the highest generation this directory has issued or reserved.
 		//
 		// Read over every resident slot and every page epoch, so it covers pages
