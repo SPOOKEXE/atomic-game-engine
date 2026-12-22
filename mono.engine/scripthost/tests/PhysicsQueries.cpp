@@ -259,6 +259,15 @@ TEST_CASE("both languages cast, overlap and batch with one filter", "[scripting]
 			const many = new Array(4097).fill(here);
 			refused('at most 4096', () => workspace.RaycastBatch(many, many));
 			refused('the same length', () => workspace.RaycastBatch([here], [here, here]));
+
+			// Reading one argument runs script that resizes another. The results
+			// are sized by the count taken first, so the call has to notice.
+			const shrinks = [here, here], cut = [along, along];
+			Object.defineProperty(shrinks, 0, { get() { cut.length = 0; return here; } });
+			refused('changed while they were read', () => workspace.RaycastBatch(shrinks, cut));
+			const shrinksToo = [here, here], cutToo = [along, along];
+			Object.defineProperty(shrinksToo, 0, { get() { cutToo.length = 0; return here; } });
+			refused('changed while they were read', () => workspace.SpherecastBatch(shrinksToo, 0.5, cutToo));
 			const greedy = RaycastParams.new();
 			greedy.MaxParts = 65536;
 			refused('lower params.MaxParts', () => workspace.OverlapSphereBatch([here, here], 1, greedy));
