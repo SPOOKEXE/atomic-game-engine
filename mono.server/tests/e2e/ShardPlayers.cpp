@@ -102,15 +102,17 @@ TEST_CASE("players of a split town go to the shard of their spawn and back when 
 	CHECK(scene::PlayerCount(*player.Replica) == 1);
 
 	// The driver begins no tick. The host lets the player go after two seconds,
-	// long before the connection would have timed out.
-	const int lost = player.Lost;
+	// long before the connection would have timed out. It stands near the border, so
+	// it either asks the other shard for its player or dials the driver at once.
 	const auto quiet = std::chrono::steady_clock::now();
-	while (player.Lost == lost && std::chrono::steady_clock::now() - quiet < std::chrono::seconds(10)) {
+	const int lost = player.Lost;
+	const auto dropped = [&] { return player.Lost > lost || !player.Link->Live(); };
+	while (!dropped() && std::chrono::steady_clock::now() - quiet < std::chrono::seconds(10)) {
 		player.Poll();
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	}
 	const auto waited = std::chrono::steady_clock::now() - quiet;
-	CHECK(player.Lost == lost + 1);
+	CHECK(dropped());
 	CHECK(waited > std::chrono::milliseconds(1500));
 	CHECK(waited < std::chrono::seconds(5));
 	// And serves again when the driver is back.

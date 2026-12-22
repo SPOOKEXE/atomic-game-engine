@@ -10,6 +10,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
+#include <engine/ecs/SparseSet.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/net/Packet.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -2996,15 +2997,25 @@ namespace engine::replication {
 			code = NO_POSE_CODE;
 	}
 
+	namespace {
+		// The block of an entity's index, and its place in that.
+		std::pair<uint32_t, uint32_t> PoseSeatOf(ecs::Entity entity) {
+			const uint32_t index = static_cast<uint32_t>(entity.Id);
+			return {index >> ecs::SparseSet::BLOCK_BITS, index % ecs::SparseSet::BLOCK_INDICES};
+		}
+	}
+
 	uint32_t Authority::OfferPose(
 		Lane &lane, Client &client, ecs::Entity entity, const PoseCode &code, core::ByteWriter &into
 	) const {
 		Client::PoseSent sent;
 		sent.Code = code;
 
-		const uint32_t index = static_cast<uint32_t>(entity.Id);
-		if (client.PoseSlotOf.size() <= index) client.PoseSlotOf.resize(index + 1, NO_POSE);
-		uint32_t &held = client.PoseSlotOf[index];
+		const auto [block, index] = PoseSeatOf(entity);
+		if (client.PoseSlotOf.size() <= block) client.PoseSlotOf.resize(block + size_t{1});
+		std::vector<uint32_t> &slots = client.PoseSlotOf[block];
+		if (slots.size() <= index) slots.resize(index + size_t{1}, NO_POSE);
+		uint32_t &held = slots[index];
 		if (held == NO_POSE) {
 			if (!client.FreePoseSlots.empty()) {
 				held = client.FreePoseSlots.back();
@@ -3038,9 +3049,9 @@ namespace engine::replication {
 
 	void Authority::ReleasePoses(Client &client, std::span<const ecs::Entity> entities) {
 		for (const ecs::Entity entity : entities) {
-			const uint32_t index = static_cast<uint32_t>(entity.Id);
-			if (index >= client.PoseSlotOf.size()) continue;
-			const uint32_t slot = std::exchange(client.PoseSlotOf[index], NO_POSE);
+			const auto [block, index] = PoseSeatOf(entity);
+			if (block >= client.PoseSlotOf.size() || index >= client.PoseSlotOf[block].size()) continue;
+			const uint32_t slot = std::exchange(client.PoseSlotOf[block][index], NO_POSE);
 			if (slot == NO_POSE) continue;
 			client.PoseSlots[slot] = Client::PoseSlot{};
 			client.FreePoseSlots.push_back(slot);

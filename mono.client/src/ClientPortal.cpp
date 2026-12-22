@@ -890,6 +890,10 @@ namespace client {
 		if (PortalPrevious && PortalPrevious->Connection) PortalPrevious->Connection->Disconnect(now);
 		DropPortalObservation();
 
+		ShardsBeside.clear();
+		Shards.Arrived();
+		ShardLanding = false;
+
 		DoorwayImages.Clear(Renderer);
 		// The content session before the connection its relay sends through.
 		ContentState = std::make_unique<ContentSession>();

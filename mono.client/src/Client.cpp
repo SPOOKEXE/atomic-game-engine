@@ -2338,6 +2338,7 @@ namespace client {
 
 	void Client::ReceiveServerMessage(std::span<const std::byte> message) {
 		if (ReceivePlayPresentation(message)) return;
+		if (Settings.PresentationSession == 0 && Shards.Hear(message, engine::core::Clock::Seconds())) return;
 		engine::game::PlayerMotion motion;
 		if (engine::game::DecodePlayerMotion(message, motion)) {
 			Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
@@ -2738,6 +2739,7 @@ namespace client {
 			// ran when a frame was drawn would miss a received tick whenever
 			// the frame rate dipped below the tick rate, and the buffer would
 			// then be interpolating across gaps the network never produced.
+			LandInShard(store);
 			const uint64_t applied = Connection->Applied();
 			RecordReplicatedTick(store, applied, Connection->PublicationRevision());
 			if (const auto *native = store.Resource<NativePlayerPrediction>();
@@ -2811,6 +2813,7 @@ namespace client {
 			});
 
 		Connection->Advance(nowSeconds);
+		if (PumpShards(nowSeconds)) return;
 		PumpPortalSuccessor(nowSeconds, presentationReady);
 		PumpPortalCopies(nowSeconds);
 

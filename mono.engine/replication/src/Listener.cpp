@@ -188,6 +188,10 @@ namespace engine::replication {
 		ClientPolicy = std::move(policy);
 	}
 
+	void Listener::SetWithheld(std::function<bool(ClientId)> withheld) {
+		Withheld = std::move(withheld);
+	}
+
 	void Listener::RequireClientIdentity(bool required) {
 		RequireIdentity = required;
 	}
@@ -718,7 +722,7 @@ namespace engine::replication {
 			// holds a session and receives no world state. It still ages out
 			// through `Advance`'s ordinary link timeout if it never identifies,
 			// which is why this needs no deadline of its own.
-			if (RequireIdentity && !peer.Identity.has_value()) {
+			if ((RequireIdentity && !peer.Identity.has_value()) || (Withheld && Withheld(peer.Client))) {
 				// Publishing has already advanced the authority's cursors. Hand
 				// every withheld message back or a world that existed before the
 				// identity claim is silently consumed and never reaches this peer.

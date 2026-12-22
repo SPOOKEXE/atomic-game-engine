@@ -12,6 +12,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Teleport.hpp>
 
@@ -152,7 +153,7 @@ namespace server {
 				return;
 			for (const auto &[index, occupant] : Players) {
 				const ecs::Entity player = occupant.Instance;
-				if (!store.Alive(player) || script::IsTeleporting(store, player)) continue;
+				if (!scene::IsHere(store, player) || script::IsTeleporting(store, player)) continue;
 				// Nobody has loaded one yet, or the time to wait for the next is over.
 				const auto *waiting = store.Get<scene::PlayerRespawn>(player);
 				if (scene::CharacterOf(store, player) != ecs::NULL_ENTITY &&

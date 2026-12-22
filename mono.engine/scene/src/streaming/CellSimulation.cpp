@@ -15,6 +15,7 @@
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
 #include <engine/scene/streaming/PortalInterest.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -484,24 +485,36 @@ namespace engine::scene {
 
 			// Stops what is in the cells of other shards, and picks what is to go there.
 			//
-			// The first moving subtree of a set says where all of it is. A set with a
-			// player in it, or with nothing that moves, stays and stops.
+			// The first moving subtree of a set says where all of it is. A set with nothing
+			// that moves stays and stops, and so does one with a player whose client could
+			// not follow yet.
 			void Border(const WorldShard &shard, std::vector<uint8_t> &runs) {
-				std::vector<uint8_t> played(Subtrees.Subtrees.size(), 0);
-				EachPlayedSubtree([&](size_t at) { played[Subtrees.Subtrees[at].Set] = 1; });
+				// Where the clients of each set can go: one more than the shard, or nowhere.
+				constexpr uint32_t ANYWHERE = std::numeric_limits<uint32_t>::max();
+				std::vector<uint32_t> ready(Subtrees.Subtrees.size(), ANYWHERE);
+				EachPlayedSubtree([&](size_t at, Entity player) {
+					const auto *passenger = Store.Get<ShardPassenger>(player);
+					const uint32_t follows = passenger == nullptr ? 0 : passenger->ReadyFor;
+					uint32_t &all = ready[Subtrees.Subtrees[at].Set];
+					all = all == ANYWHERE || all == follows ? follows : 0;
+				});
 				std::vector<uint8_t> led(Subtrees.Subtrees.size(), 0);
 				std::vector<uint8_t> foreign(Subtrees.Subtrees.size(), 0);
 				std::vector<SimulatedSubtrees::Outside> leaving;
 				for (size_t at = 0; at < Cells.size(); at++) {
 					const SimulatedSubtree &subtree = Subtrees.Subtrees[at];
 					const uint32_t set = subtree.Set;
-					if (subtree.Lead == NULL_ENTITY || played[set] != 0) {
+					if (subtree.Lead == NULL_ENTITY) {
 						foreign[set] |= IsForeign(shard, Cells[at]) ? 1 : 0;
 						continue;
 					}
 					if (std::exchange(led[set], uint8_t{1}) != 0) continue;
 					const std::optional<uint32_t> to = ShardPast(shard, subtree, Cells[at]);
 					if (!to) continue;
+					if (ready[set] != ANYWHERE && ready[set] != *to + 1) {
+						runs[set] = 0;
+						continue;
+					}
 					const auto known = std::find_if(
 						Subtrees.Leaving.begin(),
 						Subtrees.Leaving.end(),
@@ -759,7 +772,7 @@ namespace engine::scene {
 				// they may come in.
 				std::vector<uint32_t> played;
 				if (!Space.Groups().empty())
-					EachPlayedSubtree([&](size_t at) { played.push_back(static_cast<uint32_t>(at)); });
+					EachPlayedSubtree([&](size_t at, Entity) { played.push_back(static_cast<uint32_t>(at)); });
 				const auto touch =
 					[&](Entity body, const core::Vector3 &from, const core::Vector3 &to, float around) {
 						if (!Space.Groups().empty()) {
@@ -873,7 +886,7 @@ namespace engine::scene {
 				std::vector<uint8_t> runs(Subtrees.Subtrees.size(), 0);
 				for (size_t at = 0; at < Cells.size(); at++)
 					if (Runs(Cells[at])) runs[Subtrees.Subtrees[at].Set] = 1;
-				EachPlayedSubtree([&](size_t at) { runs[Subtrees.Subtrees[at].Set] = 1; });
+				EachPlayedSubtree([&](size_t at, Entity) { runs[Subtrees.Subtrees[at].Set] = 1; });
 				if (const auto *shard = Store.Resource<WorldShard>()) {
 					Border(*shard, runs);
 					if (!shard->IsHome())
@@ -895,7 +908,7 @@ namespace engine::scene {
 				}
 			}
 
-			// Calls `body` with the index of every player's own subtree.
+			// Calls `body` with the index of every player's own subtree, and the player.
 			template <class Body> void EachPlayedSubtree(Body &&body) const {
 				EachPlayer(Store, [&](Entity player) {
 					const Entity root = StreamedRootOf(Store, CharacterOf(Store, player));
@@ -906,7 +919,7 @@ namespace engine::scene {
 						[](const SimulatedSubtree &subtree, Entity id) { return subtree.Root.Id < id.Id; }
 					);
 					if (at != Subtrees.Subtrees.end() && at->Root == root)
-						body(static_cast<size_t>(at - Subtrees.Subtrees.begin()));
+						body(static_cast<size_t>(at - Subtrees.Subtrees.begin()), player);
 				});
 			}
 
@@ -958,7 +971,7 @@ namespace engine::scene {
 					const uint32_t set = Subtrees.Subtrees[at].Set;
 					if (Cells[at] != Cells[set]) split[set] = 1;
 				}
-				EachPlayedSubtree([&](size_t at) { split[Subtrees.Subtrees[at].Set] = 1; });
+				EachPlayedSubtree([&](size_t at, Entity) { split[Subtrees.Subtrees[at].Set] = 1; });
 
 				std::vector<std::vector<Entity>> roots(leaving.size());
 				EachStreamedRoot(Store, [&](Entity root) {
@@ -1264,6 +1277,12 @@ namespace engine::scene {
 			if (leader == subtrees.Subtrees.end() || leader->Root != outside.Root) continue;
 			for (const SimulatedSubtree &subtree : subtrees.Subtrees)
 				if (subtree.Set == leader->Set) set.Roots.push_back(subtree.Root);
+			// A player goes with its body, with all it carries.
+			store.EachChild(PlayersOf(store), [&](Entity player) {
+				const Entity body = StreamedRootOf(store, CharacterOf(store, player));
+				if (body != NULL_ENTITY && std::find(set.Roots.begin(), set.Roots.end(), body) != set.Roots.end())
+					set.Roots.push_back(player);
+			});
 
 			// A joint goes with its two parts, and holds them here when one stays.
 			bool whole = true;

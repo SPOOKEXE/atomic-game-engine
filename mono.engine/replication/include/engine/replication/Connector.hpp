@@ -134,6 +134,9 @@ namespace engine::replication {
 		// Carries an authenticated prior authority's unconfirmed input into a fresh connection.
 		// Resubmission drains before newer input; local budget refusal retains the unsent suffix.
 		bool ContinueInputs(std::span<const Input> inputs, uint64_t coveredThrough);
+		// The same for a world that goes on at another host, whose deltas say what it has
+		// used by the client's own count.
+		bool ResumeInputs(std::span<const Input> inputs, uint64_t coveredThrough);
 
 		// Sends state for the entities this client owns.
 		//

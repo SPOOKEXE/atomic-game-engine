@@ -551,7 +551,11 @@ namespace engine::replication {
 	}
 
 	bool Connector::ContinueInputs(std::span<const Input> inputs, uint64_t coveredThrough) {
-		if (!PoseAcknowledgements || Prediction_.RecordedThrough() != 0 || ContinuedThrough != 0 ||
+		return PoseAcknowledgements && ResumeInputs(inputs, coveredThrough);
+	}
+
+	bool Connector::ResumeInputs(std::span<const Input> inputs, uint64_t coveredThrough) {
+		if (Prediction_.RecordedThrough() != 0 || ContinuedThrough != 0 ||
 			inputs.size() > Settings.Prediction.MaximumPending)
 			return false;
 		uint64_t previous = coveredThrough;

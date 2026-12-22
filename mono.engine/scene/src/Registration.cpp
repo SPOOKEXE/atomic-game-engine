@@ -2881,6 +2881,10 @@ namespace engine::scene {
 		 "Resource: which shard of a distributed world this is and who owns every cell. Saved and never "
 		 "sent.",
 		 true},
+		{"scene.ShardPassenger",
+		 "On a `Player` in a shard: the secret its client claims it with in the next shard, whether the "
+		 "client can go there yet, and the last input it had. Saved and never sent.",
+		 true},
 		{"scene.LocalTransparency",
 		 "A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, "
 		 "that fades a part standing between the camera and what it is watching.",

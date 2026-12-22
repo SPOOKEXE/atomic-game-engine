@@ -71,6 +71,7 @@ namespace engine::scene {
 
 namespace engine::game {
 	class OpenedProject;
+	struct ShardFollowMessage;
 }
 
 namespace engine::orchestration {
@@ -81,6 +82,7 @@ namespace server {
 	class CellInterest;
 	class ViewerRegion;
 	class ContentRelay;
+	struct ShardClients;
 	class ObservationSink;
 	struct ContentRelayStatistics;
 }
@@ -1003,6 +1005,21 @@ namespace server {
 		// Sends every player whose next body belongs in another shard to it, and asks
 		// again while that shard cannot take them.
 		void SendPlayersToSpawn(double nowSeconds);
+		// The clients of a shard whose players come from another one or go there. See
+		// `ShardClients.hpp`.
+		bool OpenShardClients();
+		void PumpShardClients(double nowSeconds);
+		void ReceiveShardRoutes(double nowSeconds);
+		// @return Whether the host of `world` can be given to a client.
+		bool AskForRoute(const std::string &world, double nowSeconds);
+		// @return Whether the message was one of theirs.
+		bool ReceiveShardFollow(engine::replication::ClientId client, std::span<const std::byte> payload);
+		// Gives a client the player it claims, once that is here.
+		//
+		// @return Whether the claim is settled.
+		bool GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
+		// Counts an input of a player, unless the shard before this one had it.
+		bool TakesInput(engine::ecs::Store &store, engine::ecs::Entity player, uint64_t tick);
 		// On a host that runs a shard: lets its clients go once the driver has begun no
 		// tick for two seconds, because the shard may run elsewhere by now.
 		//
@@ -1606,6 +1623,7 @@ namespace server {
 		std::optional<engine::world::CellTable> Split;
 		std::string SplitDocument;
 		double SpawnRetryAt = 0.0;
+		std::unique_ptr<ShardClients> Following;
 		// When the driver last began a tick here.
 		double BegunAt = 0.0;
 

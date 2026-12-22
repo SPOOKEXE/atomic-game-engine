@@ -13,13 +13,17 @@
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ShardFollow.hpp>
+#include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/replication/Connector.hpp>
+#include <engine/replication/Standby.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -152,21 +156,27 @@ namespace shard_town {
 
 	// A client with no engine behind it: one connection, one replica, and the habit
 	// of dialling whichever server it is sent to. When its server is gone it goes
-	// back to the first one and asks for a new player.
+	// back to the first one and asks for a new player, unless it could have crossed a
+	// border by then. It crosses one with a second connection, and keeps its replica.
 	class Player {
 	  public:
-		explicit Player(uint16_t home, uint8_t seed = 53) : Home(home) {
+		explicit Player(uint16_t home, uint8_t seed = 53, engine::net::NetworkProfile network = {})
+			: Network(std::move(network)), Home(home) {
 			std::array<std::byte, engine::assets::SigningKey::SEED_BYTES> bytes{};
 			bytes.fill(std::byte{seed});
 			Identity = engine::assets::SigningKey::FromSeed(bytes);
 			REQUIRE(Identity);
 			Dial(Home, {}, {});
 		}
+		// Its connections call back into it.
+		Player(const Player &) = delete;
+		Player &operator=(const Player &) = delete;
 
 		void Poll() {
 			const double now = engine::core::Clock::Seconds();
 			Link->Poll(*Replica, now);
 			Link->Advance(now);
+			if (Follow(now)) return;
 			if (Link->Admitted() && !Asked) {
 				engine::game::PortalSessionMessage fresh;
 				fresh.Attempt = 1;
@@ -177,6 +187,7 @@ namespace shard_town {
 				);
 			}
 			if (Refused || (Link->Admitted() && !Link->Live())) {
+				if (!Refused && Follower.HostLost(now)) return;
 				Lost++;
 				Dial(Home, {}, {});
 				return;
@@ -184,6 +195,20 @@ namespace shard_town {
 			if (!Sent) return;
 			const engine::game::TeleportHandoff to = *std::exchange(Sent, std::nullopt);
 			Dial(to.Port, to.Identity, to.Token);
+		}
+
+		// Walks one tick that way.
+		//
+		// @return Whether the input went out. It counts from then on.
+		bool Walk(Vector3 direction) {
+			engine::game::MoveInput move;
+			move.Direction = direction;
+			move.StepSeconds = 1.0 / 60.0;
+			move.PossessionRevision = engine::scene::PossessionRevisionOf(*Replica, Self);
+			if (!Link->Submit(Inputs + 1, engine::game::EncodeMoveInput(move), engine::core::Clock::Seconds()))
+				return false;
+			Inputs++;
+			return true;
 		}
 
 		// Whether it stands in the world on the server it came to last.
@@ -214,15 +239,123 @@ namespace shard_town {
 		uint16_t Port = 0;
 		std::string World;
 		int Lost = 0;
+		// Borders it came over, claims that were refused, and inputs it has sent.
+		int Crossings = 0;
+		int Unclaimed = 0;
+		uint64_t Inputs = 0;
 		Entity Self;
 		std::unique_ptr<engine::replication::Connector> Link;
 		std::unique_ptr<Store> Replica;
 
 	  private:
+		struct Beside {
+			engine::game::ShardFollowMessage Route;
+			std::unique_ptr<engine::replication::Standby> Connection;
+			bool Claimed = false;
+		};
+
+		// Both directions are made worse at this end.
+		std::unique_ptr<engine::net::Transport> Wire() {
+			Wires++;
+			auto wire = engine::net::MakeUdpTransport(0);
+			REQUIRE(wire);
+			return std::make_unique<engine::net::LossyTransport>(
+				std::move(wire), engine::net::SettingsFor(Network, engine::net::LinkEnd::Client, Wires)
+			);
+		}
+
+		engine::replication::ConnectorSettings SettingsFor(std::optional<engine::assets::PublicKey> pinned) const {
+			engine::replication::ConnectorSettings settings;
+			settings.ClientIdentity = &*Identity;
+			settings.ServerIdentity = pinned;
+			return settings;
+		}
+
+		// Keeps a connection open to every shard it may go to, and changes to one when
+		// its player has gone there.
+		//
+		// @return Whether it is between two shards, and nothing else is of interest.
+		bool Follow(double now) {
+			if (Follower.Overdue(now)) {
+				Lost++;
+				Dial(Home, {}, {});
+				return true;
+			}
+			const auto &shards = Follower.Shards(now);
+			std::erase_if(Besides, [&](const Beside &beside) {
+				return beside.Connection->Failed() || std::ranges::none_of(shards, [&](const auto &near) {
+					return near.Route == beside.Route;
+				});
+			});
+			for (const auto &near : shards)
+				if (std::ranges::none_of(Besides, [&](const Beside &beside) { return beside.Route == near.Route; })) {
+					engine::game::ShardFollowMessage greeting = near.Route;
+					greeting.Kind = engine::game::ShardFollowKind::Standby;
+					Besides.push_back(
+						{near.Route,
+						 std::make_unique<engine::replication::Standby>(
+							 Wire(),
+							 engine::net::Endpoint::LoopbackIPv4(near.Route.Port),
+							 now,
+							 SettingsFor(near.Route.Identity),
+							 engine::game::EncodeShardFollow(greeting),
+							 engine::game::SHARD_REPEAT_SECONDS
+						 )}
+					);
+				}
+			for (Beside &beside : Besides) {
+				const std::string world = beside.Route.World;
+				const bool there = Follower.Crossed() == world;
+				beside.Connection->Pump(now, beside.Claimed ? Replica.get() : nullptr);
+				if (!beside.Connection->Ready()) continue;
+				if (!there) {
+					const auto ready = Follower.ReadyFor(world);
+					if (!ready.empty() && Link->SendUser(ready, now)) Follower.MarkTold(world);
+					continue;
+				}
+				if (!beside.Claimed) {
+					beside.Claimed = beside.Connection->Send(Follower.Claim(), now);
+					continue;
+				}
+				for (const auto &message : beside.Connection->Take()) {
+					const auto answer = Follower.Answer(message);
+					if (!answer) continue;
+					if (answer->Kind == engine::game::ShardFollowKind::Refused) {
+						Unclaimed++;
+						Lost++;
+						Dial(Home, {}, {});
+						return true;
+					}
+					Change(beside, *answer, now);
+					return true;
+				}
+			}
+			return !Follower.Crossed().empty();
+		}
+
+		void Change(Beside &beside, const engine::game::ShardFollowMessage &answer, double now) {
+			auto opened = beside.Connection->Release();
+			std::vector<engine::replication::Input> carried;
+			for (const auto &input : Link->Unconfirmed())
+				if (input.Tick > answer.InputThrough) carried.push_back(input);
+			REQUIRE(opened.Link->ResumeInputs(carried, answer.InputThrough));
+			Link->Disconnect(now);
+			Link = std::move(opened.Link);
+			Socket = std::move(opened.Wire);
+			Hear();
+			Port = beside.Route.Port;
+			Self = answer.Player;
+			World = answer.World;
+			Crossings++;
+			Besides.clear();
+			Follower.Arrived();
+		}
+
 		void Dial(uint16_t port, std::optional<engine::assets::PublicKey> pinned, std::string token) {
+			Besides.clear();
+			Follower.Arrived();
 			Link.reset();
-			Socket = engine::net::MakeUdpTransport(0);
-			REQUIRE(Socket);
+			Socket = Wire();
 			Replica = std::make_unique<Store>("player-replica");
 			Port = port;
 			Token = std::move(token);
@@ -231,13 +364,15 @@ namespace shard_town {
 			Asked = false;
 			Refused = false;
 			Sent.reset();
-			engine::replication::ConnectorSettings settings;
-			settings.ClientIdentity = &*Identity;
-			settings.ServerIdentity = pinned;
 			Link = std::make_unique<engine::replication::Connector>(
-				*Socket, engine::net::Endpoint::LoopbackIPv4(port), engine::core::Clock::Seconds(), settings
+				*Socket, engine::net::Endpoint::LoopbackIPv4(port), engine::core::Clock::Seconds(), SettingsFor(pinned)
 			);
+			Hear();
+		}
+
+		void Hear() {
 			Link->OnUserMessage([this](std::span<const std::byte> bytes) {
+				if (Follower.Hear(bytes, engine::core::Clock::Seconds())) return;
 				engine::game::PortalSessionMessage message;
 				engine::game::TeleportHandoff handoff;
 				if (engine::game::DecodePortalSession(bytes, message)) {
@@ -250,9 +385,13 @@ namespace shard_town {
 			});
 		}
 
+		engine::net::NetworkProfile Network;
+		uint32_t Wires = 0;
 		uint16_t Home = 0;
 		std::optional<engine::assets::SigningKey> Identity;
 		std::unique_ptr<engine::net::Transport> Socket;
+		engine::game::ShardFollower Follower;
+		std::vector<Beside> Besides;
 		std::string Token;
 		bool Asked = false;
 		bool Refused = false;

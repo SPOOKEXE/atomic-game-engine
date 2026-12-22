@@ -3,6 +3,7 @@
 #include "ObservationSink.hpp"
 #include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
+#include "ShardClients.hpp"
 #include "ViewerRegion.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
@@ -73,6 +74,7 @@
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
@@ -2385,6 +2387,8 @@ namespace server {
 									   engine::replication::ClientId client,
 									   std::span<const std::byte> payload
 								   ) {
+			// One that stands by for a player has to go on without a world.
+			if (ReceiveShardFollow(client, payload)) return;
 			// The first thing a client says is who it plays, if anybody. Whatever it
 			// is gets its answer below, before the next publish.
 			AwaitingPlayer.insert_or_assign(client.Index, PlayerWait{client.Generation, 0.0});
@@ -2528,6 +2532,7 @@ namespace server {
 		// somebody who has gone.
 		Replication->OnDropped([this](engine::replication::ClientId client) {
 			AwaitingPlayer.erase(client.Index);
+			if (Following) Following->Forget(client);
 			Viewers.erase(client.Index);
 			std::erase_if(PlayerPresentations, [client](const auto &peer) { return peer->Client == client; });
 			const auto departure = PortalDepartures.find(client.Index);
@@ -2574,6 +2579,8 @@ namespace server {
 			ForgetClientViewpoint(client);
 
 			Worlds().Enter(PrimaryWorld, [player](engine::ecs::Store &store) {
+				// It is on its way to another shard, which lets it go in time.
+				if (!engine::scene::IsHere(store, player)) return;
 				// A neutral move under the current possession, which also stops
 				// any portal forwarding this player still had open.
 				engine::game::MoveInput stop;
@@ -2735,6 +2742,7 @@ namespace server {
 				Worlds().OpenPresentation(PrimaryWorld, engine::core::Name("portal-sessions"));
 			if (endpoint.Status != engine::world::PresentationStatus::Ok) return false;
 			PortalSessionEndpoint = endpoint.Address;
+			if (!OpenShardClients()) return false;
 			bool configured = false;
 			Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
 				configured = engine::script::ConfigurePortalTransfers(
@@ -2896,7 +2904,8 @@ namespace server {
 		// move from a `PlayLink` with no socket in the middle - two copies of
 		// "which field does a move touch" is the shape that drifts, and drifts
 		// first in the editor.
-		Worlds().Enter(PrimaryWorld, [player, &move, inputTick](engine::ecs::Store &store) {
+		Worlds().Enter(PrimaryWorld, [this, player, &move, inputTick](engine::ecs::Store &store) {
+			if (Following && !TakesInput(store, player, inputTick)) return;
 			(void)engine::game::ApplyMoveInput(store, player, move, inputTick);
 		});
 	}
@@ -4009,6 +4018,7 @@ namespace server {
 		PumpPortalSessions(nowSeconds);
 		PumpTeleportHandoffs(nowSeconds);
 		SendPlayersToSpawn(nowSeconds);
+		PumpShardClients(nowSeconds);
 		RetireWhenEmpty(nowSeconds);
 
 		// Inbound first, so an acknowledgement that arrived this tick is counted
@@ -4724,6 +4734,7 @@ namespace server {
 		// dangling reference in a destructor, which is the least debuggable
 		// place for one.
 		Replication.reset();
+		Following.reset();
 		AdmissionReplies.clear();
 		PortalLeases = {};
 		PortalDepartures.clear();

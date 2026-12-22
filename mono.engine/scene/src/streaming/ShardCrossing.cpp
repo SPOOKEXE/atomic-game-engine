@@ -2,6 +2,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
@@ -70,6 +71,8 @@ namespace engine::scene {
 				if (store.Has<Suspended>(handle)) store.Remove<Suspended>(handle);
 			for (const Entity root : roots) {
 				if (store.ParentOf(root) == NULL_ENTITY) (void)store.SetParent(root, WorkspaceOf(store));
+				// A player, and a joint that is straight under Workspace, are in no cell.
+				if (StreamedRootOf(store, root) != root) continue;
 				const core::Vector3 at = StreamingPivotOf(store, root);
 				(void)ReadyCellAt(store, at);
 				if (!store.Has<CellMember>(root)) continue;
@@ -139,9 +142,20 @@ namespace engine::scene {
 		// Whatever is live here is from before this entry, whichever way it went.
 		Withdraw(store, handles);
 		if (transfer.Arriving) {
+			// Its own handles were kept for it, and whatever wrote on one meanwhile meant
+			// a body that was not here.
 			std::vector<Entity> missing;
-			for (const Entity handle : handles)
+			for (const Entity handle : handles) {
+				if (store.Alive(handle) && !store.ComponentsOf(handle).empty()) {
+					ENGINE_WARN_EVERY(
+						10.0,
+						"shard: '{}' was written on a body that was in another shard",
+						ecs::Components::Describe(store.ComponentsOf(handle).front()).Name.Text()
+					);
+					store.Destroy(handle);
+				}
 				if (!store.Alive(handle)) missing.push_back(handle);
+			}
 			store.CreateAt(missing);
 			core::ByteReader reader(transfer.Payload);
 			std::vector<Entity> roots;

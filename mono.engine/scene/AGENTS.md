@@ -212,6 +212,8 @@ another world.
   anchored that a script moves over the border stays with its shard.
 - What a shard gave away leaves a dead handle behind if that shard minted it, so the
   handle is not used again. Each costs a slot until the shard starts again.
+- `ShardPassenger` on a `Player` is what the next shard has to know of its client. Its token is a secret, so it is saved
+  and never replicated.
 
 ## Check a change
 

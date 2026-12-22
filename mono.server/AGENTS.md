@@ -113,6 +113,8 @@ When a host dies, its worlds return elsewhere from the last checkpoint
 - A player waits without a body in the shard they joined when `scene::SpawnShardOf` names another, and is sent there with
   the teleport handoff.
 - A host that got no Begin for two seconds drops its clients: the world may be running elsewhere.
+- `ServerCrossings.cpp` lets a player's client follow them to another shard, as `game/ShardFollow.hpp` draws it. The border
+  holds a player until their client is ready there. Ask `scene::IsHere`, never `Alive`, whether a player is in this shard.
 - Scripts and clients read the world's name, never a shard's. `Server::ServerInstanceOf` is the place that says so.
 
 ## Shutdown order

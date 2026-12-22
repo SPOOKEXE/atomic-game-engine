@@ -27,6 +27,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 - The server's confirmation tag and its signature prove different things. A relay passes the tag, so a test of the
   signature must run two exchanges, as `tests/Admission.cpp` does. A client with a pinned key refuses, never downgrades.
 - A claim that does not verify is dropped before `SetClientPolicy` is asked. A session without keys carries nothing.
+- `Standby` is a second connection that is admitted and sent no world, for a client about to go to another host. A world
+  that comes before the caller claims anything ends it. What it took over goes on through `Connector::ResumeInputs`.
 
 ## Messages
 

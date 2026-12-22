@@ -20,6 +20,7 @@
 #include <engine/game/Content.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ShardFollow.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Compile.hpp>
@@ -52,6 +53,7 @@
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/LinkHistory.hpp>
+#include <engine/replication/Standby.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/Input.hpp>
@@ -481,6 +483,24 @@ namespace client {
 		// @param nowSeconds The current time.
 		void PollServer(double nowSeconds, bool presentationReady);
 		void ReceiveServerMessage(std::span<const std::byte> message);
+
+		// A connection held ready to the host of the shard behind a border.
+		struct ShardBeside {
+			engine::game::ShardFollowMessage Route;
+			engine::net::Endpoint Endpoint;
+			std::unique_ptr<engine::replication::Standby> Connection;
+			// What came on it that is for the client once it plays there.
+			std::vector<std::vector<std::byte>> Heard;
+			bool Claimed = false;
+		};
+		// Follows the player from shard to shard of a split world.
+		//
+		// @return Whether the connection was changed or is about to be.
+		bool PumpShards(double nowSeconds);
+		bool OpenShard(const engine::game::ShardFollowMessage &route, double nowSeconds);
+		void AdoptShard(ShardBeside &beside, const engine::game::ShardFollowMessage &answer, double nowSeconds);
+		// Starts the picture again when the first of the new shard has come.
+		void LandInShard(engine::ecs::Store &store);
 		bool ReceivePortalSession(const engine::game::PortalSessionMessage &message);
 		void PumpPortalSuccessor(double nowSeconds, bool presentationReady);
 		struct PortalCopy;
@@ -998,6 +1018,9 @@ namespace client {
 		std::optional<engine::assets::SigningKey> ClientIdentity;
 		std::unique_ptr<engine::replication::Connector> Connection;
 		engine::net::Endpoint ConnectedServer;
+		engine::game::ShardFollower Shards;
+		std::vector<ShardBeside> ShardsBeside;
+		bool ShardLanding = false;
 		struct PortalWorldView {
 			engine::render::WorldViewFrame Frame;
 			engine::render::WorldCameraFrame Camera;

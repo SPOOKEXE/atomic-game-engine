@@ -3,7 +3,7 @@
 One world whose cells are simulated by several hosts. It starts with cells that
 work alone, and adds interaction across borders one kind at a time.
 
-**Status: approved. Slice 1a is built in v0.27, and 1b and 2a in v0.28. The rest is
+**Status: approved. Slice 1a is built in v0.27, and 1b, 2a and 2b in v0.28. The rest is
 v0.28.** "What exists" and the parts named "What slice ... does" describe the code.
 The rest is proposed unless it says otherwise.
 
@@ -48,6 +48,7 @@ signal when it moves.
 | Handing a body over | `script/PortalTransfer.hpp` | Between two worlds: Offer, Ready, Commit, Done. Fence, body identity, journal, exact-once input |
 | Handing a set over | `world/ShardTransfer.hpp`, `scene/streaming/ShardCrossing.hpp` | Between two shards: a body and all that is joined to it, between two ticks, with its handles |
 | Handing a client over | `game/PortalSession.hpp`, `mono.client/src/ClientPortal.cpp` | A second connection warmed early, one-use capability, prediction carried across |
+| Following a player | `game/ShardFollow.hpp`, `mono.server/src/ServerCrossings.cpp`, `mono.client/src/ClientShards.cpp` | The same between shards, where the client keeps its world |
 | Cells | `world/CellGrid.hpp`, `scene/streaming/` | Stable names, ownership by subtree, resting and stored cells |
 | A cell as bytes | `ecs::Store::Shelve`, `world/CellSpill.hpp` | Keeps everything, velocities and handles too. Another shard of the same world reads it back too |
 | Cells for each client | `mono.server/src/CellInterest.cpp` | Each player is sent the cells near it |
@@ -393,7 +394,7 @@ anyway, so the driver can decide, as "Ownership" asks.
   are 127 for one world, and then a new run is refused with an error.
 - **Regions made at run time** are numbered from a span each shard has for itself, and a
   number the table names is skipped.
-- **Stops at the border**, counted and logged: a set with a player in it until 2b, one
+- **Stops at the border**, counted and logged: a set with a player whose client is not ready (2b), one
   joined to something that stays, one over 4,096 instances or 512 KB, and one that holds
   something no save carries.
 - **Not handed over:** something anchored that a script moves over the border. It stays
@@ -406,6 +407,41 @@ driver cancel the tick, and every world on every other host then faulted for goo
 world that had said nothing in the exchange now finishes that tick alone and is one
 ahead, which "Ticks and determinism" allows.
 
+## What slice 2b does
+
+A player crosses as any body does, in the set 2a hands over, with its `Player` and all
+that is in it. What is new is that the client goes along.
+
+1. Within 64 m of a border the host tells the client which shards are near and where
+   they answer. The hosts ask each other for that address over the presentation bus.
+2. The client opens a second connection to each, proves its key there and waits. It is
+   sent no world. It tells its own host that it is ready.
+3. Only then does the border let the player through. Until then it stops there, as a
+   body nobody takes does. A set with two players waits for both.
+4. When the driver has moved the set, the old host sends nothing more of the world and
+   says where the player went. The client claims its player on the other connection
+   with a secret only the two hosts and it know, and with its key.
+5. The first snapshot there is applied over the replica the client has. Handles are the
+   same, so what both shards sent is the same instance, and no script starts again.
+
+- **Each input counts once.** The last input used travels on the player. The client
+  sends the later ones again on the new connection, and one the shard before had used is
+  dropped.
+- **Nobody claims it:** a player whose client does not come in 10 seconds is removed. A
+  client whose claim fails dials the driver again and joins as a new player.
+- **The host dies meanwhile:** a client that was ready asks the shards it was ready for,
+  and joins again when none has its player.
+- **The floor.** Until slice 3 a body stands only on what its own shard holds, and it
+  changes shard 1 m past the border. A floor cut exactly at the border has nothing under
+  that metre, so let floors reach past it.
+- **RemoteEvents** sent to a shard the player has left are not passed on until 5a.
+
+Two faults found on the way. The server kept a list for each client as long as the
+highest handle it was sent, which in a shard is 200 MB, and ticks took a second. It is
+one list for each block of handles now. And a handle whose body is in
+another shard still counts as alive in the shard that minted it, so code that asks
+whether a player is here asks `scene::IsHere`.
+
 ## Phases
 
 Each ends in something that can ship. Everything is off unless an operator asks.
@@ -415,7 +451,7 @@ Each ends in something that can ship. Everything is off unless an operator asks.
 | **1a First slice** | Cell table, epochs, handle ranges, two shards in a fixed split, closed borders, no players | `server` e2e: two threads, and then two host processes, run halves of one town for 600 ticks. Every authored handle is live once. A host is paused, replaced and resumed, and its late messages change nothing |
 | **1b** | Players are sent to the shard that owns their spawn | `mono.server`: kill a host with players on it, they return to a whole world |
 | **2a** | Bodies cross. Transfer log | 1,000 crossings with loss and duplicates, hosts killed at each stage: every `BodyKey` is live once |
-| 2b | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
+| **2b** | Players cross and the client keeps its world | A client walks over the border and back at 0 to 150 ms. Every input counts once. A LocalScript counter survives 20 crossings, and it sees instances leave and arrive |
 | 3 | Copies past the border: seen, solid, in queries | A crate rests on a ghost floor. No cell inside the margin is missing while crossing |
 | 4 | Moving a resting cell, by an operator command | Kill source, destination and driver at each of the eight steps: one owner, nothing lost or doubled |
 | 5a | Scripts outside cells, `Players`, remotes across shards | One game script passes the same checks on one host and on two |

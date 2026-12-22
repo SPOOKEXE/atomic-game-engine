@@ -212,6 +212,10 @@ namespace engine::replication {
 		// @since v0.9
 		void SetClientPolicy(std::function<bool(ClientId, const assets::PublicKey &)> policy);
 
+		// Decides which clients are sent no world for now. What was due to one waits, as
+		// it does for a client that has not proved who it is.
+		void SetWithheld(std::function<bool(ClientId)> withheld);
+
 		// Requires every client to prove an identity before it is replicated to.
 		//
 		// **Withholds world state; it does not refuse admission.** A claim
@@ -522,6 +526,7 @@ namespace engine::replication {
 
 		bool RequireIdentity = false;
 		std::function<bool(ClientId, const assets::PublicKey &)> ClientPolicy;
+		std::function<bool(ClientId)> Withheld;
 		replication::Authority Authority_;
 
 		// Missing entropy fails closed; no peer is admitted.
