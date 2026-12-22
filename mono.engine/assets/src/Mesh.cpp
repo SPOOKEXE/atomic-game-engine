@@ -24,9 +24,13 @@ namespace engine::assets {
 		// and a NaN in a normal produces a black fragment that reads as a
 		// lighting bug. Both are much cheaper to refuse at the boundary than to
 		// find on a screen.
+		// A position is bounded as well as finite. Two corners near the float limit
+		// have an infinite difference, and that difference is the size a client and
+		// its physics are given.
 		bool Finite(const MeshVertex &vertex) {
 			for (int axis = 0; axis < 3; axis++) {
-				if (!std::isfinite(vertex.Position[axis]) || !std::isfinite(vertex.Normal[axis])) {
+				if (!(std::abs(vertex.Position[axis]) <= Mesh::MAXIMUM_COORDINATE) ||
+					!std::isfinite(vertex.Normal[axis])) {
 					return false;
 				}
 			}

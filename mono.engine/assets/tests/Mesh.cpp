@@ -267,6 +267,16 @@ TEST_CASE("a non-finite coordinate is refused", "[assets][mesh]") {
 		CHECK_FALSE(data.IsValid());
 	}
 
+	SECTION("a position whose extent overflows a float") {
+		MeshData data = Triangle();
+		data.Vertices[0].Position[0] = std::numeric_limits<float>::max();
+		data.Vertices[1].Position[0] = -std::numeric_limits<float>::max();
+		CHECK_FALSE(data.IsValid());
+		data.Vertices[0].Position[0] = Mesh::MAXIMUM_COORDINATE;
+		data.Vertices[1].Position[0] = -Mesh::MAXIMUM_COORDINATE;
+		CHECK(data.IsValid());
+	}
+
 	SECTION("an infinite normal") {
 		MeshData data = Triangle();
 		data.Vertices[2].Normal[0] = std::numeric_limits<float>::infinity();

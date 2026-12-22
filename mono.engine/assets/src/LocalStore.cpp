@@ -230,13 +230,19 @@ namespace engine::assets {
 	}
 
 	std::filesystem::path FindInStore(const LocalPaths &paths, std::string_view name) {
-		if (name.empty()) {
+		if (name.empty() || name.find('\0') != std::string_view::npos) {
+			return {};
+		}
+		// The name is usually a game's, and Studio opens what this returns. A root
+		// or a `..` would replace the folder it is joined to.
+		const std::filesystem::path relative(name);
+		if (relative.has_root_path() || std::ranges::find(relative, "..") != relative.end()) {
 			return {};
 		}
 
 		std::error_code failure;
 		for (const std::filesystem::path &folder : {paths.Baked, paths.Raw}) {
-			const std::filesystem::path candidate = folder / name;
+			const std::filesystem::path candidate = folder / relative;
 			if (std::filesystem::is_regular_file(candidate, failure)) {
 				return candidate;
 			}

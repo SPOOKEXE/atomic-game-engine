@@ -194,7 +194,8 @@ namespace engine::audio {
 				return std::nullopt;
 			}
 			const AudioFormat shape{.SampleRate = format.SampleRate, .Channels = format.Channels};
-			if (!shape.IsValid() || format.BitsPerSample == 0 || format.BitsPerSample % 8 != 0)
+			if (!shape.IsValid() || format.BitsPerSample == 0 || format.BitsPerSample % 8 != 0 ||
+				format.SampleRate < MINIMUM_WAV_SAMPLE_RATE || format.SampleRate > MAXIMUM_WAV_SAMPLE_RATE)
 				return std::nullopt;
 			const size_t frameBytes = (format.BitsPerSample / 8u) * format.Channels;
 			if (data.size() % frameBytes != 0) return std::nullopt;
