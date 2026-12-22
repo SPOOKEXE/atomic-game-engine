@@ -1,6 +1,7 @@
 #include "RenderPipelineCanvas.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 
+#include <engine/angview/Layout.hpp>
 #include <engine/core/Chars.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 
@@ -108,62 +109,6 @@ namespace studio {
 				});
 			if (image) height += theme.NodeWidth - theme.NodePadding;
 			return height;
-		}
-
-		// Columns by how many passes feed a node, rows in document order beside what
-		// feeds them. Only nodes the document never placed take these positions.
-		std::vector<engine::core::Vector2> ArrangeNodes(
-			const ang::Registry &types,
-			std::span<const ang::NodeInstance> nodes,
-			std::span<const ang::Link> links
-		) {
-			constexpr float GAP = 32.0f;
-			std::unordered_map<std::string_view, size_t> at;
-			for (size_t index = 0; index < nodes.size(); index++)
-				at.emplace(nodes[index].Id, index);
-			std::vector<std::vector<size_t>> feeds(nodes.size());
-			for (const ang::Link &link : links)
-				feeds[at.at(link.ToNode)].push_back(at.at(link.FromNode));
-
-			// Links have no cycle, so this settles within one pass per column.
-			std::vector<size_t> column(nodes.size(), 0);
-			for (bool moved = true; moved;) {
-				moved = false;
-				for (size_t index = 0; index < nodes.size(); index++)
-					for (const size_t source : feeds[index])
-						if (column[index] <= column[source]) {
-							column[index] = column[source] + 1;
-							moved = true;
-						}
-			}
-
-			std::vector<std::vector<size_t>> columns;
-			for (size_t index = 0; index < nodes.size(); index++) {
-				if (columns.size() <= column[index]) columns.resize(column[index] + 1);
-				columns[column[index]].push_back(index);
-			}
-			std::vector<engine::core::Vector2> positions(nodes.size());
-			std::vector<float> middle(nodes.size(), 0.0f);
-			for (size_t x = 0; x < columns.size(); x++) {
-				std::vector<std::pair<float, size_t>> order;
-				for (const size_t index : columns[x]) {
-					float wanted = 0.0f;
-					for (const size_t source : feeds[index])
-						wanted += middle[source] / static_cast<float>(feeds[index].size());
-					order.push_back({wanted, index});
-				}
-				std::stable_sort(order.begin(), order.end(), [](const auto &left, const auto &right) {
-					return left.first < right.first;
-				});
-				float y = 0.0f;
-				for (const auto &[wanted, index] : order) {
-					const float height = NodeHeight(types.FindNode(nodes[index].Def).get());
-					positions[index] = {static_cast<float>(x) * COLUMN, y};
-					middle[index] = y + height * 0.5f;
-					y += height + GAP;
-				}
-			}
-			return positions;
 		}
 	}
 
@@ -412,7 +357,9 @@ namespace studio {
 			connect(port.Name, authored.size() + 1, nodes.size() - 1, std::string(port.Name.Text()));
 
 		const std::vector<engine::core::Vector2> arranged =
-			ArrangeNodes(shown.Types(), graph.Nodes(), graph.Links());
+			engine::angview::ArrangeByDepth(graph.Nodes(), graph.Links(), COLUMN, [&](const auto &node) {
+				return NodeHeight(shown.Types().FindNode(node.Def).get());
+			});
 		std::vector<engine::core::Vector2> positions = arranged;
 		float left = 0.0f;
 		float right = 0.0f;

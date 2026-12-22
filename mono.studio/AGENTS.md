@@ -31,6 +31,8 @@ call `Enter` from a tree node.
   selection lives.
 - Editor code that sets a part's maps writes them on the Material from `scene::MaterialOf`. One it has to make goes in
   ReplicatedStorage's `PartMaterials` folder (`src/PartMaterials.hpp`), shared by the parts with the same maps.
+- `MaterialGraphCanvas` turns a graph's text into canvas nodes and back, keeping comments and order. Nothing else in
+  Studio parses or writes that text.
 - An undo document holds no reference out of its subtree. `Command::DocumentReferences` and `IncomingReferences` carry
   those, and `EditRecord` sends them by path.
 - A locked part is left out of the proxy list before the raycast in `PickInViewport`. Filtering the hit afterwards

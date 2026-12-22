@@ -7269,16 +7269,40 @@ namespace studio {
 		// Frames since the last capture, so a capture waits for the draw data
 		// holding the previous one to retire.
 		uint32_t MaterialPreviewAge = 0;
-		// The graph source revision last compiled, and its first error.
-		uint64_t MaterialPreviewRevision = 0;
+		// Why the graph does not compile, or empty. What compiled last stays drawn.
 		std::string MaterialPreviewError;
 		engine::render::ShaderCompiler &MaterialPreviewCompiler;
 		// Whether the preview shapes are uploaded.
 		bool MaterialPreviewMeshes = false;
+		// Finds the graph the material panels show and compiles it when it, its
+		// modules or the shown Material's keywords moved. Once a frame, whichever
+		// panel asks first.
+		//
+		// @return Whether there is a graph.
+		bool UpdateMaterialPreview();
+		// Compiles `document` with `keywords` turned on for the preview, or says why
+		// not in MaterialPreviewError.
+		void CompileMaterialPreview(
+			engine::ecs::Store &store, const std::string &document, std::string_view keywords
+		);
+		// Draws the turning picture, at most `side` high.
+		void DrawMaterialPreviewPicture(float side);
 		// Draws the material preview panel.
 		void DrawMaterialPreview();
 		// Renders the graph into the preview slot and captures it.
 		bool RenderMaterialPreviewSlot();
+		// The Material Graph panel: the document as a canvas, over the same graph.
+		bool ShowMaterialGraph = false;
+		void DrawMaterialGraph();
+		// Writes the panel's document to the graph. `finished` ends the change and
+		// records it as one undo step.
+		void WriteMaterialGraph(std::string text, bool finished);
+		// Compiles the shaders the graph is drawn with into an `.ashader` and
+		// names it on the graph. The local store gets the file when `toStore` is
+		// set or the content is not memory-only.
+		bool BakeMaterialGraphAsset(std::string &status, bool toStore = false);
+		// Bakes the graph into the local store and publishes the store.
+		bool PublishMaterialGraph(const std::string &hexSeed, std::string &status);
 
 		// Draws the procedural panel and tracks preview changes.
 		void DrawProceduralGeneration();

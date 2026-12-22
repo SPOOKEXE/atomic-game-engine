@@ -51,6 +51,8 @@
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/EditableImages.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
@@ -637,8 +639,14 @@ namespace studio {
 				if (engine::assets::IsRuntimeReadable(asset->Name)) {
 					engine::assets::ShaderData shader;
 					std::string failure;
-					if (!engine::assets::Shader::Read(reader, shader) ||
-						!Renderer.AddGraphShader(name, shader, failure)) {
+					// A material graph's bake serves every world the editor has open.
+					const auto add = [&] {
+						if (shader.ShaderAbi != engine::render::BAKED_SURFACE_ABI)
+							return Renderer.AddGraphShader(name, shader, failure);
+						failure = Shaders.InstallBaked(name, shader).value_or(std::string{});
+						return failure.empty();
+					};
+					if (!engine::assets::Shader::Read(reader, shader) || !add()) {
 						ENGINE_WARN(
 							"content: shader '{}' not registered: {}",
 							asset->Name,

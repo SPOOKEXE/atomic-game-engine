@@ -126,6 +126,7 @@ namespace studio {
 			{"Render Pipeline", PluginDock::Bottom},
 			{"Asset Pipeline", PluginDock::Bottom},
 			{"Material Preview", PluginDock::Right},
+			{"Material Graph", PluginDock::Bottom},
 			{"Image Composer", PluginDock::Bottom},
 			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},
@@ -620,6 +621,7 @@ namespace studio {
 			Skinned("Image Composer", [&] { DrawImageComposer(); });
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
+			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -1691,6 +1693,7 @@ namespace studio {
 			{"assetPipeline", "Asset Pipeline", &ShowAssetPipeline},
 			{"procedural", "Procedural Generation", &ShowProcedural},
 			{"materialPreview", "Material Preview", &ShowMaterialPreview},
+			{"materialGraph", "Material Graph", &ShowMaterialGraph},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
 			{"teamCreate", "Team Create", &ShowTeamCreate},
