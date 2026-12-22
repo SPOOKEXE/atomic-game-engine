@@ -271,9 +271,12 @@ TEST_CASE("a client's delta reaches no reader it may not write through", "[repli
 		submissions += submit(Naming("hostile_test.Spot", {mine}, SpotBytes(1.0f)));
 	}
 	CHECK(inputs == pair.Authority_.Inputs(pair.Handle).size());
-	CHECK(submissions == pair.Authority_.Submitted(pair.Handle).size());
 	CHECK(inputs < 5000);
 	CHECK(submissions < 5000);
+	CHECK(pair.Authority_.Stats().Refused == refused + 2 + (5000 - inputs) + (5000 - submissions));
+	// A tick that does come makes room again.
+	CHECK(pair.Authority_.ApplySubmitted(pair.Handle, pair.Server) == ApplyStatus::Ok);
+	CHECK(submit(Naming("hostile_test.Spot", {mine}, SpotBytes(1.0f))));
 	pair.Authority_.ClearInputs(pair.Handle);
 	CHECK(pair.Authority_.Receive(pair.Handle, Encode(engine::replication::Input{.Tick = 1, .Bytes = {}})));
 }
