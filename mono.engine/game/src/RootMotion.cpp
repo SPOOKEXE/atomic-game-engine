@@ -1,3 +1,5 @@
+#include "MotionMatching.hpp"
+
 #include <engine/assets/Animation.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/ContentForm.hpp>
@@ -332,6 +334,7 @@ namespace engine::game {
 	}
 
 	void RegisterRootMotionSystem(ecs::Scheduler &scheduler) {
+		RegisterMotionMatchingSystem(scheduler);
 		// Every store, a replica included, so `AnimationTrack.Length` reads the
 		// same everywhere. Decoding happens once per buffer revision.
 		if (!scheduler.HasSystem("animation.clip-timelines", ecs::Phase::PreSimulation)) {

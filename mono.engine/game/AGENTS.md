@@ -56,4 +56,10 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
 client confirms input through these samples, so a player at rest would otherwise
 collect unconfirmed input for as long as they stood still.
 
+## Motion matching
+
+`MatchMotion` runs before the body steps and asks from the library's own frame,
+never from sampled bones, so a server without a renderer picks the same clip. It
+writes only the `AnimationTrack` it is part of.
+
 Suites are `engine.game.*`.
