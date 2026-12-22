@@ -654,6 +654,9 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			(component.Name == "scene.Transform" || component.Name == "scene.Motion" ||
 			 component.Name == "scene.TextContent" || component.Name == "scene.ShaderSource" ||
 			 component.Name == "scene.AnimationBuffer" || component.Name == "scene.AnimationTrackLayer" ||
+			 component.Name == "scene.MorphTargets" || component.Name == "scene.MorphWeights" ||
+			 component.Name == "scene.FaceController" || component.Name == "scene.FacePoses" ||
+			 component.Name == "scene.FaceSpeech" || component.Name == "scene.FootLockController" ||
 			 component.Name == "scene.EditableMesh" || component.Name == "scene.EditableImage" ||
 			 component.Name == "scene.ImageGraph" || component.Name == "scene.GpuParticleField" ||
 			 component.Name == "scene.GpuBodyField" || component.Name == "scene.WeatherClock" ||
