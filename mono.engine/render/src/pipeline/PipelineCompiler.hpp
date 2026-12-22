@@ -15,6 +15,7 @@
 #include <engine/graph/RenderStage.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/render/pipeline/PipelineAdmission.hpp>
+#include <engine/render/upscale/Upscaler.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -50,6 +51,24 @@ namespace engine::render {
 		bool Drawn = false;
 	};
 
+	// How a pipeline splits a view between the size its scene is drawn at and the
+	// size it is shown at. The defaults are a pipeline with no `upscale` node.
+	struct UpscalePlan {
+		// The enabled `upscale` node, or invalid when there is none.
+		graph::NodeId Node;
+		UpscaleMethod Method = UpscaleMethod::Temporal;
+		// The drawn part of each side.
+		float Scale = 1.0f;
+		// Whether the camera is jittered and the picture is built over many frames.
+		bool Temporal = false;
+		// Whether anything reads the motion a `velocity` node finds. The node does
+		// nothing otherwise.
+		bool Velocity = false;
+		// Whether a node needs to know where things were last frame, which makes
+		// every view of the pipeline keep a `TemporalView`.
+		bool History = false;
+	};
+
 	// One complete renderer execution package. Compile before replacing a registry entry.
 	struct InstalledPipeline {
 		core::Name Name;
@@ -75,6 +94,7 @@ namespace engine::render {
 		std::vector<ImageUse> Images;
 		// What the images the renderer makes for each view are stored as.
 		ViewImageFormats Formats;
+		UpscalePlan Upscale;
 		detail::EnabledNodeIndex NodeLookup;
 		mutable FramePlanDiagnosticCache PlanDiagnostics;
 		// What every texture a node resolves asks each frame, worked out once by

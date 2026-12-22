@@ -46,6 +46,7 @@ distributions must carry its notice. Configuration lives in
 | BLAKE3 | once `assets` is linked | once `assets` is linked | — | CC0-1.0 **or** Apache-2.0 **or** Apache-2.0-LLVM |
 | Zstandard | once `cdn` links it | once `cdn` links it | — | BSD-3-Clause **or** GPLv2 — **we take BSD** |
 | pl_mpeg | yes | **no** | - | MIT |
+| FidelityFX FSR 1 and 2.2.1 (shaders) | yes | **no** | - | MIT |
 
 shaderc is one submodule and **four** notices: it pins glslang, SPIRV-Tools and
 SPIRV-Headers in its own `DEPS` file rather than as submodules, so they arrive
@@ -508,12 +509,24 @@ Dominic Szablewski - https://phoboslab.org
 Compiled into `Engine::videocodec` from its one header. The client and Studio
 link that module and no server does.
 
+### FidelityFX Super Resolution, MIT
+
+- Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR2, 2.2.1
+- Full text: the header of each file in `mono.engine/resources/shaders/fidelityfx/`
+
+```
+Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
+```
+
+Not a submodule: sixteen shader headers, compiled into the renderer's own
+passes. `docs/THIRD_PARTY_NOTICES.md` names the one line that differs.
+
 ---
 
 ## 3 · What a shipped build must carry
 
 A **client** distribution has to include the notices for SDL, glm, spdlog
-(with fmt), Crypto++, shaderc, glslang, SPIRV-Tools, SPIRV-Headers, and Tracy
+(with fmt), FidelityFX Super Resolution, Crypto++, shaderc, glslang, SPIRV-Tools, SPIRV-Headers, and Tracy
 when it is compiled in. glslang's `LICENSE.txt` goes in whole, all 1013 lines of
 it.
 

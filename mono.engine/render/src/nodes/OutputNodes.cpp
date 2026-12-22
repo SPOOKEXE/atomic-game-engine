@@ -692,14 +692,14 @@ namespace engine::render {
 		const Impl::NamedTexture target =
 			Prepared.Offscreen
 				? Impl::
-					  NamedTexture{Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()}
+					  NamedTexture{Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()}
 				: Impl::NamedTexture{swapchain, Prepared.Width, Prepared.Height, State->ColourFormat()};
 		if (!DrawImage(source, target, SDL_GPU_LOADOP_CLEAR)) {
 			ENGINE_WARN("'{}' has no image wired into it", context.Name.Text());
 			return true;
 		}
 		Live.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
-		if (State->EnsureHistory(Input.TargetSlot, Prepared.SceneWidth, Prepared.SceneHeight)) {
+		if (State->EnsureHistory(Input.TargetSlot, Prepared.OutputWidth, Prepared.OutputHeight)) {
 			Impl::SceneSlot &history = State->SlotAt(Input.TargetSlot);
 			const Impl::NamedTexture historyTarget{
 				history.History,

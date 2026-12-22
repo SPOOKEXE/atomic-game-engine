@@ -158,8 +158,10 @@ namespace engine::render {
 		const float height = static_cast<float>(target.Height);
 		const core::Vector3 eye = Input.CameraFrame.Position;
 		const AdornmentFrame frame{
-			Prepared.Matrices.ViewProjection,
-			glm::vec4{eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.Matrices.Projection[1][1]))},
+			Prepared.OutputMatrices.ViewProjection,
+			glm::vec4{
+				eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.OutputMatrices.Projection[1][1]))
+			},
 		};
 		AdornmentPass pass{glm::vec4{0.0f}};
 		if (depth.IsValid())

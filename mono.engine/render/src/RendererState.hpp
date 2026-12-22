@@ -100,6 +100,7 @@ namespace engine::render {
 	struct HighlightResources;
 	struct InstanceMask;
 	struct DecalResources;
+	struct TemporalResources;
 	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
@@ -1873,6 +1874,16 @@ namespace engine::render {
 		// mask is drawn.
 		std::array<TargetPipeline, 2> InstanceMaskPipelines{};
 		std::array<TargetPipeline, 2> PackedInstanceMaskPipelines{};
+		// What views remember between frames, and the passes that read it, in
+		// `upscale/TemporalViews.hpp`; made by the first pipeline that asks.
+		std::shared_ptr<TemporalResources> Temporal;
+		// The pipelines the `velocity` node draws moved rows with, held here so
+		// `DrawSlots` finds the packed one.
+		TargetPipeline VelocityPipeline;
+		TargetPipeline PackedVelocityPipeline;
+		// How far below their own level materials are read in the view being drawn,
+		// zero or less; see `TextureTable::Sampler`.
+		float MaterialMipBias = 0.0f;
 		// The `adornments` node's pipelines and per-view rows, owned by
 		// `nodes/AdornmentNodes.cpp`.
 		std::shared_ptr<AdornmentResources> Adornments;
@@ -1970,6 +1981,8 @@ namespace engine::render {
 		// another view's buffers, and it draws no instanced geometry, so this is
 		// never read; it exists so a scene pass always binds valid buffers.
 		SDL_GPUBuffer *EmptyStorageBuffer = nullptr;
+		// Makes `EmptyStorageBuffer` when it is first asked for; null when refused.
+		SDL_GPUBuffer *EnsureEmptyStorage();
 
 		// Packed rows are world-owned. Several cameras looking at one world share
 		// this pool and upload changed rows once; each target keeps only its own

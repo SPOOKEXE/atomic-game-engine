@@ -625,6 +625,17 @@ namespace engine::render {
 		bool RecordNodeTonemap(const graph::RunContext &context);
 		// `adornments`; see `nodes/AdornmentNodes.cpp`.
 		bool RecordNodeAdornments(const graph::RunContext &context);
+		// `velocity` and `upscale`, in `nodes/UpscaleNodes.cpp`.
+		bool RecordNodeVelocity(const graph::RunContext &context);
+		bool RecordNodeUpscale(const graph::RunContext &context);
+		bool RecordTemporalUpscale(
+			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+		);
+		// AMD FSR 2.2, in `upscale/Fsr2.cpp`.
+		bool RecordFsr2(
+			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+		);
+		bool DepthServes(const Impl::NamedTexture &depth, const Impl::NamedTexture &target) const;
 		bool RecordNodeShadow(const graph::RunContext &context);
 		bool RecordNodeSurfaceCapture(const graph::RunContext &context);
 		bool RecordNodeCpuStage(const graph::RunContext &context);

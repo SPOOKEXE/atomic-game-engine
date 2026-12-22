@@ -478,6 +478,11 @@ namespace engine::render {
 			return SharedSampler;
 		}
 
+		// The shared sampler reading `bias` levels finer, for a scene drawn small and
+		// built back up over many frames, which would otherwise keep the small
+		// picture's blur. Steps of a quarter level down to two; zero is `Sampler`.
+		SDL_GPUSampler *BiasedSampler(float bias);
+
 		// Returns the shared nearest-neighbour sampler.
 		SDL_GPUSampler *PixelSampler() const {
 			return NearestSampler;
@@ -634,6 +639,8 @@ namespace engine::render {
 		uint64_t ContentGeneration = 1;
 		SDL_GPUSampler *SharedSampler = nullptr;
 		SDL_GPUSampler *NearestSampler = nullptr;
+		// By quarter levels of bias, from a quarter; made when first asked for.
+		std::array<SDL_GPUSampler *, 8> BiasedSamplers{};
 
 		// The default, outside `Textures` on purpose - see `Default()`. Its
 		// bytes are not counted against `MAXIMUM_BYTES`: it is sixteen kilobytes

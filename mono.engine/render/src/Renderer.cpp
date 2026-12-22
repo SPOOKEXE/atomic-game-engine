@@ -1012,6 +1012,9 @@ namespace engine::render {
 		State->Adornments.reset();
 		State->InstanceMaskPipelines = {};
 		State->PackedInstanceMaskPipelines = {};
+		State->Temporal.reset();
+		State->VelocityPipeline = {};
+		State->PackedVelocityPipeline = {};
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}

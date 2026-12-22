@@ -54,6 +54,8 @@ namespace engine::render {
 			"depth-linearise",
 			"depth-validity",
 			"camera-motion",
+			"velocity",
+			"upscale",
 			"depth-compose",
 			"ambient-response",
 			"ambient-merge",

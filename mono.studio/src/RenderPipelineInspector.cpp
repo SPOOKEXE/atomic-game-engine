@@ -5,6 +5,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/Precision.hpp>
+#include <engine/render/upscale/Upscaler.hpp>
 #include <engine/ui/Metrics.hpp>
 
 #include <algorithm>
@@ -226,6 +227,22 @@ namespace studio {
 			}
 			ImGui::EndCombo();
 		};
+
+		// Every upscaler an author may know, with why some cannot be picked.
+		if (type.Pass != nullptr && type.Pass->Kind == engine::core::Name("upscale")) {
+			ImGui::SeparatorText("Upscalers");
+			for (const engine::render::UpscaleMethod method : engine::render::UpscaleMethods()) {
+				const engine::render::UpscalerCapability can =
+					engine::render::UpscalerCapabilityOf(Renderer, method);
+				ImGui::BeginDisabled(!can.Available);
+				ImGui::BulletText(
+					"%s  %s", engine::render::Describe(method), can.Available ? "" : "unavailable"
+				);
+				ImGui::EndDisabled();
+				if (!can.Available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					ImGui::SetTooltip("%s", can.Reason.c_str());
+			}
+		}
 
 		ImGui::SeparatorText("Outputs");
 		size_t adjustable = 0;

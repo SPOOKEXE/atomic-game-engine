@@ -481,20 +481,19 @@ and Unreal's [virtual texturing](https://dev.epicgames.com/documentation/en-us/u
 
 ### R07. Temporal upscaling and frame-budget quality control
 
-P2. Extension. Temporal AA, motion-vector features, history, reduced-size
-resources, and GPU measurements already provide parts of the foundation.
+P2. Upscaling is done; the frame-budget control is not.
 
-Add separate render/display resolutions, deliberate history invalidation,
-disocclusion handling, reactive treatment of transparent effects, and an
-upscaler adapter. Dynamic resolution needs a stable GPU-time controller and
-minimum quality bounds. Keep UI at display resolution and handle portal and
-multi-viewport histories independently.
+The `upscale` node splits a view into a drawn size and a shown size, with the
+engine's own temporal upscaler, FSR 1 or FSR 2.2.1. The `velocity` node gives it
+the motion of the camera and of parts that moved, posed or deformed. Each view
+keeps its own history, which starts over after a cut, a teleport or a resize.
+Translucent effects count as reactive, and the interface stays at display size.
+[RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+errors, and why NVIDIA DLSS and Intel XeSS cannot run on SDL_GPU.
 
-First useful slice: moving foliage, thin geometry, particles, a camera cut,
-and a resize. Compare image sequences, latency, and frame time against native
-resolution. Unreal's [Temporal Super Resolution](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)
-documents this as a complete temporal workflow. No particular vendor upscaler
-or licensing arrangement is assumed here.
+Still missing: a controller that picks the scale from measured device time, with a
+smallest allowed quality. It needs a time that does not follow the card's power
+saving, which moves the same pass by up to fifteen times.
 
 ### R08. Real geometry ray queries and reference path tracing
 

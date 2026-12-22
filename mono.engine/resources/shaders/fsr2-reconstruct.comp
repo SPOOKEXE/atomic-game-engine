@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// FSR 2's second pass: the nearest depth and its motion around each drawn pixel,
+// thrown back to where they were last frame.
+
+#define FSR2_COLOUR 0
+#define FSR2_DEPTH 1
+#define FSR2_VELOCITY 2
+#define FSR2_EXPOSURE 3
+#define FSR2_WRITE_PREVIOUS_DEPTH 3
+#include "fsr2-callbacks.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D velocityResult;
+layout(set = 1, binding = 1, r32f) uniform writeonly image2D depthResult;
+layout(set = 1, binding = 2, r32f) uniform writeonly image2D lumaResult;
+
+void StoreDilatedDepth(ivec2 pixel, float depth) {
+	imageStore(depthResult, pixel, vec4(depth));
+}
+void StoreDilatedMotionVector(ivec2 pixel, vec2 velocity) {
+	imageStore(velocityResult, pixel, vec4(velocity, 0.0, 0.0));
+}
+void StoreLockInputLuma(ivec2 pixel, float luma) {
+	imageStore(lumaResult, pixel, vec4(luma));
+}
+
+#include "fidelityfx/ffx_fsr2_sample.h"
+#include "fidelityfx/ffx_fsr2_reconstruct_dilated_velocity_and_previous_depth.h"
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (all(lessThan(pixel, RenderSize()))) ReconstructAndDilate(pixel);
+}

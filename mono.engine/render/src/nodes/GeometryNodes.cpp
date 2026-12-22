@@ -85,13 +85,13 @@ namespace engine::render {
 		if (vertexDesc == nullptr || indexDesc == nullptr || commandDesc == nullptr) return false;
 		const TessellationCapacity capacity{
 			static_cast<uint32_t>(
-				vertexDesc->Bytes(Prepared.SceneWidth, Prepared.SceneHeight) / sizeof(GpuTessellationVertex)
+				vertexDesc->Bytes(Prepared.OutputWidth, Prepared.OutputHeight) / sizeof(GpuTessellationVertex)
 			),
 			static_cast<uint32_t>(
-				indexDesc->Bytes(Prepared.SceneWidth, Prepared.SceneHeight) / sizeof(uint32_t)
+				indexDesc->Bytes(Prepared.OutputWidth, Prepared.OutputHeight) / sizeof(uint32_t)
 			),
 			static_cast<uint32_t>(
-				commandDesc->Bytes(Prepared.SceneWidth, Prepared.SceneHeight) /
+				commandDesc->Bytes(Prepared.OutputWidth, Prepared.OutputHeight) /
 				(TESSELLATION_COMMAND_WORDS * sizeof(uint32_t))
 			)
 		};

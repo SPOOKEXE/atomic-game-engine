@@ -59,6 +59,16 @@ namespace engine::render {
 		for (const scene::DrawInstance &instance : instances)
 			VisibilityWorking.GpuIndirectCandidate(instance);
 	}
+	SDL_GPUBuffer *Renderer::Impl::EnsureEmptyStorage() {
+		if (EmptyStorageBuffer != nullptr) return EmptyStorageBuffer;
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+		info.size = 256;
+		EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
+		if (EmptyStorageBuffer == nullptr) ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
+		return EmptyStorageBuffer;
+	}
+
 	void Renderer::Impl::BindInstanceBuffers(
 		SDL_GPURenderPass *pass, SDL_GPUBuffer *indices, SDL_GPUBuffer *instances, SDL_GPUBuffer *skinOffsets
 	) {
@@ -76,18 +86,9 @@ namespace engine::render {
 		};
 		for (SDL_GPUBuffer *&buffer : storage) {
 			if (buffer != nullptr) continue;
-			if (EmptyStorageBuffer == nullptr) {
-				SDL_GPUBufferCreateInfo info{};
-				info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-				info.size = 256;
-				EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
-				// Without a buffer to stand in, binding a null one would fault in
-				// the backend; drawing nothing this pass is the safe answer.
-				if (EmptyStorageBuffer == nullptr) {
-					ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
-					return;
-				}
-			}
+			// Without a buffer to stand in, binding a null one would fault in
+			// the backend; drawing nothing this pass is the safe answer.
+			if (EnsureEmptyStorage() == nullptr) return;
 			buffer = EmptyStorageBuffer;
 		}
 		encoder.VertexStorage(0, storage, 6);
@@ -201,6 +202,7 @@ namespace engine::render {
 			for (size_t mode = 0; mode < InstanceMaskPipelines.size(); ++mode)
 				if (native != nullptr && native == InstanceMaskPipelines[mode])
 					return PackedInstanceMaskPipelines[mode];
+			if (native != nullptr && native == VelocityPipeline) return PackedVelocityPipeline;
 			return TargetPipeline{};
 		};
 		struct PackedDescriptor {
@@ -457,8 +459,9 @@ namespace engine::render {
 					)
 				);
 				SDL_GPUSampler *const materialSampler =
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
-																				: Textures.Sampler();
+					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated
+						? Textures.PixelSampler()
+						: Textures.BiasedSampler(MaterialMipBias);
 				SDL_GPUSampler *const fallbackSampler =
 					surfaceSampler != nullptr ? surfaceSampler : Textures.Sampler();
 				SDL_GPUSampler *const sampledShadowSampler =

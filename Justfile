@@ -2325,6 +2325,20 @@ ray-trace-bench samples="5":
         exit 1
     fi
 
+# Finding the rows that moved among 100,000, then each upscaling method from half
+# size on a headless device.
+[group('bench-render')]
+[doc("Measure motion vectors and the upscalers.")]
+upscale-bench samples="5":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.upscale --samples {{samples}}; then
+        echo "upscale-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]

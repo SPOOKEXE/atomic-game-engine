@@ -2,19 +2,15 @@
 // `TraceReference` draws, built up a frame at a time without waiting, under the
 // frame's own sky, and held against what the rasteriser drew beside it.
 
-#include "../RenderFixture.hpp"
+#include "../StageFixture.hpp"
 #include "raytrace/PathTracer.hpp"
-#include "resources/ResourceImageQueue.hpp"
 
-#include <engine/graph/PipelineDocument.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include <glm/packing.hpp>
 
 #include <cmath>
-#include <cstring>
 #include <numbers>
 
 TEST_SUITE_ID("engine.render.raytrace.node")
@@ -23,137 +19,39 @@ TEST_DEPENDS("engine.render.raytrace.reference")
 namespace {
 	using namespace engine;
 	using namespace engine::render;
+	using namespace engine::render::test;
 	constexpr uint32_t EXTENT = 48;
 	const core::Name NODE("reference");
-	const glm::quat UPWARDS = glm::angleAxis(-std::numbers::pi_v<float> / 2, glm::vec3(1, 0, 0));
 
 	// The default frame with a reference beside it. `sky` wires the sky image.
-	graph::RenderGraph Frame(std::string_view settings, bool sky) {
-		std::string text = graph::Write(graph::DefaultPbrDocument());
+	std::string Frame(std::string_view settings, bool sky) {
 		std::string traced = "resource \"reference-radiance\" storage RGBA16F\n"
 							 "node \"reference\" \"reference-trace\" view\n"
 							 "reads \"view-camera\" \"camera\"\n";
 		if (sky) traced += "reads \"environment-clouds\" \"environment\"\n";
 		traced += "writes \"reference-radiance\" \"radiance\"\n";
 		traced += settings;
-		// With the view's nodes, which end where the frame's begin.
-		const size_t output = text.find("node \"output\"");
-		REQUIRE(output != std::string::npos);
-		text.insert(output, traced);
-		for (const auto &[node, image] :
-			 {std::pair("reference-export", "reference-radiance"),
-			  std::pair("raster-export", "wormholed"),
-			  std::pair("sky-export", "environment-clouds")})
-			text += std::string("node \"") + node + "\" \"capture\" frame\nreads \"" + image +
-					"\" \"source\"\nset \"capture.mode\" \"every-frame\"\n";
-		graph::PipelineDocument document;
-		core::Name offender;
-		REQUIRE(graph::Read(text, document, offender) == graph::PipelineDocumentStatus::Ok);
-		// The node's settings are part of the document it is saved in.
-		graph::PipelineDocument again;
-		REQUIRE(graph::Read(graph::Write(document), again, offender) == graph::PipelineDocumentStatus::Ok);
-		graph::RenderGraph graph;
-		const graph::PipelineDocumentStatus built = graph::Build(again, graph, offender);
-		INFO(offender.Text());
-		REQUIRE(built == graph::PipelineDocumentStatus::Ok);
-		return graph;
+		return BeforeOutput(graph::Write(graph::DefaultPbrDocument()), traced) +
+			   ExportNode("reference-export", "reference-radiance") +
+			   ExportNode("raster-export", "wormholed") + ExportNode("sky-export", "environment-clouds");
 	}
 
-	struct Image {
-		uint32_t Width = 0, Height = 0;
-		std::vector<glm::vec4> Pixels;
-		glm::vec3 At(uint32_t x, uint32_t y) const {
-			return Pixels[size_t(y) * Width + x];
-		}
-	};
-
-	struct Stage {
-		test::FixtureDevice Fixture;
-		SceneTarget Target{EXTENT, EXTENT};
-		render::View View;
-		std::vector<scene::DrawInstance> Rows;
-		std::vector<SceneLight> Lights;
-
-		Stage() {
-			Fixture.Initialise();
-			assets::TextureData white;
-			white.Width = white.Height = 1;
-			white.Format = assets::TextureFormat::RGBA8;
-			white.Pixels.assign(4, std::byte{255});
-			REQUIRE(Fixture.Render.AddTexture(core::Name("stage.white"), white));
-			assets::MeshData panel;
-			panel.Vertices = {
-				{{-0.5f, -0.5f, 0}, {0, 0, 1}, {0, 1}},
-				{{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 1}},
-				{{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0}},
-				{{-0.5f, 0.5f, 0}, {0, 0, 1}, {0, 0}}
-			};
-			panel.Indices = {0, 1, 2, 0, 2, 3};
-			panel.ComputeBounds();
-			REQUIRE(Fixture.Render.AddMesh(core::Name("stage.panel"), panel));
-			View.World = 73;
-			View.WorldName = core::Name("world:stage");
-			View.Target = &Target;
-			View.Pipeline = core::Name("stage");
-			View.OverrideLighting = true;
-			View.Camera.FieldOfViewRadians = std::numbers::pi_v<float> / 2;
-			View.Lighting.Ambient = View.Lighting.OutdoorAmbient = View.Lighting.Direct = {0, 0, 0};
-		}
+	struct ReferenceStage : Stage {
+		ReferenceStage() : Stage(EXTENT, EXTENT) {}
 		void Use(std::string_view settings, bool sky = false) {
-			REQUIRE(Fixture.Render.SetPipeline(View.Pipeline, Frame(settings, sky)));
-		}
-		scene::DrawInstance &Add(glm::vec3 at, glm::quat turn, glm::vec2 size, core::Color3 colour) {
-			scene::DrawInstance row;
-			row.Source = Rows.size() + 1;
-			row.Mesh = core::Name("stage.panel");
-			row.Texture = core::Name("stage.white");
-			row.Frame = core::CFrame({at.x, at.y, at.z}, turn);
-			row.HalfExtent = {size.x * 0.5f, size.y * 0.5f, 0.5f};
-			row.Tint = colour;
-			row.SpecularFactor = 0;
-			return Rows.emplace_back(row);
+			Stage::Use(Frame(settings, sky));
 		}
 		void Draw() {
-			View.Instances = Rows;
-			View.Lights = Lights;
-			View.Damage.Scene = true;
-			OverlayImage overlay;
-			REQUIRE(Fixture.Render.Render(std::span(&View, 1), overlay, nullptr, false).Ran(NODE));
+			REQUIRE(Stage::Draw().Ran(NODE));
 		}
 		ReferenceState State() const {
 			return ReferenceStateOf(Fixture.Render, View.Slot, NODE);
-		}
-		// Draws one more frame and reads an image of it.
-		Image Capture(const char *node) {
-			const uint64_t token = QueueResourceImage(Fixture.Render, View.Pipeline, core::Name(node));
-			REQUIRE(token != 0);
-			Draw();
-			for (int tries = 0; tries < 10000; ++tries) {
-				const auto captured = TakeResourceImage(Fixture.Render, token);
-				if (!captured) {
-					SDL_Delay(1);
-					continue;
-				}
-				REQUIRE(captured->Status == ResourceImageStatus::Ok);
-				Image image{captured->Width, captured->Height, {}};
-				for (uint32_t y = 0; y < image.Height; ++y)
-					for (uint32_t x = 0; x < image.Width; ++x) {
-						uint32_t pairs[2];
-						std::memcpy(pairs, &captured->Pixels[y * captured->RowStride + x * 8], 8);
-						image.Pixels.emplace_back(
-							glm::unpackHalf2x16(pairs[0]), glm::unpackHalf2x16(pairs[1])
-						);
-					}
-				return image;
-			}
-			FAIL("no capture of " << node);
-			return {};
 		}
 	};
 }
 
 TEST_CASE("the reference node builds the same picture a frame at a time", "[render][gpu][raytrace][.]") {
-	Stage stage;
+	ReferenceStage stage;
 	stage.View.Lighting.Ambient = {0.3f, 0.3f, 0.4f};
 	stage.View.Lighting.Direct = {1, 1, 1};
 	stage.View.Lighting.Direction = {0.4f, -0.8f, -0.4f};
@@ -175,7 +73,7 @@ TEST_CASE("the reference node builds the same picture a frame at a time", "[rend
 	CHECK(done.Samples == 64);
 	CHECK(done.Phase == ReferencePhase::Converged);
 	CHECK(done.Restarts == 0);
-	const Image drawn = stage.Capture("reference-export");
+	const HdrImage drawn = stage.Capture("reference-export");
 	REQUIRE(drawn.Width == EXTENT);
 
 	std::vector<float> pixels;
@@ -224,7 +122,7 @@ TEST_CASE("the reference node builds the same picture a frame at a time", "[rend
 }
 
 TEST_CASE("the reference node is lit by the frame's sky", "[render][gpu][raytrace][.]") {
-	Stage stage;
+	ReferenceStage stage;
 	auto &environment = stage.View.Lighting.EnvironmentState;
 	environment.Skybox = scene::SkyboxSource::Compute;
 	environment.SkyCompute.Zenith = {0.1f, 0.2f, 0.9f};
@@ -245,7 +143,7 @@ TEST_CASE("the reference node is lit by the frame's sky", "[render][gpu][raytrac
 	const glm::vec3 drawn = stage.Capture("reference-export").At(EXTENT / 2, EXTENT / 2);
 
 	// The same from the sky image itself: its upper half, weighed by the cosine.
-	const Image sky = stage.Capture("sky-export");
+	const HdrImage sky = stage.Capture("sky-export");
 	glm::dvec3 arriving(0.0);
 	for (uint32_t y = 0; y < sky.Height / 2; ++y) {
 		const double rise = (0.5 - (y + 0.5) / sky.Height) * std::numbers::pi;
@@ -268,7 +166,7 @@ TEST_CASE("the reference node is lit by the frame's sky", "[render][gpu][raytrac
 TEST_CASE(
 	"the rasteriser and the reference agree where light arrives straight", "[render][gpu][raytrace][.]"
 ) {
-	Stage stage;
+	ReferenceStage stage;
 	stage.View.Lighting.Direct = {0.8f, 0.7f, 0.6f};
 	stage.View.Lighting.Direction = {0.48f, -0.8f, -0.36f};
 	SceneLight lamp;
@@ -292,7 +190,7 @@ TEST_CASE(
 	);
 	for (int frame = 0; frame < 8; ++frame)
 		stage.Draw();
-	const Image reference = stage.Capture("reference-export"), raster = stage.Capture("raster-export");
+	const HdrImage reference = stage.Capture("reference-export"), raster = stage.Capture("raster-export");
 	REQUIRE(raster.Width == EXTENT);
 	uint32_t compared = 0, apart = 0;
 	float total = 0;

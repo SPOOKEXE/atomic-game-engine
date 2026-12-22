@@ -1,0 +1,104 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// What the temporal upscaler needs to know about each drawn pixel before it
+// looks at the history: which way the nearest surface around it moved, whether
+// something stood in front of it last frame, and how much of it is translucent.
+// Also stores what the next frame asks the same questions of.
+
+#include "projection.glsl"
+#include "temporal-common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D sourceImage;
+layout(set = 0, binding = 1) uniform sampler2D opaqueImage;
+layout(set = 0, binding = 2) uniform sampler2D depthImage;
+layout(set = 0, binding = 3) uniform sampler2D velocityImage;
+layout(set = 0, binding = 4) uniform sampler2D previousSurface;
+// xy the motion, z 1 where the history belongs to something else, w translucency.
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
+// x the distance from the eye, y how far the surface around moved by itself, in
+// drawn pixels.
+layout(set = 1, binding = 1, rg32f) uniform writeonly image2D surfaceImage;
+layout(set = 2, binding = 0) uniform Hints {
+	// This frame's clip space to the last one's, neither jittered.
+	mat4 Reprojection;
+	// Dot with a clip position over its w gives one over that w.
+	vec4 Distance;
+	// xy the drawn size, zw its reciprocal.
+	vec4 Size;
+	// xy the jitter in drawn pixels, z 1 with a history, w 1 with an opaque image.
+	vec4 Jitter;
+} hints;
+
+// How much nearer something must have been last frame, as a part of the
+// distance, to have hidden this surface. Under it lie rounding and slopes.
+const float HIDDEN = 0.04;
+
+// A pixel at the edge of a moving thing follows it and takes some of its colour.
+// Once the thing has gone by, the pixel moves differently from the frame before by
+// this many drawn pixels, and that colour goes too.
+const float LEFT_BEHIND = 0.15;
+
+float DistanceAt(vec2 ndc, float depth) {
+	return 1.0 / max(dot(hints.Distance, vec4(ndc, depth, 1.0)), 1e-9);
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 last = ivec2(hints.Size.xy) - 1;
+	if (any(greaterThan(pixel, last))) return;
+
+	float own = texelFetch(depthImage, pixel, 0).r;
+	float nearest = own;
+	ivec2 from = pixel;
+	for (int y = -1; y <= 1; ++y)
+		for (int x = -1; x <= 1; ++x) {
+			ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
+			float depth = texelFetch(depthImage, at, 0).r;
+			if (depth < nearest) {
+				nearest = depth;
+				from = at;
+			}
+		}
+	vec2 velocity = texelFetch(velocityImage, from, 0).rg;
+
+	vec2 uv = (vec2(pixel) + 0.5 - hints.Jitter.xy) * hints.Size.zw;
+	vec2 ndc = ClipCoordinates(uv);
+	float distance = DistanceAt(ndc, own);
+	// The nearest surface around, because its motion fetches the history.
+	vec2 around = ClipCoordinates((vec2(from) + 0.5 - hints.Jitter.xy) * hints.Size.zw);
+	vec4 was = hints.Reprojection * vec4(around, nearest, 1.0);
+	vec2 camera = (around - was.xy / was.w) * vec2(0.5, -0.5);
+	float itself = was.w > 0.0 ? length((velocity - camera) * hints.Size.xy) : 0.0;
+	imageStore(surfaceImage, pixel, vec4(distance, itself, 0.0, 0.0));
+
+	float hidden = 0.0;
+	if (hints.Jitter.z > 0.5) {
+		float expected = was.w * DistanceAt(around, nearest);
+		vec2 before = (uv - velocity) * hints.Size.xy - 0.5;
+		ivec2 corner = ivec2(floor(before));
+		// The farthest of the four: a history pixel that saw this surface at all
+		// is worth keeping, and the colour clip trims the rest.
+		float farthest = 0.0;
+		for (int tap = 0; tap < 4; ++tap) {
+			ivec2 at = clamp(corner + ivec2(tap & 1, tap >> 1), ivec2(0), last);
+			farthest = max(farthest, texelFetch(previousSurface, at, 0).r);
+		}
+		hidden = smoothstep(HIDDEN, 2.0 * HIDDEN, 1.0 - farthest / max(expected, 1e-6));
+		ivec2 same = clamp(ivec2(round(before)), ivec2(0), last);
+		float moved = texelFetch(previousSurface, same, 0).g;
+		float left = abs(moved - itself) / (1.0 + 0.5 * max(moved, itself));
+		hidden = max(hidden, smoothstep(LEFT_BEHIND, 2.0 * LEFT_BEHIND, left));
+	}
+
+	float translucent = 0.0;
+	if (hints.Jitter.w > 0.5) {
+		vec3 all = Compress(texelFetch(sourceImage, pixel, 0).rgb);
+		vec3 solid = Compress(texelFetch(opaqueImage, pixel, 0).rgb);
+		vec3 change = abs(all - solid);
+		translucent = smoothstep(0.01, 0.2, max(change.r, max(change.g, change.b)));
+	}
+	imageStore(hintsImage, pixel, vec4(velocity, hidden, translucent));
+}

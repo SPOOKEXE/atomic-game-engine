@@ -220,6 +220,25 @@ Only the maths was kept: Atlas's samplers depend on Roblox types. Its shuffled
 field every 256 units; the kernels use `Noise.luau`'s arithmetic hash instead,
 and a test asserts the difference.
 
+**The `fsr1` and `fsr2` upscaling methods are AMD's FidelityFX Super Resolution
+shaders**, from [FidelityFX-FSR2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2)
+2.2.1 (commit `1680d1e`), which carries FSR 1 as well. Copyright (c) 2022-2023
+Advanced Micro Devices, Inc., MIT; each file keeps its own notice.
+
+| Source | Licence | What came from it | In a shipped game |
+|---|---|---|---|
+| FSR 1 and FSR 2.2.1 | MIT | the 16 headers in `mono.engine/resources/shaders/fidelityfx/` | yes, compiled into the client's shaders |
+
+The headers are upstream's bytes but for one line: `ffx_fsr1.h` declared the
+result of a comparison (`zro`) as `FfxUInt32`, which GLSL refuses, and it is
+`FfxBoolean` here. `fsr2-callbacks.glsl` and the `fsr2-*.comp` and
+`upscale-easu.frag` passes that call them are the engine's own. They keep the
+reconstructed depth in a buffer, because SDL_GPU has no atomic images, and work
+out brightness and exposure in passes of their own. AMD's later FSR kits ship
+signed Windows libraries, and NVIDIA DLSS and Intel XeSS are closed libraries that
+ask for the Vulkan device, which SDL_GPU does not hand out, so none of them is
+here.
+
 ---
 
 ## If you add one

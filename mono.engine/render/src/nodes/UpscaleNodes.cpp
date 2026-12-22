@@ -1,0 +1,363 @@
+// The `velocity` and `upscale` nodes: how far everything moved since the last
+// frame, and a scene drawn small built back up to the view's full size.
+//
+// `velocity` writes the camera's own motion over the whole image from depth and
+// then redraws only the rows that moved, bent or deformed. `upscale` runs the
+// method its node names; see `upscale/Upscaler.hpp` for what each needs.
+//
+// What a view remembers between frames is its `TemporalView`, which
+// `ViewPreparation::OpenTemporalView` starts over after a cut.
+
+#include "RenderTypes.hpp"
+#include "RendererAccess.hpp"
+#include "capture/ViewRecording.hpp"
+#include "upscale/TemporalViews.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
+
+#include <glm/gtc/matrix_inverse.hpp>
+#include <glm/vec4.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+namespace engine::render {
+	namespace {
+		// `velocity-camera.frag`.
+		struct CameraVelocityUniforms {
+			glm::mat4 Reprojection{1.0f};
+			glm::vec4 Jitter{0.0f};
+		};
+
+		// `motion-rows.glsl`.
+		struct MotionUniforms {
+			glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
+		};
+
+		// `temporal-hints.comp`.
+		struct HintUniforms {
+			glm::mat4 Reprojection{1.0f};
+			glm::vec4 Distance{0.0f}, Size{0.0f}, Jitter{0.0f};
+		};
+
+		// `temporal-upscale.comp`.
+		struct AccumulateUniforms {
+			glm::vec4 Drawn{0.0f}, Output{0.0f}, Jitter{0.0f};
+		};
+
+		// `upscale-sharpen.frag`.
+		struct SharpenUniforms {
+			glm::vec4 Settings{0.0f}, Drawn{0.0f};
+		};
+
+		glm::vec4 SizeAndReciprocal(uint32_t width, uint32_t height) {
+			return {float(width), float(height), 1.0f / float(width), 1.0f / float(height)};
+		}
+	}
+
+	bool ViewRecording::RecordNodeVelocity(const graph::RunContext &context) {
+		if (!Prepared.Pipeline->Upscale.Velocity) return true;
+		const auto depth = ReadPort(context, core::Name("depth"));
+		if (Prepared.Temporal == nullptr || context.Writes.empty() || !depth.IsValid() ||
+			!HoldsDepth(depth.Format))
+			return false;
+		const auto target = GraphTexture(context.Writes.front(), context, true);
+		if (!target.IsValid()) return false;
+		ENGINE_PROFILE_CAT("velocity", core::ProfileCategory::Render);
+		TemporalView &view = *Prepared.Temporal;
+		TemporalResources &temporal = *State->Temporal;
+		if (!temporal.EnsureVelocity(target.Format)) return false;
+
+		// Which rows moved, before any pass opens.
+		const Impl::SceneSlot &slot = State->SlotAt(State->ActiveSlot);
+		std::vector<uint8_t> moved(State->SlotMesh.size(), 0);
+		const auto opaque = static_cast<uint32_t>(Prepared.OpaqueCount);
+		view.Motion.Begin(view.Ready);
+		if (Prepared.HaveInstances && State->ActiveInstanceWorld != nullptr) {
+			const InstanceResidency &instances = State->ActiveInstanceWorld->Instances;
+			for (uint32_t index = 0; index < opaque; ++index) {
+				const uint32_t draw = Prepared.SceneCount + index;
+				if (draw >= moved.size() || draw >= slot.InstanceIndices.size()) break;
+				const uint32_t resident = slot.InstanceIndices[draw];
+				const MeshEntry *const mesh = State->SlotMesh[draw];
+				moved[draw] = view.Motion.Visit(
+					resident,
+					instances.KeyOf(resident),
+					instances.Row(resident),
+					resident < slot.SkinOffsets.size() ? slot.SkinOffsets[resident] : UINT32_MAX,
+					mesh != nullptr ? mesh->JointCount : 0,
+					slot.JointWords
+				);
+			}
+		}
+		view.Motion.End(slot.JointWords);
+		const bool rows = view.Motion.Moved() > 0 && temporal.Rows != nullptr &&
+						  temporal.PackedRows != nullptr && temporal.UploadMotion(Live.Command, view);
+
+		EnterNamedPass(context.Name);
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = target.Texture;
+		colour.load_op = SDL_GPU_LOADOP_CLEAR;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		colour.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+		if (pass == nullptr) return false;
+		const auto width = static_cast<float>(Prepared.SceneWidth);
+		const auto height = static_cast<float>(Prepared.SceneHeight);
+		const SDL_GPUViewport viewport{0.0f, 0.0f, width, height, 0.0f, 1.0f};
+		const SDL_Rect scissor{
+			0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)
+		};
+		SDL_SetGPUViewport(pass, &viewport);
+		SDL_SetGPUScissor(pass, &scissor);
+		State->Graphics.Bind(pass, temporal.CameraVelocity, PackTargetFormats(target.Format));
+		const SDL_GPUTextureSamplerBinding binding{depth.Texture, State->Textures.PixelSampler()};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		const CameraVelocityUniforms camera{
+			view.Reprojection(),
+			{view.Jitter.x / width,
+			 view.Jitter.y / height,
+			 width / static_cast<float>(depth.Width),
+			 height / static_cast<float>(depth.Height)}
+		};
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &camera, sizeof(camera));
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		Result.DrawCalls++;
+
+		if (rows) {
+			SDL_GPUBuffer *const deformed =
+				view.DeformedReady ? view.DeformedVertices : State->EnsureEmptyStorage();
+			if (deformed == nullptr) return false;
+			colour.load_op = SDL_GPU_LOADOP_LOAD;
+			colour.cycle = false;
+			SDL_GPUDepthStencilTargetInfo sceneDepth{};
+			sceneDepth.texture = depth.Texture;
+			sceneDepth.load_op = SDL_GPU_LOADOP_LOAD;
+			sceneDepth.store_op = SDL_GPU_STOREOP_STORE;
+			sceneDepth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+			sceneDepth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+			pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &sceneDepth);
+			if (pass == nullptr) return false;
+			SDL_SetGPUViewport(pass, &viewport);
+			SDL_SetGPUScissor(pass, &scissor);
+			const MotionUniforms motion{
+				Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
+			};
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
+			State->BindPipeline(
+				pass,
+				temporal.Rows,
+				Impl::PipelineFamily::Other,
+				PackTargetFormats(target.Format, depth.Format)
+			);
+			State->BindInstanceBuffers(pass);
+			SDL_GPUBuffer *const before[] = {view.MotionRows, deformed};
+			SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
+			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
+			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+			State->SecondarySlotMask = moved;
+			Result.DrawCalls += State->DrawSlots(
+				Live.Command,
+				pass,
+				Prepared.SceneCount,
+				opaque,
+				nullptr,
+				nullptr,
+				nullptr,
+				nullptr,
+				nullptr,
+				0,
+				Result.Triangles,
+				nullptr,
+				Impl::SlotSelection::All,
+				Impl::VisibilityPass::Secondary,
+				Prepared.Pipeline->Name
+			);
+			State->SecondarySlotMask = {};
+			SDL_EndGPURenderPass(pass);
+		}
+		view.DeformedReady = false;
+		if (view.Motion.DrewDeformed() && !temporal.KeepDeformed(Live.Command, view)) return false;
+		StageHistoryWrites(context, Live.Command);
+		return true;
+	}
+
+	bool ViewRecording::RecordTemporalUpscale(
+		const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+	) {
+		const auto depth = ReadPort(context, core::Name("depth"));
+		const auto velocity = ReadPort(context, core::Name("velocity"));
+		const auto opaque = ReadPort(context, core::Name("opaque"));
+		if (Prepared.Temporal == nullptr || !depth.IsValid() || !velocity.IsValid()) return false;
+		TemporalView &view = *Prepared.Temporal;
+		TemporalResources &temporal = *State->Temporal;
+		const uint32_t width = Prepared.SceneWidth, height = Prepared.SceneHeight;
+		const bool history = view.Ready && view.KeptPhase + 1 == view.Phase;
+		const size_t now = view.Phase & 1, before = 1 - now;
+		if (!temporal.EnsureUpscale()) return false;
+		for (size_t index = 0; index < 2; ++index) {
+			for (TemporalImage *const image : {&view.Colour[index], &view.Range[index]})
+				if (!temporal.Ensure(
+						*image,
+						Prepared.OutputWidth,
+						Prepared.OutputHeight,
+						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+					))
+					return false;
+			if (!temporal.Ensure(view.Surface[index], width, height, SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT))
+				return false;
+		}
+		if (!temporal.Ensure(view.Hints, width, height, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT))
+			return false;
+
+		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
+		const glm::mat4 fromClip = glm::inverse(Prepared.OutputMatrices.Projection);
+		const HintUniforms hints{
+			view.Reprojection(),
+			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},
+			SizeAndReciprocal(width, height),
+			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f}
+		};
+		{
+			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{
+				SDL_GPUStorageTextureReadWriteBinding{view.Hints.Texture, 0, 0, true, 0, 0, 0},
+				SDL_GPUStorageTextureReadWriteBinding{view.Surface[now].Texture, 0, 0, true, 0, 0, 0},
+			};
+			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, writes.data(), 2, nullptr, 0);
+			if (pass == nullptr) return false;
+			SDL_BindGPUComputePipeline(pass, temporal.Hints);
+			const std::array<SDL_GPUTextureSamplerBinding, 5> reads{
+				SDL_GPUTextureSamplerBinding{source.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{opaque.IsValid() ? opaque.Texture : source.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{depth.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{velocity.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{
+					history ? view.Surface[before].Texture : State->FallbackTexture, nearest
+				},
+			};
+			SDL_BindGPUComputeSamplers(pass, 0, reads.data(), static_cast<uint32_t>(reads.size()));
+			SDL_PushGPUComputeUniformData(Live.Command, 0, &hints, sizeof(hints));
+			SDL_DispatchGPUCompute(pass, (width + 7) / 8, (height + 7) / 8, 1);
+			SDL_EndGPUComputePass(pass);
+		}
+		{
+			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{
+				SDL_GPUStorageTextureReadWriteBinding{view.Colour[now].Texture, 0, 0, true, 0, 0, 0},
+				SDL_GPUStorageTextureReadWriteBinding{view.Range[now].Texture, 0, 0, true, 0, 0, 0},
+			};
+			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, writes.data(), 2, nullptr, 0);
+			if (pass == nullptr) return false;
+			SDL_BindGPUComputePipeline(pass, temporal.Accumulate);
+			const std::array<SDL_GPUTextureSamplerBinding, 4> reads{
+				SDL_GPUTextureSamplerBinding{source.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{view.Hints.Texture, nearest},
+				SDL_GPUTextureSamplerBinding{
+					history ? view.Colour[before].Texture : State->FallbackTexture, Live.Sampler
+				},
+				SDL_GPUTextureSamplerBinding{
+					history ? view.Range[before].Texture : State->FallbackTexture, Live.Sampler
+				},
+			};
+			SDL_BindGPUComputeSamplers(pass, 0, reads.data(), static_cast<uint32_t>(reads.size()));
+			const AccumulateUniforms uniforms{
+				SizeAndReciprocal(width, height),
+				SizeAndReciprocal(Prepared.OutputWidth, Prepared.OutputHeight),
+				{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, 0.0f}
+			};
+			SDL_PushGPUComputeUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
+			SDL_DispatchGPUCompute(pass, (Prepared.OutputWidth + 7) / 8, (Prepared.OutputHeight + 7) / 8, 1);
+			SDL_EndGPUComputePass(pass);
+		}
+		Result.ComputeDispatches += 2;
+		view.KeptPhase = view.Phase;
+		result = view.Colour[now].Texture;
+		return true;
+	}
+
+	bool ViewRecording::RecordNodeUpscale(const graph::RunContext &context) {
+		const graph::Node *const node = Prepared.Pipeline->Graph.Find(context.Node);
+		const auto source = ReadPort(context, core::Name("source"));
+		if (node == nullptr || context.Writes.empty() || !source.IsValid()) return false;
+		const auto target = GraphTexture(context.Writes.front(), context, true);
+		if (!target.IsValid()) return false;
+		ENGINE_PROFILE_CAT("upscale", core::ProfileCategory::Render);
+		if (!State->Temporal) State->Temporal = std::make_shared<TemporalResources>(*State);
+		TemporalResources &temporal = *State->Temporal;
+		if (!State->EnsureFullscreen(
+				temporal.Sharpen, "upscale-sharpen.frag", 2, 1, std::array{target.Format}
+			))
+			return false;
+
+		EnterNamedPass(context.Name);
+		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
+		SDL_GPUTexture *result = nullptr;
+		const UpscaleMethod method = Prepared.Pipeline->Upscale.Method;
+		if (method == UpscaleMethod::Fsr2) {
+			if (!RecordFsr2(context, source, result)) return false;
+		} else if (method == UpscaleMethod::Temporal) {
+			if (!RecordTemporalUpscale(context, source, result)) return false;
+		} else {
+			constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			TemporalImage &enlarged = temporal.Enlarged;
+			if (!State->EnsureFullscreen(temporal.Enlarge, "upscale-easu.frag", 1, 1, std::array{FORMAT}) ||
+				!temporal.Ensure(
+					enlarged,
+					std::max(enlarged.Width, Prepared.OutputWidth),
+					std::max(enlarged.Height, Prepared.OutputHeight),
+					FORMAT,
+					true
+				))
+				return false;
+			const SDL_GPUTextureSamplerBinding binding{source.Texture, nearest};
+			const glm::vec4 size{
+				float(Prepared.SceneWidth),
+				float(Prepared.SceneHeight),
+				float(Prepared.OutputWidth),
+				float(Prepared.OutputHeight)
+			};
+			Fullscreen(
+				context.Name,
+				temporal.Enlarge,
+				Impl::NamedTexture{enlarged.Texture, Prepared.OutputWidth, Prepared.OutputHeight, FORMAT},
+				std::span(&binding, 1),
+				nullptr,
+				nullptr,
+				SDL_FColor{0, 0, 0, 0},
+				&size,
+				sizeof(size)
+			);
+			result = enlarged.Texture;
+		}
+		const std::array<SDL_GPUTextureSamplerBinding, 2> images{
+			SDL_GPUTextureSamplerBinding{result, nearest},
+			SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler},
+		};
+		const SharpenUniforms sharpen{
+			{std::clamp(node->Number(core::Name("sharpness"), 0.2f), 0.0f, 1.0f),
+			 float(Prepared.OutputWidth - 1),
+			 float(Prepared.OutputHeight - 1),
+			 0.0f},
+			{float(Prepared.SceneWidth) / float(source.Width),
+			 float(Prepared.SceneHeight) / float(source.Height),
+			 0.0f,
+			 0.0f}
+		};
+		Fullscreen(
+			context.Name,
+			temporal.Sharpen,
+			target,
+			images,
+			nullptr,
+			nullptr,
+			SDL_FColor{0, 0, 0, 0},
+			&sharpen,
+			sizeof(sharpen)
+		);
+		StageHistoryWrites(context, Live.Command);
+		return true;
+	}
+}

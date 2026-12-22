@@ -962,7 +962,7 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::Scene) {
 			if (slot == Input.TargetSlot) {
 				return Impl::NamedTexture{
-					Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()
+					Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()
 				};
 			}
 			if (slot < State->SceneSlots.size()) {
@@ -1054,7 +1054,10 @@ namespace engine::render {
 				scope,
 				owner,
 				GraphHistorySignature(
-					Prepared.ContentSignature, Prepared.Matrices, Prepared.SceneWidth, Prepared.SceneHeight
+					Prepared.ContentSignature,
+					Prepared.OutputMatrices,
+					Prepared.OutputWidth,
+					Prepared.OutputHeight
 				)
 			);
 		}
@@ -1075,7 +1078,7 @@ namespace engine::render {
 			// Studio swapchain here makes an offscreen interface draw in one
 			// coordinate space while its pixel scissors are applied in another.
 			return State->EnsureGraphTarget(
-				*Prepared.Pipeline, resource, owner, Prepared.SceneWidth, Prepared.SceneHeight
+				*Prepared.Pipeline, resource, owner, Prepared.OutputWidth, Prepared.OutputHeight
 			);
 		}
 		return State->FindGraphTarget(*Prepared.Pipeline, desc->Name, scope, owner);
@@ -1102,8 +1105,8 @@ namespace engine::render {
 						  *Prepared.Pipeline,
 						  resource,
 						  owner,
-						  Prepared.SceneWidth,
-						  Prepared.SceneHeight,
+						  Prepared.OutputWidth,
+						  Prepared.OutputHeight,
 						  actualBytes
 					  )
 					: State->FindGraphBuffer(*Prepared.Pipeline, desc->Name, scope, owner);
@@ -1164,7 +1167,10 @@ namespace engine::render {
 				scope,
 				GraphHistoryOwner(scope, GraphTextureSlot(context), Input.World),
 				GraphHistorySignature(
-					Prepared.ContentSignature, Prepared.Matrices, Prepared.SceneWidth, Prepared.SceneHeight
+					Prepared.ContentSignature,
+					Prepared.OutputMatrices,
+					Prepared.OutputWidth,
+					Prepared.OutputHeight
 				)
 			);
 		}
@@ -1323,7 +1329,7 @@ namespace engine::render {
 		if (!image.IsValid()) return false;
 		const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
-		desc->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, width, height);
+		desc->Resolve(Prepared.OutputWidth, Prepared.OutputHeight, width, height);
 		const SDL_GPUTextureFormat declared = DeviceFormat(desc->Format, State->DepthFormat);
 		if (image.Width != width || image.Height != height ||
 			(image.Format != declared && !(HoldsLight(image.Format) && HoldsLight(declared))))

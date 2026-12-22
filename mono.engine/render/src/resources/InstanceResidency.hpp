@@ -141,6 +141,11 @@ namespace engine::render {
 			return slot < Entries.size() && Entries[slot].Occupied && Entries[slot].Key == key;
 		}
 
+		// What occupies `slot`, or an empty key.
+		InstanceKey KeyOf(uint32_t slot) const {
+			return slot < Entries.size() && Entries[slot].Occupied ? Entries[slot].Key : InstanceKey{};
+		}
+
 		// Changes whenever a slot is released, and differs between instances.
 		// Slots a caller recorded under an equal generation are all still held.
 		uint64_t Generation() const {
