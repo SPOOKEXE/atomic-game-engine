@@ -176,6 +176,14 @@ namespace cdn {
 				continue;
 			}
 
+			// Every reader refuses a manifest that lists an asset past this, so one
+			// oversized file is left out rather than breaking the whole store.
+			if (bytes->size() > engine::assets::Manifest::MAXIMUM_ASSET_BYTES) {
+				ENGINE_ERROR("cdn: refused {} - {} bytes is past the asset ceiling", name, bytes->size());
+				++report.Refused;
+				continue;
+			}
+
 			std::vector<ChunkEntry> chunks;
 			for (const ChunkSpan &span : chunker.Split(*bytes)) {
 				const std::span<const std::byte> piece(bytes->data() + span.Offset, span.Bytes);
