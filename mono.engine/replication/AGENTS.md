@@ -16,7 +16,8 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 ## Connecting
 
 - The server picks the wire. `ConnectorSettings` has no matching field on purpose: two flags that must agree will
-  disagree, and the result is a silent hang. The client tries QUIC, then falls back once (`MAXIMUM_ATTEMPTS`).
+  disagree, and the result is a silent hang. The client tries QUIC, then the datagram wire. A server
+  that turns that away is there, so QUIC is asked again (`MAXIMUM_ATTEMPTS` bounds it).
 - A fallback replaces the whole session (keys, cookie and port) and is logged with the wire and the reason.
   `Advertised` only moves the first attempt: it is an unauthenticated hint.
 - `Listener` admits in this order: drop any non-handshake datagram from a stranger, answer a `Hello` with a cookie and

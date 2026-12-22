@@ -97,6 +97,15 @@ namespace engine::replication {
 	}
 
 	bool Connector::Fallback(double nowSeconds, const char *why) {
+		if (Attempting == net::WireKind::Datagram && Turned && QuicSilent) QuicServed = true;
+		// A QUIC refusal after that is an answer, and asking again would get it again.
+		const bool turned = Attempting == net::WireKind::Quic && Quic != nullptr && Quic->Refused();
+		if (QuicServed && !turned && Tried < MAXIMUM_ATTEMPTS) {
+			ENGINE_INFO("replication: the server is there and serves QUIC ({}) - trying it again.", why);
+			Begin(net::WireKind::Quic, nowSeconds);
+			return true;
+		}
+
 		const bool exhausted = Attempting == net::WireKind::Datagram || Tried >= MAXIMUM_ATTEMPTS;
 		const bool pointless =
 			Settings.Advertised.has_value() && !net::Serves(*Settings.Advertised, net::WireKind::Datagram);
@@ -142,7 +151,9 @@ namespace engine::replication {
 			return;
 		}
 
-		if (nowSeconds - AttemptStartedAt >= Settings.AttemptSeconds) {
+		const double patience = Settings.AttemptSeconds * (QuicServed ? PATIENT_ATTEMPTS : 1.0);
+		if (nowSeconds - AttemptStartedAt >= patience) {
+			QuicSilent = Attempting == net::WireKind::Quic;
 			Fallback(nowSeconds, "no answer");
 		}
 	}

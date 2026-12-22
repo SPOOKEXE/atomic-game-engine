@@ -333,7 +333,8 @@ namespace engine::replication {
 
 		// How many transports have been tried, including the one in progress.
 		//
-		// @return One when QUIC connected, two once the fallback has started.
+		// @return One when QUIC connected, two once the fallback has started, three
+		//         and more when QUIC was asked again.
 		// @since v0.19
 		unsigned Attempts() const {
 			return Tried;
@@ -395,11 +396,15 @@ namespace engine::replication {
 			return Replica_.Stats();
 		}
 
-		// The most transports one connector will try before giving up.
-		//
-		// Two, because there are two, and a bound is stated rather than implied
-		// by the list happening to be short.
-		static constexpr unsigned MAXIMUM_ATTEMPTS = 2;
+		// The most attempts one connector makes before giving up: one on each
+		// wire, and three more of QUIC for a server that turned the datagram
+		// wire away. That answer proves it is there, so the silence before it
+		// was a bad link. Those wait `PATIENT_ATTEMPTS` times as long. A new
+		// handshake asks again at once, where an old one backs off.
+		//@{
+		static constexpr unsigned MAXIMUM_ATTEMPTS = 5;
+		static constexpr double PATIENT_ATTEMPTS = 2.5;
+		//@}
 
 	  private:
 		// How far through the admission exchange this end is.
@@ -466,6 +471,11 @@ namespace engine::replication {
 		// stack this attempt is on. Kept apart from a timeout because the two
 		// want different waits: a refusal is acted on now.
 		bool Turned = false;
+
+		// Whether the QUIC attempt ended with no answer at all, and whether the
+		// server then said that QUIC is what it serves.
+		bool QuicSilent = false;
+		bool QuicServed = false;
 
 		double SpokeAt = 0.0;
 		bool Spoken = false;
