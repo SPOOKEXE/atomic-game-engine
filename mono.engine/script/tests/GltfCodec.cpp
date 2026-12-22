@@ -309,3 +309,43 @@ TEST_CASE("malformed scenes and bytes are refused by name", "[gltf]") {
 	CHECK_FALSE(gltf::ReadAccessor(parts, 0, values, failure));
 	CHECK(failure.find("more elements") != std::string::npos);
 }
+
+TEST_CASE("no offset or repeat in a file reads past it or grows without end", "[gltf]") {
+	gltf::Parts parts;
+	parts.Binary.resize(64);
+	std::vector<double> values;
+	std::string failure;
+	const auto read = [&](const std::string &view, const std::string &accessor) {
+		const std::string json = R"({"accessors":[{"componentType":5126,"type":"SCALAR",)" + accessor +
+								 R"(}],"bufferViews":[{)" + view + "}]}";
+		REQUIRE(engine::script::ReadJsonText(json, parts.Document, failure));
+		return gltf::ReadAccessor(parts, 0, values, failure);
+	};
+	CHECK(read(R"("byteLength":64)", R"("bufferView":0,"count":16)"));
+	// Offsets below zero, and ones whose sum with the length wraps.
+	CHECK_FALSE(read(R"("byteOffset":-4096,"byteLength":4160)", R"("bufferView":0,"count":4)"));
+	CHECK_FALSE(
+		read(R"("byteOffset":18446744073709547520,"byteLength":4160)", R"("bufferView":0,"count":4)")
+	);
+	CHECK_FALSE(read(R"("byteLength":64)", R"("bufferView":0,"byteOffset":18446744073709547520,"count":2)"));
+	CHECK_FALSE(read(R"("byteLength":64,"byteStride":9223372036854775808)", R"("bufferView":0,"count":3)"));
+	CHECK_FALSE(read(R"("byteLength":64)", R"("bufferView":-1,"count":1)"));
+	CHECK_FALSE(read(R"("byteLength":64)", R"("bufferView":0,"count":0.5)"));
+
+	// One accessor of a small file, named by enough primitives to fill memory.
+	parts.Binary.resize(1 << 20);
+	std::string primitives;
+	for (int i = 0; i < 40; ++i)
+		primitives += std::string(i == 0 ? "" : ",") + R"({"attributes":{"POSITION":0}})";
+	REQUIRE(
+		engine::script::ReadJsonText(
+			R"({"accessors":[{"componentType":5121,"type":"VEC3","count":1048576}],"meshes":[{"primitives":[)" +
+				primitives + "]}]}",
+			parts.Document,
+			failure
+		)
+	);
+	ScriptValue scene;
+	CHECK_FALSE(gltf::DecodeScene(parts, 1.0, scene, failure));
+	CHECK(failure.find("16777216") != std::string::npos);
+}
