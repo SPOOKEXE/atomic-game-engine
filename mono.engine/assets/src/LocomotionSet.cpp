@@ -20,8 +20,8 @@ namespace engine::assets {
 		constexpr float FOOT_TWIST = 0.8f;
 
 		// The floor under the root, as `scene::MakeCharacter` stands a body.
-		constexpr float FLOOR = -3.0f;
-		constexpr float HIP_HEIGHT = -0.45f;
+		constexpr float FLOOR = -2.5f;
+		constexpr float HIP_HEIGHT = 0.05f;
 		constexpr float HIP_WIDTH = 0.4f;
 		constexpr float THIGH = 1.15f;
 		constexpr float SHIN = 1.1f;

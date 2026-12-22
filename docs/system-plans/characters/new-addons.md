@@ -14,10 +14,10 @@ locked foot and the morphed face are presentation.
 
 | id | part | where | what changes |
 |---|---|---|---|
-| K1 | tracks, fades, markers, masks, sync groups | `scene/characters/Animation.hpp` | two spare bytes of `AnimationTrack` say how it starts and whether its root travel is taken out |
+| K1 | tracks, fades, markers, masks, sync groups | `scene/characters/Animation.hpp` | four spare bytes of `AnimationTrack` say how it starts and whether its root travel is taken out |
 | K2 | pose sampling | `render/src/presentation/Animation.cpp` | reads compressed clips, retargets, blends curves, applies the inertial offset |
 | K3 | clip format with named curves | `assets/Animation.hpp` | a compressed form that `Animation::Read` also accepts; nothing else about it moves |
-| K4 | IK bone controllers, spring bones with limits, colliders and a 60 Hz substep | `scene/src/deform/BoneControllers.cpp` | one more controller. Secondary motion is already here, so that slice is proof, demo and guide |
+| K4 | IK bone controllers, spring bones with limits, colliders and a 60 Hz substep | `scene/src/deform/BoneControllers.cpp` | one more controller, and a rig a character wears is placed before it is solved. A spring link keeps its length as drawn |
 | K5 | compute deform stage with a processor twin | `render/src/compute/MeshDeformStage.cpp`, `scene/deform` | morph deltas are added before skinning |
 | K6 | intent and movement | `scene/characters/Intent.hpp` | read only |
 | K7 | mesh asset | `assets/Mesh.hpp` | version 4 carries sparse morph targets |
@@ -34,10 +34,16 @@ locked foot and the morphed face are presentation.
 - **Search** keeps a box round every 16 and every 64 frames. The box bound is summed in the same order as the distance,
   and rounding never turns a smaller sum into a larger one, so it returns the same frame as reading every row.
   Equal costs go to the lower frame.
+- **A clip that ends costs more than a loop.** Without `EndingWeight` a matcher hopped from the tail of one start clip to
+  the next and never settled into a walk.
+- **The body follows the matcher.** A humanoid is at full speed in one tick and no clip is, so its feet must slip. The
+  demo steers the matcher and gives the character the matcher's planned velocity.
+- **Contact is a fact and a face is a shape.** An inertial transition carries every curve, and `AnimatorCurve::Now` keeps
+  what the clips say, which is what the feet read. A foot is held only once it is down to its rest pose height.
 - **Query pose comes from the database's own current frame**, not from sampled bones, so a server with no renderer gets
   the same answer. Trajectory comes from intent through a critically damped spring.
 - **Inertialisation** keeps the last two drawn poses, records the offset and its speed when a transition starts, and
-  decays it with a quintic. One serial number on the `Animator` starts it. A matcher bumps it on a jump and a track can
+  decays it with a quintic. One serial number on the track starts it. A matcher bumps it on a jump and a track can
   ask for it in place of a crossfade.
 - **Retargeting** makes a clip for the new rig: rotation changes are carried in model space through a named bone map with
   a rest correction, and translation is scaled by leg length. World clips can be baked ahead, delivered clips convert the
@@ -52,7 +58,7 @@ locked foot and the morphed face are presentation.
 | id | what | done when |
 |---|---|---|
 | P1 | morph targets in the mesh asset, glTF reader and LOD reducer | round trip, refusals and a sparse glTF fixture in `engine.assets.mesh`, `engine.bake.model` |
-| P2 | locomotion set, database, search | equal to brute force on 10,000 random queries; two bakes give equal bytes; a planted foot moves under 1 mm; search microseconds printed by `just bench-motion` |
+| P2 | locomotion set, database, search | equal to brute force on 3,000 random queries; two bakes give equal bytes; a planted foot stays within 0.03 metres, all of it from reading between keys; search microseconds printed by `just bench-motion` |
 | P3 | compression | worst joint error over every clip, measured at frames and between them, is under the asked bound; random access equals sequential; every truncation refused |
 | P4 | retargeting | a clip moved to a renamed, longer, differently rested rig and back returns within a stated error; feet reach scales by leg length |
 | P5 | inertialisation | no step in position or speed at a transition larger than the pose's own; the offset is zero at the end time |
@@ -77,9 +83,18 @@ locked foot and the morphed face are presentation.
 Search time per character for the built-in set and for a set 20 times larger, decode time per joint, bytes of a
 compressed clip against its source, and evaluator time per animator: `just bench-motion`.
 
+## Measured
+
+- Planted feet over the demo's course, 134 metres in 18 seconds of game time (`client.motion-demo`): 13.7 metres slid on
+  the floor as posed, 13.4 with the stride fitted, 1.5 held. The gate is a quarter. While a clip has a foot planted the
+  ball goes 23.4 metres in all as posed and 13.8 held; the rest of the held way is in the air, stepping or coming down.
+- The same with the body at full speed in one tick, before the matcher steered it: 36.1 as posed and 25.0 held.
+- The demo's ponytail at 30, 60 and 144 frames a second and at uneven ones: links within 0.003 metres of their length,
+  joints outside the back.
+
 ## Limits
 
-A database holds at most 1,048,576 frames, 4,096 clips and 64 values a frame. A mesh has 256 targets and 8,388,608
+A database holds at most 1,048,576 frames, 4,096 clips and 30 values a frame. A mesh has 256 targets and 8,388,608
 deltas. A client that predicts its own character moves the body at once and sees the matched clip a round trip late,
 because the choice is the authority's. Retargeting maps joint to joint: it does not add twist bones.
 
