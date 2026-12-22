@@ -12,7 +12,9 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/devices/VirtualDeviceTrace.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
+#include <engine/script/DeviceFeed.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/VirtualDeviceService.hpp>
@@ -25,6 +27,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <variant>
 #include <vector>
 
 TEST_SUITE_ID("engine.scripthost.virtualdevices")
@@ -632,4 +636,92 @@ TEST_CASE("a handler of a device may not wait and a callback may not loop", "[sc
 	CHECK(device.Diagnostics.LastRefusal == engine::scene::VirtualDeviceRefusal::PreprocessFailed);
 	CHECK(device.Diagnostics.Accepted == 1);
 	CHECK(bench.Beat() == "");
+}
+
+TEST_CASE("a recorded run replays without its producer in both languages", "[scripting][virtualdevices]") {
+	constexpr std::string_view LUAU = R"(
+		local hand = Devices:DefineDevice("Hand", Enum.VirtualDeviceDefinitions.Multiple, schema)
+		local left = hand:CreateDevice("Left", { StaleAfterTicks = 3, ExternalSource = "left" })
+		left.PreprocessData = function(raw)
+			if raw.skip then return nil end
+			return { Tracked = raw.on, Pinch = raw.pinch }
+		end
+		Devices.OnDeviceDisconnected:Connect(function(_, reason) say("gone " .. reason) end)
+		left.OnDataReceived:Connect(function(sample, about)
+			-- The device is as this sample left it, also when more came on the tick.
+			say(sample.Pinch .. " " .. left:GetValue("Pinch") .. " " .. tostring(about.SourceSequence))
+		end)
+		left.OnValueChanged:Connect(function(field, now) say(field .. ">" .. tostring(now)) end)
+	)";
+	constexpr std::string_view JAVASCRIPT = R"(
+		const hand = Devices.DefineDevice("Hand", Enum.VirtualDeviceDefinitions.Multiple, schema)
+		const left = hand.CreateDevice("Left", { StaleAfterTicks: 3, ExternalSource: "left" })
+		left.PreprocessData = (raw) => raw.skip ? null : { Tracked: raw.on, Pinch: raw.pinch }
+		Devices.OnDeviceDisconnected.Connect((_, reason) => say("gone " + reason))
+		left.OnDataReceived.Connect((sample, about) =>
+			say(sample.Pinch + " " + left.GetValue("Pinch") + " " + about.SourceSequence))
+		left.OnValueChanged.Connect((field, now) => say(field + ">" + now))
+	)";
+	for (const Language language : LANGUAGES) {
+		CAPTURE(static_cast<int>(language));
+		Bench lived("virtualdevices_lived", language);
+		engine::scene::VirtualDeviceRecorder recorder;
+		lived.Run(LUAU, JAVASCRIPT);
+		recorder.Start(lived.Registry(), lived.World.Time().Tick);
+		// Fed the way a program outside the engine does.
+		const auto feed = [](Store &world, int sequence, std::string_view data) {
+			engine::script::DeviceFeedLine line;
+			std::string reason;
+			REQUIRE(
+				engine::script::ReadDeviceFeedLine(
+					R"({"type":"sample","source":"left","sequence":)" + std::to_string(sequence) +
+						R"(,"data":)" + std::string(data) + "}",
+					line,
+					reason
+				)
+			);
+			return engine::script::FeedDevice(
+				world, std::move(std::get<engine::script::DeviceFeedSample>(line)), "one"
+			);
+		};
+		const auto push = [&](int sequence, std::string_view data) {
+			REQUIRE(feed(lived.World, sequence, data) == engine::scene::VirtualDeviceRefusal::None);
+		};
+		const auto beat = [&](int ticks = 1) {
+			for (int tick = 0; tick < ticks; tick++) {
+				CHECK(lived.Beat().empty());
+				recorder.Follow(lived.Registry());
+			}
+		};
+		push(1, R"({"on":true,"pinch":0.25})");
+		push(2, R"({"on":true,"pinch":0.5})");
+		push(3, R"({"skip":true})");
+		beat();
+		push(4, R"({"on":true,"pinch":0.75})");
+		// Silent until it goes stale, and back.
+		beat(6);
+		push(5, R"({"on":true,"pinch":1})");
+		beat(2);
+		const std::string log = lived.Log();
+		CHECK(log.find("0.25 0.25 1;") != std::string::npos);
+		CHECK(log.find("gone TimedOut;") != std::string::npos);
+		const auto trace = recorder.Finish(lived.World.Time().Tick);
+		CHECK(trace.Entries.size() == 5);
+
+		Bench again("virtualdevices_again", language);
+		again.Run(LUAU, JAVASCRIPT);
+		engine::scene::PlayVirtualDeviceTrace(again.World, trace);
+		// The window is behind another one, which this run's trace knows nothing of.
+		engine::scene::InputState away;
+		away.Focused = false;
+		again.World.SetResource(away);
+		// Live data stays out until the trace is over.
+		CHECK(feed(again.World, 1, "{}") == engine::scene::VirtualDeviceRefusal::Replaying);
+		CHECK(again.Beat(static_cast<int>(trace.Ticks)).empty());
+		CHECK(again.Log() == log);
+		// Then the world's own rules hold again, and its window is still behind.
+		CHECK(again.Beat().empty());
+		CHECK(engine::scene::PlayingDeviceTrace(again.World) == nullptr);
+		CHECK(again.Log().substr(log.size()).starts_with("gone FocusLost;"));
+	}
 }

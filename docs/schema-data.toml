@@ -9,9 +9,9 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 458
-classes = 236
-properties = 4911
+components = 463
+classes = 237
+properties = 4939
 enums = 137
 functions = 292
 
@@ -1404,6 +1404,18 @@ described = false
 name = "gui.VirtualFocusState"
 kind = "Data"
 size = 48
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."inputactions.WorldActions"]
+name = "inputactions.WorldActions"
+kind = "Data"
+size = 39464
 alignment = 8
 trivial = false
 serialisable = true
@@ -4292,6 +4304,30 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.SurfaceMaskTable"]
+name = "scene.SurfaceMaskTable"
+kind = "Data"
+size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.SurfaceMasks"]
+name = "scene.SurfaceMasks"
+kind = "Data"
+size = 40
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.SurfaceTable"]
 name = "scene.SurfaceTable"
 kind = "Data"
@@ -4670,6 +4706,18 @@ kind = "Data"
 size = 8
 alignment = 4
 trivial = true
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.VirtualDevicePlayback"]
+name = "scene.VirtualDevicePlayback"
+kind = "Data"
+size = 136
+alignment = 8
+trivial = false
 serialisable = true
 raw_serialisation = false
 padded = false
@@ -5376,6 +5424,18 @@ described = false
 name = "script.Translator"
 kind = "Data"
 size = 32
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."script.VirtualDeviceActions"]
+name = "script.VirtualDeviceActions"
+kind = "Data"
+size = 40
 alignment = 8
 trivial = false
 serialisable = true
@@ -7429,7 +7489,7 @@ name = "BasePart"
 creatable = false
 inherits = "PVInstance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 63
+property_count = 66
 
 ["classes"."BasePart"."properties"."Parent"]
 name = "Parent"
@@ -8194,6 +8254,42 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."BasePart"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."BasePart"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."BasePart"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."Beam"]
 name = "Beam"
@@ -24500,6 +24596,85 @@ nullable = false
 reads = ["gui.Picture"]
 writes = []
 
+["classes"."InputActionMap"]
+name = "InputActionMap"
+creatable = true
+inherits = "ValueBase"
+components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TextContent"]
+property_count = 6
+
+["classes"."InputActionMap"."properties"."Parent"]
+name = "Parent"
+type = "Reference"
+value_size = 8
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Hierarchy"]
+writes = ["ecs.Hierarchy"]
+
+["classes"."InputActionMap"."properties"."Name"]
+name = "Name"
+type = "Name"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceName"]
+writes = ["ecs.InstanceName"]
+
+["classes"."InputActionMap"."properties"."ClassName"]
+name = "ClassName"
+type = "Name"
+value_size = 4
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.InstanceClass"]
+writes = []
+
+["classes"."InputActionMap"."properties"."Replicates"]
+name = "Replicates"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.Replicate"]
+writes = ["ecs.Replicate"]
+
+["classes"."InputActionMap"."properties"."ReplicateDescendants"]
+name = "ReplicateDescendants"
+type = "Bool"
+value_size = 1
+kind = "Computed"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["ecs.WithholdDescendants"]
+writes = ["ecs.WithholdDescendants"]
+
+["classes"."InputActionMap"."properties"."Value"]
+name = "Value"
+type = "String"
+value_size = 32
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.TextContent"]
+writes = ["scene.TextContent"]
+
 ["classes"."Instance"]
 name = "Instance"
 creatable = false
@@ -27476,7 +27651,7 @@ name = "MeshPart"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 90
+property_count = 93
 
 ["classes"."MeshPart"."properties"."Parent"]
 name = "Parent"
@@ -28241,6 +28416,42 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."MeshPart"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."MeshPart"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."MeshPart"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."MeshPart"."properties"."MeshId"]
 name = "MeshId"
@@ -35316,7 +35527,7 @@ name = "Part"
 creatable = true
 inherits = "BasePart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot"]
-property_count = 64
+property_count = 67
 
 ["classes"."Part"."properties"."Parent"]
 name = "Parent"
@@ -36081,6 +36292,42 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."Part"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."Part"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."Part"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."Part"."properties"."Shape"]
 name = "Shape"
@@ -43342,7 +43589,7 @@ name = "SkinnedMeshPart"
 creatable = true
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.Skeleton"]
-property_count = 92
+property_count = 95
 
 ["classes"."SkinnedMeshPart"."properties"."Parent"]
 name = "Parent"
@@ -44107,6 +44354,42 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."SkinnedMeshPart"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."SkinnedMeshPart"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."SkinnedMeshPart"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."SkinnedMeshPart"."properties"."MeshId"]
 name = "MeshId"
@@ -46136,7 +46419,7 @@ name = "SpawnLocation"
 creatable = true
 inherits = "Part"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.SpawnLocation"]
-property_count = 68
+property_count = 71
 
 ["classes"."SpawnLocation"."properties"."Parent"]
 name = "Parent"
@@ -46901,6 +47184,42 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."SpawnLocation"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."SpawnLocation"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."SpawnLocation"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."SpawnLocation"."properties"."Shape"]
 name = "Shape"
@@ -50707,7 +51026,7 @@ name = "Terrain"
 creatable = false
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Terrain"]
-property_count = 12
+property_count = 15
 
 ["classes"."Terrain"."properties"."Parent"]
 name = "Parent"
@@ -50853,12 +51172,48 @@ nullable = false
 reads = ["scene.Terrain"]
 writes = ["scene.Terrain"]
 
+["classes"."Terrain"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."Terrain"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."Terrain"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
 ["classes"."TerrainChunk"]
 name = "TerrainChunk"
 creatable = false
 inherits = "MeshPart"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.RigidBody", "scene.Collider", "scene.Surface", "scene.PhysicsProperties", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.Pivot", "scene.EditableMesh", "scene.EditableMeshFit", "scene.TerrainChunk"]
-property_count = 90
+property_count = 93
 
 ["classes"."TerrainChunk"."properties"."Parent"]
 name = "Parent"
@@ -51623,6 +51978,42 @@ scriptable = true
 nullable = false
 reads = ["scene.LODHider"]
 writes = ["scene.LODHider"]
+
+["classes"."TerrainChunk"."properties"."SurfaceMasks"]
+name = "SurfaceMasks"
+type = "String"
+value_size = 32
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
+
+["classes"."TerrainChunk"."properties"."SurfaceMaskNames"]
+name = "SurfaceMaskNames"
+type = "String"
+value_size = 32
+kind = "Computed"
+writable = false
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = []
+
+["classes"."TerrainChunk"."properties"."MaskCellSize"]
+name = "MaskCellSize"
+type = "Float"
+value_size = 4
+kind = "Structural"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."TerrainChunk"."properties"."MeshId"]
 name = "MeshId"
@@ -64868,7 +65259,7 @@ name = "Workspace"
 creatable = false
 inherits = "WorldRoot"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.Pivot", "scene.Service"]
-property_count = 28
+property_count = 29
 
 ["classes"."Workspace"."properties"."Parent"]
 name = "Parent"
@@ -65207,6 +65598,18 @@ scriptable = true
 nullable = false
 reads = ["ecs.Hierarchy"]
 writes = []
+
+["classes"."Workspace"."properties"."SurfaceMaskColors"]
+name = "SurfaceMaskColors"
+type = "String"
+value_size = 32
+kind = "Resource"
+writable = true
+predicted_writable = false
+scriptable = false
+nullable = false
+reads = ["scene.SurfaceMasks"]
+writes = ["scene.SurfaceMasks"]
 
 ["classes"."WorldCamera"]
 name = "WorldCamera"

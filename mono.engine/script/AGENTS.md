@@ -81,6 +81,20 @@ presents.
   it and the device's owner reads it, as `scene::AudioState` does. This module may
   not name `audio` or `input`.
 
+## Virtual devices
+
+- `QueueDeviceSample` is the one way in, for `PushData` and for a bridge. Nothing is
+  run there: the owner's next pump does the work.
+- `PumpVirtualDevices` runs once a tick in each VM. What a handler queues waits for
+  the next tick, and a handler that replaces a callback changes the next pump.
+- A runtime may die on another thread. `ReapEndedRuntimes` takes its devices away on
+  the world's thread, so call it before reading who owns a source.
+- `SyncDeviceActions` runs before `input-actions` and names a control
+  `virtual/<definition>/<instance>/<field>`. A script's local player counts from 1
+  and an action's slot from 0: `ActionSlotOf` is the one conversion.
+- `ReadDeviceFeedLine` reads bytes from another process. Change it with
+  `just device-feed-fuzz`.
+
 ## Determinism
 
 **Ask of anything you add: what can it observe that a recording cannot reproduce?**

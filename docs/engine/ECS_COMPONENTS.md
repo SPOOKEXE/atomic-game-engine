@@ -471,6 +471,7 @@ state until v0.19.
 | `scene.VehicleWheel` | 16 | 4 | yes | yes | . | . | . | On a `WheelConstraint`: how far it steers and how much of the vehicle's drive, brake and handbrake torque reaches it. |
 | `scene.ViewEye` | 40 | 8 | yes | . | yes | . | yes | Temporary per-view camera frame used during presentation without changing the camera's authored transform. |
 | `scene.ViewportPoints` | 8 | 4 | yes | . | . | . | yes | Resource: the live camera's image in the logical pixels the interface and the pointer use, on a display where those are not physical ones. Answers `Camera.ViewportSize`. Never saved. |
+| `scene.VirtualDevicePlayback` | 136 | 8 | yes | . | . | . | yes | Resource: the recorded device samples and cancellations a world plays instead of live ones, and how far it has come. Never saved or sent. |
 | `scene.VirtualDeviceRegistry` | 224 | 8 | yes | . | . | . | yes | Resource: the virtual devices scripts and host bridges feed, with their definitions, committed values, status and recent changes, which each script runtime reads with a cursor. Never saved or sent. |
 | `scene.Visual` | 40 | 4 | yes | . | . | . | . | What a drawable looks like: mesh, tint, transparency, visibility, shadow casting, editor lock, and which mirror surface it shows. The draw-list walk reads it every frame. |
 | `scene.Volume` | 60 | 4 | yes | yes | . | . | . | A placed participating medium: coloured, bounded density with extinction, falloff, noise and ray-march controls. `ResolveVolumes` copies enabled instances into a bounded value snapshot for the renderer. |
@@ -569,4 +570,4 @@ state until v0.19.
 
 ---
 
-474 components registered by the engine, 0 without a description.
+476 components registered by the engine, 0 without a description.

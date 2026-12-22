@@ -763,6 +763,8 @@ namespace engine::scene {
 			}
 		}
 
+		// `Admit` has set it for a live sample. A replayed one brings its own.
+		if (!source.Session.empty()) live->Session = source.Session;
 		VirtualDeviceSample sample;
 		sample.Values = std::move(values);
 		sample.Sequence = ++live->Sequence;

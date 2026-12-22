@@ -203,6 +203,22 @@ another world.
 - A stored cell's handles are alive and have no class. Ask `IsRegionLoaded`
   before you rely on ground being there.
 
+## Virtual devices and automation
+
+- `VirtualDeviceRegistry` is world state and a resource. It is never saved, sent or
+  replicated. Its handles are local entities, so an old handle finds nothing.
+- `Commit` checks a whole sample before it writes a field. A refused sample changes
+  a counter and an event, and no value.
+- The registry never calls out. Readers take `VirtualDeviceEvent`s by number, and a
+  slow reader is told how many it missed.
+- A sample is immutable and shared. Replace `Current`, never write through it.
+- A cancel puts every field back to neutral once. A second cancel is nothing.
+- A `VirtualDevicePlayback` puts recorded samples in place and runs no callback of a
+  producer, no focus rule and no silence rule. Its `Step` is the only writer then.
+- `AutomationState` holds what a script asked for, by tick. The host feeds it through
+  `input::AutomationDriver` into its one input path. Nothing else may press for a
+  script.
+
 ## Check a change
 
 `just test` runs the affected `engine.scene.*` suites. After a change to

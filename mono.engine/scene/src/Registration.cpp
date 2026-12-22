@@ -67,6 +67,7 @@
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/deform/SoftBody.hpp>
+#include <engine/scene/devices/VirtualDeviceTrace.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -2862,6 +2863,10 @@ namespace engine::scene {
 		 "Resource: the emulated input a world's scripts asked for and have not been fed yet, and what "
 		 "it holds down. The host feeds it to its input adapter. Never saved or sent.",
 		 true},
+		{"scene.VirtualDevicePlayback",
+		 "Resource: the recorded device samples and cancellations a world plays instead of live ones, and "
+		 "how far it has come. Never saved or sent.",
+		 true},
 		{"scene.VirtualDeviceRegistry",
 		 "Resource: the virtual devices scripts and host bridges feed, with their definitions, committed "
 		 "values, status and recent changes, which each script runtime reads with a cursor. Never saved "
@@ -4309,6 +4314,7 @@ namespace engine::scene {
 		// Appended for the same reason: plants held as batches.
 		RegisterFoliageComponents();
 		RegisterUnsaved<AutomationState>("scene.AutomationState");
+		RegisterUnsaved<VirtualDevicePlayback>("scene.VirtualDevicePlayback");
 	}
 
 	void RegisterSceneClasses() {

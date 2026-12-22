@@ -6,6 +6,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/InputAutomation.hpp>
+#include <engine/scene/devices/VirtualDeviceTrace.hpp>
 #include <engine/script/ScriptCall.hpp>
 #include <engine/script/ServiceSurface.hpp>
 #include <engine/script/VirtualDeviceService.hpp>
@@ -1182,6 +1183,10 @@ namespace engine::script {
 		auto *registry = store.ResourceMutable<VirtualDeviceRegistry>();
 		const VirtualDevice *live = registry == nullptr ? nullptr : registry->Find(device);
 		if (live == nullptr) return VirtualDeviceRefusal::Destroyed;
+		if (!live->Options.ServerLocal && scene::PlayingDeviceTrace(store) != nullptr) {
+			registry->Refuse(device, VirtualDeviceRefusal::Replaying);
+			return VirtualDeviceRefusal::Replaying;
+		}
 		if (!live->Options.ServerLocal && !Focused(store)) {
 			registry->Refuse(device, VirtualDeviceRefusal::NotFocused);
 			return VirtualDeviceRefusal::NotFocused;
@@ -1222,7 +1227,10 @@ namespace engine::script {
 		for (const ecs::Entity script : orphans)
 			StopVirtualDevices(call, script);
 
-		if (!Focused(store)) {
+		// A trace has the losses of focus and the silences of its own run, and this run's
+		// would not fall on the same ticks.
+		const bool replaying = scene::PlayingDeviceTrace(store) != nullptr;
+		if (!replaying && !Focused(store)) {
 			for (const ecs::Entity device : mine) {
 				const VirtualDevice *live = registry->Find(device);
 				if (live->Options.ServerLocal) continue;
@@ -1262,6 +1270,20 @@ namespace engine::script {
 			ingress != nullptr && ingress->Size() > 0) {
 			batch = ingress->Take(runtime);
 		}
+		if (replaying) {
+			// What a producer sent before the trace began is not part of it.
+			std::erase_if(batch, [&](const PendingDeviceSample &sample) {
+				const VirtualDevice *device = registry->Find(sample.Device);
+				return device == nullptr || !device->Options.ServerLocal;
+			});
+			// One by one, so that a handler finds the device as its sample left it.
+			while (auto *playback = scene::PlayingDeviceTrace(store)) {
+				registry = store.ResourceMutable<VirtualDeviceRegistry>();
+				if (!playback->Step(*registry, runtime, tick)) break;
+				deliver();
+			}
+			registry = store.ResourceMutable<VirtualDeviceRegistry>();
+		}
 		// Every callback is fixed before the first sample runs, so a handler that
 		// replaces one changes the next pump and not this one.
 		std::vector<std::optional<CallbackRef>> callbacks;
@@ -1276,7 +1298,7 @@ namespace engine::script {
 			deliver();
 			registry = store.ResourceMutable<VirtualDeviceRegistry>();
 		}
-		registry->Expire(runtime, tick);
+		if (!replaying) registry->Expire(runtime, tick);
 		deliver();
 		host.EndPump();
 		ReleaseReplaced(call);

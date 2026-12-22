@@ -139,6 +139,7 @@ Then run `just preset=windows-cross configure` and
 | `clean-build-check` | Check clean-build preview and removal rules. |
 | `client-only-configuration-check` | Configure the client-only product and verify its publishing-tool dependencies. |
 | `luau-bump-check` | Check that a Luau bump moves both pins or neither. |
+| `device-feed-check` | Check the Python producer for virtual devices and its recorded hands. |
 | `patched-imgui-check` | Check patched ImGui cache publication, versioning and failure handling. |
 | `client` | Build the client. |
 | `server` | Build the server. |
@@ -355,6 +356,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `character-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure character portal-query callers without graphics. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `viewport-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure Studio viewport ray callers through the headless Studio ImGui benchmark; no GPU is needed. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `input-fuzz [runs] [compiler]` | Fuzz the input map and profile readers and the action evaluator with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
+| `device-feed-fuzz [runs] [compiler]` | Fuzz the device bridge's message reader and its queue with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
 | `weather-fuzz [runs] [compiler]` | Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
 | `vegetation-fuzz [runs] [compiler]` | Fuzz the vegetation species recipe reader with libFuzzer, AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
@@ -461,6 +463,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `studio-playlink-bench [samples] [build_preset] [memory]` | Measure quiet and active Studio Play frames. Set `memory` to `1` for heap counters. Defaults: `5`, `bench`, `0`. |
 | `script-compute-bridge-bench [trials] [warmups] [build_preset] [memory]` | Measure Luau and JavaScript compute submission through GPU completion and release. Defaults: `101`, `3`, `bench`, `0`. |
 | `script-input-dispatch-bench [samples]` | Measure input dispatch through both VMs. Default: `5`. |
+| `virtual-device-bench [samples]` | Measure the virtual device pump under a full burst through both VMs, with and without callbacks. Default: `5`. |
 | `script-source-mirror-bench [samples]` | Measure script source mirroring for cached LocalScripts. Default: `5`. |
 | `scriptjs-property-access-bench [samples]` | Measure QuickJS property reads and writes. Default: `5`. |
 | `update-cadence-native-bench [samples] [build_preset] [memory]` | Measure native cadence users: physics, animation and curved beams. Defaults: `1`, `bench`, `0`. |

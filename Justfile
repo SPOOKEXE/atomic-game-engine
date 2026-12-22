@@ -480,7 +480,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -1319,6 +1319,12 @@ luau-bump ref="latest": (_luau-pin ref) && typecheck-editor typecheck check-pr
 _luau-pin ref:
     @scripts/luau-bump.sh {{quote(ref)}}
 
+# The Python side of the device bridge against a small host, with no engine.
+[group('check')]
+[doc("Check the Python producer for virtual devices and its recorded hands.")]
+device-feed-check:
+    python3 scripts/tests/device_feed_test.py
+
 # Check the bump against local repositories, with no network.
 [group('build-check')]
 [doc("Check that a Luau bump moves both pins or neither.")]
@@ -1932,6 +1938,19 @@ input-fuzz runs="10000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=8192 -timeout=20 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
     done
+
+# Coverage-guided hostile lines from a device producer, without a socket.
+[group('fuzz')]
+[doc("Fuzz the device bridge's message reader and its queue with libFuzzer, AddressSanitizer, and UBSan.")]
+device-feed-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/device-feed-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_DEVICE_FEED=ON
+    cmake --build "$fuzz_build" --target fuzz_device_feed -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_device_feed" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_device_feed" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=66000 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
 # Coverage-guided hostile weather checkpoint decoding, without graphics.
 [group('fuzz')]
@@ -3412,6 +3431,14 @@ script-breakpoint-bench samples="5":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target benchrunner bench_scripthost
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.breakpoints --all --samples {{samples}}
+
+# The largest burst of device samples one runtime may have waiting, with and without callbacks.
+[group('bench-script')]
+[doc("Virtual device pump under a full burst through both VMs, with and without script callbacks.")]
+virtual-device-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_scripthost
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.virtual-devices --all --samples {{samples}}
 
 # Real Luau and JavaScript submission through GPU completion, result conversion and release.
 # Memory mode enables heap hooks and emits diagnostics separately from latency evidence.
