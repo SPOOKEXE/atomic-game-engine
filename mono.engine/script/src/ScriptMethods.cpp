@@ -65,6 +65,7 @@
 #include "ToolMethods.hpp"
 #include "VehicleMethods.hpp"
 #include "WeatherMethods.hpp"
+#include "WaterMethods.hpp"
 #include "WetnessMethods.hpp"
 
 #include <engine/assets/Animation.hpp>
@@ -2950,8 +2951,12 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 224> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 228> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
+			{"GetSurfaceAt", WaterGetSurfaceAt},
+			{"GetVolume", WaterGetVolume},
+			{"AddWater", WaterAddWater},
+			{"GetWaterContact", PartGetWaterContact},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
 			{"SetDrops", WetnessSetDrops},

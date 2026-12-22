@@ -30,6 +30,8 @@ void main() {
 	if (int(body.Extent.w) == WATER_RIVER) {
 		WaterSection end = unit.z > 0.5 ? sections.Row[outPiece + 1] : sections.Row[outPiece];
 		vec2 place = end.Centre.xz + end.Right.xy * (unit.x * 2.0 - 1.0) * (end.Centre.w + 1.0);
+		// A little past the cut the fragment makes, so no pixel falls between two.
+		place += vec2(end.Right.y, -end.Right.x) * (unit.z - 0.5) * 0.5;
 		world = vec3(place.x, mix(end.Centre.y - end.Right.z - 0.5, end.Centre.y + rise, unit.y), place.y);
 	} else {
 		vec2 place = WaterToWorld(body, (unit.xz * 2.0 - 1.0) * (body.Extent.xy + 1.0));

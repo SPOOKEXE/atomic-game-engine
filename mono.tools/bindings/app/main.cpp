@@ -1527,6 +1527,18 @@ export type RaycastResult = {
 	StartsInside: boolean,
 }
 
+-- The water over or under a place. Heights are world Y; `RestHeight` leaves the
+-- waves out, and `Depth` is from there to the bed. `Rapids` is 0 calm to 1 white.
+export type WaterSample = {
+	Body: Instance,
+	Height: number,
+	RestHeight: number,
+	Depth: number,
+	Normal: Vector3,
+	Velocity: Vector3,
+	Rapids: number,
+}
+
 )LUAU";
 
 	// The rest of the datatype vocabulary, emitted after the enums because
@@ -4208,6 +4220,13 @@ declare task: {
 				out << "\tfunction GetVertexPosition(self, vertex: number): Vector3?\n";
 				out << "\tfunction GetVertexPositions(self): { Vector3 }\n";
 				out << "\tfunction GetTriangleVertices(self, triangle: number): { number }?\n";
+				// WaterBody, and any part in water. `AddWater` is the authority's.
+				out << "\tfunction GetSurfaceAt(self, position: Vector3): WaterSample?\n";
+				out << "\tfunction GetVolume(self): number\n";
+				out << "\tfunction AddWater(self, cubicMetres: number, position: Vector3?, radius: "
+					   "number?): boolean\n";
+				out << "\tfunction GetWaterContact(self): { Body: Instance, Submerged: number, "
+					   "SurfaceHeight: number, Impact: number }?\n";
 				// SurfaceWetness: strokes in world metres; drops five float32 each.
 				out << "\tfunction Splash(self, point: Vector3, radius: number, amount: number?): ()\n";
 				out << "\tfunction Wipe(self, point: Vector3, radius: number): ()\n";
@@ -4766,6 +4785,8 @@ declare task: {
 				out << "\t-- The surface name of what is at a point, or nil for open air.\n";
 				out << "\tfunction GetMaterialAt(self, position: Vector3, params: RaycastParams?): "
 					   "string?\n";
+				out << "\t-- The water over or under a point, waves included, or nil on dry land.\n";
+				out << "\tfunction GetWaterAt(self, position: Vector3): WaterSample?\n";
 				// The authority's Unix seconds, which a client reads from replication.
 				out << "\tfunction GetServerTimeNow(self): number\n";
 
@@ -5816,6 +5837,18 @@ declare interface RaycastResult {
 
 	// The query began inside the part, so `Distance` is zero.
 	readonly StartsInside: boolean;
+}
+
+// The water over or under a place. Heights are world Y; `RestHeight` leaves the
+// waves out, and `Depth` is from there to the bed. `Rapids` is 0 calm to 1 white.
+declare interface WaterSample {
+	readonly Body: Instance;
+	readonly Height: number;
+	readonly RestHeight: number;
+	readonly Depth: number;
+	readonly Normal: Vector3;
+	readonly Velocity: Vector3;
+	readonly Rapids: number;
 }
 
 )TS";
@@ -7896,6 +7929,12 @@ declare const task: {
 				out << "\tGetVertexPosition(vertex: number): Vector3 | undefined;\n";
 				out << "\tGetVertexPositions(): Vector3[];\n";
 				out << "\tGetTriangleVertices(triangle: number): number[] | undefined;\n";
+				// WaterBody, matching the Luau half.
+				out << "\tGetSurfaceAt(position: Vector3): WaterSample | null;\n";
+				out << "\tGetVolume(): number;\n";
+				out << "\tAddWater(cubicMetres: number, position?: Vector3, radius?: number): boolean;\n";
+				out << "\tGetWaterContact(): { Body: Instance; Submerged: number; SurfaceHeight: number; "
+					   "Impact: number } | null;\n";
 				// SurfaceWetness, matching the Luau half.
 				out << "\tSplash(point: Vector3, radius: number, amount?: number): void;\n";
 				out << "\tWipe(point: Vector3, radius: number): void;\n";
@@ -8445,6 +8484,7 @@ declare const task: {
 				out << "\tSphereCast(from: Vector3, radius: number, motion: Vector3, params?: "
 					   "RaycastParams): Instance[];\n";
 				out << "\t// Every part a volume touches. `GetPartBoundsInBox` takes a turned box.\n";
+				out << "\tGetWaterAt(position: Vector3): WaterSample | null;\n";
 				out << "\tGetServerTimeNow(): number;\n";
 			}
 

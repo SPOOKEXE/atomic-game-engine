@@ -84,7 +84,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 
 | Call | Answer |
 |---|---|
-| `workspace:GetWaterAt(position)` | The water over or under a point, or nil: `Body`, `Height` with waves, `RestHeight` without, `Depth` to the bed, `Normal`, `Velocity`, `Rapids` from 0 calm to 1 white. |
+| `workspace:GetWaterAt(position)` | The water at a point, or under a point in the air. Nil over dry land and below the bed. Has `Body`, `Height` with waves, `RestHeight` without, `Depth` to the bed, `Normal`, `Velocity`, `Rapids` from 0 calm to 1 white. |
 | `body:GetSurfaceAt(position)` | The same for one body. |
 | `body:GetVolume()` | Cubic metres in it. 0 for an ocean. |
 | `body:AddWater(cubicMetres, position?, radius?)` | Pours water in, or takes it out below zero. Server only. False when there is no room for it. |

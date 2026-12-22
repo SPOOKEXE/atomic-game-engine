@@ -2188,6 +2188,16 @@ sims-bench suite *args:
     cmake --build --preset sims-bench --target bench_{{suite}}
     ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
 
+#   just water-bench                    # floating boxes, a river, a simulated body
+#
+# The `bench` preset, building only what water links.
+[group('bench-physics')]
+[doc("Measure the water step, a river and a simulated body.")]
+water-bench *args:
+    cmake --preset bench > /dev/null
+    nice -n 19 cmake --build --preset bench -j 4 --target bench_water
+    ./.cache/build/bench/bench/bench_water {{args}}
+
 #   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
 #
 # Two commands in interleaved pairs: wall time, user-mode instructions, cycles

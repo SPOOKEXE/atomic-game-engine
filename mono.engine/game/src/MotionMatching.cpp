@@ -310,6 +310,9 @@ namespace engine::game {
 	}
 
 	void RegisterMotionMatchingSystem(ecs::Scheduler &scheduler) {
+		// A client that runs one script registers no game classes, and the system
+		// asks for this resource on every tick.
+		RegisterMotionLibraries();
 		if (scheduler.HasSystem("animation.motion-matching", ecs::Phase::PreSimulation)) return;
 		scheduler.Add(
 			"animation.motion-matching",

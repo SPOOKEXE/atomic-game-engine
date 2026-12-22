@@ -1,5 +1,7 @@
 // The world queries a script asks `workspace`, and the filter they share.
 
+#include "WaterMethods.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionGroups.hpp>
@@ -504,7 +506,7 @@ namespace engine::script {
 	}
 
 	std::span<const ServiceMethod> WorkspaceQueryMethods() {
-		static constexpr std::array<ServiceMethod, 20> METHODS{{
+		static constexpr std::array<ServiceMethod, 21> METHODS{{
 			{"Raycast", Raycast, true},
 			// Kept for scripts written against planar portals, which the engine
 			// no longer has: the same straight cast.
@@ -527,6 +529,7 @@ namespace engine::script {
 			{"GetPartsInPart", GetPartsInPart, true},
 			{"GetClosestPoint", GetClosestPoint, true},
 			{"GetMaterialAt", GetMaterialAt, true},
+			{"GetWaterAt", WorkspaceGetWaterAt, true},
 		}};
 		return METHODS;
 	}

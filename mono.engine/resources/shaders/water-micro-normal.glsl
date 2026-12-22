@@ -48,7 +48,7 @@ vec3 WaterMicroNormal(
 	}
 	slope *= height;
 	// Rings are a hand wide, so they are gone a few metres off.
-	float rings = strength * clamp(0.06 / max(footprint, 1e-4) - 1.0, 0.0, 1.0);
+	float rings = strength * clamp(0.03 / max(footprint, 1e-4) - 1.0, 0.0, 1.0);
 	if (rain > 0.0 && rings > 0.0) {
 		vec3 ripples = RainRipples(place.xz, min(rain, 1.0), seconds);
 		slope -= ripples.xy / max(ripples.z, 0.1) * min(rings, 1.0);

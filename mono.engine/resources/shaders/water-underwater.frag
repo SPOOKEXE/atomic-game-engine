@@ -60,9 +60,9 @@ void main() {
 	vec3 toSun = -normalize(view.Sun.xyz);
 	vec3 reaching = exp(-body.Absorption.rgb * down * 0.6);
 	// Light comes down, so looking up is brighter.
-	float upward = 0.65 + 0.35 * ray.y;
+	float upward = 0.7 + 0.3 * ray.y + 0.8 * max(ray.y, 0.0) * max(ray.y, 0.0);
 	float glow = pow(max(dot(ray, toSun), 0.0), 8.0) * 0.6;
 	vec3 scattered = body.Colour.rgb * reaching *
 					 (view.Ambient.rgb * upward + view.SunColour.rgb * max(toSun.y, 0.0) * (upward + glow));
-	outColour = vec4(scattered * (1.0 - passed) * 1.6, 0.0);
+	outColour = vec4(scattered * (1.0 - passed) * 3.0, 0.0);
 }

@@ -23,6 +23,11 @@ layout(set = 3, binding = 1) uniform Body {
 	WaterBodyRow body;
 };
 
+// Metres downstream of a cross-section.
+float Past(WaterSection section, vec2 place) {
+	return dot(place - section.Centre.xz, vec2(section.Right.y, -section.Right.x));
+}
+
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Screen.xy;
 	float axial = textureLod(sceneDepth, uv, 0.0).r;
@@ -31,11 +36,13 @@ void main() {
 	float surface = body.Place.y;
 	if (int(body.Extent.w) == WATER_RIVER) {
 		WaterSection a = sections.Row[inPiece], b = sections.Row[inPiece + 1];
-		vec2 run = b.Centre.xz - a.Centre.xz;
-		float share = dot(world.xz - a.Centre.xz, run) / max(dot(run, run), 1e-6);
-		// Half open, so two pieces never darken one pixel twice.
-		if (share < 0.0 || share >= 1.0) discard;
-		if (length(world.xz - a.Centre.xz - run * share) > mix(a.Centre.w, b.Centre.w, share) + 1.0) discard;
+		// Half open between the planes of its two cross-sections, which its
+		// neighbours share, so no pixel is darkened twice or left out in a bend.
+		float into = Past(a, world.xz), left = -Past(b, world.xz);
+		if (into < 0.0 || left <= 0.0) discard;
+		float share = into / (into + left);
+		vec2 across = world.xz - mix(a.Centre.xz, b.Centre.xz, share);
+		if (length(across) > mix(a.Centre.w, b.Centre.w, share) + 1.0) discard;
 		surface = mix(a.Centre.y, b.Centre.y, share);
 	} else if (WaterEdge(body, WaterToLocal(body, world.xz)) < -1.0) {
 		discard;
@@ -43,5 +50,8 @@ void main() {
 	// The line wanders, as the last wave left it.
 	float band = body.Look.w * (0.7 + 0.6 * LookNoise(vec3(world.xz * 1.3, 0.0)));
 	float wet = 1.0 - smoothstep(band * 0.55, max(band, 1e-3), world.y - surface);
+	// What lies well under is dimmed by the water over it, and would be darkened
+	// twice where two bodies meet.
+	wet *= 1.0 - smoothstep(0.1, 0.9, surface - world.y);
 	outColour = vec4(vec3(mix(1.0, 0.52, wet)), 1.0);
 }

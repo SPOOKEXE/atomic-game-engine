@@ -88,7 +88,8 @@ vec3 Reflected(vec3 from, vec3 ray, float distance) {
 		vec2 uv = ScreenUv(at);
 		if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
 		float solid = SceneDepthAt(uv);
-		if (solid < axial) {
+		// A long last step can pass the far plane, which is still open sky.
+		if (solid < axial && solid < view.Screen.z * 0.99) {
 			// Halve the last step to find where it went behind.
 			float near = before, far = travelled;
 			for (int turn = 0; turn < 5; turn++) {
@@ -261,20 +262,22 @@ void main() {
 							   : inWorld.y - WorldAtLinearDepth(view.InverseViewProjection, view.CameraDepth, uv, straight).y;
 		float lap = 0.75 + 0.25 * sin(view.Eye.w * 1.1780972 + inWorld.x * 0.35 + inWorld.z * 0.27);
 		float shore = body.Foam.a > 0.0
-						  ? (1.0 - smoothstep(0.0, body.Foam.a * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.8
+						  ? (1.0 - smoothstep(0.0, body.Foam.a * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6
 						  : 0.0;
 		float crest = smoothstep(0.32, 0.7, wave.Crowding) * inWater.x;
 		float cover = max(max(shore, crest), WakeCover(inWorld.xz));
 		float foam = FoamOver(clamp(cover * body.Absorption.a, 0.0, 1.0), Carried(inWorld.xz, flow, 2.2));
+		vec3 white = body.Foam.rgb * (view.Ambient.rgb + sunlight * max(dot(waveNormal, toSun), 0.0));
 		if (inFlow.w > 0.0) {
-			// Streaks drawn out along the fall.
+			// Streaks drawn out along the fall, thin enough between them to see
+			// the water behind, and shaded so the sheet is not one flat white.
 			vec3 along = normalize(inFlow.xyz + vec3(1e-5, 0.0, 0.0));
 			vec2 level = normalize(vec2(-along.z, along.x) + vec2(1e-6, 0.0));
-			vec2 streak = vec2(dot(inWorld, along) * 0.35, dot(inWorld.xz, level) * 1.6);
+			vec2 streak = vec2(dot(inWorld, along) * 0.35, dot(inWorld.xz, level) * 3.0);
 			float grain = Carried(streak, vec2(length(inFlow.xyz) * 0.35, 0.0), 1.5);
-			foam = max(foam, FoamOver(clamp(inFlow.w * body.Absorption.a * 0.95, 0.0, 1.0), grain));
+			foam = max(foam, FoamOver(clamp(inFlow.w * body.Absorption.a * 0.72, 0.0, 1.0), grain));
+			white *= mix(1.0, smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, inFlow.w);
 		}
-		vec3 white = body.Foam.rgb * (view.Ambient.rgb + sunlight * max(dot(waveNormal, toSun), 0.0));
 		colour = mix(colour, white, clamp(foam, 0.0, 1.0) * 0.92);
 	}
 
