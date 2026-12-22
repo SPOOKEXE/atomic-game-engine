@@ -3404,6 +3404,15 @@ script-input-dispatch-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_scripthost
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.input-dispatch --all --samples {{samples}}
 
+# What a breakpoint costs a running script: none, one in another script, one that
+# measures and one that captures.
+[group('bench-script')]
+[doc("Cost of a script loop with and without breakpoints and iteration profiling.")]
+script-breakpoint-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_scripthost
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.breakpoints --all --samples {{samples}}
+
 # Real Luau and JavaScript submission through GPU completion, result conversion and release.
 # Memory mode enables heap hooks and emits diagnostics separately from latency evidence.
 [group('bench-script')]
