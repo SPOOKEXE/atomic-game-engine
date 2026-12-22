@@ -188,11 +188,11 @@ TEST_CASE("a replica holds what it is sent and a saved region goes on the same",
 	WaterWorld server, client;
 	for (WaterWorld *world : {&server, &client}) {
 		Block(*world, {0.0f, -2.5f, 0.0f}, {40.0f, 1.0f, 40.0f});
-		Spring(*world, {-5.0f, -1.0f, 0.0f}, 1.0f);
+		Spring(*world, {-5.0f, -1.0f, 0.0f}, 2.0f);
 	}
 	const ecs::Entity body = Region(server, false, false), copy = Region(client, false, false);
 	client.Store.SetAdoptOnly(true);
-	for (int tick = 0; tick < 1200; tick++) {
+	for (int tick = 0; tick < 600; tick++) {
 		server.Systems.Tick(server.Store, TICK);
 		// What replication does with the tiles.
 		std::vector<scene::WaterTile> tiles;

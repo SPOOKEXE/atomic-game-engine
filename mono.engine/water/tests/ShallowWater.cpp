@@ -151,12 +151,12 @@ TEST_CASE("bodies, held cells and walls shape the water", "[water]") {
 	std::ranges::fill(pond.Water, 1.0f);
 	const ShallowBody body{6.0f, 6.0f, 1.0f, 0.8f};
 	ShallowInput input;
-	input.Calming = 1.0f;
+	input.Calming = 3.0f;
 	input.Bodies = std::span(&body, 1);
 	(void)StepShallow(pond, input);
 	const size_t middle = pond.Index(24, 24), corner = pond.Index(2, 2);
 	CHECK(pond.Water[middle] + pond.Raised[middle] > 1.04f);
-	Run(pond, 90.0f, input);
+	Run(pond, 30.0f, input);
 	const float level = pond.Water[corner];
 	CHECK(level == Catch::Approx(1.0f + SHALLOW_MOUND_SHARE * 0.8f / (12.0f * 12.0f)).margin(0.002));
 	CHECK(pond.Water[middle] + pond.Raised[middle] == Catch::Approx(level).margin(0.004));

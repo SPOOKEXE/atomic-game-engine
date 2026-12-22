@@ -89,10 +89,21 @@ would need one the size of the world), buoyancy from the drawn mesh (a client wo
 | W6 | the same on the device | the two grids agree within 5 mm after 300 steps |
 | W7 | scripts, Studio, the guide, the demo, a bench | `just bindings-check`, `just components-check`, `just water-bench` |
 
-## Costs to measure
+## Costs
 
-`just water-bench` writes them, and nothing below is a promise until it has: one water step with 100, 1,000 and 4,000
-floating boxes; compiling a river of 128 points; one 128 x 128 shallow-water step; the surface node at 1920 x 1080.
+Device time of the demo at 1920 x 1080 on a GeForce RTX 4090, the median of 35 sampled frames of
+`client --headless --frame-timings`, `dev` preset, on a desktop that was busy with other builds:
+
+| pass | above the valley | at the shore | under the lake |
+|---|---|---|---|
+| `water-surface` | 0.13 ms | 0.22 ms | 0.46 ms |
+| `water-underwater` | - | - | 0.13 ms |
+| `water-simulate`, 110 x 100 cells | 0.02 ms | 0.02 ms | 0.05 ms |
+
+The device's shallow water stays within 0.006 mm of the processor's after 300 steps.
+
+The processor side has no number that means anything yet: `dev` is unoptimised. `just water-bench` measures it on the
+`bench` preset: one water step with floating boxes, compiling a river, and shallow-water steps.
 
 ## Limits
 
