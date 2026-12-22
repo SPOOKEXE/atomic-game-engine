@@ -139,10 +139,6 @@ namespace engine::script::mathlib {
 			return "Indices as a buffer, because Positions is one";
 		}
 		cm::MeshView &view = mesh.View;
-		view.Positions = call.Stream(positions);
-		view.Indices = call.Stream(indices);
-		call.Drop(2);
-
 		const char *wrong = nullptr;
 		// An absent field keeps what the view holds and answers false.
 		const auto whole = [&](const char *name, double most, auto &out) {
@@ -175,14 +171,22 @@ namespace engine::script::mathlib {
 		whole("PositionOffset", MOST_OFFSET, view.PositionOffset);
 		whole("PositionStride", MOST, view.PositionStride);
 		whole("IndexOffset", MOST_OFFSET, view.IndexOffset);
+		const bool vertices = whole("VertexCount", MOST, view.VertexCount);
+		const bool corners = whole("IndexCount", MOST, view.IndexCount);
+
+		// Only now, and with the two buffers left where `Get` put them: in
+		// JavaScript a field can be a getter, which may detach a buffer already
+		// looked at or answer one that nothing else holds.
+		view.Positions = call.Stream(positions);
+		view.Indices = call.Stream(indices);
 		// Counts left out are what the buffers hold from their offsets on.
-		if (!whole("VertexCount", MOST, view.VertexCount)) {
+		if (!vertices) {
 			const uint64_t row = 3 * cm::SizeOf(view.PositionFormat), size = view.Positions.size();
 			view.VertexCount = size < view.PositionOffset + row
 								   ? 0
 								   : uint32_t(1 + (size - view.PositionOffset - row) / view.Stride());
 		}
-		if (!whole("IndexCount", MOST, view.IndexCount)) {
+		if (!corners) {
 			const uint64_t size = view.Indices.size();
 			view.IndexCount = size < view.IndexOffset
 								  ? 0
@@ -541,22 +545,31 @@ namespace engine::script::mathlib {
 
 	// --- math.mesh ---
 
-	template <class Call> uint32_t Sides(Call &call, int slot) {
-		return call.Absent(slot) ? 16u : uint32_t(std::clamp(call.Number(slot), 3.0, 256.0));
+	// Sides to each of `rings` rings. The mesh is built outside the VM's memory
+	// limit, so it may hold no more vertices than an `EditableMesh` could take.
+	template <class Call> uint32_t Sides(Call &call, int slot, size_t rings) {
+		constexpr size_t MOST_VERTICES = size_t(4) << 20;
+		const double asked = call.Absent(slot) ? 16.0 : call.Number(slot);
+		if (!(asked >= -1e9)) call.Fail(slot, "a number of sides");
+		const uint32_t sides = uint32_t(std::clamp(asked, 3.0, 256.0));
+		if (rings > MOST_VERTICES / sides) call.Fail("the mesh would hold more than 4194304 vertices");
+		return sides;
 	}
 
 	template <class Call> int MeshTube(Call &call) {
 		bool buffers = false;
 		const std::vector<Vector3> path = PointsAt(call, 0, buffers);
 		return PushMesh(
-			call, cm::mesh::Tube(path, float(call.Number(1)), Sides(call, 2), call.Flag(3, false)), buffers
+			call,
+			cm::mesh::Tube(path, float(call.Number(1)), Sides(call, 2, path.size()), call.Flag(3, false)),
+			buffers
 		);
 	}
 
 	template <class Call> int MeshLathe(Call &call) {
 		bool buffers = false;
 		const std::vector<Vector3> profile = PointsAt(call, 0, buffers);
-		return PushMesh(call, cm::mesh::Lathe(profile, Sides(call, 1)), buffers);
+		return PushMesh(call, cm::mesh::Lathe(profile, Sides(call, 1, profile.size())), buffers);
 	}
 
 	template <class Call> int MeshCap(Call &call) {

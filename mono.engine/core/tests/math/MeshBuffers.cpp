@@ -304,3 +304,42 @@ TEST_CASE("rows of triangles answer the nearest and the facing", "[math][meshbuf
 	CHECK(triangles::Facing(mesh, streams, selected, std::as_bytes(std::span(values)), 0, 0, -1, 0)->empty());
 	CHECK_FALSE(triangles::Facing(mesh, streams, selected, {}, 0, 0, 1, 0));
 }
+
+TEST_CASE("sizes that wrap and buffers that are their own indices stay in bounds", "[math][meshbuffers]") {
+	// 2^31 rings of 2^31 sides ask for a multiple of 2^64 bytes.
+	std::vector<uint32_t> small(6);
+	CHECK_FALSE(mb::BandsInto(Span(small), 1u << 31, 1u << 31, true));
+	std::vector<double> row(10);
+	CHECK_FALSE(
+		engine::core::math::triangles::NearestInRows(Span(row), 1u << 31, 1u << 30, 0, 0, 0, 1).has_value()
+	);
+
+	// The bone indices sit where the first vertex is written.
+	std::vector<float> shared(6, 0.0f), input = {9e9f, 9e9f, 9e9f, 9e9f, 9e9f, 9e9f};
+	std::vector<float> matrices = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, weights = {1, 0, 0, 0, 1, 0, 0, 0};
+	CHECK(mb::Skin(Span(shared), Span(input), Span(matrices), Span(shared), Span(weights), 2));
+	CHECK(shared == input);
+
+	// So do the welds.
+	std::vector<float> positions = {0, 0, 0, 1, 0, 0, 0, 1, 0}, normals(9, 0.0f);
+	std::vector<uint32_t> triangle = {0, 1, 2};
+	CHECK(mb::Normals(Span(normals), Span(positions), Span(triangle), Span(normals), 3));
+	CHECK(normals == std::vector<float>{0, 0, 1, 0, 0, 1, 0, 0, 1});
+}
+
+TEST_CASE("Depth refuses a march or a grid without an end", "[math][meshbuffers]") {
+	std::vector<float> positions = {0, 0, 0, 1, 0, 0, 0, 0, 1}, normals = {0, 1, 0, 0, 1, 0, 0, 1, 0};
+	std::vector<uint32_t> triangles = {0, 1, 2};
+	std::vector<float> starts(3, 0.0f), depth(3);
+	const auto run = [&](double limit, double cell) {
+		return mb::Depth(
+			Span(depth), Span(positions), Span(normals), Span(triangles), 1, 3, Span(starts), limit, cell, 0.0
+		);
+	};
+	CHECK(run(4.0, 0.5));
+	CHECK_FALSE(run(INFINITY, 0.5));
+	CHECK_FALSE(run(4.0, 1e-300));
+	CHECK_FALSE(run(0.001, 1e-6));
+	starts[1] = -1e30f;
+	CHECK_FALSE(run(4.0, 0.5));
+}
