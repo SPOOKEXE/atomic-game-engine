@@ -158,3 +158,30 @@ cells, are the exception: the later one stands.
 
 An edit past a limit is refused whole and leaves the part as it was. `Paint`
 then answers fewer parts than it was given, and Studio says so in the panel.
+
+## Costs
+
+`just surface-mask-bench` on the `sims-bench` preset, over a hill of 32,768
+triangles, 256 metres on a side, in 0.5 metre cells. One thread, 120 samples in
+two runs. The machine was busy (load 66 to 71 on 24 threads), so the minimum is
+the figure to compare and the medians are high.
+
+| Work | Minimum | Median of each run |
+|---|---|---|
+| One press, 4 metre radius | 0.048 ms | 0.055, 0.055 ms |
+| A stroke of 100 presses over 100 metres | 3.3 ms | 3.6, 4.9 ms |
+| Fill the hill | 15.7 ms | 18.2, 17.6 ms |
+| A sample with its normal | about 0.2 us | 0.29, 0.29 us |
+| A sample that finds the side itself | 1.1 us | 1.3, 1.4 us |
+| Scatter 10,000 points over the hill | 47 ms | 51, 56 ms |
+| Scatter 1,000 points in a 32 metre box | 4.9 ms | 5.6, 5.6 ms |
+| The overlay's cells in a 64 metre box | 3.1 ms | 3.3, 3.3 ms |
+
+The sample with a normal swung between 0.19 and 0.26 us from run to run.
+
+The overlay is built again when paint, a part or the mask's colour changes, or
+the camera moves 8 metres. With the panel and the brush put away it costs one
+comparison a frame.
+
+A brush stroke holds 6.5 bytes for each square metre of paint in memory, and 6.0
+encoded. A flat fill holds 4.9, and 0.5 encoded.

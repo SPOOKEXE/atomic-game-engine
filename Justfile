@@ -2233,6 +2233,12 @@ sims-bench suite *args:
     cmake --build --preset sims-bench --target bench_{{suite}}
     ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
 
+# Painting named masks on a 32,768-triangle hill, sampling them, scattering over
+# them and collecting the Studio overlay's cells.
+[group('bench')]
+[doc("Measure surface masks: painting, sampling, scattering and the overlay.")]
+surface-mask-bench samples="15": (sims-bench "scene" "--suite engine.scene.bench.surfacemasks --samples" samples)
+
 #   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
 #
 # Two commands in interleaved pairs: wall time, user-mode instructions, cycles
