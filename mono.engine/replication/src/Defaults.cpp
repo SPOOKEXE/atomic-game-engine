@@ -335,7 +335,8 @@ namespace engine::replication {
 		// would tell every client what some other machine is pressing.
 		if (component == "scene.InputState" || component == "scene.ControllerState" ||
 			component == "scene.TouchState" || component == "scene.LocalPlayer" ||
-			component == "scene.DeviceProfile" || component == "scene.HeadsetState") {
+			component == "scene.DeviceProfile" || component == "scene.HeadsetState" ||
+			component == "inputactions.WorldActions") {
 			return true;
 		}
 

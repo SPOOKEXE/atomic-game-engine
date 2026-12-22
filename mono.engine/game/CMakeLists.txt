@@ -47,6 +47,11 @@ mono_add_library(game
 		# a tree a file can carry is a tree this target has to know about.
 		Engine::gui
 
+		# L8, `shared`. `InputActionMap` is a class a world document can name, and
+		# `StartWorldScripts` gives a client's world its named actions before the
+		# first script reads one.
+		Engine::inputactions
+
 		# L9. `script::SourceCache` is where a document's script text lands, and
 		# it is the field `script/Instances.hpp` predicted this version would
 		# need.

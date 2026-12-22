@@ -66,6 +66,10 @@ mono_add_library(script
 		# Nothing here draws, resolves a texture or knows what a canvas is.
 		Engine::gui
 
+		# L8, `shared`. `InputActionService` reads and changes the world's named
+		# actions. It holds no platform type, which is why a server may link it.
+		Engine::inputactions
+
 		# L4, `shared`. **The Universe's services sit on these buses.** A script
 		# reaches another world through `MessagingService` and through nothing
 		# else - `world::Postbox` is the crossing, and rule 3 is why there is no

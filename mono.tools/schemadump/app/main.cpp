@@ -11,6 +11,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Registration.hpp>
@@ -200,6 +201,7 @@ namespace {
 		engine::gui::RegisterGuiClasses();
 		(void)engine::script::ScriptClass();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
 	}
 
 	std::map<uint32_t, std::string> ComponentNames() {

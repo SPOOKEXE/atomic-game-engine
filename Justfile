@@ -1916,6 +1916,23 @@ fuzz-ui runs="1000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$artifacts/"
     done
 
+# Coverage-guided input action maps, profiles and event orders, without a window.
+[group('fuzz')]
+[doc("Fuzz input action maps, their canonical bytes, profiles and evaluation with libFuzzer, AddressSanitizer, and UBSan.")]
+input-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/input-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_INPUT_ACTIONS=ON
+    cmake --build "$fuzz_build" --target fuzz_input_actions_map fuzz_input_actions_evaluate -j 4
+    for target in fuzz_input_actions_map fuzz_input_actions_evaluate; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=8192 -timeout=20 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
+
 # Coverage-guided hostile weather checkpoint decoding, without graphics.
 [group('fuzz')]
 [doc("Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan.")]

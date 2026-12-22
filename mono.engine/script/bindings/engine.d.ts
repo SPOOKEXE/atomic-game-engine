@@ -4361,6 +4361,10 @@ declare interface Texture extends FaceInstance {
 	ZIndex: number;
 }
 
+declare interface InputActionMap extends ValueBase {
+	Value: string;
+}
+
 declare interface GuiBase extends Instance {
 }
 
@@ -7118,6 +7122,7 @@ declare const Instance: {
 		(className: "FaceInstance", parent?: Instance): FaceInstance;
 		(className: "Decal", parent?: Instance): Decal;
 		(className: "Texture", parent?: Instance): Texture;
+		(className: "InputActionMap", parent?: Instance): InputActionMap;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;
 		(className: "BoxHandleAdornment", parent?: Instance): BoxHandleAdornment;

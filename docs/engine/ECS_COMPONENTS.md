@@ -163,6 +163,12 @@ state until v0.19.
 | `gui.VirtualCollection` | 80 | 8 | yes | . | . | . | . | A bounded keyed data page, total item count, extent policy and overscan for one virtual scrolling collection. |
 | `gui.VirtualFocusState` | 48 | 8 | yes | . | . | . | yes | Viewer-local stable key and index used to restore focus after virtual row recycling. |
 
+## `inputactions`
+
+| component | size | align | save | raw | pad | wire | hidden | what it is for |
+|---|---|---|---|---|---|---|---|---|
+| `inputactions.WorldActions` | 39464 | 8 | yes | . | . | . | yes | Resource: this client's named input actions, with their contexts, devices and players. Local to the machine: never saved and never sent. |
+
 ## `physics`
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
@@ -557,4 +563,4 @@ state until v0.19.
 
 ---
 
-468 components registered by the engine, 0 without a description.
+469 components registered by the engine, 0 without a description.

@@ -4682,6 +4682,10 @@ declare extern type Texture extends FaceInstance with
 	ZIndex: number
 end
 
+declare extern type InputActionMap extends ValueBase with
+	Value: string
+end
+
 declare extern type GuiBase extends Instance with
 end
 
@@ -7806,6 +7810,7 @@ type CreatableInstances = {
 	FaceInstance: FaceInstance,
 	Decal: Decal,
 	Texture: Texture,
+	InputActionMap: InputActionMap,
 	SelectionBox: SelectionBox,
 	SelectionSphere: SelectionSphere,
 	BoxHandleAdornment: BoxHandleAdornment,

@@ -19,6 +19,7 @@
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -1844,6 +1845,9 @@ namespace engine::game {
 		// path that happens to draw ribbons.
 		effects::RegisterEffectClasses();
 
+		// `InputActionMap`, which a project keeps under `ReplicatedStorage`.
+		inputactions::RegisterInputActionClasses();
+
 		script::ScriptClass();
 
 		// **The bake pipelines a world carries, named here rather than by the
@@ -2089,6 +2093,10 @@ namespace engine::game {
 				return nullptr;
 			}
 		}
+
+		// The top level of a client's script may already ask for an action, and
+		// its heartbeat reads what the tick's sample left.
+		if (limits.Role.Client) inputactions::InstallInputActions(store, scheduler);
 
 		std::shared_ptr<script::Runtime> runtime = script::MakeRuntime(store, language, limits);
 

@@ -24,6 +24,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
@@ -9022,6 +9023,7 @@ int main(int argc, char **argv) {
 	// The particle and ribbon classes, for the reason above: they are part of
 	// what a script can name.
 	engine::effects::RegisterEffectClasses();
+	engine::inputactions::RegisterInputActionClasses();
 
 	// **And the 2D tree, which a game file can carry and a script can build.**
 	// A manifest that stopped at `Part` and `Script` would leave every

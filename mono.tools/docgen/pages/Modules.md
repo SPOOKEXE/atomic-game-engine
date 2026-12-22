@@ -166,6 +166,10 @@ Geometry, authored scenes, assets and simulation systems.
 
   `mono.engine/imagecodec/`
 
+- @subpage md_mono_8engine_2inputactions_2AGENTS "inputactions"
+
+  `mono.engine/inputactions/`
+
 - @subpage md_mono_8engine_2physics_2AGENTS "physics"
 
   `mono.engine/physics/`

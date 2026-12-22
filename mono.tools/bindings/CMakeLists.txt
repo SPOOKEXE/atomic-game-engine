@@ -28,6 +28,7 @@ target_link_libraries(bindings PRIVATE
 	# unchanged: a manifest generated without them passes its own drift check
 	# while describing less than the tree has.
 	Engine::effects
+	Engine::inputactions
 
 	# **Because `script` registers classes a script can name.** `Script`,
 	# `LocalScript` and `LuaSourceContainer` are as much of the scripting surface

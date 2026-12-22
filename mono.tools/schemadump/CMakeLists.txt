@@ -15,6 +15,7 @@ target_link_libraries(schemadump PRIVATE
 	Engine::gui
 	Engine::physics
 	Engine::effects
+	Engine::inputactions
 	Engine::graph
 	Engine::script
 	Engine::replication
