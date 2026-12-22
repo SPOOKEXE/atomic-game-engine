@@ -70,7 +70,7 @@ walk() {
 	serverPid=$!
 
 	local tries=0
-	until [ "$(grep -c 'host-ready ' "$log" || true)" -eq "$#" ]; do
+	until [ "$(grep -c 'host-ready ' "$log" 2>/dev/null || true)" = "$#" ]; do
 		tries=$((tries + 1))
 		if [ "$tries" -gt 150 ] || ! kill -0 "$serverPid" 2>/dev/null; then
 			echo "FAIL: $scene did not open its $# worlds"
