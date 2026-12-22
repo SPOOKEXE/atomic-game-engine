@@ -22,6 +22,7 @@ namespace client {
 			{client::Action::SettingsUp, SDLK_UP, "Up"},
 			{client::Action::SettingsDown, SDLK_DOWN, "Down"},
 			{client::Action::SettingsActivate, SDLK_RETURN, "Enter"},
+			{client::Action::SettingsClear, SDLK_DELETE, "Delete"},
 			{client::Action::ToggleStatistics, SDLK_F3, "F3"},
 			{client::Action::ToggleNetwork, SDLK_F4, "F4"},
 			{client::Action::ToggleFrameGraph, SDLK_F5, "F5"},
@@ -51,6 +52,8 @@ namespace client {
 			return "settings down";
 		case client::Action::SettingsActivate:
 			return "activate setting";
+		case client::Action::SettingsClear:
+			return "clear setting";
 		case client::Action::ToggleStatistics:
 			return "toggle statistics";
 		case client::Action::ToggleNetwork:

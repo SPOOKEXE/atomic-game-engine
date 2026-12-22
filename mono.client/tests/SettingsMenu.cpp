@@ -63,6 +63,16 @@ TEST_CASE(
 	CHECK(settings.Locale.empty());
 }
 
+TEST_CASE("the last built-in row asks for the controls page", "[client][settings]") {
+	Options settings;
+	SettingsMenu menu;
+	menu.Toggle();
+	for (size_t index = 0; index + 1 < SettingsMenu::BUILTIN_ROWS; index++)
+		menu.Move(1);
+	CHECK(menu.Activate(settings).Result == SettingsMenuResult::Controls);
+	CHECK(menu.IsOpen());
+}
+
 TEST_CASE("settings navigation wraps and resume closes the menu", "[client][settings]") {
 	Options settings;
 	SettingsMenu menu;

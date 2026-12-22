@@ -157,6 +157,12 @@ int main(int argc, char **argv) {
 	arguments.Flag("landscape", "Hold --device sideways");
 	arguments.Value("interface-scale", "FACTOR", "Screen interface scale (default 1.0)");
 	arguments.Value("text-scale", "FACTOR", "Screen text accessibility scale (default 1.0)");
+	arguments.Value(
+		"input-profiles",
+		"DIR",
+		"Folder of this person's own controls, or none (default: input beside the content store, and none "
+		"with --headless, --frames or --profile-seconds)"
+	);
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
 
 	arguments.Value("script", "PATH", "Luau script to run at startup (v0.6)");
@@ -330,6 +336,14 @@ int main(int argc, char **argv) {
 			std::fprintf(stderr, "--locale must be a locale tag such as fr or pt-BR.\n");
 			return 2;
 		}
+	}
+	// A run without a window, or of a set length, has nobody to change a control and
+	// must play the same on every machine.
+	if (auto profiles = arguments.Get("input-profiles")) {
+		if (*profiles != "none") options.InputProfiles = *profiles;
+	} else if (!arguments.Has("headless") && !arguments.Has("data-factory") && !arguments.Has("frames") &&
+			   !arguments.Has("profile-seconds")) {
+		options.InputProfiles = engine::assets::DefaultLocalPaths().Root.parent_path() / "input";
 	}
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;
 	if (arguments.Has("presentation-session")) {

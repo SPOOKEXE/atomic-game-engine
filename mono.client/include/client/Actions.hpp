@@ -54,6 +54,8 @@ namespace client {
 		SettingsDown,
 		// Activates the selected settings menu row.
 		SettingsActivate,
+		// Puts the selected control back to the game's own.
+		SettingsClear,
 
 		// Toggles the statistics panel.
 		ToggleStatistics,

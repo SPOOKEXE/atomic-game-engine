@@ -71,6 +71,7 @@
 #include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
 #include <client/ContentLink.hpp>
+#include <client/ControlsMenu.hpp>
 #include <client/DataAudioObservation.hpp>
 #include <client/DataFactoryRehydrator.hpp>
 #include <client/DataFactoryRenderOnly.hpp>
@@ -101,6 +102,10 @@ struct SDL_Window;
 struct SDL_Gamepad;
 struct SDL_Joystick;
 
+namespace engine::inputactions {
+	class ProfileKeeper;
+}
+
 namespace client {
 	class PortalReadinessController;
 	struct PortalReadinessEvidence;
@@ -113,7 +118,7 @@ namespace client {
 	// meaning for a second object holding the same two.
 	class Client {
 	  public:
-		Client() = default;
+		Client();
 		~Client();
 
 		Client(const Client &) = delete;
@@ -247,6 +252,12 @@ namespace client {
 		// Shows the interface world in the player's locale, takes a change a script
 		// made, and tells the server when either moved it.
 		void SyncLocale(double nowSeconds);
+
+		// Keeps the shown world's controls as this person has them, and runs the
+		// controls page.
+		//
+		// @param navigates Whether this frame's keys are for the page.
+		void SyncControls(engine::world::WorldId world, bool navigates);
 		// Sends the replica's queued uses of its player's held tool to the server.
 		void SubmitToolActivations(double nowSeconds);
 		// Exit code for a run whose heap kept climbing, and for one that was
@@ -750,7 +761,10 @@ namespace client {
 		// The shipped client's own settings overlay. It is presentation state,
 		// not a row in any simulated or replicated world.
 		client::SettingsMenu Menu;
+		client::ControlsMenu Controls;
 		std::vector<engine::gui::SettingsMenuAction> MenuActions;
+		// Null when this run keeps none.
+		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		bool SettingsMenuDrawn = false;
 		// The interface world and value last written to `GuiService.MenuIsOpen`.
 		engine::world::WorldId MenuOpenWorld;

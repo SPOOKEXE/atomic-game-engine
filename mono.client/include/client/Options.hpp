@@ -90,6 +90,10 @@ namespace client {
 		// follow the operating system.
 		std::string Locale;
 
+		// The folder this person's own controls are kept in, one file for each
+		// map, or empty to keep none.
+		std::filesystem::path InputProfiles;
+
 		// How many cubes the demo scene builds, per world.
 		uint32_t Entities = 2048;
 

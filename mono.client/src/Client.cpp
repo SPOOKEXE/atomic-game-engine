@@ -44,6 +44,7 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
+#include <engine/inputactions/ProfileKeeper.hpp>
 #include <engine/inputactions/World.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -364,6 +365,8 @@ namespace client {
 		}
 	}
 
+	Client::Client() = default;
+
 	Client::~Client() {
 		// Destroying the owner from its own callback would invalidate the active call.
 		if (InterfaceDeliveryDepth != 0) std::terminate();
@@ -397,6 +400,8 @@ namespace client {
 			ENGINE_ERROR("the process this client was told to follow has already ended");
 			return false;
 		}
+		if (!Settings.InputProfiles.empty())
+			InputProfiles = std::make_unique<engine::inputactions::ProfileKeeper>(Settings.InputProfiles);
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = SubmittedPoseTick = 0;
 		InputLocalEpoch = InputSequenceEpoch = 0;
@@ -1861,6 +1866,7 @@ namespace client {
 			return;
 		}
 		InterfaceShutdownPending = false;
+		InputProfiles.reset();
 		CloseClientFrameObservation(*this, Renderer);
 		// Stop dependants before renderer and SDL teardown.
 		ControlServer.Stop();
@@ -2481,6 +2487,34 @@ namespace client {
 		}
 		PresentationInvalidated = true;
 		return true;
+	}
+
+	void Client::SyncControls(const engine::world::WorldId world, const bool navigates) {
+		const bool shown = Controls.IsOpen();
+		if (!shown && InputProfiles == nullptr) return;
+		bool found = false;
+		if (world.IsValid()) {
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				auto *actions = engine::inputactions::ActionsOf(store);
+				if (actions == nullptr) return;
+				found = true;
+				if (shown) {
+					if (navigates) {
+						if (Actions.Fired(Action::ToggleSettings)) Controls.Leave(*actions);
+						if (Actions.Fired(Action::SettingsUp)) Controls.Move(-1);
+						if (Actions.Fired(Action::SettingsDown)) Controls.Move(1);
+						if (Actions.Fired(Action::SettingsActivate)) Controls.Activate(*actions);
+						if (Actions.Fired(Action::SettingsClear)) Controls.Reset(*actions);
+					}
+					Controls.Follow(*actions, !Input.State().Down.Any());
+				}
+				if (InputProfiles != nullptr)
+					InputProfiles->Follow(store.Identity(), *actions, engine::core::Clock::Seconds());
+			});
+		}
+		// The world went while its page was open.
+		if (shown && !found) Controls.Close();
+		if (shown) PresentationInvalidated = true;
 	}
 
 	void Client::WriteInput(engine::ecs::Store &store) {
@@ -3286,7 +3320,9 @@ namespace client {
 			AppliedPointerIcon = pointerIcon;
 		}
 
-		if (Actions.Fired(Action::ToggleSettings)) {
+		// The controls page has the menu's keys while it is shown.
+		const bool controlsShown = Controls.IsOpen();
+		if (!controlsShown && Actions.Fired(Action::ToggleSettings)) {
 			Menu.Toggle();
 			PresentationInvalidated = true;
 		}
@@ -3302,25 +3338,28 @@ namespace client {
 			});
 		}
 
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsUp)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsUp)) {
 			Menu.Move(-1, MenuActions.size());
 			PresentationInvalidated = true;
 		}
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsDown)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsDown)) {
 			Menu.Move(1, MenuActions.size());
 			PresentationInvalidated = true;
 		}
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsActivate)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsActivate)) {
 			const SettingsMenuActivation activated = Menu.Activate(Settings, MenuActions);
 			if (activated.Result == SettingsMenuResult::Action) {
 				if (engine::script::Runtime *runtime = RuntimeOf(menuWorld); runtime != nullptr) {
 					runtime->DeliverSettingsMenuAction(activated.Action);
 				}
+			} else if (activated.Result == SettingsMenuResult::Controls) {
+				Controls.Open();
 			} else if (activated.Result == SettingsMenuResult::Quit) {
 				Running = false;
 			}
 			PresentationInvalidated = true;
 		}
+		SyncControls(menuWorld, controlsShown);
 
 		SyncLocale(engine::core::Clock::Seconds());
 
@@ -3338,8 +3377,9 @@ namespace client {
 
 		// A settings key is a host command, not game input. Releasing the raw
 		// state also prevents a key held before opening the menu from continuing
-		// to drive a character behind it.
-		if (Menu.IsOpen()) {
+		// to drive a character behind it. The page that waits for a new control has to
+		// hear it.
+		if (Menu.IsOpen() && !Controls.Listening()) {
 			Input.ReleaseAll();
 		}
 
@@ -4609,7 +4649,10 @@ namespace client {
 				Overlay.Resize(pixelWidth, pixelHeight);
 				engine::render::DrawDebugPanels(Overlay, panels);
 				if (Menu.IsOpen()) {
-					DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
+					if (Controls.IsOpen())
+						DrawControlsMenu(Overlay, Controls);
+					else
+						DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
 				}
 			} else {
 				// Nothing drawn means nothing uploaded and no overlay pass.
