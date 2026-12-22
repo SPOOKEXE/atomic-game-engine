@@ -60,6 +60,14 @@ another. A host brings the check of one document (`PipelineAdmission`) and adds 
 of its own. `UnchangedResources` decides which history survives; a node property that
 changes what a pass draws has to be in its fingerprint.
 
+## Recursion is settings, not edges
+
+`Recursion.hpp` is the one place that says which node takes inner views, what its
+settings are called and what range they have. The graph has no edge back to itself. A
+new source is a row there, a planner that reads it, and the depth limit asserted
+against the renderer's in `PipelineCompiler.cpp`. A setting that names a document has
+to be visited by `MergePipelines` and checked by `PlanReplacement`.
+
 ## Golden frames
 
 - `tests/golden/DefaultFrames.pipelines` is the expanded default frame. Add a new

@@ -6,6 +6,8 @@
 
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/Precision.hpp>
+#include <engine/render/SurfaceView.hpp>
+#include <engine/render/portal/DoorwayPictures.hpp>
 
 #include <algorithm>
 #include <array>
@@ -17,6 +19,13 @@
 #include <vector>
 
 namespace engine::render {
+
+	// The document may not ask for more than the renderer draws.
+	static_assert(graph::MAX_RECURSION_DEPTH[size_t(graph::RecursionSource::Mirror)] == MAX_SURFACE_DEPTH);
+	static_assert(graph::MAX_RECURSION_DEPTH[size_t(graph::RecursionSource::Portal)] == MAX_PORTAL_DEPTH);
+	static_assert(
+		graph::MAX_RECURSION_DEPTH[size_t(graph::RecursionSource::Doorway)] == MAX_DOORWAY_PICTURES
+	);
 
 	const char *DescribePipelineAdmission(PipelineAdmissionStage stage) {
 		switch (stage) {
@@ -915,6 +924,7 @@ namespace engine::render {
 		std::vector<graph::PlannedCommandBuffer> buffers = graph::PlanCommandBuffers(schedule);
 		detail::EnabledNodeIndex nodeLookup;
 		nodeLookup.Rebuild(pipeline);
+		const graph::FrameRecursion recursion = graph::RecursionOf(pipeline);
 		result.Package = InstalledPipeline{
 			.Name = name,
 			.Graph = std::move(pipeline),
@@ -936,6 +946,7 @@ namespace engine::render {
 			.PlanDiagnostics = {},
 			.ResourceScopes = {},
 			.TargetNamesByName = {},
+			.Recursion = recursion,
 		};
 		IndexResources(*result.Package);
 		return result;

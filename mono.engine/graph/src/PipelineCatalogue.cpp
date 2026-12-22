@@ -1,4 +1,5 @@
 #include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/Recursion.hpp>
 
 #include <algorithm>
 #include <initializer_list>
@@ -320,7 +321,38 @@ namespace engine::graph {
 			return ExecutionQueue::Graphics;
 		}
 
+		// The `recursion.<source>.*` settings of a kind that takes pictures of inner
+		// views (`Recursion.hpp`).
+		void AddRecursionParameters(NodeKindSpec &spec) {
+			for (const RecursionSource source : RecursionSourcesOf(spec.Kind)) {
+				std::string title = Describe(source);
+				title.front() = static_cast<char>(title.front() - 'a' + 'A');
+				const auto number = [&](const char *part,
+										const char *label,
+										const char *fallback,
+										double least,
+										double most) {
+					spec.Params.push_back(NumberParam(
+						RecursionSettingName(source, part).c_str(),
+						(title + label).c_str(),
+						fallback,
+						least,
+						most
+					));
+				};
+				if (const uint32_t deepest = MAX_RECURSION_DEPTH[static_cast<size_t>(source)]; deepest != 0)
+					number("depth", " depth", "0", 0.0, deepest);
+				number("budget", " budget, megapixels", "0", 0.0, 1000.0);
+				number("scale", " scale per level", "1", LEAST_RECURSION_SCALE, 1.0);
+				if (TakesRecursionGraph(source))
+					spec.Params.push_back(TextParam(
+						RecursionSettingName(source, "graph").c_str(), (title + " frame").c_str(), ""
+					));
+			}
+		}
+
 		void AddParameters(NodeKindSpec &spec) {
+			AddRecursionParameters(spec);
 			if (spec.Kind == core::Name("cull-frustum")) {
 				spec.Params.push_back(
 					SelectParam("culling", "Culling", "inherit", {"inherit", "none", "frustum", "occlusion"})

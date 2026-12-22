@@ -172,6 +172,9 @@ writes "albedo" "albedo"
 writes "normal" "normal"
 writes "material" "material"
 writes "emissive" "emissive"
+parameter "camera-budget" "gbuffer" "recursion.camera.budget"
+parameter "camera-scale" "gbuffer" "recursion.camera.scale"
+parameter "camera-graph" "gbuffer" "recursion.camera.graph"
 )"},
 
 			{"engine.lighting", R"(renderpipeline 4
@@ -402,6 +405,12 @@ reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
 writes "mirror-views" "surface"
+parameter "mirror-depth" "surface-capture" "recursion.mirror.depth"
+parameter "mirror-budget" "surface-capture" "recursion.mirror.budget"
+parameter "mirror-scale" "surface-capture" "recursion.mirror.scale"
+parameter "portal-depth" "surface-capture" "recursion.portal.depth"
+parameter "portal-budget" "surface-capture" "recursion.portal.budget"
+parameter "portal-scale" "surface-capture" "recursion.portal.scale"
 )"},
 
 			{"engine.scene", R"(renderpipeline 4
@@ -483,6 +492,10 @@ reads "display" "colour"
 reads "linear-depth" "depth"
 reads "environment-clouds" "environment"
 writes "result" "colour"
+parameter "doorway-depth" "wormholes" "recursion.doorway.depth"
+parameter "doorway-budget" "wormholes" "recursion.doorway.budget"
+parameter "doorway-scale" "wormholes" "recursion.doorway.scale"
+parameter "doorway-graph" "wormholes" "recursion.doorway.graph"
 )"},
 
 			// A scene drawn small, built back up to the view's size. `opaque` is the

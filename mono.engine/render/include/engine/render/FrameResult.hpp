@@ -3,11 +3,14 @@
 // What one Render call did: pass activity, frame results and GPU memory statistics.
 
 #include <engine/core/Name.hpp>
+#include <engine/render/SurfaceView.hpp>
 #include <engine/render/capture/SpatialDepthFrame.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace engine::render {
@@ -45,6 +48,10 @@ namespace engine::render {
 		// Whether the recorded view had projected decals.
 		bool Decals = false;
 	};
+
+	// Joins a capture node's name to a depth in the name its deeper captures are
+	// timed under: `surface-capture.depth-2`. The first depth keeps the node's name.
+	inline constexpr std::string_view CAPTURE_DEPTH_PASS = ".depth-";
 
 	// What one `Render` call submitted, and whether it reached the display.
 	//
@@ -96,6 +103,13 @@ namespace engine::render {
 		//
 		// @since v0.8
 		uint32_t SurfacePasses = 0;
+
+		// The same passes by how many mirrors they were seen through, the first
+		// entry being those the view itself sees, and the pixels they covered.
+		//@{
+		std::array<uint32_t, MAX_PORTAL_DEPTH> SurfacePassesByDepth{};
+		std::array<uint64_t, MAX_PORTAL_DEPTH> SurfacePixelsByDepth{};
+		//@}
 
 		// How many surface slots had their textures built or resized this
 		// frame. At most `MAX_SURFACE_ALLOCATIONS_PER_FRAME`; a view with more

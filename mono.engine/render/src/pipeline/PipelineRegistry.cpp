@@ -5,6 +5,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -240,6 +241,18 @@ namespace engine::render {
 			return first.Text() < second.Text();
 		});
 		return names;
+	}
+
+	graph::FrameRecursion Renderer::RecursionOf(core::Name name) const {
+		const Impl::InstalledPipeline *installed = State == nullptr ? nullptr : State->PipelineFor(name);
+		return installed == nullptr ? graph::FrameRecursion{} : installed->Recursion;
+	}
+
+	core::Name Renderer::InnerPipeline(core::Name name, graph::RecursionSource source) const {
+		const core::Name frame = RecursionOf(name)[static_cast<size_t>(source)].Graph;
+		if (!frame.IsValid()) return {};
+		const core::Name key = InnerPipelineKey(name, source, frame);
+		return State->Installed(key) != nullptr ? key : core::Name{};
 	}
 
 	void Renderer::ResetPipelines() {

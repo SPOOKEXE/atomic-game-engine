@@ -640,16 +640,25 @@ namespace engine::render {
 		State->DataCaptureSources[Input.TargetSlot] = State->ActiveDataCaptureSource;
 		JitterCamera();
 		if (CaptureSurfaces) {
+			// What the frame's document says of the pictures this view needs: a view
+			// with a capture budget is drawn for a portal.
+			const graph::RecursionSettings &stated = Prepared.Pipeline->Recursion[static_cast<size_t>(
+				source.SurfaceBudget ? graph::RecursionSource::Portal : graph::RecursionSource::Mirror
+			)];
+			const uint32_t bounces = stated.Depth != 0 ? stated.Depth : State->SurfaceBounces;
 			const auto budget = source.SurfaceBudget.value_or(
 				View::SurfaceCaptureBudget{
-					std::max(Prepared.CaptureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
+					std::max(Prepared.CaptureLevels, std::max(1u, bounces)), UINT64_MAX
 				}
 			);
 			Prepared.CaptureLevels = budget.Depth;
-			// An explicit capture budget owns the whole path. Otherwise the
-			// authored mirror count must not inherit the default capture depth.
-			MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? MAX_CAPTURE_DEPTH
-																			 : State->SurfaceBounces;
+			// An explicit capture budget owns the whole path unless the document
+			// stops it sooner. Otherwise the authored mirror count must not inherit
+			// the default capture depth.
+			const uint32_t levels = source.SurfaceBudget ? stated.Depth : bounces;
+			MirrorDepth = levels == 0 ? MAX_CAPTURE_DEPTH : levels;
+			CaptureScale = stated.Scale;
+			CapturePixels = stated.Pixels;
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
@@ -667,7 +676,9 @@ namespace engine::render {
 				.Depth = budget.Depth,
 				.MirrorDepth = MirrorDepth,
 				.RootLimit = State->SurfaceLimit,
-				.Held = heldExtents
+				.Held = heldExtents,
+				.Scale = CaptureScale,
+				.PixelGoal = CapturePixels,
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
 			if (bank.CaptureCache.NeedsRefresh(captureSignature)) {
@@ -1062,6 +1073,8 @@ namespace engine::render {
 			Prepared.SurfaceSignature =
 				scene::MixSignature(Prepared.SurfaceSignature, Prepared.CaptureLevels);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
+			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
+			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
 
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Prepared.SurfaceSignature =

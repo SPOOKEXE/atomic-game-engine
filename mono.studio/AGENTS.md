@@ -133,6 +133,7 @@ call `Enter` from a tree node.
 - A saved rename of a port or parameter also rewrites the composites in the set, and from version 2 on writes the
   `migrate` line for those that are not in it (`SaveRenderPipelineGraph`). Edit a boundary through the workspace.
 - The renderer knows flat nodes. Map a canvas node with `RenderPipelineTrace`, never by position.
+- Inner views are arcs painted over a node (`RenderPipelineRecursion`), never links: the document has no such edge.
 - Undo stores the `ang::EditRecord`s the graph returns (`src/GraphHistory.hpp`): one gesture or one field edit is one
   step.
 - `RenderPipelineWorkspace` needs no window. Test there.

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <span>
+#include <string>
 
 namespace engine::render {
 	namespace {
@@ -597,6 +598,24 @@ namespace engine::render {
 				root->Drawn = Prepared.FrameSeconds;
 			}
 			++Result.SurfacePasses;
+			const size_t level = std::min<size_t>(entry.Depth, Result.SurfacePassesByDepth.size()) - 1;
+			++Result.SurfacePassesByDepth[level];
+			Result.SurfacePixelsByDepth[level] += uint64_t(entry.Width) * entry.Height;
+		};
+		// While the frame is timed, the captures of each depth get a time of their
+		// own once some are deeper than the view's: `surface-capture.depth-2`. The
+		// first depth keeps the node's name.
+		uint32_t timedDepth = 1;
+		const auto timeDepth = [&](uint32_t depth) {
+			if (!Live.NodeProfileActive || depth == timedDepth) return;
+			timedDepth = depth;
+			EnterNamedPass(
+				depth == 1 ? context.Name
+						   : core::Name(
+								 std::string(context.Name.Text()) + std::string(CAPTURE_DEPTH_PASS) +
+								 std::to_string(depth)
+							 )
+			);
 		};
 		const TargetFormats formats = PackTargetFormats(bank.Format, State->DepthFormat);
 		// One capture inside an open atlas page pass, at `x`, `y` of the page.
@@ -661,6 +680,7 @@ namespace engine::render {
 		// in `Postorder`, which is what lets one mirror target per level and
 		// slot serve every parent in turn.
 		const auto captureAlone = [&](const SurfaceCaptureEntry &entry) {
+			timeDepth(entry.Depth);
 			if (Prepared.RibbonCount > 0) {
 				if (!effects::FaceRibbonVertices(
 						Input.RibbonVertices, Input.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
@@ -782,6 +802,7 @@ namespace engine::render {
 									  ? std::max<size_t>(1, RIBBON_BATCH_VERTICES / ribbonVertices)
 									  : rootOrder.size();
 		static thread_local std::vector<effects::RibbonVertex> batchRibbons;
+		if (!rootOrder.empty()) timeDepth(1);
 		for (size_t begin = 0; begin < rootOrder.size();) {
 			const uint32_t page = pageOf(rootOrder[begin]);
 			size_t end = begin;
@@ -826,6 +847,13 @@ namespace engine::render {
 		}
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
 		Count(RenderCounter::SurfaceLookupProbes, surfaceLookupProbes);
+		for (size_t level = 0; level < Result.SurfacePassesByDepth.size(); ++level) {
+			const auto from = [level](RenderCounter first) {
+				return static_cast<RenderCounter>(static_cast<size_t>(first) + level);
+			};
+			Count(from(RenderCounter::SurfaceCapturesDepth1), Result.SurfacePassesByDepth[level]);
+			Count(from(RenderCounter::SurfacePixelsDepth1), Result.SurfacePixelsByDepth[level]);
+		}
 		// The initial source upload remains valid when no capture replaced the shared buffer.
 		if (captureUploadedRibbons && !uploadRibbons(Input.RibbonVertices)) {
 			return false;

@@ -2354,6 +2354,8 @@ namespace studio {
 		void DrawRenderPipelineBoundary();
 		// One node's outputs, each with its format and what it may be stored as.
 		void DrawRenderPipelineOutputs(const std::string &id);
+		// How deep a pass looks into the world again, and what each level cost.
+		void DrawRenderPipelineRecursion(const std::string &id);
 		void DrawRenderPipelineSchedule();
 		void DrawRenderPipelineLighting();
 		void DrawPipelineProfile();

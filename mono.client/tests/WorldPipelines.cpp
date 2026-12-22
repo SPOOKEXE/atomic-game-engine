@@ -3,6 +3,7 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
@@ -110,6 +111,26 @@ TEST_CASE(
 	CHECK(halos == std::vector<Name>{Name("near-halo"), Name("far-halo")});
 	Renderer renderer;
 	CHECK(client::InstallRenderingProfiles(profiles, renderer, 2, selected).IsValid());
+
+	// A frame beside the one named main is there for its inner views.
+	PipelineSet hall;
+	REQUIRE(
+		client::LoadRenderPipelineFile(path.parent_path() / "RecursionHall.pipeline", hall, selected, error)
+	);
+	CHECK(selected == frame);
+	CHECK(hall.Find(Name("feed")) != nullptr);
+	engine::graph::RenderGraph drawn;
+	engine::graph::PipelineDocumentError fault;
+	REQUIRE(
+		engine::graph::Build(*hall.Find(frame), &hall, drawn, fault) ==
+		engine::graph::PipelineDocumentStatus::Ok
+	);
+	const engine::graph::FrameRecursion recursion = engine::graph::RecursionOf(drawn);
+	const auto of = [&](engine::graph::RecursionSource source) { return recursion[size_t(source)]; };
+	CHECK(of(engine::graph::RecursionSource::Mirror).Depth == 3);
+	CHECK(of(engine::graph::RecursionSource::Mirror).Pixels == 1'500'000);
+	CHECK(of(engine::graph::RecursionSource::Camera).Graph == Name("feed"));
+	selected = frame;
 
 	// A refused set leaves what the caller had.
 	const auto refuses = [&](std::string_view text, std::string_view reason) {

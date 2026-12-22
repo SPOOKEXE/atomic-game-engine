@@ -127,6 +127,8 @@ namespace engine::graph {
 	//
 	// - An edited frame has to run. A frame that only uses what was edited has to run
 	//   as well, unless it did not run before either.
+	// - A frame an edited one names for its inner views has to be a frame of the set,
+	//   and one that is named may not go away.
 	// - An edited subgraph has to expand, and its lines have to be sound.
 	// - A published subgraph may be added and never changed or removed.
 	//

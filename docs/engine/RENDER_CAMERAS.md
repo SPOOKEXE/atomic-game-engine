@@ -67,6 +67,14 @@ Both sets together are at most eight.
 - `FieldOfView`, `NearPlaneZ`, `FarPlaneZ` and the render features are those of
   any `Camera`.
 
+## What the frame allows
+
+The render pipeline can hold all cameras of a view back. On the `engine.geometry`
+composite, `camera-scale` draws every picture smaller, `camera-budget` limits the
+megapixels of one frame, and `camera-graph` draws them with another, cheaper frame of
+the same set. Pictures over the budget wait, the longest waiting first, and one is
+always drawn. See `docs/system-plans/render-graph.md`.
+
 ## Limits
 
 - A camera draws while it is under `workspace`, in the world on screen.

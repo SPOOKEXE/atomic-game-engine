@@ -421,8 +421,9 @@ namespace engine::graph {
 	//
 	// A name that already means something else in `into` arrives as `prefix/name`,
 	// with a number after it when that is taken too. So does a replacement for a
-	// built-in subgraph, and a document whose own subgraph was renamed. Composites
-	// that arrive name their subgraphs by the new names.
+	// built-in subgraph, and a document that names one that was renamed. Composites
+	// that arrive name their subgraphs by the new names, and nodes the frames of their
+	// inner views (`Recursion.hpp`).
 	//
 	// @return Each arriving name's id to the name it has in `into`.
 	std::unordered_map<uint32_t, core::Name>

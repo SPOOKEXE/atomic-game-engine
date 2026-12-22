@@ -137,6 +137,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `PlanSurfaceCaptures` decides every mirror capture inside its budgets, children
   first. `surface-capture` records that list and decides nothing. A new route from
   mirror to mirror is a field of the plan, never a recorder that recurses.
+- Depth, size per level and budget come from the frame's `graph::RecursionSettings`
+  through the plan's request. Do not add a limit of its own to a node.
 - A pane inside another pane's picture is drawn from a camera derived from that
   pane's camera with `scene::ReflectCamera`, never from the eye. The wrong camera
   falls back to a plain lit pane and looks like culling.

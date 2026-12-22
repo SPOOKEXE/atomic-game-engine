@@ -1,6 +1,7 @@
 #include "PipelineInternal.hpp"
 
 #include <engine/ang/Value.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/SubgraphAssets.hpp>
 
 #include <algorithm>
@@ -19,6 +20,24 @@ namespace engine::graph {
 		bool IsCanvasLine(EditKind kind) {
 			return kind == EditKind::Move || kind == EditKind::Group || kind == EditKind::Comment ||
 				   kind == EditKind::Mute || kind == EditKind::Preview;
+		}
+
+		// Why the frames a document names for its inner views (`Recursion.hpp`) are not
+		// there to draw with, or empty.
+		std::string InnerFrameFault(const PipelineDocument &document, const PipelineSet &set) {
+			PipelineExpansion expansion;
+			PipelineDocumentError ignored;
+			if (ExpandDocument(document, &set, expansion, ignored) != Status::Ok) return {};
+			for (const Edit &edit : expansion.Flat.Edits()) {
+				if (edit.Kind != EditKind::Set || edit.Value.empty() || !NamesRecursionGraph(edit.Key))
+					continue;
+				const core::Name inner(edit.Value);
+				const PipelineDocument *held = set.Find(inner);
+				if (held != nullptr && !IsSubgraph(*held)) continue;
+				return Quoted(edit.Key) + " names " + Quoted(inner) + ", which is " +
+					   (held == nullptr ? "no frame of this set" : "a subgraph, not a frame");
+			}
+			return {};
 		}
 
 		const PipelineDocument *Held(const PipelineSet *library, core::Name name) {
@@ -274,6 +293,11 @@ namespace engine::graph {
 			return plan;
 		}
 
+		// A frame nobody edited can still name one that is gone.
+		const bool lost = std::any_of(plan.Changed.begin(), plan.Changed.end(), [&](core::Name name) {
+			const PipelineDocument *held = after.Find(name);
+			return held == nullptr || IsSubgraph(*held);
+		});
 		Revisions was(&before);
 		Revisions is(&after);
 		for (const core::Name name : after.Names()) {
@@ -284,13 +308,22 @@ namespace engine::graph {
 				std::find(plan.Changed.begin(), plan.Changed.end(), name) != plan.Changed.end();
 			// The revision is the cheap answer, and says no more than that a line changed.
 			if (old != nullptr &&
-				(was.Of(*old) == is.Of(document) || SameFlat(*old, before, document, after)))
-				continue;
+				(was.Of(*old) == is.Of(document) || SameFlat(*old, before, document, after))) {
+				if (lost) plan.Reason = InnerFrameFault(document, after);
+				if (plan.Reason.empty() || !InnerFrameFault(*old, before).empty()) continue;
+				plan.Refused = name;
+				return plan;
+			}
 			plan.Frames.push_back(name);
 			for (SubgraphInstance &instance : InstancesIn(after, name, document))
 				if (was.OfNamed(instance.Graph) != is.OfNamed(instance.Graph))
 					plan.Touched.push_back(std::move(instance));
-			if (admit(document, after, plan.Reason)) continue;
+			if (admit(document, after, plan.Reason)) {
+				if (edited) plan.Reason = InnerFrameFault(document, after);
+				if (plan.Reason.empty()) continue;
+				plan.Refused = name;
+				return plan;
+			}
 			// A frame nobody edited that was broken before is not this edit's doing.
 			std::string ignored;
 			if (!edited && old != nullptr && !admit(*old, before, ignored)) {
