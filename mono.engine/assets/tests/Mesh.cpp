@@ -14,6 +14,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <vector>
@@ -241,6 +242,48 @@ TEST_CASE("morph targets round-trip, and a malformed one is refused", "[assets][
 		for (size_t index = morphs.size(); index <= Mesh::MAXIMUM_MORPH_TARGETS; index++)
 			morphs.push_back({"m" + std::to_string(index), 0.0f, {}});
 	}));
+}
+
+TEST_CASE("a packed mesh keeps everything but the last digits", "[assets][mesh]") {
+	MeshData source = Triangle();
+	source.Morphs.push_back({"jawOpen", 0.25f, {{0, {0, -1, 0}, {0, 0, 0.5f}}, {2, {0, -2, 0}, {}}}});
+	source.Submeshes = {{.FirstIndex = 0, .IndexCount = 3, .Material = "skin"}};
+	source.ComputeBounds();
+	ByteWriter writer;
+	REQUIRE(Mesh::WritePacked(writer, source));
+	const std::vector<std::byte> bytes = writer.TakeBytes();
+	CHECK(bytes[4] == std::byte{Mesh::PACKED_VERSION});
+	CHECK(bytes.size() < Written(source).size());
+
+	MeshData read;
+	ByteReader reader(bytes);
+	REQUIRE(Mesh::Read(reader, read));
+	CHECK(reader.AtEnd());
+	CHECK(read.Indices == source.Indices);
+	REQUIRE(read.Vertices.size() == source.Vertices.size());
+	const float extent = source.Maximum.X - source.Minimum.X;
+	for (size_t at = 0; at < read.Vertices.size(); at++)
+		CHECK(std::abs(read.Vertices[at].Position[0] - source.Vertices[at].Position[0]) <= extent / 65535.0f);
+	// The rest is byte for byte: the same mesh with the source's vertices.
+	read.Vertices = source.Vertices;
+	CHECK(Written(read) == Written(source));
+
+	for (size_t length = 1; length < bytes.size(); length++) {
+		MeshData partial;
+		ByteReader truncated(std::span<const std::byte>(bytes.data(), length));
+		CHECK_FALSE(Mesh::Read(truncated, partial));
+	}
+
+	// Where a step would pass a millimetre the floats stay.
+	source.Vertices[1].Position[0] = Mesh::MAXIMUM_PACKED_STEP * 65535.0f * 2.0f;
+	ByteWriter large;
+	REQUIRE(Mesh::WritePacked(large, source));
+	CHECK(large.TakeBytes() == Written(source));
+
+	source.Indices.pop_back();
+	ByteWriter refused;
+	CHECK_FALSE(Mesh::WritePacked(refused, source));
+	CHECK(refused.Bytes().empty());
 }
 
 TEST_CASE("a mesh that does not describe valid triangles is refused", "[assets][mesh]") {

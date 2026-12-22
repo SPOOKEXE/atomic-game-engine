@@ -204,6 +204,12 @@ namespace engine::assets {
 		// appends the morph targets after the skeleton.
 		static constexpr uint16_t VERSION = 4;
 
+		// Version 4 with its vertices and indices packed: `WritePacked`.
+		static constexpr uint16_t PACKED_VERSION = 5;
+
+		// The coarsest step `WritePacked` puts a position on, a millimetre.
+		static constexpr float MAXIMUM_PACKED_STEP = 0.001f;
+
 		// The skeleton without morph targets, still read.
 		static constexpr uint16_t SKELETON_VERSION = 3;
 
@@ -250,7 +256,7 @@ namespace engine::assets {
 
 		// Whether a header version is one `Read` accepts.
 		static constexpr bool Readable(uint16_t version) {
-			return version >= LEGACY_VERSION && version <= VERSION;
+			return version >= LEGACY_VERSION && version <= PACKED_VERSION;
 		}
 
 		// Writes a mesh.
@@ -259,6 +265,17 @@ namespace engine::assets {
 		// @param data   The mesh. An invalid one writes nothing.
 		// @return `false` when `data` is not a valid mesh or is past a ceiling.
 		static bool Write(core::ByteWriter &writer, const MeshData &data);
+
+		// Writes a mesh in about a third of the bytes, for a store or a wire.
+		//
+		// Positions and texture coordinates land on 65536 steps across the mesh's
+		// own box and normals on as many directions a side. Joints, weights,
+		// indices and everything after them are exact. A mesh so large that a
+		// step would pass `MAXIMUM_PACKED_STEP` is written as `Write` does, so a
+		// caller never trades more than that away.
+		//
+		// @return As `Write`.
+		static bool WritePacked(core::ByteWriter &writer, const MeshData &data);
 
 		// Reads a mesh, refusing anything that is not one.
 		//

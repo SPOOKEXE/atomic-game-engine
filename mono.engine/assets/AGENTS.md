@@ -83,6 +83,17 @@ own, so update it in the same call that changes the list.
 - A flipbook's chain stops at the last level whose cells halve exactly. One more bleeds the next frame in. A grid that
   does not divide gets no chain, and a 1x1 grid gets a full one.
 - A generated built-in builds its own chain. Nothing after it will.
+- `LevelBytes` sizes every level. `BytesPerPixel` is zero for a block format, so code that reads pixels calls
+  `DecodeBlocks` first or refuses.
+
+## Meshes
+
+- `Write` is exact and `WritePacked` is for a store: 16-bit positions in the mesh's box. Never write a mesh packed twice
+  in one pipeline, or the rounding adds up. `Read` takes both.
+- Collision reads the same mesh on every machine. A `DeliveryProfile` copy may hold a texture or a generated level,
+  never a changed base mesh.
+- `OptimizeMesh` keeps the triangles of each submesh and changes only their order. It moves morph deltas with their
+  vertices.
 
 ## Built-in meshes
 
