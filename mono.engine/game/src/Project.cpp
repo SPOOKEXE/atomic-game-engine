@@ -1136,24 +1136,6 @@ namespace engine::game {
 		return ProjectKind::SceneScript;
 	}
 
-	const char *Describe(ProjectKind kind) {
-		switch (kind) {
-		case ProjectKind::Unknown:
-			return "unknown";
-		case ProjectKind::SceneScript:
-			return "scene script";
-		case ProjectKind::WorldFile:
-			return "world file";
-		case ProjectKind::GameFile:
-			return "game file";
-		case ProjectKind::UniverseFolder:
-			return "universe folder";
-		case ProjectKind::ProjectZip:
-			return "project ZIP";
-		}
-		return "unknown";
-	}
-
 	const char *Describe(ProjectDeliveryPreference preference) {
 		return preference == ProjectDeliveryPreference::Redirect ? "redirect" : "relay";
 	}

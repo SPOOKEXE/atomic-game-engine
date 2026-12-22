@@ -279,11 +279,10 @@ namespace engine::examples {
 		// Idempotent by name - a world that already has the tree keeps it.
 
 		// **The scene's script is an instance in the scene**, which is what v0.6
-		// made structural. `RunFile` still exists and still works; what this
-		// buys is that the world now *contains* what animates it, so a save file
-		// could write the pair out together - and the chunk gets a `script`
-		// global naming itself, which is the difference between one file that
-		// builds a world and a game made of many.
+		// made structural. What this buys is that the world now *contains* what
+		// animates it, so a save file could write the pair out together - and the
+		// chunk gets a `script` global naming itself, which is the difference
+		// between one file that builds a world and a game made of many.
 		// **Relative to the assets root when it is under it, absolute when it is
 		// not.** `std::filesystem::relative` happily produces `../../../..` for a
 		// file outside the root, and re-joining that to the root works by
@@ -481,13 +480,5 @@ namespace engine::examples {
 		const DemosLoader demos;
 		const std::filesystem::path resolved = demos.Resolve(DemoKind::Script, name);
 		return (resolved.empty() ? demos.Directory(DemoKind::Script) / name : resolved).string();
-	}
-
-	std::vector<std::string> ExampleScenes() {
-		std::vector<std::string> found;
-		for (const DemoEntry &entry : DemosLoader().List(DemoKind::Script)) {
-			found.push_back(entry.Name);
-		}
-		return found;
 	}
 }

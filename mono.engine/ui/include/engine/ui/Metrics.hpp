@@ -49,9 +49,6 @@ namespace engine::ui {
 
 		// Panels and popups, which read as surfaces rather than controls.
 		static constexpr float Panel = 4.0f;
-
-		// Fully rounded, for a chip or a badge.
-		static constexpr float Chip = 999.0f;
 	};
 
 	// The sizes a layout is made of.
@@ -90,15 +87,6 @@ namespace engine::ui {
 		// widest thing left in it. See `studio::PathPrompt`.
 		static constexpr float Prompt = 520.0f;
 	};
-
-	// The scale every metric is multiplied by, set once by `ApplyEditorTheme`.
-	//
-	// **Held here rather than passed to every call**, because the alternative is
-	// a `scale` parameter on every widget in the editor and one place that
-	// forgets it.
-	//
-	// @return The current scale, 1 until a theme is applied.
-	float Scale();
 
 	// A metric at the current scale.
 	//

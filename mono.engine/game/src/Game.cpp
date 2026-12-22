@@ -3383,21 +3383,6 @@ namespace engine::game {
 		return true;
 	}
 
-	bool ReadInstanceForestDocument(
-		Store &store,
-		std::string_view document,
-		Entity parent,
-		std::string &error,
-		std::vector<Entity> &roots,
-		std::vector<InstanceDocumentIdentity> *identities
-	) {
-		roots.clear();
-		if (identities != nullptr) identities->clear();
-		PreparedInstanceForest forest;
-		return PrepareInstanceForest(document, forest, error) &&
-			   RestoreInstanceForest(store, forest, {&parent, 1}, false, error, roots, identities);
-	}
-
 	bool WriteForestReference(
 		Store &store,
 		Entity instance,

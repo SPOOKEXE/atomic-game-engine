@@ -126,24 +126,13 @@ namespace engine::game {
 		// Bundle fetches started, and those that were a retry.
 		uint64_t Requests = 0;
 		uint64_t Retries = 0;
-		// Fetches and staged work dropped because nobody wanted the cell.
-		uint64_t Cancelled = 0;
-		// Results dropped because the cell's bundle had changed meanwhile.
-		uint64_t Stale = 0;
-		// Cells checked, published, let go and failed.
-		uint64_t Prepared = 0;
+		// Cells published and failed.
 		uint64_t Published = 0;
-		uint64_t Evicted = 0;
 		uint64_t Failed = 0;
 		// Cooling cells wanted again before they were let go.
 		uint64_t Reactivated = 0;
 		// Cells replaced by a newer bundle while they were live.
 		uint64_t Replaced = 0;
-		// Bundle bytes fetched, and bundle bytes let go.
-		uint64_t FetchedBytes = 0;
-		uint64_t EvictedBytes = 0;
-		// Instances published.
-		uint64_t Instances = 0;
 	};
 
 	// What is live and waiting right now.

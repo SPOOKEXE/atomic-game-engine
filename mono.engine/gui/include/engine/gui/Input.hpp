@@ -219,8 +219,6 @@ namespace engine::gui {
 		const RouterCaptureWitness *InitialRouterContinuity() const;
 		// Store incarnation captured with these facts.
 		uint64_t StoreIdentity() const;
-		// Logical canvas extent at capture.
-		core::Vector2 CanvasSize() const;
 		// Whether screen-side commands or input candidates require an interface layer.
 		bool ExpectsScreenLayer() const;
 		// Whether any captured spatial collector is visible, even without commands.
@@ -572,12 +570,6 @@ namespace engine::gui {
 		//
 		// @since v0.26
 		std::span<const ecs::Entity> NodeSelection() const;
-
-		// Replaces the selection on `canvas`. Entities that are not its nodes are
-		// ignored. For hosts and tests; a person selects with the pointer.
-		//
-		// @since v0.26
-		void SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes);
 
 		// The NodeCanvas keyboard commands apply to, or null.
 		//

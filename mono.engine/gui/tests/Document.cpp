@@ -412,8 +412,7 @@ TEST_CASE(
 
 		ecs::Store destination("gui_document.binary_destination");
 		std::vector<ecs::Entity> roots;
-		core::ByteReader importReader(first.Bytes());
-		REQUIRE(DecodeAndImportDocument(destination, importReader, roots, report));
+		REQUIRE(ImportDocument(destination, decoded, roots, report));
 		REQUIRE(roots.size() == 1);
 		CHECK(destination.InstanceNameOf(roots.front()).Text() == "Panel");
 	}
@@ -449,12 +448,6 @@ TEST_CASE(
 		CHECK_FALSE(DecodeDocument(hostileReader, unchanged, report));
 		CHECK(hostileReader.Failed());
 		CHECK(unchanged.Roots.front().Id == "keep");
-
-		ecs::Store destination("gui_document.binary_failure_destination");
-		std::vector<ecs::Entity> roots{ecs::Entity{91}};
-		core::ByteReader failedImport(hostile.Bytes());
-		CHECK_FALSE(DecodeAndImportDocument(destination, failedImport, roots, report));
-		CHECK(roots == std::vector<ecs::Entity>{ecs::Entity{91}});
 	}
 
 	SECTION("a GUI document decoder applies binary limits before replacing its destination") {

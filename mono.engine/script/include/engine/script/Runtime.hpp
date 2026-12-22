@@ -531,15 +531,9 @@ namespace engine::script {
 		// @return `true` when it compiled and ran without error.
 		virtual bool Run(std::string_view source, std::string_view name = "script") = 0;
 
-		// Reads a file and runs it.
-		//
-		// @param path The file to load.
-		// @return `true` when it was read, compiled and ran without error.
-		bool RunFile(const std::string &path);
-
 		// Runs one script **instance**, with `script` naming it.
 		//
-		// **The difference from `RunFile` is the global.** A chunk run this way
+		// **The difference from `Run` is the global.** A chunk run this way
 		// knows which instance it is, so it can reach its own parent, its own
 		// siblings and its own properties - which is what makes a game of many
 		// scripts possible rather than one file that happens to build a world.
@@ -807,7 +801,7 @@ namespace engine::script {
 			return {};
 		}
 
-		// The error from the last `Run` or `RunFile` that returned false.
+		// The error from the last `Run` that returned false.
 		//
 		// @return The message, or empty when nothing has failed.
 		const std::string &LastError() const {
@@ -881,11 +875,6 @@ namespace engine::script {
 		// Whether this runtime was created for game or plugin source.
 		ScriptOrigin Origin() const {
 			return ScriptOriginValue;
-		}
-
-		// The effective capability set after resolving the runtime profile.
-		ScriptCapabilities Access() const {
-			return ScriptCapabilitiesValue;
 		}
 
 		// Reports whether this runtime grants every required capability.
@@ -1155,15 +1144,6 @@ namespace engine::script {
 		// Shared CPU procedural endpoint, bound after ordinary world bindings open.
 		const std::shared_ptr<ProceduralEndpoint> &ProceduralEndpointForWorld() const {
 			return Procedural;
-		}
-
-		// The host-owned capture adapter for this runtime.
-		const std::shared_ptr<DataCaptureBridge> &CaptureBridge() const {
-			return DataCapture;
-		}
-		// Returns the host-owned lifecycle adapter, or an empty pointer when absent.
-		const std::shared_ptr<DataLifecycleBridge> &LifecycleBridge() const {
-			return DataLifecycle;
 		}
 
 	  protected:

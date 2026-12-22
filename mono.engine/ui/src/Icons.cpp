@@ -7,19 +7,11 @@ namespace engine::ui {
 
 	namespace {
 		// The side of the square an icon is drawn inside, and the top-left it
-		// starts at. Taken from the line height so the glyph matches whatever
-		// text it sits beside at any interface scale.
+		// starts at.
 		struct IconBox {
 			ImVec2 Origin;
 			float Side = 0.0f;
 		};
-
-		IconBox BoxAt(ImVec2 origin, float size) {
-			IconBox box;
-			box.Side = size > 0.0f ? size : ImGui::GetTextLineHeight();
-			box.Origin = origin;
-			return box;
-		}
 
 		// **A folder is a tab, a body, and the gap between them.** The gap is
 		// what makes it read as a folder rather than as a rectangle with a bump:
@@ -93,7 +85,7 @@ namespace engine::ui {
 			// imgui draws in submission order into one list, so an icon drawn
 			// first would be painted over by the button's own background.
 			const ImU32 colour = ImGui::GetColorU32(ImGuiCol_Text);
-			const IconBox box = BoxAt(ImVec2(origin.x + padding.x, origin.y + padding.y), side);
+			const IconBox box{ImVec2(origin.x + padding.x, origin.y + padding.y), side};
 
 			if (folder) {
 				DrawFolder(ImGui::GetWindowDrawList(), box, colour);
@@ -106,18 +98,6 @@ namespace engine::ui {
 			}
 			return clicked;
 		}
-	}
-
-	void FolderIcon(float size) {
-		const IconBox box = BoxAt(ImGui::GetCursorScreenPos(), size);
-		DrawFolder(ImGui::GetWindowDrawList(), box, ImGui::GetColorU32(ImGuiCol_Text));
-		ImGui::Dummy(ImVec2(box.Side, box.Side));
-	}
-
-	void FileIcon(float size) {
-		const IconBox box = BoxAt(ImGui::GetCursorScreenPos(), size);
-		DrawFile(ImGui::GetWindowDrawList(), box, ImGui::GetColorU32(ImGuiCol_Text));
-		ImGui::Dummy(ImVec2(box.Side, box.Side));
 	}
 
 	bool FolderButton(const char *id, const char *tooltip) {

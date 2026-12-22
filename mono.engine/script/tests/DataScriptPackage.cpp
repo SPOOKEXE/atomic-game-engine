@@ -1,31 +1,21 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/scene/Part.hpp>
-#include <engine/script/DataScriptExecutor.hpp>
+#include <engine/script/DataScriptPackage.hpp>
+#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
-#include <engine/world/DataFactory.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <span>
-#include <stdexcept>
 #include <string>
 
 TEST_SUITE_ID("engine.script.data-script-package")
 
 namespace {
-	using engine::script::DataScriptPackageRunResult;
-	using engine::script::DataScriptRequest;
 	using engine::script::HostRole;
 	using engine::script::Language;
 	using engine::script::Runtime;
 	using engine::script::RuntimeLimits;
-	using engine::world::DataFactoryPauseScope;
-	using engine::world::DataFactorySession;
-	using engine::world::DataFactoryStatus;
-	using engine::world::Universe;
-	using engine::world::WorldId;
-	using engine::world::WorldSettings;
 
 	class TestRuntime final : public Runtime {
 	  public:
@@ -46,8 +36,7 @@ namespace {
 			  ) {}
 
 		bool Run(std::string_view, std::string_view) override {
-			Ran = true;
-			return Succeeds;
+			return true;
 		}
 		bool RunInstance(engine::ecs::Entity) override {
 			return false;
@@ -58,23 +47,7 @@ namespace {
 		Language Which() const override {
 			return Language::Luau;
 		}
-
-		bool Succeeds = true;
-		bool Ran = false;
 	};
-
-	DataScriptPackageRunResult RunToTerminal(
-		Runtime &runtime,
-		const engine::script::DataScriptPackageContext &,
-		std::string_view source,
-		std::string_view entry
-	) {
-		return DataScriptPackageRunResult{
-			.Terminal = runtime.Run(source, entry) ? DataScriptPackageRunResult::State::Completed
-												   : DataScriptPackageRunResult::State::Failed,
-			.Error = {},
-		};
-	}
 
 	std::string HashOf(std::string_view text) {
 		return engine::assets::Hasher::Of(std::as_bytes(std::span(text.data(), text.size()))).ToHex();
@@ -87,62 +60,6 @@ namespace {
 			   "\"world\"],\"budget\":{\"source_bytes\":1024,\"asset_bytes\":1024,\"assets\":4,"
 			   "\"parameters\":4},\"seed\":7}";
 	}
-
-	struct Fixture {
-		Universe Worlds;
-		WorldId World;
-		DataFactorySession Session;
-		TestRuntime *Runtime = nullptr;
-
-		Fixture() : Session(Worlds) {
-			engine::scene::EnsureClassTree();
-			WorldSettings settings;
-			settings.Name = engine::core::Name("package-world");
-			World = Worlds.Create(settings);
-			Worlds.Enter(World, [this](engine::ecs::Store &store) { Runtime = new TestRuntime(store); });
-			Session.SetRehydrate([](Universe &, WorldId, std::string &) { return true; });
-			Session.SetPauseParticipant([](WorldId, DataFactoryPauseScope, bool, std::string &) {
-				return true;
-			});
-		}
-
-		~Fixture() {
-			delete Runtime;
-		}
-
-		DataScriptRequest Request(std::string source) {
-			const auto pause = Session.Pause("package-world", DataFactoryPauseScope::AllSystems, 0);
-			REQUIRE(pause.Status == DataFactoryStatus::Ok);
-			return DataScriptRequest{
-				.InstanceId = "package-world",
-				.Manifest = Manifest(source),
-				.Source = std::move(source),
-				.Assets = {},
-				.SourceHash = {},
-				.Name = "mcp",
-				.ExpectedTick = pause.Clock.Tick,
-				.ExpectedEpoch = pause.WorldEpoch,
-				.ExpectedVersion = pause.WorldVersion,
-			};
-		}
-
-		engine::core::Name NameOf(engine::ecs::Entity entity) {
-			engine::core::Name name;
-			Worlds.Enter(Worlds.Find(engine::core::Name("package-world")), [&](engine::ecs::Store &store) {
-				name = store.InstanceNameOf(entity);
-			});
-			return name;
-		}
-
-		engine::ecs::Entity AddEntity(std::string_view name) {
-			engine::ecs::Entity entity = engine::ecs::NULL_ENTITY;
-			Worlds.Enter(Worlds.Find(engine::core::Name("package-world")), [&](engine::ecs::Store &store) {
-				entity = store.CreateInstance(engine::scene::PartClass(), name);
-			});
-			REQUIRE(entity != engine::ecs::NULL_ENTITY);
-			return entity;
-		}
-	};
 }
 
 TEST_CASE(
@@ -193,118 +110,4 @@ TEST_CASE("runtime discard proof is sticky after retained host work", "[script][
 	CHECK(runtime.CanDiscardForWorldSwap());
 	runtime.DeliverSettingsMenuAction(engine::core::Name("open-settings"));
 	CHECK_FALSE(runtime.CanDiscardForWorldSwap());
-}
-
-TEST_CASE("data-script execution checkpoints before invoking its runtime", "[script][data-script-package]") {
-	Fixture fixture;
-	DataScriptRequest request = fixture.Request("return 4");
-	const auto result = engine::script::ExecuteDataScript(
-		fixture.Worlds,
-		fixture.Session,
-		request,
-		[&fixture](WorldId, engine::script::ScriptCapabilities) { return fixture.Runtime; },
-		RunToTerminal
-	);
-	CHECK(result.Ran);
-	CHECK(result.Atomic);
-	CHECK(result.Error.empty());
-	CHECK(fixture.Runtime->Ran);
-	CHECK(result.Lifecycle.WorldVersion == request.ExpectedVersion + 1);
-}
-
-TEST_CASE(
-	"data-script execution refuses before runtime work without rollback support",
-	"[script][data-script-package]"
-) {
-	Fixture fixture;
-	fixture.Session.SetRehydrate({});
-	DataScriptRequest request = fixture.Request("return 4");
-	const auto result = engine::script::ExecuteDataScript(
-		fixture.Worlds,
-		fixture.Session,
-		request,
-		[&fixture](WorldId, engine::script::ScriptCapabilities) { return fixture.Runtime; },
-		RunToTerminal
-	);
-	CHECK_FALSE(result.Ran);
-	CHECK_FALSE(result.Atomic);
-	CHECK_FALSE(fixture.Runtime->Ran);
-	CHECK(result.Lifecycle.Status == DataFactoryStatus::Unsupported);
-}
-
-TEST_CASE(
-	"data-script execution restores a failed or throwing runtime through its checkpoint",
-	"[script][data-script-package]"
-) {
-	Fixture fixture;
-	DataScriptRequest request = fixture.Request("return 4");
-	engine::ecs::Entity mutation = engine::ecs::NULL_ENTITY;
-	bool throws = false;
-	SECTION("failed runtime") {}
-	SECTION("throwing executor") {
-		throws = true;
-	}
-	const auto result = engine::script::ExecuteDataScript(
-		fixture.Worlds,
-		fixture.Session,
-		request,
-		[&fixture](WorldId, engine::script::ScriptCapabilities) { return fixture.Runtime; },
-		[&fixture, &mutation, throws](
-			Runtime &, const engine::script::DataScriptPackageContext &, std::string_view, std::string_view
-		) {
-			mutation = fixture.AddEntity("rollback-created");
-			if (throws) throw std::runtime_error("deliberate executor failure");
-			return DataScriptPackageRunResult{
-				.Terminal = DataScriptPackageRunResult::State::Failed, .Error = "deliberate runtime failure"
-			};
-		}
-	);
-	CHECK_FALSE(result.Ran);
-	CHECK(result.Atomic);
-	CHECK(result.Lifecycle.Status == DataFactoryStatus::Ok);
-	CHECK(result.Lifecycle.WorldEpoch > request.ExpectedEpoch);
-	if (throws) CHECK(result.Error.find("deliberate executor failure") != std::string::npos);
-	CHECK(fixture.NameOf(mutation).Text() != "rollback-created");
-}
-
-TEST_CASE("data-script execution reports failed rollback as non-atomic", "[script][data-script-package]") {
-	Fixture fixture;
-	fixture.Session.SetRehydrate([](Universe &, WorldId, std::string &detail) {
-		detail = "deliberate restore failure";
-		return false;
-	});
-	DataScriptRequest request = fixture.Request("return 4");
-	engine::ecs::Entity mutation = engine::ecs::NULL_ENTITY;
-	const auto result = engine::script::ExecuteDataScript(
-		fixture.Worlds,
-		fixture.Session,
-		request,
-		[&fixture](WorldId, engine::script::ScriptCapabilities) { return fixture.Runtime; },
-		[&fixture, &mutation](
-			Runtime &, const engine::script::DataScriptPackageContext &, std::string_view, std::string_view
-		) {
-			mutation = fixture.AddEntity("restore-incomplete-created");
-			return DataScriptPackageRunResult{
-				.Terminal = DataScriptPackageRunResult::State::Failed, .Error = "fail"
-			};
-		}
-	);
-	CHECK_FALSE(result.Ran);
-	CHECK_FALSE(result.Atomic);
-	CHECK(result.Lifecycle.Status == DataFactoryStatus::RestoreIncomplete);
-	CHECK(fixture.NameOf(mutation).Text() == "restore-incomplete-created");
-}
-
-TEST_CASE("data-script execution refuses a stale lifecycle revision", "[script][data-script-package]") {
-	Fixture fixture;
-	DataScriptRequest request = fixture.Request("return 4");
-	request.ExpectedVersion++;
-	const auto result = engine::script::ExecuteDataScript(
-		fixture.Worlds, fixture.Session, request, [&fixture](WorldId, engine::script::ScriptCapabilities) {
-			return fixture.Runtime;
-		}
-	);
-	CHECK_FALSE(result.Ran);
-	CHECK_FALSE(result.Atomic);
-	CHECK(result.Error == "expected lifecycle revision does not match");
 }

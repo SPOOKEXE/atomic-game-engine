@@ -79,11 +79,6 @@ namespace engine::script {
 		NodeGraphLibrary(const NodeGraphLibrary &) = delete;
 		NodeGraphLibrary &operator=(const NodeGraphLibrary &) = delete;
 
-		const NodeGraphLimits &Limits() const;
-
-		// Live objects, for tests and leak checks.
-		size_t ObjectCount() const;
-
 		struct State;
 		State &Data();
 

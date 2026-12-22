@@ -17,8 +17,6 @@
 #include "ControlAutomation.hpp"
 #include "DataFactoryHost.hpp"
 
-#include <engine/control/features/Script.hpp>
-#include <engine/control/features/Universe.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>

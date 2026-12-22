@@ -270,14 +270,6 @@ namespace engine::gui::detail {
 		}
 	}
 
-	void NodeCanvasEditor::Select(const ecs::Store &store, Entity canvas, std::vector<Entity> nodes) {
-		std::erase_if(nodes, [&](Entity node) {
-			return store.Get<NodeCanvasNode>(node) == nullptr || !store.IsDescendantOf(node, canvas);
-		});
-		SessionOf(canvas).Selected = std::move(nodes);
-		Flatten();
-	}
-
 	void NodeCanvasEditor::Prune(ecs::Store &store) {
 		// Backups an editor left in this store when it went away. Only looked
 		// for when an editor has gone since this one last looked here.

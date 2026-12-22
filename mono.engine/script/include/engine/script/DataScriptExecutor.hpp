@@ -63,7 +63,7 @@ namespace engine::script {
 
 	// The package's only host-visible values. A package executor must expose
 	// this table under its own binding rules and must not retain its views after
-	// `ExecuteDataScript` returns.
+	// the package returns.
 	class DataScriptPackageContext final {
 	  public:
 		// Borrows a verified package and its host-supplied assets for one run.
@@ -72,10 +72,6 @@ namespace engine::script {
 		)
 			: Package(&package), Inputs(inputs) {}
 
-		// Checks whether this capability is granted.
-		bool Can(ScriptCapabilities capability) const;
-		// Finds a declared scalar parameter by its script-visible name.
-		const DataScriptScalar *Parameter(std::string_view name) const;
 		// Returns verified asset bytes for a declared manifest-relative path.
 		std::optional<std::span<const std::byte>> Asset(std::string_view path) const;
 		// Derives the package's deterministic uint64 stream for a stable name.
@@ -101,27 +97,9 @@ namespace engine::script {
 		std::string Error{};
 	};
 
-	// Returns a dedicated runtime whose exact grants equal `capabilities`.
-	// Reusing a broader runtime is refused by ExecuteDataScript.
-	using DataScriptRuntimeResolver =
-		std::function<Runtime *(world::WorldId, ScriptCapabilities capabilities)>;
-
 	// Runs package source while making the context available through the VM's
 	// binding layer. Completed means no coroutine, promise, or host work remains.
 	using DataScriptPackageRunner = std::function<DataScriptPackageRunResult(
 		Runtime &, const DataScriptPackageContext &, std::string_view source, std::string_view entry
 	)>;
-
-	// Verifies and executes one package against a paused data-factory world.
-	//
-	// The checkpoint is taken before `Runtime::Run`. A runtime failure restores
-	// through DataFactorySession's scratch-universe rehydrate seam. Missing
-	// rehydration support therefore refuses before any script runs.
-	DataScriptResult ExecuteDataScript(
-		world::Universe &universe,
-		world::DataFactorySession &session,
-		const DataScriptRequest &request,
-		const DataScriptRuntimeResolver &runtimeOf,
-		const DataScriptPackageRunner &run = {}
-	);
 }

@@ -133,10 +133,6 @@ namespace engine::gui {
 		return store.FindFirstRoot(GUI_SERVICE);
 	}
 
-	Vector2 GuiInset(const Screen &screen) {
-		return InsetArea(screen, ScreenInsets::CoreUISafeInsets).Min;
-	}
-
 	bool Select(Store &store, Entity instance) {
 		const Entity service = GuiServiceOf(store);
 		if (service == ecs::NULL_ENTITY) {

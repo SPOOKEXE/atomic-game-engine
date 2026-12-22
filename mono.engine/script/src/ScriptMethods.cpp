@@ -430,8 +430,7 @@ namespace engine::script {
 		// `GetMouseLocation`'s, so a pointer maps straight into the world.
 		//
 		// `ScreenPointToRay` is not here: it subtracts the GUI inset, which is a
-		// fact about the host's `gui::Screen` that this layer cannot name (see
-		// `gui::GuiInset`).
+		// fact about the host's `gui::Screen` that this layer cannot name.
 		void ViewportPointToRay(ScriptCall &call) {
 			scene::CameraViewport viewport;
 			if (!scene::ResolveCameraViewport(call.World(), call.Subject(), viewport)) {

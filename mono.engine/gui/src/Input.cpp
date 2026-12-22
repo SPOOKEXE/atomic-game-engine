@@ -157,9 +157,6 @@ namespace engine::gui {
 			bool IsSpatial(Entity node) const {
 				return World.Get<SpatialCanvas>(node) != nullptr;
 			}
-			bool AllowsNode(Entity node, Entity collector) const {
-				return Allow(node, collector);
-			}
 			bool Allows(Entity node, Entity collector) const {
 				return Allow(node, collector);
 			}
@@ -1561,9 +1558,6 @@ namespace engine::gui {
 	}
 	uint64_t PointerFrame::StoreIdentity() const {
 		return Valid() ? State->StoreIdentity : 0;
-	}
-	core::Vector2 PointerFrame::CanvasSize() const {
-		return Valid() ? State->CanvasSize : core::Vector2{};
 	}
 	bool PointerFrame::ExpectsScreenLayer() const {
 		return Valid() && State->ExpectsScreen;
@@ -3160,11 +3154,6 @@ namespace engine::gui {
 
 	std::span<const ecs::Entity> Router::NodeSelection() const {
 		return Graph != nullptr ? Graph->Selection() : std::span<const ecs::Entity>{};
-	}
-
-	void
-	Router::SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes) {
-		Editor().Select(store, canvas, {nodes.begin(), nodes.end()});
 	}
 
 	ecs::Entity Router::NodeCanvasFocused() const {

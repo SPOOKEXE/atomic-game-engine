@@ -14,11 +14,6 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/control/Surface.hpp>
-#include <engine/control/features/DataCapture.hpp>
-#include <engine/control/features/DataScene.hpp>
-#include <engine/control/features/PhysicsObservation.hpp>
-#include <engine/control/features/Script.hpp>
-#include <engine/control/features/Universe.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/GpuFrameGraph.hpp>

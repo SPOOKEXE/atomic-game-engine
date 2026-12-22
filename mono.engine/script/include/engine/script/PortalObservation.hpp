@@ -23,7 +23,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <span>
 #include <string_view>
 #include <vector>
 
@@ -41,9 +40,6 @@ namespace engine::script {
 	inline constexpr std::string_view PORTAL_INPUT_OBSERVATION = "portal.input";
 	// Discovery name for transfer handoff stage changes on either side.
 	inline constexpr std::string_view PORTAL_HANDOFF_OBSERVATION = "portal.handoff";
-
-	// The complete discovery surface in declaration order.
-	std::span<const std::string_view> PortalObservationHooks();
 
 	// Bounded, null-terminated text copied into a record.
 	template <size_t Bytes> struct ObservationText {

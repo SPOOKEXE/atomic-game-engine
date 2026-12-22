@@ -245,21 +245,6 @@ namespace engine::script {
 		return nullptr;
 	}
 
-	bool SourceCache::Erase(core::Name path) {
-		const auto found =
-			std::find_if(Rows.begin(), Rows.end(), [path](const SourceRow &row) { return row.Path == path; });
-
-		if (found == Rows.end()) {
-			return false;
-		}
-
-		// Erased rather than swapped to the back, because insertion order is
-		// the determinism this table's serialisation depends on.
-		Rows.erase(found);
-		Generation++;
-		return true;
-	}
-
 	// What each component is for, shown on hover in Studio and written into
 	// `docs/engine/ECS_COMPONENTS.md` by `just components`. Hidden rows are
 	// bookkeeping the Components panel leaves out unless asked.

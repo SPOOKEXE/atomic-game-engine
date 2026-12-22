@@ -82,10 +82,6 @@ namespace engine::control {
 		void Close();
 		// Whether this lease still names an active or draining activation.
 		bool IsValid() const;
-		// Stable provider identity.
-		std::string_view Id() const;
-		// Monotonic activation generation for this provider instance.
-		uint64_t Generation() const;
 
 	  private:
 		friend class HookRegistry;

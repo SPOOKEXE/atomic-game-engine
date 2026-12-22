@@ -384,18 +384,6 @@ namespace engine::game {
 		return finished;
 	}
 
-	bool BakeCell(
-		Store &store,
-		std::string_view world,
-		Entity row,
-		const assets::Manifest *catalogue,
-		BakedCell &out,
-		std::string &error
-	) {
-		CellBaker baker(store, world, catalogue);
-		return baker.Encode(store, row, out, error);
-	}
-
 	bool WriteBakedCells(
 		const std::filesystem::path &baked,
 		std::string_view world,
