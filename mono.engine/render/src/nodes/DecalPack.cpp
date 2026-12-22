@@ -2,14 +2,12 @@
 
 #include "DecalPack.hpp"
 
-#include <engine/graph/Frustum.hpp>
-
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/mat3x3.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -31,17 +29,31 @@ namespace engine::render {
 			};
 		}
 
-		// The world box around an oriented one.
-		core::AABB Around(const core::CFrame &frame, const core::Vector3 &half) {
-			const core::Vector3 x = frame.VectorToWorldSpace({half.X, 0.0f, 0.0f});
-			const core::Vector3 y = frame.VectorToWorldSpace({0.0f, half.Y, 0.0f});
-			const core::Vector3 z = frame.VectorToWorldSpace({0.0f, 0.0f, half.Z});
-			return core::AABB::FromCentre(
-				frame.Position,
-				{std::abs(x.X) + std::abs(y.X) + std::abs(z.X),
-				 std::abs(x.Y) + std::abs(y.Y) + std::abs(z.Y),
-				 std::abs(x.Z) + std::abs(y.Z) + std::abs(z.Z)}
-			);
+		// A frame's axes in the world, by the quaternion written out: this runs for
+		// every decal of the world, and three rotations are three times the work.
+		std::array<core::Vector3, 3> AxesOf(const core::CFrame &frame) {
+			const float x = frame.QuaternionX, y = frame.QuaternionY;
+			const float z = frame.QuaternionZ, w = frame.QuaternionW;
+			const float xx = 2.0f * x * x, yy = 2.0f * y * y, zz = 2.0f * z * z;
+			const float xy = 2.0f * x * y, xz = 2.0f * x * z, yz = 2.0f * y * z;
+			const float wx = 2.0f * w * x, wy = 2.0f * w * y, wz = 2.0f * w * z;
+			return {
+				core::Vector3{1.0f - yy - zz, xy + wz, xz - wy},
+				core::Vector3{xy - wz, 1.0f - xx - zz, yz + wx},
+				core::Vector3{xz + wy, yz - wx, 1.0f - xx - yy}
+			};
+		}
+
+		// A clip coordinate over a box: at its centre, and how far it gets from that.
+		struct Reach {
+			float At;
+			float Out;
+		};
+		Reach ReachOf(const glm::vec4 &row, const core::Vector3 &centre, const core::Vector3 &half) {
+			return {
+				row.x * centre.X + row.y * centre.Y + row.z * centre.Z + row.w,
+				std::abs(row.x) * half.X + std::abs(row.y) * half.Y + std::abs(row.z) * half.Z
+			};
 		}
 
 		bool Allows(const effects::DecalInstance &decal, uint64_t tags, bool character, bool owner) {
@@ -70,51 +82,64 @@ namespace engine::render {
 	) {
 		visible.clear();
 		if (view.Width == 0 || view.Height == 0) return {};
-		const graph::Frustum frustum = graph::Frustum::FromViewProjection(view.ViewProjection);
-		const glm::mat4 &clip = view.ViewProjection;
+		const glm::mat4 rows = glm::transpose(view.ViewProjection);
 		// Pixels one metre covers at a clip `w` of one.
-		const float scale = 0.5f * static_cast<float>(view.Height) *
-							glm::length(glm::vec3{clip[0][1], clip[1][1], clip[2][1]});
+		const float scale =
+			0.5f * static_cast<float>(view.Height) * glm::length(glm::vec3{rows[1].x, rows[1].y, rows[1].z});
 		float left = 1.0f, right = -1.0f, bottom = 1.0f, top = -1.0f;
 		for (uint32_t index = 0; index < frame.Instances.size(); ++index) {
 			const effects::DecalInstance &decal = frame.Instances[index];
-			const core::AABB bounds = Around(decal.Frame, decal.HalfExtent);
-			if (!frustum.Intersects(bounds)) continue;
-			const core::Vector3 centre = decal.Frame.Position;
-			const core::Vector3 from = centre - view.Eye;
+			const core::Vector3 &centre = decal.Frame.Position;
+			const core::Vector3 &half = decal.HalfExtent;
+			const std::array<core::Vector3, 3> axes = AxesOf(decal.Frame);
+			const core::Vector3 around{
+				std::abs(axes[0].X) * half.X + std::abs(axes[1].X) * half.Y + std::abs(axes[2].X) * half.Z,
+				std::abs(axes[0].Y) * half.X + std::abs(axes[1].Y) * half.Y + std::abs(axes[2].Y) * half.Z,
+				std::abs(axes[0].Z) * half.X + std::abs(axes[1].Z) * half.Y + std::abs(axes[2].Z) * half.Z
+			};
+			const Reach x = ReachOf(rows[0], centre, around), y = ReachOf(rows[1], centre, around);
+			const Reach z = ReachOf(rows[2], centre, around), w = ReachOf(rows[3], centre, around);
+			// Outside one side of the view, by the furthest corner towards it.
+			const float farthest = w.At + w.Out;
+			if (x.At - x.Out > farthest || x.At + x.Out < -farthest || y.At - y.Out > farthest ||
+				y.At + y.Out < -farthest || z.At + z.Out < 0.0f || z.At - z.Out > farthest)
+				continue;
 			float opacity = decal.Opacity;
-			const float radius = decal.HalfExtent.Magnitude();
 			if (decal.FadeDistance > 0.0f)
 				opacity *= std::clamp(
-					(decal.FadeDistance - from.Magnitude()) / (decal.FadeDistance * DISTANCE_FADE), 0.0f, 1.0f
+					(decal.FadeDistance - (centre - view.Eye).Magnitude()) /
+						(decal.FadeDistance * DISTANCE_FADE),
+					0.0f,
+					1.0f
 				);
-			const float w =
-				clip[0][3] * centre.X + clip[1][3] * centre.Y + clip[2][3] * centre.Z + clip[3][3];
 			// An eye inside or beside the box is as close as it gets.
-			if (w > radius) {
-				const float pixels = 2.0f * std::max(decal.HalfExtent.X, decal.HalfExtent.Y) * scale / w;
+			const bool ahead = w.At - w.Out > 1.0e-4f;
+			if (ahead) {
+				const float pixels = 2.0f * std::max(half.X, half.Y) * scale / w.At;
 				opacity *= std::clamp(pixels / SMALLEST_PIXELS - 1.0f, 0.0f, 1.0f);
 			}
 			if (!(opacity > 0.0f)) continue;
-			visible.push_back({index, opacity, bounds});
+			visible.push_back({index, opacity, axes, core::AABB::FromCentre(centre, around)});
 
-			for (int corner = 0; corner < 8; ++corner) {
-				const glm::vec4 at = clip * glm::vec4{
-												(corner & 1) != 0 ? bounds.Maximum.X : bounds.Minimum.X,
-												(corner & 2) != 0 ? bounds.Maximum.Y : bounds.Minimum.Y,
-												(corner & 4) != 0 ? bounds.Maximum.Z : bounds.Minimum.Z,
-												1.0f
-											};
-				if (!(at.w > 1.0e-4f)) {
-					left = bottom = -1.0f;
-					right = top = 1.0f;
-					break;
-				}
-				left = std::min(left, at.x / at.w);
-				right = std::max(right, at.x / at.w);
-				bottom = std::min(bottom, at.y / at.w);
-				top = std::max(top, at.y / at.w);
+			if (!ahead) {
+				left = bottom = -1.0f;
+				right = top = 1.0f;
+				continue;
 			}
+			// The box's sides over the depth that carries each furthest out.
+			const float nearer = 1.0f / (w.At - w.Out), further = 1.0f / farthest;
+			const auto lowest = [&](const Reach &side) {
+				const float at = side.At - side.Out;
+				return at * (at < 0.0f ? nearer : further);
+			};
+			const auto highest = [&](const Reach &side) {
+				const float at = side.At + side.Out;
+				return at * (at > 0.0f ? nearer : further);
+			};
+			left = std::min(left, lowest(x));
+			right = std::max(right, highest(x));
+			bottom = std::min(bottom, lowest(y));
+			top = std::max(top, highest(y));
 		}
 		if (visible.empty()) return {};
 		// A pixel of room on each side for rounding.
@@ -170,33 +195,43 @@ namespace engine::render {
 				Classes[index].Character == character)
 				return index;
 		if (Classes.size() > MAXIMUM) return MAXIMUM + 1;
-		Classes.push_back({.Tags = tags, .Character = character, .Owners = false, .Members = {}});
+		Classes.push_back({.Tags = tags, .Character = character, .Owners = false});
 		return static_cast<uint32_t>(Classes.size()) - 1;
 	}
 
 	void DecalReceiverPlan::PlaceOwners() {
-		for (uint32_t index = 0; index < Owners.size(); ++index) {
+		// By where each starts on X, so only owners that share a stretch of it are
+		// compared: a wall of marked parts has hundreds.
+		const auto start = [&](uint32_t index) {
+			return std::min(Owners[index].Painted.Minimum.X, Owners[index].Bounds.Minimum.X);
+		};
+		const auto end = [&](uint32_t index) {
+			return std::max(Owners[index].Painted.Maximum.X, Owners[index].Bounds.Maximum.X);
+		};
+		Sweep.clear();
+		Near.clear();
+		for (uint32_t index = 0; index < Owners.size(); ++index)
+			if (Owners[index].Seen) Sweep.push_back(index);
+		std::ranges::sort(Sweep, {}, [&](uint32_t index) { return std::pair{start(index), index}; });
+		for (const uint32_t index : Sweep) {
 			Owner &owner = Owners[index];
-			if (!owner.Seen) continue;
-			const auto fits = [&](const Class &shared) {
-				return shared.Owners && shared.Tags == owner.Tags && shared.Character == owner.Character &&
-					   std::none_of(shared.Members.begin(), shared.Members.end(), [&](uint32_t other) {
-						   return Owners[other].Painted.Overlaps(owner.Bounds) ||
-								  owner.Painted.Overlaps(Owners[other].Bounds);
-					   });
-			};
-			const auto found = std::find_if(Classes.begin(), Classes.end(), fits);
-			if (found != Classes.end()) {
-				found->Members.push_back(index);
-				owner.Class = static_cast<uint32_t>(found - Classes.begin());
-			} else if (Classes.size() <= MAXIMUM) {
-				owner.Class = static_cast<uint32_t>(Classes.size());
-				Classes.push_back(
-					{.Tags = owner.Tags, .Character = owner.Character, .Owners = true, .Members = {index}}
-				);
-			} else {
-				owner.Class = MAXIMUM + 1;
-			}
+			std::erase_if(Near, [&](uint32_t other) { return end(other) < start(index); });
+			std::array<bool, MAXIMUM + 2> taken{};
+			for (const uint32_t other : Near)
+				if (Owners[other].Painted.Overlaps(owner.Bounds) ||
+					owner.Painted.Overlaps(Owners[other].Bounds))
+					taken[Owners[other].Class] = true;
+			Near.push_back(index);
+			owner.Class = 0;
+			for (uint32_t held = 1; held < Classes.size() && owner.Class == 0; ++held)
+				if (!taken[held] && Classes[held].Owners && Classes[held].Tags == owner.Tags &&
+					Classes[held].Character == owner.Character)
+					owner.Class = held;
+			if (owner.Class != 0) continue;
+			owner.Class = MAXIMUM + 1;
+			if (Classes.size() > MAXIMUM) continue;
+			owner.Class = static_cast<uint32_t>(Classes.size());
+			Classes.push_back({.Tags = owner.Tags, .Character = owner.Character, .Owners = true});
 		}
 	}
 
@@ -286,18 +321,18 @@ namespace engine::render {
 		return bits;
 	}
 
-	DecalRow PackDecal(const effects::DecalInstance &decal, float opacity) {
-		DecalRow row;
-		const std::array axes{
-			core::Vector3{1.0f, 0.0f, 0.0f}, core::Vector3{0.0f, 1.0f, 0.0f}, core::Vector3{0.0f, 0.0f, 1.0f}
-		};
+	void PlaceDecal(DecalRow &row, const effects::DecalInstance &decal, const VisibleDecal &visible) {
 		const std::array half{decal.HalfExtent.X, decal.HalfExtent.Y, decal.HalfExtent.Z};
-		for (size_t axis = 0; axis < axes.size(); ++axis) {
-			const core::Vector3 out = decal.Frame.VectorToWorldSpace(axes[axis]);
+		for (size_t axis = 0; axis < half.size(); ++axis) {
+			const core::Vector3 &out = visible.Axes[axis];
 			row.Axes[axis] = {out.X, out.Y, out.Z, std::max(half[axis], 1.0e-4f)};
 		}
 		const core::Vector3 centre = decal.Frame.Position;
-		row.Centre = {centre.X, centre.Y, centre.Z, opacity};
+		row.Centre = {centre.X, centre.Y, centre.Z, visible.Opacity};
+	}
+
+	DecalRow PackDecalLook(const effects::DecalInstance &decal) {
+		DecalRow row;
 		row.Colour = {decal.Colour.R, decal.Colour.G, decal.Colour.B, decal.ColourWeight};
 		row.Emission = {decal.Emission.R, decal.Emission.G, decal.Emission.B, decal.SurfaceWeight};
 		row.Surface = {decal.Roughness, decal.Metalness, decal.NormalWeight, decal.Flatness};

@@ -74,6 +74,8 @@ namespace engine::render {
 		uint32_t Index = 0;
 		// With the fade by distance.
 		float Opacity = 0.0f;
+		// Its box's local axes in the world, and the world box around it.
+		std::array<core::Vector3, 3> Axes;
 		core::AABB Bounds;
 	};
 
@@ -153,7 +155,6 @@ namespace engine::render {
 			uint64_t Tags = 0;
 			bool Character = false;
 			bool Owners = false;
-			std::vector<uint32_t> Members;
 		};
 		struct Owner {
 			// Where its decals are, and where it is.
@@ -171,12 +172,17 @@ namespace engine::render {
 		std::vector<Class> Classes{1};
 		std::vector<uint8_t> MarkOf;
 		std::vector<Owner> Owners;
+		// `PlaceOwners`' order by X, and the ones its sweep has not passed.
+		std::vector<uint32_t> Sweep, Near;
 		std::unordered_map<uint64_t, uint32_t> OwnerOf;
 		// Per entry of `order`, its owner plus one.
 		std::vector<uint32_t> OwnerAt;
 		uint32_t RefusedRows = 0;
 	};
 
-	// Fills everything of a row but `Cell`'s place in a sheet, `Classes` and `Maps`.
-	DecalRow PackDecal(const effects::DecalInstance &decal, float opacity);
+	// The part of a row that is the same for every decal `SameDecalLook` calls equal,
+	// but `Cell`'s place in a sheet, `Classes` and `Maps`.
+	DecalRow PackDecalLook(const effects::DecalInstance &decal);
+	// The rest of it: where this one is and how solid.
+	void PlaceDecal(DecalRow &row, const effects::DecalInstance &decal, const VisibleDecal &visible);
 }

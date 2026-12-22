@@ -109,6 +109,38 @@ TEST_CASE("a view picks the decals it can see and the pixels they lie in", "[ren
 	CHECK(small(66.0f) < 0.8f);
 	CHECK(small(110.0f) == 0.0f);
 
+	// A turned box: its axes are the frame's, and no corner that is in the picture is
+	// outside the pixels.
+	size_t outside = 0, corners = 0;
+	for (int step = 0; step < 200; ++step) {
+		const float turn = static_cast<float>(step);
+		effects::DecalInstance turned = Decal({std::sin(turn * 1.7f) * 9.0f, std::cos(turn) * 9.0f, -10.0f});
+		turned.HalfExtent = {2.0f, 0.5f, 1.0f + std::sin(turn)};
+		turned.Frame = turned.Frame * core::CFrame::Angles(turn, turn * 0.7f, turn * 0.3f);
+		frame.Instances = {turned};
+		area = render::SelectDecals(frame, view, visible);
+		for (int corner = 0; corner < 8; ++corner) {
+			const core::Vector3 at = turned.Frame.PointToWorldSpace(
+				{(corner & 1) != 0 ? turned.HalfExtent.X : -turned.HalfExtent.X,
+				 (corner & 2) != 0 ? turned.HalfExtent.Y : -turned.HalfExtent.Y,
+				 (corner & 4) != 0 ? turned.HalfExtent.Z : -turned.HalfExtent.Z}
+			);
+			const glm::vec4 clip = view.ViewProjection * glm::vec4{at.X, at.Y, at.Z, 1.0f};
+			const float x = (clip.x / clip.w * 0.5f + 0.5f) * 200.0f;
+			const float y = (0.5f - clip.y / clip.w * 0.5f) * 200.0f;
+			if (x < 0.0f || y < 0.0f || x > 200.0f || y > 200.0f) continue;
+			corners++;
+			outside += visible.empty() || x < static_cast<float>(area.X) || y < static_cast<float>(area.Y) ||
+					   x > static_cast<float>(area.X + area.Width) ||
+					   y > static_cast<float>(area.Y + area.Height);
+		}
+		if (visible.empty()) continue;
+		const core::Vector3 up = turned.Frame.VectorToWorldSpace({0.0f, 1.0f, 0.0f});
+		outside += (visible[0].Axes[1] - up).Magnitude() > 1.0e-4f;
+	}
+	CHECK(corners > 500);
+	CHECK(outside == 0);
+
 	frame.Instances.clear();
 	CHECK(render::SelectDecals(frame, view, visible).Width == 0);
 	CHECK(visible.empty());
@@ -184,7 +216,12 @@ TEST_CASE("receiver rules sort a draw list into what each decal may paint", "[re
 	const auto see = [&](std::initializer_list<uint32_t> seen) {
 		visible.clear();
 		for (const uint32_t index : seen)
-			visible.push_back({index, 1.0f, core::AABB::FromCentre({}, {2.0f, 2.0f, 2.0f})});
+			visible.push_back(
+				{.Index = index,
+				 .Opacity = 1.0f,
+				 .Axes = {},
+				 .Bounds = core::AABB::FromCentre({}, {2.0f, 2.0f, 2.0f})}
+			);
 	};
 	render::DecalReceiverPlan plan;
 
@@ -261,7 +298,10 @@ TEST_CASE("many marked parts share a few classes, and too many paint nothing", "
 			decals.back().Receivers = effects::DecalReceivers::ParentOnly;
 			decals.back().Owner = part + 1;
 			visible.push_back(
-				{part, 1.0f, core::AABB::FromCentre(rows[part].Frame.Position, {0.4f, 0.4f, 0.4f})}
+				{.Index = part,
+				 .Opacity = 1.0f,
+				 .Axes = {},
+				 .Bounds = core::AABB::FromCentre(rows[part].Frame.Position, {0.4f, 0.4f, 0.4f})}
 			);
 		}
 		plan.Build(decals, visible, rows, order, {}, {});

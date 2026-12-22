@@ -273,51 +273,58 @@ namespace engine::render {
 			std::array<SDL_GPUTexture *, 5> textures{};
 			core::Name sheetOwner;
 			core::Name sheet;
-			bool looked = false;
+			// A pool of stamps is a few decals many times over, so what one decal looks
+			// like is worked out once for each run of it.
+			const effects::DecalInstance *last = nullptr;
+			DecalRow row;
+			bool shows = false;
 			for (const VisibleDecal &visible : Visible) {
 				const effects::DecalInstance &decal = frame.Instances[visible.Index];
-				const std::array maps = DecalMaps(decal);
-				if (!looked || maps != bound) {
-					bound = maps;
-					looked = true;
-					sheet = {};
-					for (size_t map = 0; map < maps.size(); ++map) {
-						textures[map] = nullptr;
-						if (!maps[map].IsValid()) continue;
-						const core::Name owner = state.TextureContentOwnerWithFallback(
-							maps[map],
-							state.ActiveContentOwner,
-							state.ActiveLocalImageGraphWorld,
-							state.ActiveImageGraphWorld
-						);
-						textures[map] = state.Textures.Find(maps[map], owner);
-						if (!sheet.IsValid() && textures[map] != nullptr) {
-							sheet = maps[map];
-							sheetOwner = owner;
+				if (last == nullptr || !effects::SameDecalLook(*last, decal)) {
+					const std::array maps = DecalMaps(decal);
+					if (last == nullptr || maps != bound) {
+						bound = maps;
+						sheet = {};
+						for (size_t map = 0; map < maps.size(); ++map) {
+							textures[map] = nullptr;
+							if (!maps[map].IsValid()) continue;
+							const core::Name owner = state.TextureContentOwnerWithFallback(
+								maps[map],
+								state.ActiveContentOwner,
+								state.ActiveLocalImageGraphWorld,
+								state.ActiveImageGraphWorld
+							);
+							textures[map] = state.Textures.Find(maps[map], owner);
+							if (!sheet.IsValid() && textures[map] != nullptr) {
+								sheet = maps[map];
+								sheetOwner = owner;
+							}
 						}
+						Batches.push_back(
+							{.First = static_cast<uint32_t>(Rows.size()), .Count = 0, .Maps = textures}
+						);
 					}
-					Batches.push_back(
-						{.First = static_cast<uint32_t>(Rows.size()), .Count = 0, .Maps = textures}
-					);
+					last = &decal;
+					row = PackDecalLook(decal);
+					row.Classes = Receivers.ClassesOf(decal);
+					// Its shape is in the picture, so without it the whole box would show.
+					shows = !(decal.ColourMap.IsValid() && textures[0] == nullptr) &&
+							row.Classes != glm::uvec4{0u};
+					for (size_t map = 0; map < textures.size(); ++map)
+						if (textures[map] != nullptr) row.Maps.x |= 1u << map;
+					// A decal with no normal of its own must not put the surface's back over
+					// one that lies under it.
+					if (textures[1] == nullptr && decal.Flatness <= 0.0f) row.Surface.z = 0.0f;
+					if (sheet.IsValid()) {
+						const FlipbookCell cell =
+							state.Textures.CellOf(sheet, state.AnimationSeconds, sheetOwner);
+						row.Cell.x = cell.Scale;
+						row.Cell.y = cell.OffsetU;
+						row.Cell.z = cell.OffsetV;
+					}
 				}
-				// Its shape is in the picture, so without it the whole box would show.
-				if (decal.ColourMap.IsValid() && textures[0] == nullptr) continue;
-				const glm::uvec4 classes = Receivers.ClassesOf(decal);
-				if (classes == glm::uvec4{0u}) continue;
-				DecalRow row = PackDecal(decal, visible.Opacity);
-				row.Classes = classes;
-				for (size_t map = 0; map < textures.size(); ++map)
-					if (textures[map] != nullptr) row.Maps.x |= 1u << map;
-				// A decal with no normal of its own must not put the surface's back over
-				// one that lies under it.
-				if (textures[1] == nullptr && decal.Flatness <= 0.0f) row.Surface.z = 0.0f;
-				if (sheet.IsValid()) {
-					const FlipbookCell cell =
-						state.Textures.CellOf(sheet, state.AnimationSeconds, sheetOwner);
-					row.Cell.x = cell.Scale;
-					row.Cell.y = cell.OffsetU;
-					row.Cell.z = cell.OffsetV;
-				}
+				if (!shows) continue;
+				PlaceDecal(row, decal, visible);
 				Rows.push_back(row);
 				Batches.back().Count++;
 			}

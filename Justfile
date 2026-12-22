@@ -2608,6 +2608,16 @@ ordinary-particle-bench samples="1":
         exit 1
     fi
 
+# Projected decals: CPU recording and delayed Vulkan pass timings, from none to a full pool.
+[group('bench-render')]
+[doc("Measure projected decals in view.")]
+projected-decal-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    MONO_DECAL_REPORT=1 timeout --foreground --kill-after=10s 300s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.decals --samples {{samples}}
+
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]
 [doc("Measure mesh LOD generation.")]

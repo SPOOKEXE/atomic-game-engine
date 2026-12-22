@@ -35,6 +35,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace engine::core {
@@ -201,6 +202,10 @@ namespace engine::effects {
 	struct DecalInstance {
 		core::CFrame Frame;
 		core::Vector3 HalfExtent;
+		// The authored opacity times the fades over time.
+		float Opacity = 1.0f;
+
+		// From here on every stamp of one decal is equal: see `SameDecalLook`.
 		core::Color3 Colour;
 		// `EmissiveTint` times `EmissiveStrength`.
 		core::Color3 Emission;
@@ -209,8 +214,6 @@ namespace engine::effects {
 		core::Name RoughnessMap;
 		core::Name MetalnessMap;
 		core::Name EmissiveMap;
-		// The authored opacity times the fades over time.
-		float Opacity = 1.0f;
 		float ColourWeight = 1.0f;
 		float NormalWeight = 1.0f;
 		float SurfaceWeight = 0.0f;
@@ -238,6 +241,16 @@ namespace engine::effects {
 		uint8_t Reserved[6] = {};
 	};
 	static_assert(sizeof(DecalInstance) == 168);
+
+	// Whether two decals differ in nothing but their place, size and opacity.
+	inline bool SameDecalLook(const DecalInstance &a, const DecalInstance &b) {
+		constexpr size_t LOOK = offsetof(DecalInstance, Colour);
+		return std::memcmp(
+				   reinterpret_cast<const std::byte *>(&a) + LOOK,
+				   reinterpret_cast<const std::byte *>(&b) + LOOK,
+				   sizeof(DecalInstance) - LOOK
+			   ) == 0;
+	}
 
 	// Every decal of one world that paints anything now, in drawing order.
 	struct DecalFrame {
