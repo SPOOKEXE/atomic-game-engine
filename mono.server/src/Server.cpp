@@ -15,6 +15,7 @@
 #include <engine/control/features/Universe.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -1025,13 +1026,24 @@ namespace server {
 			driver.Hosts.Arguments.emplace_back("--datastore-root");
 			driver.Hosts.Arguments.emplace_back(Settings.DataStoreRoot.string());
 		}
+		// A host logs at the level this process was asked for. A setting from the
+		// environment or a file reaches it without help.
+		if (const engine::core::Flag level("engine.log-level");
+			level.Source() == engine::core::FlagSource::CommandLine)
+			driver.Hosts.Arguments.insert(driver.Hosts.Arguments.end(), {"--log", std::string(level.Text())});
 		if (Settings.Listening) {
 			// A portal route ends at the host that owns the destination world. Give
 			// that host its own ephemeral listener so the client can complete the
 			// lease there rather than reconnecting to the source authority.
 			driver.Hosts.Arguments.insert(
 				driver.Hosts.Arguments.end(),
-				{"--listen", "--listen-port", "0", "--transport", engine::net::Describe(Settings.Transport)}
+				{"--listen",
+				 "--listen-port",
+				 "0",
+				 "--transport",
+				 engine::net::Describe(Settings.Transport),
+				 "--max-clients",
+				 std::to_string(Settings.MaximumClients)}
 			);
 		}
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
