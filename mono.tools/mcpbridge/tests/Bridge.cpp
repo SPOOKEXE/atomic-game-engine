@@ -320,6 +320,26 @@ TEST_CASE("the bridge carries a whole conversation between stdio and the port", 
 	CHECK(body.at("allowed") == false);
 }
 
+TEST_CASE("a web page cannot drive the port", "[mcpbridge][security]") {
+	// What a browser puts on the wire for a cross-origin `fetch` with a JSON-RPC
+	// line as its text body. No preflight is asked for, so nothing but the port
+	// itself is in the way.
+	Surface surface("bridge-suite", "the suite's own surface");
+	Fill(surface);
+
+	const std::string body =
+		Request(1, "tools/call", json{{"name", "echo"}, {"arguments", {{"text", "ran"}}}});
+	int exitCode = -1;
+	const std::vector<json> replies = Converse(
+		surface,
+		"POST / HTTP/1.1\r\nHost: 127.0.0.1:8738\r\nOrigin: https://example.com\r\n"
+		"Content-Type: text/plain;charset=UTF-8\r\nContent-Length: " +
+			std::to_string(body.size()) + "\r\n\r\n" + body,
+		exitCode
+	);
+	CHECK(replies.empty());
+}
+
 TEST_CASE("a reply larger than one read still arrives whole", "[mcpbridge]") {
 	Surface surface("bridge-suite", "the suite's own surface");
 	Fill(surface);

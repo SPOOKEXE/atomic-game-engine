@@ -132,6 +132,20 @@ namespace engine::control {
 					return;
 				}
 
+				// **A web page can reach loopback, and it speaks HTTP.** A
+				// cross-origin POST needs no permission to be sent, and its body
+				// may be a line of JSON-RPC under a few lines of headers. Answering
+				// the headers with a parse error and then running the body would
+				// hand every tool here to any site the developer has open. An MCP
+				// client only ever writes objects and batches, so anything else is
+				// not one and the connection ends before the body is read.
+				const size_t first = line.find_first_not_of(" \t");
+				if (first == std::string::npos || (line[first] != '{' && line[first] != '[')) {
+					ENGINE_WARN("control: dropped a client that does not speak JSON-RPC.");
+					Drop();
+					return;
+				}
+
 				std::string answer = Answering != nullptr ? (*Answering)(line) : std::string();
 				Count++;
 

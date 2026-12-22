@@ -63,6 +63,10 @@ The surface has no authentication, so a tool that took a command line would turn
   binds `127.0.0.1`, takes one client, and opens only when the program is given
   `--mcp-port`. The `DEFAULT_*_PORT` constants are the conventional numbers.
   `SECURITY.md` has the reasons.
+- **A line that does not open with `{` or `[` ends the connection.** Loopback
+  does not keep a web page out: a browser sends a cross-origin POST without
+  asking, and its body may be a valid request. The HTTP request line comes first,
+  so the body is never read. Do not answer such a line and carry on.
 - `.mcp.json` and the `just mcp` recipe repeat port numbers.
   `mono.tools/mcpbridge/CMakeLists.txt` compares them with `Server.hpp` at
   configure time.
