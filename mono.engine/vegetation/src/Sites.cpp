@@ -149,9 +149,8 @@ namespace engine::vegetation {
 			std::vector<scene::SurfacePoint> points;
 			scene::ScatterMask(store, mask, request, points);
 			out.reserve(points.size());
-			// Weight has already thinned them, so what is left stands at full weight.
 			for (const scene::SurfacePoint &point : points)
-				out.push_back({point.Position, point.Normal, 1.0f, point.Key});
+				out.push_back({point.Position, point.Normal, point.Weight, point.Key});
 		}
 
 		// Calls `spread(area, spacing, seed, out)` for every stratum that is wanted.
@@ -215,7 +214,7 @@ namespace engine::vegetation {
 			const std::vector<PlantSite> &stratum = sites[index];
 			hash = Combine(hash, stratum.size());
 			for (const PlantSite &site : stratum) {
-				hash = Combine(hash, site.Key);
+				hash = Combine(Combine(hash, site.Key), std::bit_cast<uint32_t>(site.Weight));
 				hash = Combine(
 					hash,
 					uint64_t{std::bit_cast<uint32_t>(site.Position.X)} << 32 |

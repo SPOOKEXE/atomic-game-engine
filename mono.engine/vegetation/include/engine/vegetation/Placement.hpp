@@ -48,7 +48,9 @@ namespace engine::vegetation {
 	struct PlantSite {
 		core::Vector3 Position;
 		core::Vector3 Normal{0.0f, 1.0f, 0.0f};
-		// Share of full density here, 0 to 1: a mask's paint.
+		// Share of full density here, above 0 and at most 1: a mask's paint. Sites
+		// come already thinned by it, each kept with that chance, as `ScatterMask`
+		// gives them.
 		float Weight = 1.0f;
 		// Names the site for as long as its ground stands. Everything random about
 		// the plant comes from it.

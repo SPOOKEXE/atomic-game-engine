@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <tuple>
 
 namespace engine::vegetation {
@@ -106,6 +107,15 @@ namespace engine::vegetation {
 					std::max(reach.Crown, recipe.Spread * (1.0f + recipe.SizeVariation) * SHADE_REACH);
 			}
 			return reaches;
+		}
+
+		// The share of sites to offer so that `share` of a full stand is left once
+		// spacing has thinned it. `rivals` is how many candidates a full stand has
+		// within one plant's spacing: a plant stands when it outranks them all, so of
+		// `n` rivals `(1 - e^-n) / n` stand, and this is that turned around.
+		float OfferFor(float share, float rivals) {
+			if (share >= 1.0f || rivals < 0.01f) return share;
+			return -std::log1p(-share * (1.0f - std::exp(-rivals))) / rivals;
 		}
 
 		// How strongly a species gathers at a place: around 1 on average, near
@@ -253,10 +263,9 @@ namespace engine::vegetation {
 				plant.Site = &site;
 				plant.Hash = Combine(Combine(settings.Seed, site.Key), stratum);
 				Stream random(plant.Hash);
-				// Drawn first, so bare paint costs no climate.
+				// Drawn first, so a thin layer costs no climate.
 				const float draw = random.Unit();
-				const float allowed = std::clamp(site.Weight, 0.0f, 1.0f) * chance;
-				if (draw >= allowed) continue;
+				if (draw >= chance || !(site.Weight > 0.0f)) continue;
 				const world::WorldPoint place = PlaceOf(settings.Zero, site.Position);
 				plant.Climate = SampleClimate(settings.Climate, place, site.Normal);
 				bool blocked = false;
@@ -291,6 +300,12 @@ namespace engine::vegetation {
 					std::ranges::find_if(weights, [&](const auto &entry) { return pick < entry.second; });
 				if (chosen == weights.end()) continue;
 				const SpeciesRecipe &recipe = species[chosen->first];
+				// Never above `chance`, so the test before the climate lost no plant.
+				const float reachOver = recipe.Spacing / demands[stratum].Spacing;
+				const float rivals =
+					std::numbers::pi_v<float> * reachOver * reachOver * std::min(total, 1.0f);
+				const float paint = std::min(site.Weight, 1.0f);
+				if (draw >= OfferFor(paint * chance, rivals) / paint) continue;
 				plant.Species = chosen->first;
 				plant.Health = SuitabilityOf(recipe, plant.Climate, plant.Light);
 				plant.Variant = static_cast<uint8_t>(random.Unit() * static_cast<float>(PLANT_VARIANTS));

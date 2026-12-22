@@ -63,6 +63,8 @@ namespace {
 				site.Normal = {-std::sin(slope), std::cos(slope), 0.0f};
 				site.Position.Y = site.Position.X * std::tan(slope);
 				site.Position = site.Position + ground.Offset;
+				// Thinned by the paint, as a mask's scatter is.
+				if (static_cast<float>(random() % 1000) >= ground.Weight * 1000.0f) continue;
 				site.Weight = ground.Weight;
 				sites.push_back(site);
 			}
@@ -173,9 +175,6 @@ TEST_CASE("plants keep their distance, thin out with paint and like their slope"
 			}
 	CHECK(crowded == 0);
 
-	const size_t half = Place(species, settings, area, {.Weight = 0.5f}).size();
-	CHECK(half < full.size() * 0.8);
-	CHECK(half > full.size() * 0.3);
 	CHECK(Place(species, settings, area, {.Weight = 0.0f}).empty());
 	CHECK(Place({}, settings, area).empty());
 	settings.Density = 0.0f;
@@ -187,6 +186,38 @@ TEST_CASE("plants keep their distance, thin out with paint and like their slope"
 	// Nothing at all under water.
 	settings.Climate.WaterLevel = 50.0f;
 	CHECK(Place(species, settings, area).empty());
+}
+
+TEST_CASE("half the paint is half the plants, in a wood as in a meadow", "[vegetation][placement]") {
+	PlacementSettings settings;
+	settings.Climate.Temperature = 12.0f;
+	settings.Climate.Moisture = 0.6f;
+	const auto stands = [&](std::string_view biome, float side, float weight) {
+		const bool cover = biome == "Meadow";
+		std::array<float, STRATUM_COUNT> count{};
+		for (const PlantInstance &plant :
+			 Place(SpeciesOf(biome), settings, {{0.0f, 0.0f}, {side, side}}, {.Weight = weight}, cover))
+			count[static_cast<size_t>(plant.Layer)] += 1.0f;
+		return count;
+	};
+	// Crowding thins a full stand far more than a sparse one, which would leave
+	// faint paint nearly as full as fresh paint.
+	const auto check = [&](std::string_view biome, float side, Stratum stratum) {
+		const auto layer = static_cast<size_t>(stratum);
+		const float full = stands(biome, side, 1.0f)[layer];
+		REQUIRE(full > 100.0f);
+		for (const float weight : {0.08f, 0.25f, 0.5f, 0.75f}) {
+			const float share = stands(biome, side, weight)[layer] / full;
+			INFO(
+				biome << " stratum " << layer << ": " << full << " plants, weight " << weight << " grew "
+					  << share
+			);
+			CHECK(std::abs(share - weight) < 0.15f);
+		}
+	};
+	check("Temperate Forest", 256.0f, Stratum::Canopy);
+	check("Boreal Forest", 256.0f, Stratum::Canopy);
+	check("Meadow", 24.0f, Stratum::Ground);
 }
 
 TEST_CASE("the climate decides which species win", "[vegetation][placement]") {
