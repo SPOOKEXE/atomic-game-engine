@@ -488,12 +488,8 @@ namespace engine::net::http {
 		return ParseResult::Ok;
 	}
 
-	ParseResult ParseResponse(
-		std::span<const std::byte> buffer,
-		const MessageLimits &limits,
-		bool bodyOmitted,
-		Response &response,
-		size_t &consumed
+	ParseResult ParseResponseHead(
+		std::span<const std::byte> buffer, const MessageLimits &limits, ResponseHead &head, size_t &consumed
 	) {
 		const std::string_view text = Text(buffer);
 
@@ -547,25 +543,45 @@ namespace engine::net::http {
 			return fields;
 		}
 
+		consumed = headerEnd + HEADER_END.size();
+		head.Code = static_cast<uint16_t>(*code);
+		head.Headers = std::move(headers.Fields);
+		head.ContentLength = headers.HasLength ? std::optional(headers.BodyBytes) : std::nullopt;
+		return ParseResult::Ok;
+	}
+
+	ParseResult ParseResponse(
+		std::span<const std::byte> buffer,
+		const MessageLimits &limits,
+		bool bodyOmitted,
+		Response &response,
+		size_t &consumed
+	) {
+		ResponseHead head;
+		size_t bodyStart = 0;
+		const ParseResult parsedHead = ParseResponseHead(buffer, limits, head, bodyStart);
+		if (parsedHead != ParseResult::Ok) {
+			return parsedHead;
+		}
+
 		// **No length, no message.** Reading to end-of-connection would let an
 		// origin present a truncated group as a complete one, and the client
 		// would then hash short bytes and report content corruption for what
 		// was a dropped socket.
-		if (!headers.HasLength) {
+		if (!head.ContentLength) {
 			return ParseResult::Malformed;
 		}
 
 		// A `Head` answer's length describes what a `Get` would have returned,
 		// so waiting for that many bytes waits for bytes nobody will send.
-		const uint64_t arriving = bodyOmitted ? 0 : headers.BodyBytes;
+		const uint64_t arriving = bodyOmitted ? 0 : *head.ContentLength;
 
-		const size_t bodyStart = headerEnd + HEADER_END.size();
-		if (text.size() - bodyStart < arriving) {
+		if (buffer.size() - bodyStart < arriving) {
 			return ParseResult::Incomplete;
 		}
 
 		Response parsed;
-		switch (*code) {
+		switch (head.Code) {
 		case 200:
 			parsed.Code = Status::Ok;
 			break;
@@ -605,7 +621,7 @@ namespace engine::net::http {
 			parsed.Code = Status::Unknown;
 			break;
 		}
-		parsed.Headers = std::move(headers.Fields);
+		parsed.Headers = std::move(head.Headers);
 		parsed.Body.assign(
 			buffer.begin() + static_cast<ptrdiff_t>(bodyStart),
 			buffer.begin() + static_cast<ptrdiff_t>(bodyStart + arriving)
