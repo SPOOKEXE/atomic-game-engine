@@ -598,6 +598,13 @@ namespace engine::script {
 		VirtualDeviceStatusChanged,
 		// `device.OnError(info)`.
 		VirtualDeviceError,
+
+		// Everything `InputActionService` tells, told apart by the property: an
+		// event's name, or `Performed:Jump` for one action. Fired by the beat right
+		// after the raw input it was made of.
+		//
+		// @since v0.28
+		InputAction,
 		//@}
 
 		// `AutomationService.OnStopped(reason)` - the host let go of everything scripts

@@ -1012,6 +1012,22 @@ namespace engine::script {
 		note(PumpJsGuiEvents(Context, interfaceSpan.first(presses)));
 		note(PumpJsInput(Context, interfaceEvents));
 
+		for (const InputActionNews &news : TakeInputActionNews(Store, JsOf(Context).Signals, InputCursor)) {
+			std::vector<JSValue> arguments;
+			for (const ScriptValue &argument : news.Arguments)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context,
+				SignalKind::InputAction,
+				ecs::NULL_ENTITY,
+				static_cast<int>(arguments.size()),
+				arguments.data(),
+				news.Signal
+			));
+			for (const JSValue argument : arguments)
+				JS_FreeValue(Context, argument);
+		}
+
 		{
 			std::vector<core::Name> actions;
 			actions.swap(PendingSettingsMenuActions);

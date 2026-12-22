@@ -7265,6 +7265,302 @@ declare const task: {
 	cancel: (handle: unknown) => void;
 };
 
+
+// What an input action or a control holds.
+declare type InputValueType = "Boolean" | "Scalar" | "Vector2" | "Vector3" | "Pose";
+
+// A `CFrame` for a `Pose`, and null when nobody knows the pose.
+declare type InputValue = boolean | number | Vector2 | Vector3 | CFrame;
+
+declare type InputActionTransition = "Started" | "Performed" | "Changed" | "Completed" | "Cancelled";
+
+// The definitions below are spelt as in an `InputActionMap`'s JSON, and
+// docs/engine/INPUT_ACTIONS.md explains each field. A control is a path such as
+// "keyboard/w", "gamepad/stick/left" or "virtual/Pedals/Left/Force".
+declare interface InputProcessorDefinition {
+	type: string;
+	min?: number;
+	max?: number;
+	x?: number | boolean;
+	y?: number | boolean;
+	z?: number | boolean;
+	power?: number;
+	rescale?: boolean;
+	points?: [number, number][];
+}
+declare interface InputInteractionDefinition {
+	type: string;
+	ticks?: number;
+	interval?: number;
+	count?: number;
+}
+declare interface InputBindingDefinition {
+	id?: string;
+	scheme?: string;
+	control?: string;
+	action?: string;
+	sequence?: string[];
+	stepTicks?: number;
+	positive?: string;
+	negative?: string;
+	up?: string;
+	down?: string;
+	left?: string;
+	right?: string;
+	forward?: string;
+	backward?: string;
+	opposing?: string;
+	normalize?: boolean;
+	modifiers?: string[];
+	exact?: boolean;
+	whileProcessed?: boolean;
+	processors?: InputProcessorDefinition[];
+	interaction?: InputInteractionDefinition;
+}
+declare interface InputContextDefinition {
+	name: string;
+	priority?: number;
+	active?: boolean;
+	modal?: boolean;
+}
+declare interface InputActionDefinition {
+	name: string;
+	type?: InputValueType;
+	aggregation?: "Highest" | "Latest" | "Sum";
+	consume?: "Never" | "Performed" | "Active";
+	contexts?: string[];
+	aliases?: string[];
+	displayName?: string;
+	category?: string;
+	rebindable?: boolean;
+	toggleable?: boolean;
+	bindings?: (string | InputBindingDefinition)[];
+}
+declare interface InputMapDefinition {
+	version?: number;
+	name?: string;
+	contexts?: InputContextDefinition[];
+	actions?: InputActionDefinition[];
+}
+
+declare interface InputActionInfo {
+	Name: string;
+	Type: InputValueType;
+	DisplayName: string;
+	Category: string;
+	Contexts: string[];
+	Rebindable: boolean;
+	Toggleable: boolean;
+}
+declare interface InputActionState {
+	Type: InputValueType;
+	Phase: "Waiting" | "Started" | "Performed";
+	Value: InputValue | null;
+	// How often it turned on and off this tick.
+	Performed: number;
+	Completed: number;
+	// The control and the binding behind the value, empty without one.
+	Control: string;
+	Binding: string;
+	// A `Pose` only.
+	PositionValid?: boolean;
+	OrientationValid?: boolean;
+}
+declare interface InputBindingInfo {
+	Id: string;
+	Scheme: string;
+	Controls: string[];
+	// What each control is for: "up", "down", "left" and "right", say.
+	Parts: string[];
+	Modifiers: string[];
+	// What a prompt shows, such as "Left Shift + E".
+	Display: string;
+	// Whether the player changed it.
+	Changed: boolean;
+}
+declare interface InputActiveContext {
+	Name: string;
+	Priority: number;
+	Owner: string;
+	Token?: number;
+}
+declare interface InputDevice {
+	// This connection of the device. A pad plugged in again has another.
+	Id: number;
+	Kind: "Keyboard" | "Mouse" | "Touch" | "Gamepad" | "Joystick" | "Virtual";
+	Name: string;
+	Player: number | null;
+	Buttons: number;
+	Axes: number;
+	Hats: number;
+	Battery?: number;
+}
+declare interface InputBindingConflict {
+	Control: string;
+	Action: string;
+	Binding: string;
+	OtherAction: string;
+	OtherBinding: string;
+	// Whether one press would do both.
+	Hard: boolean;
+}
+declare interface InputRebind {
+	State: "None" | "Capturing" | "Conflicted" | "Committed" | "Cancelled" | "TimedOut";
+	Action: string;
+	Binding: string;
+	Part: number;
+	Control: string;
+	Modifiers: string[];
+	Conflicts: { Control: string; Action: string; Binding: string }[];
+}
+declare interface InputAccessibility {
+	Toggles?: string[];
+	SwapSticks?: boolean;
+	StickDeadzone?: number;
+	StickSensitivity?: number;
+	MouseSensitivity?: number;
+	InvertStickY?: boolean;
+	InvertMouseY?: boolean;
+	HoldScale?: number;
+	RepeatScale?: number;
+}
+
+declare interface InputActionSignal {
+	Connect(handler: (action: string, value: any, player: number) => void): RBXScriptConnection;
+	Once(handler: (action: string, value: any, player: number) => void): RBXScriptConnection;
+}
+declare interface InputValueSignal {
+	Connect(handler: (value: any, player: number) => void): RBXScriptConnection;
+	Once(handler: (value: any, player: number) => void): RBXScriptConnection;
+}
+declare interface InputDeviceSignal {
+	Connect(handler: (device: InputDevice, player: number | null) => void): RBXScriptConnection;
+	Once(handler: (device: InputDevice, player: number | null) => void): RBXScriptConnection;
+}
+declare interface InputBindingsSignal {
+	Connect(handler: () => void): RBXScriptConnection;
+	Once(handler: () => void): RBXScriptConnection;
+}
+declare interface InputRebindSignal {
+	Connect(handler: (rebind: InputRebind, player: number) => void): RBXScriptConnection;
+	Once(handler: (rebind: InputRebind, player: number) => void): RBXScriptConnection;
+}
+
+// A client's named, typed actions. Client scripts only.
+//
+// `player` is a local player, counted from 1, and the first when it is left out.
+// A changed map, binding or context counts from the next tick.
+declare interface InputActionService {
+	// The value now: a boolean, a number, a `Vector2`, a `Vector3`, or a `CFrame`,
+	// by the action's type. In a render step this is the newest input, and
+	// everywhere else the tick's sample.
+	GetActionValue(action: string, player?: number): any;
+	GetActionState(action: string, player?: number): InputActionState;
+	// Whether it is on.
+	IsActionActive(action: string, player?: number): boolean;
+
+	// One action's transitions, with the value and the player.
+	GetActionSignal(action: string, transition: InputActionTransition): InputValueSignal;
+	// Every action's transitions, with its name first.
+	readonly ActionStarted: InputActionSignal;
+	readonly ActionPerformed: InputActionSignal;
+	readonly ActionChanged: InputActionSignal;
+	readonly ActionCompleted: InputActionSignal;
+	readonly ActionCancelled: InputActionSignal;
+
+	// What a script makes lasts as long as the scripts do, and lies over the
+	// project's own maps. An action or context of a name that exists replaces it.
+	GetActions(): InputActionInfo[];
+	AddMap(map: InputMapDefinition): void;
+	CreateAction(action: InputActionDefinition): void;
+	// False when no script made it: a project's own action cannot be removed.
+	RemoveAction(action: string): boolean;
+	CreateContext(context: InputContextDefinition): void;
+	RemoveContext(context: string): boolean;
+	// Adds one more way to ask for an action, and returns the binding's id.
+	AddBinding(action: string, binding: string | InputBindingDefinition): string;
+	RemoveBinding(action: string, binding: string): boolean;
+
+	// Makes a context live until its token is popped, or until `owner` is
+	// destroyed.
+	PushContext(context: string, options?: { Priority?: number; Player?: number }, owner?: Instance): number;
+	PopContext(token: number): boolean;
+	// Turns a context on or off without a token.
+	EnableContext(context: string, enabled: boolean, player?: number): void;
+	// Highest first.
+	GetActiveContexts(player?: number): InputActiveContext[];
+
+	GetLocalPlayers(): number[];
+	// Up to 8. A device drives the new player once it is assigned.
+	AddLocalPlayer(): number;
+	RemoveLocalPlayer(player: number): void;
+	GetDevices(): InputDevice[];
+	// Null gives it to nobody.
+	AssignDevice(device: number, player?: number | null): boolean;
+	readonly DeviceAssigned: InputDeviceSignal;
+	readonly DeviceUnassigned: InputDeviceSignal;
+	// Something was pressed on a device that nobody has.
+	readonly DeviceActivated: InputDeviceSignal;
+
+	// An action's bindings as the player has them.
+	GetBindings(action: string, player?: number): InputBindingInfo[];
+	// What to show for an action: for "KeyboardMouse", "Gamepad" or "Touch", or
+	// for whatever the player used last. Null when nothing is bound there.
+	GetBindingDisplay(action: string, scheme?: string | null, player?: number): string | null;
+	// A binding or the map changed, so prompts are out of date.
+	readonly BindingsChanged: InputBindingsSignal;
+
+	// The player's own bindings, which stay on their machine. Empty controls
+	// unbind.
+	SetBinding(
+		action: string,
+		binding: string,
+		changed: { Controls?: string[]; Modifiers?: string[]; Player?: number }
+	): void;
+	// One binding, one action's, or all of them, back to the game's.
+	ResetBindings(action?: string | null, binding?: string | null, player?: number): void;
+	GetConflicts(action?: string | null, player?: number): InputBindingConflict[];
+
+	// Waits for the player to press what they want. Their actions are quiet until
+	// it ends, and the press performs nothing. `Timeout` is in seconds.
+	BeginRebind(
+		action: string,
+		options?: {
+			Binding?: string;
+			Part?: string | number;
+			Timeout?: number;
+			Devices?: string[];
+			EscapeCancels?: boolean;
+			Player?: number;
+		}
+	): void;
+	GetRebind(player?: number): InputRebind;
+	// Answers a `Conflicted` rebind.
+	ResolveRebind(policy: "Replace" | "Swap" | "KeepBoth" | "Cancel", player?: number): boolean;
+	CancelRebind(player?: number): boolean;
+	readonly RebindChanged: InputRebindSignal;
+
+	GetAccessibility(player?: number): InputAccessibility;
+	// Changes what it names and leaves the rest. A `Player` field picks the player.
+	SetAccessibility(changed: InputAccessibility & { Player?: number }): void;
+
+	// On-screen controls. Each field is the control
+	// "virtual/<definition>/<instance>/<field>".
+	OpenControls(
+		definition: string,
+		instance: string,
+		fields: Record<string, InputValueType>,
+		options?: { Player?: number }
+	): number;
+	// Null loses a `Pose`.
+	SetControl(controls: number, field: string, value: InputValue | null): void;
+	// Lets go of everything they hold.
+	ReleaseControls(controls: number): void;
+	CloseControls(controls: number): void;
+}
+
+declare const InputActionService: InputActionService;
+
 declare const game: Instance & {
 	readonly Workspace: Workspace;
 	readonly JobId: string;

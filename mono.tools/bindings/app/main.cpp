@@ -16,6 +16,7 @@
 // checked-in expectation, a tool that compares, and a rule that says if the two
 // disagree the question is which one is wrong.
 
+#include "InputDeclarations.hpp"
 #include "MathDeclarations.hpp"
 
 #include <engine/core/Arguments.hpp>
@@ -5186,6 +5187,7 @@ declare task: {
 
 		WriteBusStatus(out, true);
 		out << LUAU_SERVICES;
+		out << LUAU_INPUT_DECLARATION;
 		out << LUAU_WORLD;
 
 		// **A table of names to types, read with `index`, rather than one
@@ -5229,6 +5231,7 @@ declare task: {
 		out << "\tCrossWorldService: CrossWorldService,\n";
 		out << "\tContextActionService: ContextActionServiceType,\n";
 		out << "\tSettingsService: SettingsServiceType,\n";
+		out << "\tInputActionService: InputActionServiceType,\n";
 		// Studio's selection, a plugin host service rather than an instance.
 		out << "\tSelection: SelectionService,\n";
 		out << "\tRenderPipelineService: RenderPipelineService,\n";
@@ -9234,6 +9237,7 @@ declare const task: {
 
 		WriteBusStatus(out, false);
 		out << TYPESCRIPT_SERVICES;
+		out << TS_INPUT_DECLARATION;
 
 		// An `Instance` as well, so a service's `Parent` compares with it. See
 		// `script/DataModel.hpp`.

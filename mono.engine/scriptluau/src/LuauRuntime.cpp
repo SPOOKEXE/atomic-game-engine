@@ -1772,6 +1772,21 @@ namespace engine::script {
 			note(PumpInput(State, interfaceEvents));
 		}
 		{
+			ENGINE_PROFILE_CAT("script input actions", core::ProfileCategory::Script);
+			for (const InputActionNews &news :
+				 TakeInputActionNews(Store, ContextOf(State).Signals, InputCursor)) {
+				for (const ScriptValue &argument : news.Arguments)
+					PushScriptValue(State, argument);
+				note(FireSignal(
+					State,
+					SignalKind::InputAction,
+					ecs::NULL_ENTITY,
+					static_cast<int>(news.Arguments.size()),
+					news.Signal
+				));
+			}
+		}
+		{
 			ENGINE_PROFILE_CAT("script settings menu", core::ProfileCategory::Script);
 			std::vector<core::Name> actions;
 			actions.swap(PendingSettingsMenuActions);

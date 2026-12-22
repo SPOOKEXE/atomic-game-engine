@@ -80,6 +80,9 @@ presents.
 - **A service over a client subsystem is a resource in `scene`.** A script writes
   it and the device's owner reads it, as `scene::AudioState` does. This module may
   not name `audio` or `input`.
+- `InputActionService` reads `inputactions::InputActions` directly, which is shared
+  code. What a runtime added to it (a map layer, contexts, on-screen controls) hangs
+  on that runtime's life, so a reload or a stopped script leaves nothing held.
 
 ## Virtual devices
 

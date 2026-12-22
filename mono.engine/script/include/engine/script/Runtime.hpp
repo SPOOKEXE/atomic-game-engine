@@ -48,6 +48,7 @@
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/InputActionSignals.hpp>
 #include <engine/script/Language.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -1288,6 +1289,8 @@ namespace engine::script {
 		// The next `scene::AnimationEvents` sequence this runtime has not
 		// delivered. The log holds one tick, so a new runtime sees at most that.
 		uint64_t AnimationEventCursor = 0;
+		// How far this runtime has heard the world's named input actions.
+		InputActionCursor InputCursor;
 		// The next `scene::CharacterChanges` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t CharacterCursor = 1;

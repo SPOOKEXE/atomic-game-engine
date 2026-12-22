@@ -277,6 +277,11 @@ namespace engine::script {
 	// on them.
 	const ServiceSurface &MaskServiceSurface();
 
+	// `InputActionService`, a client's named and typed actions.
+	//
+	// @since v0.28
+	const ServiceSurface &InputActionServiceSurface();
+
 	// `HttpService` - **the half of it that observes nothing**.
 	//
 	// `JSONEncode`, `JSONDecode`, `GenerateGUID` and `UrlEncode`, and no

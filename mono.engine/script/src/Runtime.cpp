@@ -59,9 +59,10 @@ namespace engine::script {
 		  PackageOnly(limits.PackageOnly), TeleportNoticeCursor(NextTeleportNotice(store)),
 		  AffordanceInteractionCursor(FirstAffordanceInteraction(store)),
 		  TextChatCursor(FirstTextChatRecord(store)), ToolActivationCursor(scene::FirstToolActivation(store)),
-		  ContactReportCursor(NextContactReport(store)), CharacterCursor(scene::CharacterChangeCursor(store)),
-		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
-		  TagChangeCursor(scene::FirstTagChange(store)), MaskChangeCursor(scene::FirstMaskChange(store)) {}
+		  ContactReportCursor(NextContactReport(store)), InputCursor(FirstInputActionNews(store)),
+		  CharacterCursor(scene::CharacterChangeCursor(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
+		  SoundEventCursor(scene::FirstSoundEvent(store)), TagChangeCursor(scene::FirstTagChange(store)),
+		  MaskChangeCursor(scene::FirstMaskChange(store)) {}
 
 	Debugger Runtime::TakeDebugger() {
 		return std::exchange(Breakpoints, Debugger{});
