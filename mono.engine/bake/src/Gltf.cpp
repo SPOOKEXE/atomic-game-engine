@@ -204,6 +204,12 @@ namespace engine::bake {
 			bool Normalised = false;
 		};
 
+		// Whether `length` bytes at `offset` lie inside `size`. Both come from the
+		// file as 64 bit numbers, so their sum can wrap and is never taken.
+		bool Contains(uint64_t size, uint64_t offset, uint64_t length) {
+			return offset <= size && length <= size - offset;
+		}
+
 		// Resolves an accessor against the buffer, checking every offset and
 		// length against what is actually there.
 		//
@@ -270,17 +276,17 @@ namespace engine::bake {
 				failure = "gltf: buffer view stride is smaller than one element";
 				return false;
 			}
-			if (viewOffset + viewLength > buffer.size()) {
+			if (!Contains(buffer.size(), viewOffset, viewLength)) {
 				failure = "gltf: buffer view runs past the end of the buffer";
 				return false;
 			}
 
-			// The last element's end, computed from the stride, checked in 64
-			// bits against the view. This is the whole bounds check: an
-			// accessor that passes it cannot read outside its view whatever the
-			// counts say.
-			const uint64_t span = accessorOffset + stride * (out.Count - 1) + elementBytes;
-			if (span > viewLength) {
+			// One element at the offset, then room for the rest at the stride.
+			// This is the whole bounds check: an accessor that passes it cannot
+			// read outside its view whatever the counts say. Divided rather than
+			// multiplied, because the file's stride can wrap a product.
+			if (!Contains(viewLength, accessorOffset, elementBytes) ||
+				(out.Count > 1 && stride > (viewLength - accessorOffset - elementBytes) / (out.Count - 1))) {
 				failure = "gltf: accessor runs past the end of its buffer view";
 				return false;
 			}
@@ -649,8 +655,11 @@ namespace engine::bake {
 			size_t SkinIndex = std::numeric_limits<size_t>::max();
 		};
 
-		// Walks the scene, recording every mesh primitive with the transform it
-		// ends up under.
+		// Walks the scene from one root, recording every mesh primitive with the
+		// transform it ends up under, parents first and children in file order.
+		//
+		// The walk keeps its own stack: a file sets the depth of its hierarchy,
+		// and one call per level would let it run the thread's stack out.
 		//
 		// **A skinned node contributes the identity rather than its own
 		// transform**, which is the specification's rule and is easy to get
@@ -658,30 +667,42 @@ namespace engine::bake {
 		// skinned mesh's vertices are in the skin's space, and the node's
 		// transform is what the *skeleton* is placed by. The fox this was built
 		// against is skinned, so this is not a corner case.
-		void Walk(
+		bool Walk(
 			const json &document,
-			size_t nodeIndex,
-			const Matrix &parent,
+			size_t root,
 			std::vector<Piece> &pieces,
-			std::vector<bool> &visited
+			std::vector<bool> &visited,
+			std::string &failure
 		) {
-			if (nodeIndex >= visited.size() || visited[nodeIndex]) {
-				// A node reachable twice, or a cycle. glTF forbids both, and a
-				// file that has one would otherwise recurse until the stack
-				// ended.
-				return;
-			}
-			visited[nodeIndex] = true;
+			struct Visit {
+				size_t Node = 0;
+				Matrix Parent;
+			};
+			std::vector<Visit> pending{{root, Matrix{}}};
+			while (!pending.empty()) {
+				const Visit visit = pending.back();
+				pending.pop_back();
+				// A node reachable twice, or a cycle. glTF forbids both.
+				if (visit.Node >= visited.size() || visited[visit.Node]) {
+					continue;
+				}
+				visited[visit.Node] = true;
 
-			const json &node = document["nodes"][nodeIndex];
-			const Matrix here = Multiply(parent, TransformOf(node));
+				const json &node = document["nodes"][visit.Node];
+				const Matrix here = Multiply(visit.Parent, TransformOf(node));
 
-			if (node.contains("mesh")) {
-				const size_t meshIndex = node["mesh"].get<size_t>();
-				if (document.contains("meshes") && meshIndex < document["meshes"].size()) {
-					const json &mesh = document["meshes"][meshIndex];
-					if (mesh.contains("primitives")) {
-						for (size_t primitive = 0; primitive < mesh["primitives"].size(); primitive++) {
+				if (node.contains("mesh")) {
+					const size_t meshIndex = node["mesh"].get<size_t>();
+					if (document.contains("meshes") && meshIndex < document["meshes"].size()) {
+						const json &mesh = document["meshes"][meshIndex];
+						const size_t primitives = mesh.contains("primitives") ? mesh["primitives"].size() : 0;
+						// Many nodes may name one mesh, so the pieces are a product
+						// of two counts the file sets. Each needs a vertex.
+						if (primitives > MAXIMUM_IMPORTED_VERTICES - pieces.size()) {
+							failure = "gltf: the scene has more mesh primitives than the format can hold";
+							return false;
+						}
+						for (size_t primitive = 0; primitive < primitives; primitive++) {
 							Piece piece;
 							piece.MeshIndex = meshIndex;
 							piece.PrimitiveIndex = primitive;
@@ -694,13 +715,15 @@ namespace engine::bake {
 						}
 					}
 				}
-			}
 
-			if (node.contains("children")) {
-				for (const json &child : node["children"]) {
-					Walk(document, child.get<size_t>(), here, pieces, visited);
+				if (node.contains("children")) {
+					const json &children = node["children"];
+					for (size_t child = children.size(); child > 0; child--) {
+						pending.push_back({children[child - 1].get<size_t>(), here});
+					}
 				}
 			}
+			return true;
 		}
 	}
 
@@ -788,13 +811,17 @@ namespace engine::bake {
 			const json &scene = document["scenes"][std::min(sceneIndex, document["scenes"].size() - 1)];
 			if (scene.contains("nodes")) {
 				for (const json &node : scene["nodes"]) {
-					Walk(document, node.get<size_t>(), Matrix{}, pieces, visited);
+					if (!Walk(document, node.get<size_t>(), pieces, visited, failure)) {
+						return false;
+					}
 				}
 			}
 		} else {
 			// No scene at all is legal and means "the nodes are the scene".
 			for (size_t index = 0; index < document["nodes"].size(); index++) {
-				Walk(document, index, Matrix{}, pieces, visited);
+				if (!Walk(document, index, pieces, visited, failure)) {
+					return false;
+				}
 			}
 		}
 
@@ -882,6 +909,14 @@ namespace engine::bake {
 					document, primitive["attributes"]["TEXCOORD_0"].get<size_t>(), binary, texCoords, failure
 				);
 
+			// The reads below take three, three and two components of an element
+			// whatever the accessor said it had.
+			if (positions.Components < 3 || (haveNormals && normals.Components < 3) ||
+				(haveTexCoords && texCoords.Components < 2)) {
+				failure = "gltf: a vertex attribute has too few components";
+				return false;
+			}
+
 			// Every `JOINTS_n` and `WEIGHTS_n` pair, so a vertex with more than
 			// four influences keeps its heaviest four rather than whichever
 			// four the exporter wrote first.
@@ -892,7 +927,7 @@ namespace engine::bake {
 				const bool hasJoints = primitive["attributes"].contains(jointsName);
 				const bool hasWeights = primitive["attributes"].contains(weightsName);
 				if (!hasJoints && !hasWeights && (set > 0 || !skinned)) break;
-				if (hasJoints != hasWeights || !skinned) {
+				if (!hasJoints || !hasWeights || !skinned) {
 					failure = "gltf: a skinned primitive requires matching " + jointsName + " and " +
 							  weightsName + " attributes";
 					return false;
@@ -1069,7 +1104,7 @@ namespace engine::bake {
 											const uint64_t viewOffset = view.value("byteOffset", 0ull);
 											const uint64_t viewLength = view.value("byteLength", 0ull);
 
-											if (viewOffset + viewLength <= binary.size()) {
+											if (Contains(binary.size(), viewOffset, viewLength)) {
 												const std::string name =
 													image.contains("name")
 														? image["name"].get<std::string>()
