@@ -530,6 +530,18 @@ namespace engine::imagecodec {
 				const uint32_t blocksAcross = (width + maximumHorizontal * 8 - 1) / (maximumHorizontal * 8);
 				const uint32_t blocksDown = (height + maximumVertical * 8 - 1) / (maximumVertical * 8);
 
+				// A block costs at least one bit for its DC code and one for its end,
+				// so a scan too short for the frame is refused before its planes are
+				// allocated. Without this a few hundred bytes claim the pixel ceiling.
+				uint64_t blocks = 0;
+				for (const Component &component : components)
+					blocks += uint64_t(component.HorizontalSampling) * component.VerticalSampling;
+				blocks *= uint64_t(blocksAcross) * blocksDown;
+				if (blocks / 4 > bytes.size() - offset - length) {
+					failure = "jpeg: scan is too short for the frame size";
+					return false;
+				}
+
 				for (Component &component : components) {
 					component.PlaneWidth = blocksAcross * component.HorizontalSampling * 8;
 					component.PlaneHeight = blocksDown * component.VerticalSampling * 8;
@@ -546,6 +558,13 @@ namespace engine::imagecodec {
 
 				for (uint32_t row = 0; row < blocksDown && !failed; row++) {
 					for (uint32_t column = 0; column < blocksAcross && !failed; column++) {
+						// Reading past the data yields zeroes, which decode as valid
+						// blocks, so an exhausted scan stops here rather than after
+						// every remaining block of the frame.
+						if (reader.Done()) {
+							failed = true;
+							break;
+						}
 						if (restartInterval != 0 && sinceRestart == restartInterval) {
 							// A restart resets the DC predictors and realigns
 							// to a byte, which is the whole point of it: a
