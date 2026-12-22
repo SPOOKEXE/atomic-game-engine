@@ -90,6 +90,7 @@
 
 namespace engine::render {
 	struct BodyDevice;
+	class FoliageDevice;
 	struct RayTraceState;
 	class StartupCompilation;
 	struct WormholeResources;
@@ -3717,6 +3718,8 @@ namespace engine::render {
 		std::shared_ptr<RayTraceState> Rays;
 		// The device bodies of every world drawn; see bodies/BodyField.hpp.
 		std::shared_ptr<BodyDevice> Bodies;
+		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
+		std::shared_ptr<FoliageDevice> Foliage;
 		// Starts them again after a command buffer they recorded into was dropped.
 		void LoseRays();
 

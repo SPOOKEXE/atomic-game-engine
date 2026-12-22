@@ -557,6 +557,7 @@ namespace engine::graph {
 				{"overlay", "image", A::Unused, R::Unit},
 				// Signed values.
 				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
+				{"foliage", "mesh-uv", A::Unused, R::Signed},
 				{"velocity", "velocity", A::Unused, R::Signed},
 				{"camera-motion", "velocity", A::Unused, R::Signed},
 				{"mix", "colour", A::Full, R::Signed},
@@ -651,6 +652,7 @@ namespace engine::graph {
 				 "surface-capture",
 				 "forward",
 				 "gbuffer",
+				 "foliage",
 				 "depth-peel",
 				 "depth-linearise",
 				 "depth-validity",
@@ -770,12 +772,13 @@ namespace engine::graph {
 				 "surface-capture",
 				 "select-lod",
 				 "gbuffer",
+				 "foliage",
 				 "depth-peel",
 				 "transparent",
 				 "highlights",
 				 "wormholes"}
 			);
-			if (spec.Kind == core::Name("gbuffer")) {
+			if (Named(spec.Kind, {"gbuffer", "foliage"})) {
 				spec.Needs.ColourTargets = 8;
 			}
 			for (const PortSpec &output : spec.Outputs) {
@@ -1028,6 +1031,33 @@ namespace engine::graph {
 			 "**Built** - eight colour targets plus depth, and the engine ships the shader. Declare "
 			 "albedo, normal and material in that order; a node declaring fewer is "
 			 "refused rather than drawn short."},
+
+			{"foliage",
+			 "Foliage",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What the plants stand behind."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels; a plant's is zero.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels; a plant's is zero.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels; a plant's is zero.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the plants in it."}},
+			 "Draws every `FoliageField`'s plants into the planes of the G-buffer pass: culled, given a "
+			 "level "
+			 "of detail and faded between levels on the device, and bent by the wind. Wire every output to "
+			 "the resource it reads. Free while the view has no foliage."},
 
 			{"depth-peel",
 			 "Second Surface Depth",

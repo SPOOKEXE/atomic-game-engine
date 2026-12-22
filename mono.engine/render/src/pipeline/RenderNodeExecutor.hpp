@@ -48,6 +48,7 @@ namespace engine::render {
 			"surface-capture",
 			"forward",
 			"gbuffer",
+			"foliage",
 			"depth-peel",
 			"depth-linearise",
 			"depth-validity",

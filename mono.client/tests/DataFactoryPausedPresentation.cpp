@@ -11,6 +11,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -30,12 +31,19 @@ TEST_CASE("first paused world-view collection preserves the checkpoint", "[clien
 	ecs::Store store("paused-first-view");
 	ecs::Scheduler systems;
 	client::InstallPresentation(store, systems, 16);
-	scene::InstallServices(store);
+	const ecs::Entity workspace = scene::InstallServices(store);
+	// Plants are collected with the view, and have to leave the world as it was too.
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Wood");
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Pine");
+	REQUIRE(store.SetParent(field, workspace));
+	REQUIRE(store.SetParent(species, field));
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Pine"), {scene::MakeFoliageInstance({})}));
 	render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
 	core::ByteWriter before;
 	REQUIRE(store.Save(before));
 	render::WorldViewFrame frame;
 	render::CollectWorldView(store, core::Name("paused-first-view"), frame);
+	CHECK(frame.Foliage.size() == 1);
 	core::ByteWriter after;
 	REQUIRE(store.Save(after));
 	CHECK(std::ranges::equal(before.Bytes(), after.Bytes()));

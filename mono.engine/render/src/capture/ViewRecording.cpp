@@ -10,6 +10,7 @@
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 
@@ -765,6 +766,7 @@ namespace engine::render {
 				haveCaster = true;
 			}
 		}
+		FitFoliageShadow();
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
@@ -1288,6 +1290,7 @@ namespace engine::render {
 			Prepared.BehaviourMatrices.ViewProjection,
 			Input.VisibilityCameraFrame.Position
 		);
+		PrepareFoliage();
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
@@ -1330,9 +1333,11 @@ namespace engine::render {
 		// rather than clearing a depth target nothing writes to - and the
 		// colour pass then samples a shadow map that was never rendered, which
 		// is what `FrameResult::Ran` exists to make visible.
-		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && Prepared.HaveInstances &&
-							  Prepared.SceneCount > 0 &&
-							  (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0) &&
+		const bool partsCast = Prepared.HaveInstances && Prepared.SceneCount > 0 &&
+							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
+		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
+															  State->Foliage->Draws(FoliageEye::SunFar));
+		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && (partsCast || plantsCast) &&
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();

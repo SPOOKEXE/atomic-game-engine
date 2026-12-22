@@ -1,0 +1,164 @@
+// The plants of the view's `FoliageField`s, drawn into the G-buffer after the
+// parts. `FoliageDevice` prepared their draws before the first pass opened; the
+// sun's maps take the same plants in `ShadowNodes.cpp`.
+
+#include "capture/ViewPreparation.hpp"
+#include "capture/ViewRecording.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "resources/Primitives.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/render/View.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace engine::render {
+	namespace {
+		// How far from the eye plants widen the sun's fit, in metres. The near map
+		// reaches 96; past this the far map's texels are coarser than a crown.
+		constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
+		// Steps the fitted box follows the eye in, so the far map holds still.
+		constexpr float FOLIAGE_SHADOW_STEP = 64.0f;
+	}
+
+	void ViewRecording::RegisterFoliageNodes(ContextNodeTable<ViewRecording> &frameNodes) {
+		frameNodes.Set(core::Name("foliage"), &ViewRecording::RecordNodeFoliage);
+	}
+
+	bool ViewRecording::RecordNodeFoliage(const graph::RunContext &context) {
+		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera)) return true;
+		ENGINE_PROFILE_CAT("draw foliage", core::ProfileCategory::Render);
+		EnterNamedPass(context.Name);
+		Live.EmptyGBufferNormals = false;
+		Live.EmptyHardwareDepth = nullptr;
+		Impl::PbrSlot &pbr = *Prepared.Pbr;
+		const std::array planes{
+			&pbr.Albedo,
+			&pbr.Normal,
+			&pbr.Material,
+			&pbr.Emissive,
+			&pbr.ObjectIds,
+			&pbr.SemanticIds,
+			&pbr.PartIds,
+			&pbr.MeshUv,
+		};
+		std::array<SDL_GPUColorTargetInfo, planes.size()> targets{};
+		std::array<SDL_GPUTextureFormat, planes.size()> formats{};
+		for (size_t plane = 0; plane < planes.size(); ++plane) {
+			targets[plane].texture = planes[plane]->Texture;
+			targets[plane].load_op = SDL_GPU_LOADOP_LOAD;
+			targets[plane].store_op = SDL_GPU_STOREOP_STORE;
+			formats[plane] = planes[plane]->Format;
+		}
+		SDL_GPUDepthStencilTargetInfo depth = Live.DepthTarget;
+		depth.load_op = SDL_GPU_LOADOP_LOAD;
+		depth.store_op = SDL_GPU_STOREOP_STORE;
+		depth.cycle = false;
+		SDL_GPURenderPass *const pass =
+			SDL_BeginGPURenderPass(Live.Command, targets.data(), Uint32(targets.size()), &depth);
+		if (pass == nullptr) {
+			ENGINE_ERROR("foliage: SDL_BeginGPURenderPass: {}", SDL_GetError());
+			return false;
+		}
+		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);
+		SDL_SetGPUScissor(pass, &Prepared.SceneScissor);
+		Result.DrawCalls += State->Foliage->Draw(
+			*State,
+			Live.Command,
+			pass,
+			FoliageEye::Camera,
+			Prepared.Matrices.ViewProjection,
+			PackTargetFormats(formats, Live.DepthFormat)
+		);
+		SDL_EndGPURenderPass(pass);
+		return true;
+	}
+
+	bool ViewRecording::RecordFarFoliageShadow(const AtlasQuadrant &region) {
+		if (State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::SunFar)) return true;
+		SDL_GPUDepthStencilTargetInfo target{};
+		target.texture = State->BeamTexture;
+		target.load_op = SDL_GPU_LOADOP_LOAD;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
+		if (pass == nullptr) return false;
+		const SDL_GPUViewport viewport{region.X, region.Y, region.Width, region.Height, 0.0f, 1.0f};
+		const SDL_Rect scissor{int(region.X), int(region.Y), int(region.Width), int(region.Height)};
+		SDL_SetGPUViewport(pass, &viewport);
+		SDL_SetGPUScissor(pass, &scissor);
+		Result.DrawCalls += State->Foliage->Draw(
+			*State,
+			Live.Command,
+			pass,
+			FoliageEye::SunFar,
+			Prepared.FarLightViewProjection,
+			PackDepthFormat(State->DepthFormat)
+		);
+		SDL_EndGPURenderPass(pass);
+		return true;
+	}
+
+	void ViewPreparation::FitFoliageShadow() {
+		const View &source = *Input.Source;
+		if (source.Foliage.empty() || !Recording.GraphEnabled(core::Name("foliage"))) return;
+		const auto step = [](float metres) {
+			return std::round(metres / FOLIAGE_SHADOW_STEP) * FOLIAGE_SHADOW_STEP;
+		};
+		const core::Vector3 &eye = Input.CameraFrame.Position;
+		const auto bounds = FoliageCasterBounds(
+			source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, FOLIAGE_SHADOW_REACH
+		);
+		if (!bounds) return;
+		Prepared.DirectionalShadowBounds =
+			Prepared.Instances.empty() ? *bounds : Prepared.DirectionalShadowBounds.Union(*bounds);
+	}
+
+	void ViewPreparation::PrepareFoliage() {
+		const View &source = *Input.Source;
+		if (State->Foliage == nullptr && source.Foliage.empty()) return;
+		if (State->Foliage == nullptr) State->Foliage = std::make_shared<FoliageDevice>();
+		const bool drawn = Recording.GraphEnabled(core::Name("foliage"));
+		FoliageFrame frame;
+		FoliageLook &camera = frame.Looks[size_t(FoliageEye::Camera)];
+		camera.Used = drawn;
+		camera.ViewProjection = Prepared.BehaviourMatrices.ViewProjection;
+		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
+		FoliageLook &nearSun = frame.Looks[size_t(FoliageEye::SunNear)];
+		nearSun = {
+			.Used = shadowed,
+			.ViewProjection = Prepared.LightViewProjection,
+			.Ends = false,
+			.Skip = 1,
+			.Fades = false,
+		};
+		FoliageLook &farSun = frame.Looks[size_t(FoliageEye::SunFar)];
+		farSun = {
+			.Used = shadowed && Prepared.SunCascade,
+			.ViewProjection = Prepared.FarLightViewProjection,
+			.Ends = false,
+			.Skip = scene::FOLIAGE_LODS,
+			.Fades = false,
+		};
+		frame.Eye = Input.VisibilityCameraFrame.Position;
+		// The lens against one of 70 degrees, so zooming in brings detail.
+		const float zoom = Prepared.BehaviourMatrices.Projection[1][1];
+		frame.Lens = 1.0f / std::max(std::abs(zoom) * std::tan(glm::radians(35.0f)), 1e-3f);
+		const scene::Clouds &clouds = Owner.CurrentLighting().EnvironmentState.CloudLayer;
+		const glm::vec2 drift(clouds.WindDirection.X, clouds.WindDirection.Y);
+		const float length = glm::length(drift);
+		// Wind near the ground is about half of what moves the clouds.
+		const glm::vec2 breeze =
+			length > 1e-4f ? drift / length * (clouds.WindSpeed * 0.5f) : glm::vec2(0.0f);
+		frame.Wind = source.Wind.value_or(core::Vector3{breeze.x, 0.0f, breeze.y});
+		// Plants lean along the ground; an updraft does not lift them.
+		frame.Wind.Y = 0.0f;
+		frame.Seconds = State->AnimationSeconds;
+		State->Foliage->Prepare(*State, Live.Command, source, frame);
+	}
+}

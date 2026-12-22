@@ -84,6 +84,7 @@
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
@@ -2706,6 +2707,16 @@ namespace engine::scene {
 		 "Resource: the height below which moving bodies are removed and characters die. Set through the "
 		 "`workspace.FallenPartsDestroyHeight` property.",
 		 true},
+		{"scene.FoliageBuilt",
+		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
+		 "signature of the settings they came from. Never saved or sent.",
+		 true},
+		{"scene.FoliageField",
+		 "On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the "
+		 "generator, seed and box that every machine rebuilds them from."},
+		{"scene.FoliageSpecies",
+		 "On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf "
+		 "surface, and how the scatter brush places it. A batch finds it by the instance's name."},
 		{"scene.GpuBodyField",
 		 "On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the "
 		 "recent "
@@ -4290,6 +4301,8 @@ namespace engine::scene {
 		// Appended for the same reason: painted surface masks.
 		RegisterSurfaceMaskComponents();
 		ecs::Components::Register<HostDerived>("scene.HostDerived");
+		// Appended for the same reason: plants held as batches.
+		RegisterFoliageComponents();
 	}
 
 	void RegisterSceneClasses() {

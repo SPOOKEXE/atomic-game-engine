@@ -1846,6 +1846,51 @@
 			]
 		},
 		{
+			"name": "FoliageField",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"method","name":"AddPlants","parameters":[{"name":"species","type":"string"},{"name":"plants","type":"buffer"}],"returns":"boolean"},
+				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"ErasePlants","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"species","type":"string?"}],"returns":"number"},
+				{"kind":"property","name":"Generator","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"method","name":"GetPlantCount","parameters":[],"returns":"number"},
+				{"kind":"method","name":"GetPlants","parameters":[{"name":"species","type":"string?"}],"returns":"buffer"},
+				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int64","storage":"field"},
+				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"}
+			]
+		},
+		{
+			"name": "FoliageSpecies",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"AlignToGround","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"AlphaCutoff","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ColourVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CullDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Lod1MeshId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Lod2MeshId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Lod3MeshId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"MaximumScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaximumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MeshId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"MinimumScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Sink","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Spacing","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Translucency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WindFlutter","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WindStrength","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
 			"name": "ShaderScript",
 			"superclass": "Instance",
 			"tags": [],
@@ -7048,7 +7093,7 @@
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"InputActionMap\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FoliageField\" | \"FoliageSpecies\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"InputActionMap\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
 		},
@@ -7664,6 +7709,8 @@
 				{"name":"FaceInstance","type":"FaceInstance"},
 				{"name":"FogEffect","type":"FogEffect"},
 				{"name":"Folder","type":"Folder"},
+				{"name":"FoliageField","type":"FoliageField"},
+				{"name":"FoliageSpecies","type":"FoliageSpecies"},
 				{"name":"Frame","type":"Frame"},
 				{"name":"GodRaysEffect","type":"GodRaysEffect"},
 				{"name":"GpuBodyField","type":"GpuBodyField"},

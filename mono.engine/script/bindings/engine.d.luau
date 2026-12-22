@@ -4353,6 +4353,50 @@ declare extern type WeatherVortex extends Instance with
 	UpperWindMetresPerSecond: Vector3
 end
 
+declare extern type FoliageField extends PVInstance with
+	Density: number
+	Enabled: boolean
+	read Generator: string
+	write Generator: string?
+	Seed: number
+	Size: Vector3
+	-- Plants are 32 bytes each in the field's frame: position and scale as float32, rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.
+	function AddPlants(self, species: string, plants: buffer): boolean
+	-- Removes plants near a world point and answers how many went.
+	function ErasePlants(self, position: Vector3, radius: number, species: string?): number
+	function GetPlants(self, species: string?): buffer
+	function GetPlantCount(self): number
+end
+
+declare extern type FoliageSpecies extends Instance with
+	AlignToGround: number
+	AlphaCutoff: number
+	CastShadow: boolean
+	ColourVariation: number
+	CullDistance: number
+	ImpostorDistance: number
+	Lod1Distance: number
+	read Lod1MeshId: string
+	write Lod1MeshId: string?
+	Lod2Distance: number
+	read Lod2MeshId: string
+	write Lod2MeshId: string?
+	Lod3Distance: number
+	read Lod3MeshId: string
+	write Lod3MeshId: string?
+	MaximumScale: number
+	MaximumSlope: number
+	read MeshId: string
+	write MeshId: string?
+	MinimumScale: number
+	Roughness: number
+	Sink: number
+	Spacing: number
+	Translucency: number
+	WindFlutter: number
+	WindStrength: number
+end
+
 declare extern type ShaderScript extends Instance with
 	read CompileError: string
 	read Revision: number
@@ -7786,6 +7830,8 @@ type CreatableInstances = {
 	SkinContact: SkinContact,
 	MeshDeformer: MeshDeformer,
 	WeatherVortex: WeatherVortex,
+	FoliageField: FoliageField,
+	FoliageSpecies: FoliageSpecies,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

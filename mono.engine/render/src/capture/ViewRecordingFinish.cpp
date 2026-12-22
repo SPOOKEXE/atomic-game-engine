@@ -60,6 +60,7 @@ namespace engine::render {
 			RegisterAuthoredNodes(table);
 			table.SelectFamily(RetainedGeometry);
 			RegisterGeometryNodes(table);
+			RegisterFoliageNodes(table);
 			table.SelectFamily(RetainedShading);
 			RegisterShadingNodes(table);
 			RegisterWormholeNodes(table);

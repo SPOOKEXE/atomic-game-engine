@@ -8,6 +8,7 @@
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -1045,6 +1046,8 @@ namespace engine::scene {
 			RegisterWeatherVortexProperties(weatherVortex);
 			TagDeclaredProperties(weatherVortex, core::Name("Weather"));
 			TagProperty(weatherVortex, "Enabled", "Behavior");
+			// Plants held as batches. Appended to keep existing class ids.
+			RegisterFoliageClasses(instance, pvInstance);
 
 			return part;
 		}

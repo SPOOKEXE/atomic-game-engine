@@ -6,6 +6,7 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -1102,6 +1103,7 @@ namespace engine::render {
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
+		ReleaseFoliage(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {
@@ -1200,6 +1202,7 @@ namespace engine::render {
 		};
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
+		ForgetFoliage(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;

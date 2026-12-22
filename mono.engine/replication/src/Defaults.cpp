@@ -271,8 +271,8 @@ namespace engine::replication {
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
 			   component == "scene.SurfaceMasks" || component == "scene.GpuBodyField" ||
-			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
-			   component == "weather.StatefulCheckpoint";
+			   component == "scene.FoliageField" || component == "scene.WeatherAcceptedDefinition" ||
+			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -307,6 +307,8 @@ namespace engine::replication {
 		if (component == "scene.EditableMeshFit") return true;
 		// What a machine's own scripts posed and welded on the rigs it draws.
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
+		// Generated plants are built from the replicated recipe by each machine that draws.
+		if (component == "scene.FoliageBuilt") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
 		// What a machine derives for itself, every other machine derives too.
