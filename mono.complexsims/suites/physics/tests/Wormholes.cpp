@@ -873,6 +873,46 @@ namespace {
 	}
 }
 
+TEST_CASE("A character that strafes inside a doorway is not caught on its jamb", "[physics][wormhole]") {
+	const int rate = FrameRate();
+	const float side = GENERATE(-1.0f, 1.0f);
+	// Before the middle of the throat, or past it.
+	const bool past = GENERATE(false, true);
+	CAPTURE(rate, side, past);
+	Throat throat(
+		{"doorway", WormholeShape::Box, {2.5f, 3.5f, 0.05f}}, rate, past ? 4.0f : 0.25f, 0.08f, true
+	);
+	for (const Entity mouth : {throat.A, throat.B}) {
+		const Vector3 at = throat.At(mouth) + Vector3{0.0f, 3.51f, 0.0f};
+		throat.World.Set(mouth, engine::scene::Transform{CFrame{at}});
+		Floor(throat, {at.X, -1.0f, 0.0f}, {30.0f, 2.0f, 30.0f});
+	}
+	const Walker walker = PlaceWalker(throat, {side * 0.8f, 0.0f, -3.0f});
+	const Vector3 forward{0.0f, 0.0f, 1.0f};
+	const auto rider = [&] { return throat.World.Get<WormholeRider>(walker.Root); };
+	for (int tick = 0; tick < throat.TicksIn(2.0); ++tick) {
+		if (rider() != nullptr && (!past || rider()->Position[3] > 0.0)) break;
+		Steer(throat.World, walker.Humanoid, forward);
+		throat.Tick();
+	}
+	REQUIRE(rider() != nullptr);
+	// Into the jamb for longer than it takes to get there.
+	for (int tick = 0; tick < throat.TicksIn(0.5) && rider() != nullptr; ++tick) {
+		Steer(throat.World, walker.Humanoid, {side, 0.0f, 0.0f});
+		throat.Tick();
+		// It stays as far from the jamb as the frame outside holds it.
+		if (rider() != nullptr) CHECK(std::abs(rider()->Position[0]) < 1.7);
+	}
+	for (int tick = 0; tick < throat.TicksIn(1.5) && throat.At(walker.Root).Z < 2.0f; ++tick) {
+		Steer(throat.World, walker.Humanoid, forward);
+		throat.Tick();
+	}
+	CHECK(rider() == nullptr);
+	CHECK(throat.At(walker.Root).X > 50.0f);
+	CHECK(throat.At(walker.Root).Z >= 2.0f);
+	CHECK(throat.Count(WormholeCrossingKind::Commit) == 1);
+}
+
 TEST_CASE("A seated character goes through with its seat and never by itself", "[physics][wormhole]") {
 	const int rate = FrameRate();
 	CAPTURE(rate);

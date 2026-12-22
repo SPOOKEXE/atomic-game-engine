@@ -360,6 +360,59 @@ namespace engine::physics {
 			Vector3 At;
 		};
 
+		// Points a walking character along `move` and gives it its speed, as far
+		// from a doorway's edge as the frame outside holds it. There is no frame in the
+		// throat, and one that walked onto the edge would stay there: the way
+		// forward meets the surface head on.
+		//
+		// @param seconds How long it is about to walk for.
+		void SteerCharacter(
+			const Pair &pair,
+			MouthSide entry,
+			const Vector3 &move,
+			float walkSpeed,
+			double seconds,
+			const wormhole::RiderAxes &axes,
+			wormhole::WormholeRider &rider
+		) {
+			rider.Speed = 0.0;
+			const double input = move.Magnitude();
+			const double step = input * walkSpeed * seconds;
+			if (!(step > 0.0)) return;
+			Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(pair, entry, move));
+			const double length = wanted.Length();
+			if (!(length > 0.0)) return;
+			double share = 1.0;
+			if (wormhole::IsThinShape(pair.Shape)) {
+				const double x = rider.State.Position.X;
+				const double y = rider.State.Position.Y;
+				const auto distance = [&](double atX, double atY) {
+					return wormhole::OpeningDistance(pair.Shape, atX, atY);
+				};
+				const double half = -distance(0.0, 0.0);
+				const double room = std::min(double(scene::R6_CAPSULE_RADIUS), 0.75 * half);
+				const double probe = 1e-4 * half;
+				const Double3 slope{
+					distance(x + probe, y) - distance(x - probe, y),
+					distance(x, y + probe) - distance(x, y - probe),
+					0.0,
+				};
+				if (slope.Length() > 0.0) {
+					const Double3 out = slope.Unit();
+					// What is left before it touches, or how far it is past that.
+					const double gap = -distance(x, y) - room;
+					const double outward = wanted.X * out.X + wanted.Y * out.Y;
+					const double most = length * std::clamp(gap / step, -1.0, 1.0);
+					if (outward > most) {
+						wanted.X += out.X * (most - outward);
+						wanted.Y += out.Y * (most - outward);
+						share = std::min(wanted.Length() / length, 1.0);
+					}
+				}
+			}
+			if (wormhole::SteerRider(pair.Shape, rider, wanted)) rider.Speed = share * input * walkSpeed;
+		}
+
 		// Whether a side's mouth is a stand-in for another world's mouth.
 		bool Remote(const Pair &pair, MouthSide side) {
 			return pair.State.RemoteSide == IndexOf(side);
@@ -1013,12 +1066,7 @@ namespace engine::physics {
 						store.GetMutable<scene::Humanoid>(row)->MoveDirection = move;
 						humanoid = store.Get<scene::Humanoid>(row);
 					}
-					const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move));
-					const double input = move.Magnitude();
-					if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
-						rider.Speed = input * humanoid->WalkSpeed;
-					else
-						rider.Speed = 0.0;
+					SteerCharacter(*pair, entry, move, humanoid->WalkSpeed, seconds, axes, rider);
 				}
 			}
 			const wormhole::RiderStep step =
@@ -1556,13 +1604,7 @@ namespace engine::physics {
 		wormhole::WormholeRider rider = LoadRider(stored);
 		wormhole::RiderAxes axes = LoadAxes(stored);
 		// Steered as `StepWormholeRiders` steers a character rider.
-		const MouthSide entry = SideFromIndex(stored.EntrySide);
-		const Double4 wanted = wormhole::AlongAxes(axes, VectorToChart(*pair, entry, move));
-		const double input = move.Magnitude();
-		if (input > 0.0 && wormhole::SteerRider(pair->Shape, rider, wanted))
-			rider.Speed = input * walkSpeed;
-		else
-			rider.Speed = 0.0;
+		SteerCharacter(*pair, SideFromIndex(stored.EntrySide), move, walkSpeed, seconds, axes, rider);
 		const wormhole::RiderStep step =
 			AdvanceHeld(store, *pair, rider, axes, seconds, PredictedPlayer(store));
 		return SettlePredicted(throat, stored, *pair, rider, axes, step, frame, linear);
