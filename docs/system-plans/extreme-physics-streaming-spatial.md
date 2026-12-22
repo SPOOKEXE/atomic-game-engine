@@ -43,7 +43,7 @@ in the `bench` preset, sleep off unless stated.
 | X4 | Landed. Shapes ask for enter, stay and exit by layer and least push; the device appends to a list of 4,096 that comes back with the report, and what does not fit is counted there, in the log and in `render.device_bodies.lost`. `render/tests/bodies/BodyEvents.cpp` bursts 160 bodies and checks every step's events against the poses that step started from: about 52,000 events and no disagreement, setting aside some 100 pairs within 0.1 mm of a limit. A box is checked against the walls, and against other bodies only to begin before it ends. With every shape of 100,000 bodies asking, a step cost 5.6 ms landing and 12.2 ms piled against 5.6 and 12.7 in silence, on a card a game was using too |
 | X5 | Landed. `QueueGpuCasts` takes up to 65,536 rays or swept balls and answers some frames later, through R08's trees for colliders and the bodies' own cells for bodies. `render/tests/bodies/BodyCasts.cpp` builds the same poses as physics colliders: rays agree within 1 mm, and each ball lies between what physics says for balls 2 mm narrower and 3 mm wider, within 1 cm. 65,536 casts from above into 100,000 settled bodies on the terrain, `bench`, beside a running game and builds: rays 30 million a second against 4.4 million from physics on 24 threads, balls of 0.1 m 18 million against 0.05 million, of 0.5 m 14 million against 0.04 million. Physics sweeps a ball by looking at everything in the box around its whole path |
 | X6 | Landed. `just million-parts-bench` builds a town of 4 m plots, half the parts anchored and half asleep, with 10,000 crates pushed about. On a Ryzen 9 9900X in the `bench` preset a tick costs 10.6 ms with 1,000,000 parts and 7.3 ms with 100,000, and 12.0 and 8.6 ms while 20 sleepers are knocked and 4 anchored parts swapped every tick. No stage walks what is still; the 3 ms between the two are the moving crates looking up neighbours in a bigger index. One query, 1,000,000 against 100,000 parts: a ray down 1.6 and 1.0 us, a level 200 m ray 16.0 and 3.5, a slanted one 7.9 and 3.6, a ball swept 50 m 24.1 and 11.9, a 6 m box 9.0 and 5.8. Memory is 1,330 bytes a part, 641 of them physics. The default limits take the whole town opening awake, and it is asleep after 261 ticks and 23 s |
-| X8 | Landed as the cell simulation of [world streaming](world-streaming.md): cells run near an interest source, rest but stay solid further out, and leave the world past that. `physics/tests/e2e/SimulationRings.cpp` stops a pile three times, once in mid air, and ends within 1 cm of a twin that never stopped; a resting cell gives the same count of contacts begun and ended. A crate thrown into a resting cell waits at the edge with its velocity and lands when somebody comes. Device bodies do not rest: a field runs until its cell leaves the world |
+| X8 | Landed as the cell simulation of [world streaming](world-streaming.md): cells run near an interest source, rest but stay solid further out, and leave the world past that. `mono.complexsims/suites/physics/tests/e2e/SimulationRings.cpp` stops a pile three times, once in mid air, and ends within 1 cm of a twin that never stopped; a resting cell gives the same count of contacts begun and ended. A crate thrown into a resting cell waits at the edge with its velocity and lands when somebody comes. Device bodies do not rest: a field runs until its cell leaves the world |
 | X9 | Landed as a world origin that follows; see below. What holds an origin still, and what one world is for, is listed there |
 
 ### Changed from the notes
@@ -170,14 +170,14 @@ origin they are relative to and come back moved by the difference. A file made
 at the world's zero has the bytes it had before: the origin is in version 2 of
 both formats, which is written only away from zero.
 
-**The test.** `physics/tests/e2e/WorldOrigin.cpp`: a crate pushed at 18 m/s
+**The test.** `mono.complexsims/suites/physics/tests/e2e/WorldOrigin.cpp`: a crate pushed at 18 m/s
 slides into a wall beside a sleeping stack, once at zero and once 1,000 km out
 with the origin following it in 4 m steps. It crossed 7 shifts. The paths agree
 to 0.05 mm, the stack sleeps through every shift, and the same contacts begin
 and end. The same scene in plain float drifts 0.46 m, so the test can tell.
 `replication/tests/WorldOrigin.cpp` moves a replica with its authority,
 `world/tests/WorldOrigin.cpp` checks the shift, the codec and cell names, and
-`physics/tests/e2e/SimulationRings.cpp` brings a stored pile back after a shift.
+`mono.complexsims/suites/physics/tests/e2e/SimulationRings.cpp` brings a stored pile back after a shift.
 
 **Known limits.**
 

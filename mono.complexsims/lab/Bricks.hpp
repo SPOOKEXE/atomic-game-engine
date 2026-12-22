@@ -1,6 +1,6 @@
 #pragma once
 
-// The engine's Spring trampoline firing case (deform/tests/ClothSystem.cpp,
+// The engine's Spring trampoline firing case (mono.complexsims/suites/deform/tests/ClothSystem.cpp,
 // `FireAtTrampoline`) on the lab's toy world, for cloth-remake.md S19: a 10
 // stud sheet of 30 by 30 particles held on four sides 5 studs up, Edge
 // contact, pushing parts, 12 substeps and 3 iterations, thickness 0.08, fired

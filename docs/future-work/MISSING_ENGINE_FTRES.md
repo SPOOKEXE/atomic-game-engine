@@ -321,7 +321,7 @@ batches of rays, casts and overlaps that answer exactly what the single calls an
 
 `BasePart.CollisionDetection` sets how a body is checked between steps: `Discrete`,
 `Swept` (the default) or `Continuous`, which solves impacts where they happen inside
-the step. `physics/tests/e2e/ContinuousCollision.cpp` holds a fast projectile against
+the step. `mono.complexsims/suites/physics/tests/e2e/ContinuousCollision.cpp` holds a fast projectile against
 a thin moving blocker and a rotating body, and the `CollisionModes` example world
 shows the three side by side. Missed contacts and costs are in
 "Continuous collision detection" in the [physics plan](../system-plans/physics-expansion.md).

@@ -1,11 +1,24 @@
-# complexsims lab
+# complexsims
+
+`suites/` holds the tests and benchmarks of the engine's physics and deform
+modules. They run against the engine's own solvers:
+
+```
+just sims-test                     # both suites, without [slow] cases
+just sims-test deform "[tear]"     # one suite, any Catch2 filter
+just sims-bench deform --suite engine.deform.bench.cloth-solvers
+```
+
+The rest of this file is about the lab, which steps a copy.
+
+# The cloth lab
 
 A standalone cloth lab. It steps a copy of deform's particle solvers (XPBD and
 VBD), energy meter and lattice builder against a toy rigid world, so that cloth
 questions can be asked and measured without building the engine.
 
-It is not part of the engine build. The root CMakeLists.txt, the Justfile and the
-engine presets do not know it exists.
+The lab is not part of the engine build. The root CMakeLists.txt, the Justfile
+and the engine presets know only `suites/`.
 
 **The toy rigid world is not the engine's AVBD physics.** It is gravity,
 semi-implicit Euler, quaternion turns and a sphere or box against a ground plane
@@ -32,8 +45,9 @@ From commit `e5eed33a9` (deform's `src` and `include` are unchanged since
 - `parallel/include/engine/parallel/Jobs.hpp`: a serial stand-in with the same
   call shape. `Jobs::For(count, grain, body)` calls `body(0, count)`.
 
-With `CarryPushed` off, the copied code gives the engine's results. The catch
-rows below match the engine to the printed digits.
+With `CarryPushed` off, the copied code gives the results the engine gave at that
+commit, and the catch rows below match it to the printed digits. The engine has
+changed since: do not read a lab number as the engine's at HEAD.
 
 ## The port of ClothSystem (lab/Cloth.cpp)
 
@@ -809,7 +823,7 @@ edge (K11, deduced). It still costs its solve and widens the gather box
 
 The `free` scenario is ClothSystem's view of a free Fixed sheet: a lattice that
 pushes the ball, so the engine sets a stretch limit on it. The engine's 74.7 is
-its bare-particle probe (deform/tests/ParticleSystem.cpp), with no lattice and
+its bare-particle probe (mono.complexsims/suites/deform/tests/ParticleSystem.cpp), with no lattice and
 no limit. `free` now prints both:
 
 | run | momentum of 50 at the end |

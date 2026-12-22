@@ -18,7 +18,7 @@
 // Times are this thread's own CPU time and the least of the repeats: the
 // machine's other work moves them little.
 
-#include "../src/StepProfile.hpp"
+#include "StepProfile.hpp"
 
 #include <engine/deform/StepCapture.hpp>
 #include <engine/testing/Bench.hpp>

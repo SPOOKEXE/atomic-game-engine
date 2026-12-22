@@ -2,7 +2,7 @@
 // without stretching apart, seams that join two sheets, spring sheets that
 // stretch by their strength, and the two UV layouts.
 
-#include "../src/StepProfile.hpp"
+#include "StepProfile.hpp"
 
 #include <engine/deform/Lattice.hpp>
 #include <engine/parallel/Jobs.hpp>

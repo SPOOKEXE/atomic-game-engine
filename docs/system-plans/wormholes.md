@@ -384,7 +384,7 @@ scene for the render tests.
 Every doorway a player can walk leaves room for a character (four wide at its
 arms, five tall); a circle door sinks below the floor so its frame does not
 narrow to a point at the feet.
-`physics/tests/Wormholes.cpp` walks a character through each demo's doorway.
+`mono.complexsims/suites/physics/tests/Wormholes.cpp` walks a character through each demo's doorway.
 
 `scripts/demos/capture-wormholes.sh` captures fixed views from these scenes and
 compares them with the PNG goldens in `scripts/demos/goldens/wormholes`

@@ -95,6 +95,8 @@ For a specific product, use `just client`, `just server`, `just cdn`,
 | `cdn` | Content-origin build. |
 | `ci` | Strict CI build. |
 | `bench` | Optimized benchmark build. |
+| `sims` | Physics, deform and the modules they link, with their suites. Optimized, with asserts and test hooks, and no program. |
+| `sims-bench` | The same modules with the `bench` flags and the benchmark binaries. |
 | `bench-o0`, `bench-o1`, `bench-o2`, `bench-o3` | Benchmark compiler-optimization comparisons. |
 | `dist-dev` | Development distribution build. |
 | `windows-cross` | Windows cross-build. |
@@ -162,6 +164,7 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 | `test-pr [args...]` | Run every suite with headless GPU cases, without `[slow]` cases. |
 | `test-slow [args...]` | Run only the `[slow]` cases, GPU included. |
 | `test-all [args...]` | Run every test suite. |
+| `sims-test [suites] [filter]` | Build only physics, deform and what they link, then run their suites from `mono.complexsims/suites`. Defaults: `physics deform`, `~[slow]`. |
 | `test-list` | Show selected test suites without running them. |
 | `render-check [filter] [backend]` | Run GPU render tests. Defaults: `[render][gpu]`, `vulkan`. |
 | `weather-neon [args...]` | Cross-compile the weather suite for aarch64 and run its NEON branch under qemu. Needs `uv` and `qemu-aarch64`; says so and stops when one is missing. |
@@ -407,6 +410,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `bench-mesh-lod [samples]` | Measure mesh LOD generation. Default: `5`. |
 | `ab-bench --a CMD [--b CMD] [--pairs N] [--skip TICKS]` | Run two commands in interleaved pairs and report the paired change in wall time, user-mode instructions, cycles, cache misses and every span of a `{out}` capture. `--equal REGEX` fails on a differing hash. Without `--b` it reports on one. |
 | `ang-bench [samples] [build_preset]` | Measure node graph runner hooks and the size where `Parallel` waves pay off. Defaults: `51`, `bench`. |
+| `sims-bench <suite> [args...]` | Build only `bench_physics` or `bench_deform` with the `bench` flags and run it with the arguments given, for example `just sims-bench deform --suite engine.deform.bench.cloth-solvers`. |
 | `cloth-solver-bench [samples]` | Measure cloth steps under XPBD and VBD. Default: `5`. |
 | `cloth-capture [directory] [ticks] [every]` | Play ClothBench and Cloth on a headless server and write what each solver step was given. Compare two captures with `diff -r` to check two builds simulate both demos to the bit. Defaults: `.cache/cloth-steps`, `600`, `100`. |
 | `cloth-replay-bench [demo] [repeats] [only] [solver] [directory]` | Run captured steps again: CPU time, stretch, depth and a hash of the answer for each cloth, then time and counts by solver phase. `only` keeps files whose name holds it; `solver` is `vbd` or `xpbd`. Defaults: `ClothBench`, `20`, empty, empty, `.cache/cloth-steps`. |

@@ -4,6 +4,10 @@ L9, `shared` tier. Cloth, soft bodies and strands: particle solvers (XPBD and
 VBD) and the scene systems that step them. Server and client run the same code
 from the same inputs.
 
+The tests and benchmarks are in `mono.complexsims/suites/deform` and may include
+this module's `src/`. `just sims-test deform` builds and runs them without the
+rest of the engine.
+
 ## Dependencies
 
 - `physics`, for the colliders a particle is pushed out of and the bodies it
@@ -39,7 +43,7 @@ from the same inputs.
   islands solve side by side; inside one, groups go in entity order, each
   readied after the one before it finished. `test.cloth-islands` keeps the
   islands and a hash of the step, which the island case in
-  `tests/ClothSystem.cpp` holds equal on no pool, 1, 3 and every worker. Cloths
+  `mono.complexsims/suites/deform/tests/ClothSystem.cpp` holds equal on no pool, 1, 3 and every worker. Cloths
   on one Body are a chain in `SoftBodySystem.cpp`. The cloth step's last solve
   runs beside the soft bodies (`ClothHandoff.hpp`) only while `ClothMayReach`
   finds no soft body that may meet or read a part it pushes.

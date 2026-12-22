@@ -190,7 +190,7 @@ Making a settled heap sleep is the only change worth more than a few percent, an
 it changes behaviour, so it was not made here. The candidates: let a body that has
 rested half a second sleep inside an island whose other bodies still move, waking
 through `SleepGroups::Disturb` as now; or stop what keeps the heap moving (below).
-Either needs `just physics-rigid-quality` and `tests/SolverQuality.cpp` to stay
+Either needs `just physics-rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` to stay
 green.
 
 ### Why the heap keeps moving

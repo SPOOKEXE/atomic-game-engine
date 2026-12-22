@@ -138,7 +138,7 @@ One record per stage, physics root and step: counts, and the stage's time on the
 
 - Registered in: `mono.engine/physics/include/engine/physics/Observation.hpp`
 - Read by: `mono.engine/control/include/engine/control/features/PhysicsObservation.hpp`, `mono.server/src/ObservationSink.cpp`
-- Tests: `mono.engine/physics/tests/Observation.cpp`
+- Tests: `mono.complexsims/suites/physics/tests/Observation.cpp`
 
 | Hook | Boundary |
 |---|---|

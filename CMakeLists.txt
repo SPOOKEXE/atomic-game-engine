@@ -66,6 +66,8 @@ option(MONO_BUILD_TESTS  "Build the test binaries"     ON)
 # binaries nobody times is a longer build for nothing - `just bench` turns it on
 # for the preset it uses.
 option(MONO_BUILD_BENCH  "Build the benchmark binaries" OFF)
+# Set by the `sims` presets, which turn every program off as well.
+option(MONO_SIMS_ONLY    "Configure physics, deform and what they link, and nothing else" OFF)
 option(MONO_TRACY        "Compile in the Tracy client" ON)
 option(MONO_WERROR       "Treat warnings as errors"    OFF)
 
@@ -680,6 +682,13 @@ endif()
 # test directory.
 add_subdirectory(mono.engine)
 
+# The suites of `physics` and `deform`. They live beside the cloth lab so that
+# simulation work has one home, and every preset with tests still builds them.
+# Only `suites/`: the lab itself is a project of its own (its CMakeLists.txt).
+if(MONO_BUILD_TESTS OR MONO_BUILD_BENCH)
+	add_subdirectory(mono.complexsims/suites)
+endif()
+
 # Finding a peer, and being findable. Above `Engine::net` and below every
 # program: the client, the server, the studio and the content origin all import
 # it, and none of them is a layer of the engine - which is why it is a member
@@ -688,7 +697,9 @@ add_subdirectory(mono.engine)
 # Unconditional, like `mono.engine`. It is `shared` tier and links `core`, `net`
 # and Crypto++, so a `server` or `cdn` preset pays a static library holding a
 # socket and an HMAC and nothing that wants a window.
-add_subdirectory(mono.network)
+if(NOT MONO_SIMS_ONLY)
+	add_subdirectory(mono.network)
+endif()
 
 # What a person's Discord profile says while an Atomic program is running. Above
 # `Engine::core` and below every program: the studio, the client, the server and
@@ -700,7 +711,9 @@ add_subdirectory(mono.network)
 # `core` and a header-only JSON parser, so a `server` or `cdn` preset pays a
 # static library holding a unix socket and a string formatter and nothing that
 # wants a window.
-add_subdirectory(mono.discord)
+if(NOT MONO_SIMS_ONLY)
+	add_subdirectory(mono.discord)
+endif()
 
 if(MONO_BUILD_CLIENT)
 	add_subdirectory(mono.client)
@@ -744,7 +757,9 @@ endif()
 
 # The test runner and the architecture check. Built always, not only under
 # MONO_BUILD_TESTS: the runner is a tool, and `just test` needs it to exist.
-add_subdirectory(mono.tools)
+if(NOT MONO_SIMS_ONLY)
+	add_subdirectory(mono.tools)
+endif()
 
 # Every target now exists, so the tier rule can be checked across the whole
 # graph rather than only against what had been declared at each point.

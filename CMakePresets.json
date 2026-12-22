@@ -117,6 +117,32 @@
       }
     },
     {
+      "name": "sims",
+      "inherits": "base",
+      "displayName": "sims: physics and deform with their suites, optimised and checked, no programs",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "MONO_SIMS_ONLY": "ON",
+        "MONO_BUILD_CLIENT": "OFF",
+        "MONO_BUILD_SERVER": "OFF",
+        "MONO_BUILD_CDN": "OFF",
+        "MONO_BUILD_TESTS": "ON",
+        "MONO_THIN_VENDOR_ARCHIVES": "ON",
+        "MONO_TRACY": "OFF",
+        "MONO_OPTIMISE": "ON"
+      }
+    },
+    {
+      "name": "sims-bench",
+      "inherits": "bench",
+      "displayName": "sims-bench: the bench preset for physics and deform alone",
+      "cacheVariables": {
+        "MONO_SIMS_ONLY": "ON",
+        "MONO_BUILD_CLIENT": "OFF",
+        "MONO_BUILD_SERVER": "OFF"
+      }
+    },
+    {
       "name": "bench-o0",
       "inherits": "bench",
       "displayName": "simulation benchmarks at -O0",
@@ -201,6 +227,14 @@
     {
       "name": "bench",
       "configurePreset": "bench"
+    },
+    {
+      "name": "sims",
+      "configurePreset": "sims"
+    },
+    {
+      "name": "sims-bench",
+      "configurePreset": "sims-bench"
     },
     {
       "name": "bench-o0",

@@ -569,6 +569,21 @@ function(mono_add_library name)
 	endif()
 endfunction()
 
+# The src/ directory a module's own tests or benchmarks may include from.
+#
+# It is the one beside them, unless PRIVATE_OF names the module target they
+# belong to: `mono.complexsims/suites` holds the suites of `physics` and
+# `deform` while their sources stay in `mono.engine`.
+function(_mono_reach_private_headers target owner)
+	set(directory "${CMAKE_CURRENT_SOURCE_DIR}")
+	if(owner)
+		get_target_property(directory ${owner} SOURCE_DIR)
+	endif()
+	if(IS_DIRECTORY "${directory}/src")
+		target_include_directories(${target} PRIVATE "${directory}/src")
+	endif()
+endfunction()
+
 # ---------------------------------------------------------------------------
 # mono_add_tests
 # ---------------------------------------------------------------------------
@@ -577,7 +592,7 @@ endfunction()
 # binary links mono_test_main, which handles --mono-suites before handing the
 # command line to Catch2 - that listing is what mono.tools/testrunner reads.
 function(mono_add_tests name)
-	cmake_parse_arguments(ARG "" "" "DEPS" ${ARGN})
+	cmake_parse_arguments(ARG "" "PRIVATE_OF" "DEPS" ${ARGN})
 
 	file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
 	if(NOT sources)
@@ -604,9 +619,7 @@ function(mono_add_tests name)
 	# header to make a test easier - link the private one instead. Without this
 	# line the only way to test a private type is to publish it, which is the
 	# outcome the rule exists to prevent.
-	if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src")
-		target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-	endif()
+	_mono_reach_private_headers(${target} "${ARG_PRIVATE_OF}")
 	set_target_properties(${target} PROPERTIES
 		RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/tests")
 
@@ -667,7 +680,7 @@ endfunction()
 # and `just bench` never runs a test - the two answer different questions and a
 # suite that did both would be slow at one and imprecise at the other.
 function(mono_add_benchmarks name)
-	cmake_parse_arguments(ARG "" "" "DEPS" ${ARGN})
+	cmake_parse_arguments(ARG "" "PRIVATE_OF" "DEPS" ${ARGN})
 
 	file(GLOB_RECURSE sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/*.cpp")
 	if(NOT sources)
@@ -709,9 +722,7 @@ function(mono_add_benchmarks name)
 	# A module's own benchmarks may reach its src/ directory, for the same
 	# reason its tests may: measuring a private type must not require
 	# publishing it.
-	if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src")
-		target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-	endif()
+	_mono_reach_private_headers(${target} "${ARG_PRIVATE_OF}")
 
 	set_target_properties(${target} PROPERTIES
 		RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/bench")

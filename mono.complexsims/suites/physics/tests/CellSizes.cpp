@@ -1,4 +1,4 @@
-#include "../../spatial/tests/fixtures/GridDiagnostics.hpp"
+#include "../../../../mono.engine/spatial/tests/fixtures/GridDiagnostics.hpp"
 #include "PipelineInternals.hpp"
 #include "fixtures/CellSizeJobs.hpp"
 #include "fixtures/CellSizeParity.hpp"

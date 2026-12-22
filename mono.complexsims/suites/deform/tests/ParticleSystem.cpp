@@ -4,12 +4,12 @@
 // answer as they do alone, what lies near a shape is
 // listed whole, and two runs agree.
 
-#include "../src/LinkBatches.hpp"
-#include "../src/LinkSearch.hpp"
-#include "../src/NearLists.hpp"
-#include "../src/SelfGrid.hpp"
-#include "../src/ShapeCodes.hpp"
-#include "../src/StepEnergy.hpp"
+#include "LinkBatches.hpp"
+#include "LinkSearch.hpp"
+#include "NearLists.hpp"
+#include "SelfGrid.hpp"
+#include "ShapeCodes.hpp"
+#include "StepEnergy.hpp"
 
 #include <engine/deform/Lattice.hpp>
 #include <engine/deform/ParticleSystem.hpp>

@@ -4,7 +4,7 @@
 // The split itself is `engine.collision.compoundhull`'s subject. What is tested
 // here is that every way physics asks about a shape sees the hollows.
 
-#include "../../collision/tests/fixtures/ConcaveMeshes.hpp"
+#include "../../../../mono.engine/collision/tests/fixtures/ConcaveMeshes.hpp"
 
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Name.hpp>

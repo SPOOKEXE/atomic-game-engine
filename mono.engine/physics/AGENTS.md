@@ -6,6 +6,10 @@ so neither may link the other. `scene` and `spatial` may not link this module,
 and this module may not link `world`: a step takes an `ecs::Store &`, so a test
 needs no universe. There is no physics library behind this and none is wanted.
 
+The tests and benchmarks are in `mono.complexsims/suites/physics` and may include
+this module's `src/`. `just sims-test physics` builds and runs them without the
+rest of the engine.
+
 ## Determinism
 
 Same binary, same platform, same result. Nothing more is promised.
@@ -109,7 +113,7 @@ knows that:
 
 - Order comes from the scene alone: islands by lowest body, colours in body
   order, then entity. No two bodies of one wave share a constraint
-  (`tests/SolverIslands.cpp`). A fixed body joins no island.
+  (`mono.complexsims/suites/physics/tests/SolverIslands.cpp`). A fixed body joins no island.
 - `SOLVER_WIDE_ISLAND` picks one worker or many and changes no number.
 - The solve sets the velocity, and the pose follows through
   `CorrectionLinear` and `CorrectionAngular`, which last one step. What takes up
@@ -126,7 +130,7 @@ knows that:
   joint's angular row acts along `TwistDirection`, not the frame's axis. Either
   mistake adds energy and throws the chain.
 - The wake test reads the speed left after cached impulses, not raw gravity.
-  `just physics-rigid-quality` and `tests/SolverQuality.cpp` guard settled
+  `just physics-rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` guard settled
   stacks.
 
 ## Sleep
@@ -171,7 +175,7 @@ knows that:
 - A cast stops at the surface with no skin. `ColliderHit::Approximate` marks the
   one inexact case.
 - A batch gives the same bytes as its single queries for any worker count
-  (`tests/ShapeQuery.cpp`).
+  (`mono.complexsims/suites/physics/tests/ShapeQuery.cpp`).
 
 ## Reaching `PhysicsWorld`
 

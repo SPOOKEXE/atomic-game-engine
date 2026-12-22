@@ -74,7 +74,7 @@ readers = [
 	"mono.engine/control/include/engine/control/features/PhysicsObservation.hpp",
 	"mono.server/src/ObservationSink.cpp",
 ]
-tests = ["mono.engine/physics/tests/Observation.cpp"]
+tests = ["mono.complexsims/suites/physics/tests/Observation.cpp"]
 summary = """
 One record per stage, physics root and step: counts, and the stage's time on the
 calling thread. Workspace is root 0, and each ViewportFrame with physics records

@@ -454,7 +454,7 @@ after: `physics.continuous` 51.4 to 9.7 ms, `physics.index-dynamic` 7.7 to
 
 ## Collision groups and filtering
 
-Done. `tests/PairFilter.cpp` holds the order and `scene/tests/CollisionGroups.cpp`
+Done. `mono.complexsims/suites/physics/tests/PairFilter.cpp` holds the order and `scene/tests/CollisionGroups.cpp`
 the lifecycle.
 
 ### Named authoring, dense runtime masks
@@ -714,7 +714,7 @@ another, and a stop's push follows the turn that changes its own angle
 
 ## Triggers and contact events
 
-Done. `physics/tests/ContactReports.cpp` and
+Done. `mono.complexsims/suites/physics/tests/ContactReports.cpp` and
 `scripthost/tests/PhysicsQueries.cpp` hold it.
 
 Triggers use the same broadphase and exact narrowphase as solids but generate no
@@ -742,7 +742,7 @@ the next barrier but cannot change the manifold currently being dispatched.
 
 ## Query expansion
 
-Done, apart from the GPU tier. `physics/tests/{Query,QueryRaycast,ShapeQuery}.cpp`
+Done, apart from the GPU tier. `mono.complexsims/suites/physics/tests/{Query,QueryRaycast,ShapeQuery}.cpp`
 hold it and `just batch-query-bench` measures it.
 
 `engine/physics/Query.hpp` keeps the caller-owned output convention and
@@ -779,7 +779,7 @@ Still to do: the batches as a compute dispatch, see
 ## Materials and contact rules
 
 Done. `scene/tests/materials/SurfaceTable.cpp` and
-`physics/tests/ContactResponse.cpp` hold it.
+`mono.complexsims/suites/physics/tests/ContactResponse.cpp` hold it.
 
 A part names one `SurfaceTable` row through `Material` or `SurfaceName`. Per-part
 `PhysicsProperties` remains the explicit override. A row holds static and dynamic
@@ -1140,9 +1140,9 @@ Done, as in [Vehicles](#vehicles) and [Character ragdolls](#character-ragdolls).
 - done: ragdoll activation, self-collision groups, and recovery
 - done: character state (`Seated`, `Ragdoll`) with no player data in physics
 
-Accepted by `physics/tests/Vehicles.cpp` ("the same intent drives the same car
-whoever writes it"), `physics/tests/HeldCharacters.cpp` for a seated driver of
-each kind, and `server/tests/e2e/DriveCar.cpp`: a player on another machine walks
+Accepted by `mono.complexsims/suites/physics/tests/Vehicles.cpp` ("the same intent drives the same car
+whoever writes it"), `mono.complexsims/suites/physics/tests/HeldCharacters.cpp` for a seated driver of
+each kind, and `mono.server/tests/e2e/DriveCar.cpp`: a player on another machine walks
 to `DrivingRange`'s car, drives it with the keys that walk, turns it by stepping
 it on its own machine, is not believed when it claims the car is elsewhere, and is
 seen by a second player to fall limp from the pose it reported and get up.
@@ -1241,7 +1241,7 @@ undo and redo put back the joint and what it joins.
 
 ### Vehicles and ragdolls
 
-All in `physics/tests/{Vehicles,Ragdolls,HeldCharacters,OwnedState,OwnedStep,RigChecks}.cpp`.
+All in `mono.complexsims/suites/physics/tests/{Vehicles,Ragdolls,HeldCharacters,OwnedState,OwnedStep,RigChecks}.cpp`.
 
 - suspension settles under known chassis mass
 - steering, motor, and brake inputs are fixed-tick deterministic

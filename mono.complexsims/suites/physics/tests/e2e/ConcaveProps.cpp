@@ -6,7 +6,7 @@
 // the way it checks that nothing sinks or leaves, that everything sleeps, ten
 // quiet seconds, and that the caught balls go where their bowl is pushed.
 
-#include "../../../collision/tests/fixtures/ConcaveMeshes.hpp"
+#include "../../../../../mono.engine/collision/tests/fixtures/ConcaveMeshes.hpp"
 
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Name.hpp>

@@ -36,7 +36,7 @@ build  := ".cache/build/" + preset
 # list has existed: 722 violations across 49 files the first time it was asked.
 # A list that is a subset of what it claims to cover is worse than a shorter
 # claim, because `format-check ok` reads as "the tree is formatted".
-mono_sources := "mono.engine mono.client mono.server mono.studio mono.unified_tests mono.cdn mono.launcher mono.network mono.discord mono.tools mono.build"
+mono_sources := "mono.engine mono.complexsims/suites mono.client mono.server mono.studio mono.unified_tests mono.cdn mono.launcher mono.network mono.discord mono.tools mono.build"
 
 # Finding it is two problems, not one.
 #
@@ -384,6 +384,23 @@ test-pr *args: (test "--gpu-tests" "--slow" "skip" args)
 [group('test')]
 [doc("Run only the `[slow]` cases, GPU included.")]
 test-slow *args: (test "--gpu-tests" "--slow" "only" args)
+
+# Physics and deform suites without the rest of the engine.
+#
+#   just sims-test                        # both, without [slow] cases
+#   just sims-test deform "[tear]"        # one suite, any Catch2 filter
+#   just sims-test physics "[slow]"
+#
+# The `sims` preset configures the simulation modules and what they link, with
+# the engine's own solvers, optimised and with asserts on. No renderer, script
+# VM or program is configured or built. The suites are in
+# `mono.complexsims/suites`, and `just test` runs the same files.
+[group('test')]
+[doc("Build only the simulation modules and run the physics and deform suites.")]
+sims-test suites="physics deform" filter="~[slow]":
+    cmake --preset sims > /dev/null
+    cmake --build --preset sims --target sims
+    for suite in {{suites}}; do ./.cache/build/sims/tests/test_$suite "{{filter}}" || exit 1; done
 
 # What the runner would run, and why, without running anything.
 [group('test')]
@@ -798,7 +815,7 @@ shader-check: build
 check-one-node-graph:
     #!/usr/bin/env bash
     set -euo pipefail
-    roots="mono.build mono.cdn mono.client mono.discord mono.engine mono.launcher mono.network mono.server mono.studio mono.tools mono.unified_tests"
+    roots="mono.build mono.cdn mono.client mono.complexsims mono.discord mono.engine mono.launcher mono.network mono.server mono.studio mono.tools mono.unified_tests"
     found=$( { grep -rlE 'namespace[[:space:]]+(engine::)?ang[[:space:]]*\{' \
         --include='*.hpp' --include='*.cpp' $roots | grep -v '^mono\.engine/ang/' || true; \
         grep -rlE 'namespace[[:space:]]+(engine::)?nodegraph[[:space:]]*\{' \
@@ -2134,6 +2151,17 @@ bench *args:
 [group('bench')]
 [doc("Run every benchmark.")]
 bench-all *args: (bench "--all" args)
+
+#   just sims-bench deform --suite engine.deform.bench.cloth-solvers --samples 5
+#
+# The `bench` preset's flags for the simulation modules alone, so a solver change
+# is timed without configuring the client or Studio.
+[group('bench-physics')]
+[doc("Build only the simulation modules and run a physics or deform benchmark.")]
+sims-bench suite *args:
+    cmake --preset sims-bench > /dev/null
+    cmake --build --preset sims-bench --target bench_{{suite}}
+    ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
 
 #   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
 #

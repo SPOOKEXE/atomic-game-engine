@@ -266,7 +266,7 @@ namespace complexsims {
 	// Runs a scene to its end.
 	Summary Run(const Options &options);
 
-	// The engine's free sheet probe (deform/tests/ParticleSystem.cpp, `fling
+	// The engine's free sheet probe (mono.complexsims/suites/deform/tests/ParticleSystem.cpp, `fling
 	// probe: a ball thrown at a free sheet at each substep count`), straight on
 	// a ParticleSystem: 30 steps, then the momentum the ball and sheet carry
 	// (50 thrown) and their kinetic energy (250 thrown).

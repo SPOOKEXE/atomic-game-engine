@@ -3,8 +3,8 @@
 // presenting and writes nothing when not, rebuilds when an authored row
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
-#include "../src/StepCapture.hpp"
-#include "../src/StepProfile.hpp"
+#include "StepCapture.hpp"
+#include "StepProfile.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>

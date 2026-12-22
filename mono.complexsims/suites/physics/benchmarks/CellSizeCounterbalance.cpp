@@ -1,6 +1,6 @@
 // Paired stress-scene and floor ticks in both orders. Index diagnostics and exact
 // output comparisons run after each workload's owner frames.
-#include "../../spatial/tests/fixtures/GridDiagnostics.hpp"
+#include "../../../../mono.engine/spatial/tests/fixtures/GridDiagnostics.hpp"
 #include "../tests/fixtures/CellSizeParity.hpp"
 #include "../tests/fixtures/SteppingScene.hpp"
 #include "PipelineInternals.hpp"

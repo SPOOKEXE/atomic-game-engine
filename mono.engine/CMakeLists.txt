@@ -8,6 +8,20 @@
 # the layer order, for reading - CMake resolves the real graph from each
 # module's DEPS.
 
+# The `sims` presets configure the modules `deform` stands on and nothing else,
+# so work on physics and cloth never configures a renderer, a VM or a program.
+# `world`, `assets` and the graph modules are here because `scene`, `deform` and
+# `procedural` link them; mono_check_all_tiers stops the configure if one is
+# missing.
+if(MONO_SIMS_ONLY)
+	foreach(module IN ITEMS
+			core graphcore parallel wormhole testing ecs procedural ang world
+			collision spatial scene assets physics deform)
+		add_subdirectory(${module})
+	endforeach()
+	return()
+endif()
+
 add_subdirectory(core)      # L0 platform · L1 values      [shared]
 add_subdirectory(graphcore) # L2 bounded graph declarations [shared]
 add_subdirectory(parallel)  # L2 jobs and threads          [shared]

@@ -37,6 +37,10 @@ owning module's invariants before changing its code;
 
   Developer tools and their module guides.
 
+- @subpage docs_modules_other
+
+  Guides outside the current graph categories, preserved for discovery.
+
 
 @htmlonly
 </div>
@@ -361,6 +365,24 @@ Developer tools and their module guides.
 - @subpage md_mono_8tools_2docgen_2AGENTS "docgen"
 
   `mono.tools/docgen/`
+
+
+@htmlonly
+</div>
+@endhtmlonly
+
+
+@page docs_modules_other Other guides
+
+Guides outside the current graph categories, preserved for discovery.
+
+@htmlonly
+<div class="docs-directory docs-module-directory">
+@endhtmlonly
+
+- @subpage md_mono_8complexsims_2AGENTS "complexsims"
+
+  `mono.complexsims/`
 
 
 @htmlonly

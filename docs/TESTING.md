@@ -6,7 +6,10 @@ in [`RUNNING.md`](../RUNNING.md).
 ## Where a test goes
 
 Every `mono.X` folder and every engine module carries its own `tests/`. A test
-lives with the thing it tests and moves when that moves. `TEST_SUITE_ID` is
+lives with the thing it tests and moves when that moves. The one exception is
+`physics` and `deform`: their tests and benchmarks are in
+`mono.complexsims/suites`, so that `just sims-test` can build and run them
+without the rest of the engine. `TEST_SUITE_ID` is
 declared by hand; the file set the runner uses is derived from it.
 
 - **Unit** suites check one part. The default is one file for each public

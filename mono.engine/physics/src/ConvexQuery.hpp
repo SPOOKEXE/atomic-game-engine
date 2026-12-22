@@ -65,7 +65,7 @@ namespace engine::physics {
 	// **It was 128 and that was measurably too few.** The polytope reached it
 	// after a dozen rounds and the early return handed back a *seed* face as the
 	// answer: a normal at right angles to the true one, at a depth of nothing,
-	// with no failure anywhere. `tests/ConvexQuery.cpp` checks the general
+	// with no failure anywhere. `test_physics` checks the general
 	// answer against the exact box-box pair over a sweep of placements, which is
 	// what caught it.
 	inline constexpr size_t EPA_FACES = 512;
