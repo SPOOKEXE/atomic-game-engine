@@ -156,7 +156,7 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "shadow", "surface-capture", "shadow"));
 	CHECK(Joined(graph, layout, "shadow", "deferred-lighting", "shadow"));
 	CHECK(Joined(graph, layout, "surface-capture", "mirror-overlay", "mirror-views"));
-	CHECK(Joined(graph, layout, "gbuffer", "depth-linearise", "depth"));
+	CHECK(Joined(graph, layout, "foliage", "depth-linearise", "depth"));
 	CHECK(Joined(graph, layout, "fog", "mirror-overlay", "volume-lit"));
 	CHECK(Joined(graph, layout, "mirror-overlay", "transparent", "mirrored"));
 	CHECK(Joined(graph, layout, "transparent", "highlights", "display"));
@@ -168,7 +168,7 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "god-rays", "bloom", "god-rays"));
 	CHECK(Joined(graph, layout, "bloom", "tonemap", "bloom"));
 	CHECK(Joined(graph, layout, "tonemap", "adornments", "tonemapped"));
-	CHECK(Joined(graph, layout, "gbuffer", "adornments", "depth"));
+	CHECK(Joined(graph, layout, "foliage", "adornments", "depth"));
 	CHECK(Joined(graph, layout, "adornments", "present", "tonemapped"));
 	CHECK(Joined(graph, layout, "interface", "overlay", "interface-image"));
 	CHECK(Joined(graph, layout, "overlay", "output-image", "composed-image"));

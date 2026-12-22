@@ -1,0 +1,96 @@
+# Foliage
+
+A `FoliageField` holds plants by the thousand without an instance for each. Its
+plants are 32 bytes each, in batches the device culls and draws by itself, and
+they move with the world's wind.
+
+Two classes:
+
+- `FoliageSpecies` says how one kind of plant looks, moves and is placed. Its
+  properties are ordinary ones: meshes, distances, wind, cut-out, shadows.
+- `FoliageField` holds the plants. Each batch names its species by the species
+  instance's `Name`: a child of the field first, then one anywhere in the world.
+
+Plants do not collide, think or replicate one by one. Give a trunk somebody can
+walk into a part of its own.
+
+## Placing plants
+
+```luau
+local field = Instance.new("FoliageField")
+local pine = Instance.new("FoliageSpecies")
+pine.Name = "Pine"
+pine.MeshId = "trees/pine.amesh"
+pine.Lod1MeshId = "trees/pine-far.amesh"
+pine.Parent = field
+field.Parent = workspace
+
+local plants = buffer.create(32 * count)
+for index = 0, count - 1 do
+	local at = index * 32
+	buffer.writef32(plants, at, x[index])          -- metres in the field's frame
+	buffer.writef32(plants, at + 4, y[index])
+	buffer.writef32(plants, at + 8, z[index])
+	buffer.writef32(plants, at + 12, 1)            -- scale
+	buffer.writei16(plants, at + 22, 32767)        -- rotation x y z w, normalised
+	buffer.writeu32(plants, at + 24, 0xFFFFFFFF)   -- tint: red in the lowest byte
+	buffer.writeu16(plants, at + 28, 65535)        -- wind weight
+	buffer.writeu16(plants, at + 30, 0)            -- wind phase
+end
+field:AddPlants("Pine", plants)
+```
+
+`ErasePlants(position, radius, species?)`, `GetPlants(species?)` and
+`GetPlantCount()` do the rest. JavaScript has the same methods over an
+`ArrayBuffer`.
+
+From C++, `scene/foliage/FoliageField.hpp` has `MakeFoliageInstance`,
+`BatchFoliage`, `SetFoliageBatches`, `AddFoliage` and `EraseFoliage`.
+
+| Limit | Value |
+|---|---|
+| Plants in one batch | 16,384 |
+| Batches in one field | 2,048 |
+| Plants in one field | 1,048,576 |
+| Plants on the device at once | 8,388,608 |
+
+A batch is one culling box, so it should be small on the ground. `BatchFoliage`
+and `AddPlants` cut batches by 64 metre tiles.
+
+## Growing plants from a seed
+
+A field whose `Generator` names a registered function builds its plants from its
+own settings: `Seed`, `Size`, `Density` and where it stands. Register one with
+`scene::RegisterFoliageGenerator`.
+
+Such plants are neither saved nor sent. Every machine that draws the field builds
+its own, so a generator has to be a pure function of its request. A field with no
+generator is saved and replicated with its plants.
+
+A field builds when something collects its world to draw it, four fields a frame
+at most. A server that draws nothing builds nothing.
+
+## What is drawn
+
+Each frame the CPU tests the batches' boxes against the camera and the sun's two
+shadow maps. A compute pass then tests every plant of the ones that remain,
+picks its level by distance and files it, and one indirect draw a material
+follows. Nothing is read back.
+
+Levels start at the species' `Lod1Distance` and so on, for a plant of scale one.
+Zero derives them from the plant's size: 9, 24 and 60 times its longest side.
+A plant between two levels is drawn as both, each with the pixels the other
+leaves, so nothing pops.
+
+The wind is the weather's at the camera, or half of what drives the clouds in a
+world with no weather. It leans a plant by `WindStrength` metres at 10 m/s and
+shakes its leaves by `WindFlutter`. A plant's own wind weight scales both.
+
+## What is not there
+
+- Plants have no object, semantic or part identifiers in captured planes.
+- Mirrors and surface cameras' forward views leave plants out.
+- A mesh stored packed cannot be a plant.
+- Wind writes no motion vectors.
+- Plants cast shadows from the sun, not from local lights, and past about 512
+  metres from the camera they cast none.

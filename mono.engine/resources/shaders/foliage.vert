@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Plants of a `FoliageField` in the G-buffer.
+layout(location = 0) in vec3 inPosition;
+layout(location = 1) in vec3 inNormal;
+layout(location = 2) in vec2 inTexCoord;
+
+#include "foliage-common.glsl"
+#include "foliage-plant.glsl"
+
+layout(location = 0) out vec3 outNormal;
+layout(location = 1) out vec2 outTexCoord;
+layout(location = 2) flat out vec3 outTint;
+layout(location = 3) flat out uint outFade;
+
+void main() {
+	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
+	outNormal = vertex.Normal;
+	outTexCoord = inTexCoord;
+	outTint = vertex.Tint;
+	outFade = vertex.Fade;
+	gl_Position = frame.ViewProjection * vec4(vertex.World, 1.0);
+}

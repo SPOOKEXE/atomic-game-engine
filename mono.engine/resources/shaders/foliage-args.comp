@@ -1,0 +1,21 @@
+#version 450
+
+// Gives every draw of a bucket the count `foliage-cull.comp` filed there.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Buckets { uvec4 rows[]; } buckets;
+// A bucket, then the indices, first index and vertex offset to draw it with.
+layout(set = 0, binding = 1, std430) readonly buffer Draws { uvec4 rows[]; } draws;
+layout(set = 1, binding = 0, std430) writeonly buffer Arguments { uint words[]; } arguments;
+layout(set = 2, binding = 0) uniform Count { uvec4 Draws; } count;
+
+void main() {
+	uint row = gl_GlobalInvocationID.x;
+	if (row >= count.Draws.x) return;
+	uvec4 draw = draws.rows[row];
+	uvec4 bucket = buckets.rows[draw.x];
+	arguments.words[row * 5u] = draw.y;
+	arguments.words[row * 5u + 1u] = min(bucket.x, bucket.z);
+	arguments.words[row * 5u + 2u] = draw.z;
+	arguments.words[row * 5u + 3u] = draw.w;
+	arguments.words[row * 5u + 4u] = bucket.y;
+}

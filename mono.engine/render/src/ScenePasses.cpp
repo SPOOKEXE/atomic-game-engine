@@ -15,6 +15,7 @@
 #include "SsaoSettings.hpp"
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "weather/DomeCloudShadows.hpp"
@@ -1243,6 +1244,9 @@ namespace engine::render {
 	bool ViewRecording::OverpaintIdle(const graph::Node &node) {
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
+		static const core::Name FOLIAGE("foliage");
+		if (node.Kind == FOLIAGE)
+			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
 		if (!DrawsOverInput(node.Kind)) return false;
 		if (node.Kind == PASSES) {
 			const scene::PassStage stage = StageOf(node);

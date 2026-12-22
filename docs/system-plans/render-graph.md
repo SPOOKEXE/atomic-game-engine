@@ -80,7 +80,7 @@ the frame that was authored flat before:
 | `engine.weather` | world | weather-residency, weather-field, weather-summary, weather-shadow-map |
 | `engine.visibility` | view | camera, last-frame, entities, cull-frustum, order-draw, delta-upload, select-lod |
 | `engine.reflections` | view | surface-capture |
-| `engine.geometry` | view | gbuffer, depth-peel, depth-linearise (capture: depth-validity, camera-motion) |
+| `engine.geometry` | view | gbuffer, foliage, depth-peel, depth-linearise (capture: depth-validity, camera-motion) |
 | `engine.lighting` | view | ssao, ssao-upsample, deferred-lighting, screen-space-reflections, lighting-passes |
 | `engine.atmosphere` | view | sky, weather-integrate, weather-history, weather-reconstruct, fog |
 | `engine.translucency` | view | mirror-overlay, transparent, highlights, transparent-passes, wormholes |

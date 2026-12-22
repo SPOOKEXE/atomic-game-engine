@@ -598,6 +598,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"local-shadows",
 		"surface-capture",
 		"gbuffer",
+		"foliage",
 		"depth-peel",
 		"depth-linearise",
 		"ssao",
@@ -666,6 +667,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"local-shadows",
 		"surface-capture",
 		"gbuffer",
+		"foliage",
 		"depth-linearise",
 		"ssao",
 		"ssao-upsample",
@@ -717,6 +719,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"local-shadows",
 		"surface-capture",
 		"gbuffer",
+		"foliage",
 		"depth-linearise",
 		"ssao",
 		"ssao-upsample",
@@ -753,7 +756,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		CHECK(pass.Name == Name(expectedPasses[index]));
 		CHECK(pass.Name == node->Name);
 		CHECK(pass.Kind == node->Kind);
-		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 43 ? Band::PerView : Band::Final)));
+		CHECK(pass.Where == (index < 11 ? Band::Shared : (index < 44 ? Band::PerView : Band::Final)));
 		CHECK(pass.Elapsed == 0.0);
 		CHECK(pass.Wall == 0.0);
 	}
@@ -871,6 +874,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:delta-upload@graphics",
 		"concurrent:select-lod@compute:local-shadows@graphics",
 		"serial:surface-capture@graphics:gbuffer@graphics",
+		"serial:foliage@graphics",
 		"serial:depth-linearise@graphics",
 		"serial:ssao@graphics",
 		"serial:ssao-upsample@graphics",
@@ -905,13 +909,13 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-15:local-shadows:surface-capture:gbuffer:depth-linearise:ssao:ssao-upsample:"
+		"graphics:7-16:local-shadows:surface-capture:gbuffer:foliage:depth-linearise:ssao:ssao-upsample:"
 		"deferred-lighting:screen-space-reflections:lighting-passes:sky",
-		"compute:16-17:weather-integrate:weather-reconstruct",
-		"graphics:18-31:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"
+		"compute:17-18:weather-integrate:weather-reconstruct",
+		"graphics:19-32:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"
 		"dof:"
 		"god-rays:bloom:tonemap:adornments:present:interface:overlay",
-		"transfer:32-32:output-image",
+		"transfer:33-33:output-image",
 	};
 	const std::vector<PlannedCommandBuffer> replannedBuffers = PlanCommandBuffers(package.Schedule);
 	REQUIRE_FALSE(package.Buffers.empty());

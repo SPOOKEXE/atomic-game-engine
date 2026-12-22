@@ -180,6 +180,17 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   a scene row, copy into `SceneInstanceRows` as `OrderWorldRows` does, never
   write through the borrowed rows.
 
+## Foliage
+
+- Plants of a `FoliageField` are not draw instances. `CollectFoliage` hands the
+  view shared batches, `FoliageDevice` keeps them on the device by batch key, and
+  the `foliage` node and the two sun maps draw them.
+- The CPU sizes every bucket from the levels a batch's box can reach, so the cull
+  shader never overflows and nothing is read back. A new way for a plant to change
+  level has to widen that range too.
+- `FoliageDevice` holds one view's draws at a time: it is prepared and drawn
+  before the next view is prepared.
+
 ## Presentation cache
 
 - `PresentationDamageTracker` is the one invalidation boundary for the client and
