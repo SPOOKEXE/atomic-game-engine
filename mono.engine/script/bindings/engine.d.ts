@@ -2927,6 +2927,7 @@ declare interface BasePart extends PVInstance {
 	Lod1Distance: number;
 	Lod2Distance: number;
 	Lod3Distance: number;
+	MaskCellSize: number;
 	readonly Mass: number;
 	Material: Enum.Material;
 	MaterialInstance: Material | null;
@@ -2936,6 +2937,7 @@ declare interface BasePart extends PVInstance {
 	ResampleMode: Enum.ResamplerMode;
 	Size: Vector3;
 	SurfaceColor: Color3;
+	readonly SurfaceMaskNames: string;
 	SurfaceName: string;
 	Transparency: number;
 	Visible: boolean;
@@ -5320,7 +5322,9 @@ declare interface Terrain extends Instance {
 	ChunkResolution: number;
 	Enabled: boolean;
 	Generator: string;
+	MaskCellSize: number;
 	Seed: number;
+	readonly SurfaceMaskNames: string;
 	VerticalExtent: number;
 	ViewDistance: number;
 }

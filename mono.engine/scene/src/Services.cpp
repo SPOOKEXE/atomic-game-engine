@@ -17,6 +17,7 @@
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -1494,6 +1495,7 @@ namespace engine::scene {
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			RegisterLocalizationProperties(player);
+			RegisterSurfaceMaskProperties(Classes::Find(core::Name("BasePart")), terrain, workspace);
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 			RegisterVehicleClasses();
 			RegisterSeatClass();

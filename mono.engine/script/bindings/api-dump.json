@@ -361,6 +361,7 @@
 				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Mass","type":"number","writable":false,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Material","type":"Enum.Material","writable":true,"valueType":"Enum.Material","storage":"computed"},
 				{"kind":"property","name":"MaterialInstance","type":"Material?","writable":true,"valueType":"Material","storage":"structural"},
@@ -370,6 +371,7 @@
 				{"kind":"property","name":"ResampleMode","type":"Enum.ResamplerMode","writable":true,"valueType":"Enum.ResamplerMode","storage":"field"},
 				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"SurfaceColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"SurfaceMaskNames","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"SurfaceName","type":"string","writable":true,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Visible","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
@@ -3580,7 +3582,9 @@
 				{"kind":"property","name":"ChunkResolution","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Generator","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int64","storage":"field"},
+				{"kind":"property","name":"SurfaceMaskNames","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"VerticalExtent","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"computed"}
 			]

@@ -1,0 +1,616 @@
+// Painted surface masks: what a brush leaves is what a sample reads, whatever
+// the part's shape, size or place, and nothing a file or a peer sends can break
+// what the rest of the code relies on.
+
+#include "SurfaceMaskCodec.hpp"
+#include "SurfaceMaskGrid.hpp"
+
+#include <engine/core/Bytes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <string>
+
+TEST_SUITE_ID("engine.scene.surface-masks")
+
+using engine::core::ByteReader;
+using engine::core::ByteWriter;
+using engine::core::CFrame;
+using engine::core::Color3;
+using engine::core::Name;
+using engine::core::Ray;
+using engine::core::Vector3;
+using engine::ecs::Entity;
+using engine::ecs::NULL_ENTITY;
+using engine::ecs::Store;
+using namespace engine::scene;
+using Catch::Approx;
+
+namespace {
+	const Vector3 UP{0.0f, 1.0f, 0.0f};
+	const Name GRASS("surface_masks_test.Grass");
+	const Name ROCK("surface_masks_test.Rock");
+
+	Entity Block(Store &store, const Vector3 &size, const CFrame &frame = {}, Name mesh = {}) {
+		RegisterSceneClasses();
+		PartDesc desc;
+		desc.Size = size;
+		desc.Frame = frame;
+		desc.Mesh = mesh;
+		return MakePart(store, desc);
+	}
+
+	MaskBrush Brush(float radius, float strength = 1.0f, float hardness = 0.5f) {
+		MaskBrush brush;
+		brush.Mask = GRASS;
+		brush.Radius = radius;
+		brush.Strength = strength;
+		brush.Hardness = hardness;
+		return brush;
+	}
+
+	MaskEdit Press(Store &store, const MaskBrush &brush, const Vector3 &at, const Vector3 &normal = UP) {
+		const MaskStamp stamp{at, normal};
+		return PaintSurfaces(store, brush, {&stamp, 1});
+	}
+
+	// What the brush gives at a distance, as the header says it.
+	float Expected(const MaskBrush &brush, float distance) {
+		const float place = distance / brush.Radius;
+		if (place >= 1.0f) return 0.0f;
+		if (place <= brush.Hardness) return brush.Strength;
+		const float into = (place - brush.Hardness) / (1.0f - brush.Hardness);
+		return brush.Strength * (1.0f - into * into * (3.0f - 2.0f * into));
+	}
+
+	std::vector<std::byte> BytesOf(const SurfaceMasks &masks) {
+		ByteWriter writer;
+		detail::WriteSurfaceMasks(writer, masks, false);
+		return {writer.Bytes().begin(), writer.Bytes().end()};
+	}
+	std::vector<std::byte> PaintOf(const Store &store, Entity part) {
+		const SurfaceMasks *masks = store.Get<SurfaceMasks>(part);
+		return masks != nullptr ? BytesOf(*masks) : std::vector<std::byte>{};
+	}
+	bool Decodes(std::span<const std::byte> bytes) {
+		ByteReader reader(bytes);
+		SurfaceMasks masks;
+		return detail::ReadSurfaceMasks(reader, masks, false);
+	}
+
+	// A mesh of a hill, `cells` squares a side over `side` metres, on a part of
+	// exactly its own size.
+	Entity Hill(Store &store, int cells, float side, const CFrame &frame, float (*height)(float, float)) {
+		RegisterSceneClasses();
+		EditableMesh mesh;
+		const float step = side / static_cast<float>(cells);
+		for (int z = 0; z <= cells; z++)
+			for (int x = 0; x <= cells; x++) {
+				const float px = static_cast<float>(x) * step - side * 0.5f;
+				const float pz = static_cast<float>(z) * step - side * 0.5f;
+				mesh.Positions.push_back({px, height(px, pz), pz});
+			}
+		for (int z = 0; z < cells; z++)
+			for (int x = 0; x < cells; x++) {
+				const auto at = static_cast<uint32_t>(z * (cells + 1) + x);
+				const auto below = at + static_cast<uint32_t>(cells) + 1;
+				for (const uint32_t index : {at, below, at + 1, at + 1, below, below + 1})
+					mesh.Indices.push_back(index);
+			}
+		const Entity holder = store.CreateInstance(EditableMeshClass());
+		Vector3 low = mesh.Positions.front(), high = low;
+		for (const Vector3 &at : mesh.Positions) {
+			low = {std::min(low.X, at.X), std::min(low.Y, at.Y), std::min(low.Z, at.Z)};
+			high = {std::max(high.X, at.X), std::max(high.Y, at.Y), std::max(high.Z, at.Z)};
+		}
+		mesh.Revision = 1;
+		store.Set(holder, mesh);
+		return Block(store, high - low, frame, EditableMeshContentName(store, holder));
+	}
+	float Waves(float x, float z) {
+		return std::sin(x * 0.35f) * 2.5f + std::cos(z * 0.5f) * 1.5f;
+	}
+}
+
+TEST_CASE("a brush paints the side it faces and erasing takes it back", "[scene][surface-masks]") {
+	Store store("surface_masks.paint");
+	const Entity block = Block(store, {20.0f, 2.0f, 20.0f});
+	const MaskBrush brush = Brush(4.0f);
+	const MaskEdit edit = Press(store, brush, {0.0f, 1.0f, 0.0f});
+	CHECK(edit.Surfaces == 1);
+	CHECK(edit.Refused == 0);
+
+	// Interpolated between cells half a metre apart, so near and not exact.
+	for (float x = -6.0f; x <= 6.0f; x += 0.37f)
+		CHECK(
+			SampleSurfaceMask(store, block, GRASS, {x, 1.0f, 0.3f}, UP) ==
+			Approx(Expected(brush, std::hypot(x, 0.3f))).margin(0.05)
+		);
+	// The underside and a side are other surfaces.
+	CHECK(SampleSurfaceMask(store, block, GRASS, {0.0f, -1.0f, 0.0f}, -UP) == 0.0f);
+	CHECK(SampleSurfaceMask(store, block, GRASS, {10.0f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}) == 0.0f);
+	CHECK(SampleSurfaceMask(store, block, ROCK, {0.0f, 1.0f, 0.0f}, UP) == 0.0f);
+	// Without a normal the nearest side is asked.
+	CHECK(SampleSurfaceMask(store, block, GRASS, {0.0f, 1.4f, 0.0f}) == 1.0f);
+
+	// The area is the falloff's integral.
+	double area = 0.0;
+	for (float r = 0.005f; r < 4.0f; r += 0.01f)
+		area += 2.0 * std::numbers::pi * r * 0.01 * Expected(brush, r);
+	const MaskMeasure measure = MeasureSurfaceMask(store, block, GRASS);
+	CHECK(measure.Area == Approx(area).epsilon(0.02));
+	REQUIRE(measure.Bounds);
+	CHECK(measure.Bounds->Maximum.X == Approx(4.0f).margin(0.5));
+	CHECK(measure.Bounds->Minimum.Y == Approx(1.0f).margin(1e-3));
+
+	// The same press again changes nothing and moves no revision.
+	const uint64_t revision = store.Get<SurfaceMasks>(block)->Layers[0].Revision;
+	CHECK(Press(store, brush, {0.0f, 1.0f, 0.0f}).Surfaces == 0);
+	CHECK(store.Get<SurfaceMasks>(block)->Layers[0].Revision == revision);
+
+	MaskBrush eraser = Brush(1.0f, 1.0f, 1.0f);
+	eraser.Mode = MaskBrushMode::Erase;
+	CHECK(Press(store, eraser, {0.0f, 1.0f, 0.0f}).Surfaces == 1);
+	CHECK(SampleSurfaceMask(store, block, GRASS, {0.0f, 1.0f, 0.0f}, UP) == 0.0f);
+	CHECK(SampleSurfaceMask(store, block, GRASS, {1.9f, 1.0f, 0.0f}, UP) > 0.9f);
+	eraser.Radius = 30.0f;
+	CHECK(Press(store, eraser, {0.0f, 1.0f, 0.0f}).Surfaces == 1);
+	// The last of the paint takes the row with it.
+	CHECK(store.Get<SurfaceMasks>(block) == nullptr);
+	CHECK_FALSE(ClearSurface(store, block));
+}
+
+TEST_CASE("the order and the spacing of stamps change no byte", "[scene][surface-masks]") {
+	Store store("surface_masks.order");
+	const Entity one = Block(store, {30.0f, 1.0f, 30.0f});
+	const Entity other = Block(store, {30.0f, 1.0f, 30.0f}, CFrame(Vector3{0.0f, 50.0f, 0.0f}));
+	std::mt19937 random(7);
+	std::uniform_real_distribution<float> place(-14.0f, 14.0f);
+	std::vector<MaskStamp> stamps;
+	for (int stamp = 0; stamp < 200; stamp++)
+		stamps.push_back({{place(random), 0.5f, place(random)}, UP});
+	const MaskBrush brush = Brush(1.7f, 0.8f, 0.2f);
+	CHECK(PaintSurfaces(store, brush, stamps, {&one, 1}).Surfaces == 1);
+
+	std::ranges::shuffle(stamps, random);
+	for (MaskStamp &stamp : stamps) {
+		stamp.Position.Y += 50.0f;
+		(void)PaintSurfaces(store, brush, {&stamp, 1}, {&other, 1});
+	}
+	REQUIRE_FALSE(PaintOf(store, one).empty());
+	CHECK(PaintOf(store, one) == PaintOf(store, other));
+}
+
+TEST_CASE("the two sides of a thin wall are painted apart", "[scene][surface-masks]") {
+	Store store("surface_masks.wall");
+	const Entity wall = Block(store, {10.0f, 6.0f, 0.05f});
+	const Vector3 front{0.0f, 0.0f, 1.0f};
+	CHECK(Press(store, Brush(2.0f), {0.0f, 0.0f, 0.025f}, front).Surfaces == 1);
+	CHECK(SampleSurfaceMask(store, wall, GRASS, {0.2f, 0.2f, 0.025f}, front) == 1.0f);
+	CHECK(SampleSurfaceMask(store, wall, GRASS, {0.2f, 0.2f, -0.025f}, -front) == 0.0f);
+
+	MaskBrush both = Brush(2.0f);
+	both.AllSides = true;
+	CHECK(Press(store, both, {0.0f, 0.0f, 0.025f}, front).Surfaces == 1);
+	CHECK(SampleSurfaceMask(store, wall, GRASS, {0.2f, 0.2f, -0.025f}, -front) == 1.0f);
+}
+
+TEST_CASE("paint follows a turned part, stretches with it and is laid anew", "[scene][surface-masks]") {
+	Store store("surface_masks.follow");
+	const Entity block = Block(store, {12.0f, 2.0f, 12.0f});
+	CHECK(Press(store, Brush(2.0f, 1.0f, 1.0f), {3.0f, 1.0f, 0.0f}).Surfaces == 1);
+
+	const CFrame frame = CFrame(Vector3{100.0f, 40.0f, -7.0f}) * CFrame::Angles(0.4f, 1.1f, -0.7f);
+	store.Set(block, Transform{frame});
+	const auto ask = [&](const Vector3 &local) {
+		return SampleSurfaceMask(
+			store, block, GRASS, frame.PointToWorldSpace(local), frame.VectorToWorldSpace(UP)
+		);
+	};
+	CHECK(ask({3.0f, 1.0f, 0.0f}) == 1.0f);
+	CHECK(ask({-3.0f, 1.0f, 0.0f}) == 0.0f);
+
+	store.Set(block, Bounds{{12.0f, 1.0f, 6.0f}});
+	CHECK(ask({6.0f, 1.0f, 0.0f}) == 1.0f);
+	CHECK(ask({9.0f, 1.0f, 0.0f}) > 0.9f);
+	CHECK(ask({0.5f, 1.0f, 0.0f}) == 0.0f);
+	const float stretched = MeasureSurfaceMask(store, block, GRASS).Area;
+	CHECK(stretched == Approx(2.0 * std::numbers::pi * 4.0).epsilon(0.08));
+
+	// Painting elsewhere lays the cells anew at the new size, and what was there
+	// stays where it is.
+	const MaskStamp far{frame.PointToWorldSpace({-9.0f, 1.0f, 0.0f}), frame.VectorToWorldSpace(UP)};
+	CHECK(PaintSurfaces(store, Brush(1.0f), {&far, 1}).Surfaces == 1);
+	CHECK(store.Get<SurfaceMasks>(block)->PaintedSize == Vector3{24.0f, 2.0f, 12.0f});
+	CHECK(ask({6.0f, 1.0f, 0.0f}) == Approx(1.0f).margin(0.01));
+	CHECK(ask({0.5f, 1.0f, 0.0f}) == 0.0f);
+	CHECK(ask({-9.0f, 1.0f, 0.0f}) == Approx(1.0f).margin(0.01));
+
+	CHECK(SetMaskCellSize(store, block, 0.25f));
+	CHECK(store.Get<SurfaceMasks>(block)->CellSize == 0.25f);
+	CHECK(ask({6.0f, 1.0f, 0.0f}) == Approx(1.0f).margin(0.01));
+	CHECK_FALSE(SetMaskCellSize(store, block, 0.0f));
+	CHECK_FALSE(SetMaskCellSize(store, block, NAN));
+}
+
+TEST_CASE("paint on a hill reads back at every place a ray can find", "[scene][surface-masks]") {
+	Store store("surface_masks.hill");
+	const int cells = GENERATE(6, 40, 160);
+	CAPTURE(cells);
+	const Entity hill = Hill(store, cells, 40.0f, CFrame(Vector3{5.0f, 3.0f, -2.0f}), Waves);
+	const auto top = RaycastSurface(store, Ray{{5.0f, 50.0f, -2.0f}, -UP}, 100.0f);
+	REQUIRE(top);
+	CHECK(top->Surface == hill);
+	const MaskBrush brush = Brush(9.0f, 1.0f, 0.6f);
+	const MaskStamp stamp{top->Position, top->Normal};
+	CHECK(PaintSurfaces(store, brush, {&stamp, 1}).Surfaces == 1);
+
+	std::mt19937 random(11);
+	std::uniform_real_distribution<float> place(-11.0f, 11.0f);
+	float worst = 0.0f;
+	for (int sample = 0; sample < 2000; sample++) {
+		const Vector3 above{5.0f + place(random), 50.0f, -2.0f + place(random)};
+		const auto hit = RaycastSurface(store, Ray{above, -UP}, 100.0f, hill);
+		REQUIRE(hit);
+		const float expected = Expected(brush, (hit->Position - top->Position).Magnitude());
+		const float read = SampleSurfaceMask(store, hill, GRASS, hit->Position, hit->Normal);
+		worst = std::max(worst, std::abs(read - expected));
+	}
+	CHECK(worst < 0.08f);
+}
+
+TEST_CASE("filling, clearing and forgetting masks", "[scene][surface-masks]") {
+	Store store("surface_masks.fill");
+	const Entity block = Block(store, {8.0f, 2.0f, 6.0f});
+	CHECK(FillSurface(store, block, GRASS, 1.0f, UP).Surfaces == 1);
+	CHECK(MeasureSurfaceMask(store, block, GRASS).Area == Approx(48.0f).epsilon(1e-3));
+	CHECK(FillSurface(store, block, ROCK, 0.5f).Surfaces == 1);
+	CHECK(MeasureSurfaceMask(store, block, ROCK).Area == Approx(152.0f * 0.5f).epsilon(0.01));
+	CHECK(PaintedSurfaces(store, GRASS) == std::vector<Entity>{block});
+	CHECK(NamedSurfaceMasks(store) == std::vector<Name>{GRASS, ROCK});
+
+	const Color3 named = SurfaceMaskColour(store, GRASS);
+	CHECK(SetSurfaceMaskColour(store, GRASS, {1.0f, 0.0f, 0.0f}));
+	CHECK(SurfaceMaskColour(store, GRASS) == Color3{1.0f, 0.0f, 0.0f});
+	CHECK(ClearSurface(store, block, GRASS));
+	CHECK(PaintedSurfaces(store, GRASS).empty());
+	CHECK(ForgetSurfaceMask(store, ROCK) == 1);
+	CHECK(ForgetSurfaceMask(store, GRASS) == 0);
+	CHECK(NamedSurfaceMasks(store).empty());
+	CHECK(SurfaceMaskColour(store, GRASS) == named);
+
+	// Refused whole: a part far past what one instance holds.
+	const Entity vast = Block(store, {60000.0f, 1.0f, 60000.0f}, CFrame(Vector3{0.0f, -50.0f, 0.0f}));
+	CHECK(FillSurface(store, vast, GRASS).Refused == 1);
+	CHECK(store.Get<SurfaceMasks>(vast) == nullptr);
+	const Entity ghost = store.Create();
+	CHECK_FALSE(CanWearMasks(store, ghost));
+	CHECK(FillSurface(store, ghost, GRASS).Surfaces == 0);
+	CHECK(Press(store, Brush(NAN), {0.0f, 1.0f, 0.0f}).Surfaces == 0);
+	CHECK(Press(store, Brush(1.0f), {NAN, 1.0f, 0.0f}).Surfaces == 0);
+	CHECK_FALSE(RegisterSurfaceMask(store, Name(std::string(200, 'x'))));
+}
+
+TEST_CASE("the bytes of paint round trip and hostile ones are refused", "[scene][surface-masks]") {
+	Store store("surface_masks.codec");
+	const Entity block = Block(store, {30.0f, 2.0f, 30.0f});
+	(void)Press(store, Brush(6.0f), {2.0f, 1.0f, 3.0f});
+	(void)FillSurface(store, block, ROCK, 0.25f);
+	const std::vector<std::byte> good = PaintOf(store, block);
+	{
+		ByteReader reader(good);
+		SurfaceMasks back;
+		REQUIRE(detail::ReadSurfaceMasks(reader, back, false));
+		CHECK(reader.Remaining() == 0);
+		CHECK(BytesOf(back) == good);
+	}
+	// Cut anywhere, it is refused.
+	for (size_t length = 0; length < good.size(); length++)
+		CHECK_FALSE(Decodes(std::span(good).first(length)));
+
+	// Whatever a flipped byte still decodes to is paint a writer makes.
+	std::mt19937 random(3);
+	size_t accepted = 0;
+	for (int round = 0; round < 20000; round++) {
+		std::vector<std::byte> bad = good;
+		for (uint32_t flips = random() % 3 + 1; flips > 0; flips--)
+			bad[random() % bad.size()] = static_cast<std::byte>(random());
+		ByteReader reader(bad);
+		SurfaceMasks masks;
+		if (!detail::ReadSurfaceMasks(reader, masks, false)) {
+			CHECK(masks.Layers.empty());
+			continue;
+		}
+		accepted++;
+		const std::vector<std::byte> again = BytesOf(masks);
+		REQUIRE(std::ranges::equal(again, std::span(bad).first(bad.size() - reader.Remaining())));
+	}
+	CHECK(accepted > 0);
+
+	SurfaceMasks masks;
+	masks.Layers.push_back({GRASS, 0, {*detail::TileKey(2, 0, 0, 0)}, {MaskTile{}}});
+	masks.Layers[0].Tiles[0].Weights[5] = 9;
+	CHECK(Decodes(BytesOf(masks)));
+	const auto refused = [&](auto &&spoil) {
+		SurfaceMasks spoilt = masks;
+		spoil(spoilt);
+		return !Decodes(BytesOf(spoilt));
+	};
+	CHECK(refused([](SurfaceMasks &at) { at.CellSize = 0.0f; }));
+	CHECK(refused([](SurfaceMasks &at) { at.CellSize = NAN; }));
+	CHECK(refused([](SurfaceMasks &at) { at.PaintedSize.Y = INFINITY; }));
+	CHECK(refused([](SurfaceMasks &at) { at.Layers.push_back(at.Layers[0]); }));
+	CHECK(refused([](SurfaceMasks &at) { at.Layers[0].Keys[0] = ~uint64_t{0}; }));
+	CHECK(refused([](SurfaceMasks &at) {
+		at.Layers[0].Keys.push_back(at.Layers[0].Keys[0]);
+		at.Layers[0].Tiles.push_back(at.Layers[0].Tiles[0]);
+	}));
+	CHECK(refused([](SurfaceMasks &at) { at.Layers[0].Tiles[0] = {}; }));
+	CHECK(refused([](SurfaceMasks &at) { at.Layers[0] = {GRASS, 0, {}, {}}; }));
+}
+
+TEST_CASE("changes name the mask and the instance once each", "[scene][surface-masks]") {
+	Store store("surface_masks.changes");
+	InstallServices(store);
+	const Entity workspace = WorkspaceOf(store);
+	const Entity block = Block(store, {10.0f, 2.0f, 10.0f});
+	store.SetParent(block, workspace);
+	(void)Press(store, Brush(2.0f), {0.0f, 1.0f, 0.0f});
+	MaskCursor all;
+	CHECK(TakeMaskChanges(store, all).size() == 1);
+	MaskCursor cursor = FirstMaskChange(store);
+	CHECK(TakeMaskChanges(store, cursor).empty());
+
+	(void)FillSurface(store, block, ROCK);
+	(void)FillSurface(store, block, ROCK, 1.0f);
+	auto changes = TakeMaskChanges(store, cursor);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Mask == ROCK);
+	CHECK(changes[0].Surface == block);
+
+	CHECK(ClearSurface(store, block, GRASS));
+	changes = TakeMaskChanges(store, cursor);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Mask == GRASS);
+	CHECK(changes[0].Surface == block);
+
+	store.SetParent(block, NULL_ENTITY);
+	changes = TakeMaskChanges(store, cursor);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Mask == ROCK);
+	CHECK(changes[0].Surface == NULL_ENTITY);
+	CHECK(PaintedSurfaces(store, ROCK).empty());
+	store.SetParent(block, workspace);
+	CHECK(TakeMaskChanges(store, cursor).size() == 1);
+	store.Destroy(block);
+	changes = TakeMaskChanges(store, cursor);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Surface == NULL_ENTITY);
+	CHECK(TakeMaskChanges(store, cursor).empty());
+}
+
+TEST_CASE("terrain chunks are painted on the terrain and outlive a rebuild", "[scene][surface-masks]") {
+	RegisterSceneClasses();
+	Store store("surface_masks.terrain");
+	Terrain &recipe = TerrainOf(store);
+	recipe.Seed = 7;
+	recipe.Generator = Name("Hills");
+	recipe.ChunkExtent = 64.0f;
+	recipe.ChunkResolution = 16;
+	recipe.VerticalExtent = 20.0f;
+	recipe.ViewDistance = 80.0f;
+	recipe.Enabled = true;
+	const Entity eye = store.Create();
+	store.Set(eye, Transform{});
+	store.SetResource(ActiveCamera{eye});
+	REQUIRE(StreamTerrain(store, 1000) > 0);
+
+	// On the corner of four chunks.
+	const auto top = RaycastSurface(store, Ray{{0.01f, 200.0f, 0.01f}, -UP}, 400.0f);
+	REQUIRE(top);
+	const Entity terrain = MaskHolderOf(store, top->Surface);
+	CHECK(terrain != top->Surface);
+	const MaskStamp stamp{top->Position, top->Normal};
+	CHECK(PaintSurfaces(store, Brush(6.0f, 1.0f, 0.9f), {&stamp, 1}).Surfaces == 1);
+	CHECK(store.Get<SurfaceMasks>(top->Surface) == nullptr);
+	REQUIRE(store.Get<SurfaceMasks>(terrain) != nullptr);
+	CHECK(PaintedSurfaces(store, GRASS) == std::vector<Entity>{terrain});
+	const auto read = [&](float x, float z) {
+		const auto hit = RaycastSurface(store, Ray{{x, 200.0f, z}, -UP}, 400.0f);
+		return hit ? SampleSurfaceMask(store, hit->Surface, GRASS, hit->Position, hit->Normal) : -1.0f;
+	};
+	const auto check = [&] {
+		for (const float x : {-2.0f, 2.0f})
+			for (const float z : {-2.0f, 2.0f})
+				CHECK(read(x, z) == Approx(1.0f).margin(0.01));
+		CHECK(read(12.0f, 0.5f) == 0.0f);
+	};
+	check();
+	const std::vector<std::byte> paint = PaintOf(store, terrain);
+	TerrainOf(store).Enabled = false;
+	(void)StreamTerrain(store, 1000);
+	TerrainOf(store).Enabled = true;
+	(void)StreamTerrain(store, 1000);
+	CHECK(PaintOf(store, terrain) == paint);
+	check();
+}
+
+TEST_CASE("the boxes of changed tiles hold every place whose weight changed", "[scene][surface-masks]") {
+	Store store("surface_masks.tiles");
+	const CFrame frame = CFrame(Vector3{60.0f, 8.0f, -20.0f}) * CFrame::Angles(0.5f, 0.8f, -0.3f);
+	const Entity hill = Hill(store, 40, 40.0f, CFrame(), Waves);
+	(void)Press(store, Brush(5.0f), {8.0f, Waves(8.0f, 0.0f), 0.0f});
+	const SurfaceMasks *held = store.Get<SurfaceMasks>(hill);
+	REQUIRE(held != nullptr);
+	const SurfaceMasks first = *held;
+
+	// Weights over the hill, by place in the hill's own space, wherever it is.
+	const float middle = store.Get<Bounds>(hill)->HalfExtent.Y;
+	struct Read {
+		Vector3 Place;
+		float Weight;
+	};
+	const auto weights = [&] {
+		std::vector<Read> reads;
+		const CFrame at = store.Get<Transform>(hill)->Frame;
+		for (float x = -18.0f; x <= 18.0f; x += 0.31f)
+			for (float z = -18.0f; z <= 18.0f; z += 0.43f) {
+				const Ray down{at.PointToWorldSpace({x, middle + 5.0f, z}), at.VectorToWorldSpace(-UP)};
+				const auto hit = RaycastSurface(store, down, 100.0f, hill);
+				if (hit)
+					reads.push_back(
+						{hit->Position, SampleSurfaceMask(store, hill, GRASS, hit->Position, hit->Normal)}
+					);
+			}
+		return reads;
+	};
+	// The boxes of every tile that differs between two copies, asked of the
+	// copy that has it.
+	const auto boxes = [&](const SurfaceMasks &before, const SurfaceMasks &after) {
+		std::vector<engine::core::AABB> found;
+		const auto differing = [&](const SurfaceMasks &one, const SurfaceMasks &other) {
+			const SurfaceMaskLayer *layer = one.Find(GRASS), *against = other.Find(GRASS);
+			for (size_t at = 0; layer != nullptr && at < layer->Keys.size(); at++) {
+				if (against != nullptr) {
+					const auto same = std::ranges::lower_bound(against->Keys, layer->Keys[at]);
+					if (same != against->Keys.end() && *same == layer->Keys[at] &&
+						against->Tiles[static_cast<size_t>(same - against->Keys.begin())] == layer->Tiles[at])
+						continue;
+				}
+				const auto box = MaskTileBounds(store, hill, one, layer->Keys[at]);
+				REQUIRE(box);
+				found.push_back(*box);
+			}
+		};
+		differing(before, after);
+		differing(after, before);
+		return found;
+	};
+	const auto covered = [&](const std::vector<Read> &before, const std::vector<engine::core::AABB> &found) {
+		const std::vector<Read> after = weights();
+		REQUIRE(after.size() == before.size());
+		size_t changed = 0, missed = 0;
+		for (size_t at = 0; at < after.size(); at++) {
+			if (after[at].Weight == before[at].Weight) continue;
+			changed++;
+			missed += std::ranges::none_of(found, [&](const engine::core::AABB &box) {
+				return (box.ClosestPoint(after[at].Place) - after[at].Place).Magnitude() < 1e-3f;
+			});
+		}
+		CHECK(changed > 100);
+		CHECK(missed == 0);
+	};
+
+	for (const CFrame &at : {CFrame(), frame}) {
+		store.Set(hill, Transform{at});
+		const SurfaceMasks before = *store.Get<SurfaceMasks>(hill);
+		const std::vector<Read> was = weights();
+		const Vector3 place = at.PointToWorldSpace({-6.0f, Waves(-6.0f, 4.0f), 4.0f});
+		MaskBrush brush = Brush(3.0f);
+		brush.AllSides = true;
+		REQUIRE(Press(store, brush, place, {}).Surfaces == 1);
+		covered(was, boxes(before, *store.Get<SurfaceMasks>(hill)));
+
+		// All of it erased: the row is gone and the kept copy still says where.
+		const SurfaceMasks full = *store.Get<SurfaceMasks>(hill);
+		const std::vector<Read> painted = weights();
+		REQUIRE(ClearSurface(store, hill, GRASS));
+		covered(painted, boxes(full, SurfaceMasks{}));
+		store.Set(hill, first);
+	}
+
+	const uint64_t key = first.Layers[0].Keys[0];
+	CHECK_FALSE(MaskTileBounds(store, hill, first, ~uint64_t{0}));
+	CHECK_FALSE(MaskTileBounds(store, store.Create(), first, key));
+	SurfaceMasks flat = first;
+	flat.PaintedSize.X = 0.0f;
+	CHECK_FALSE(MaskTileBounds(store, hill, flat, key));
+	store.Destroy(hill);
+	CHECK_FALSE(MaskTileBounds(store, hill, first, key));
+}
+
+TEST_CASE("the saved text carries paint, its removal and its colours", "[scene][surface-masks]") {
+	RegisterSceneClasses();
+	Store store("surface_masks.properties");
+	InstallServices(store);
+	const Entity block = Block(store, {20.0f, 2.0f, 20.0f});
+	store.SetParent(block, WorkspaceOf(store));
+	const Name paint("SurfaceMasks"), names("SurfaceMaskNames"), size("MaskCellSize"),
+		colours("SurfaceMaskColors");
+	const auto text = [](const Store &from, Entity instance, const Name &property) {
+		std::string value = "unread";
+		CHECK(from.GetProperty(instance, property, &value, sizeof(value)));
+		return value;
+	};
+	const auto put = [](Store &into, Entity instance, const Name &property, const std::string &value) {
+		return into.SetProperty(instance, property, &value, sizeof(value));
+	};
+	const std::string bare = text(store, block, paint);
+	CHECK(bare.empty());
+
+	REQUIRE(SetMaskCellSize(store, block, 0.25f));
+	(void)Press(store, Brush(3.0f), {1.0f, 1.0f, 2.0f});
+	const std::string one = text(store, block, paint);
+	const std::vector<std::byte> first = PaintOf(store, block);
+	(void)FillSurface(store, block, ROCK, 0.5f, UP);
+	const std::string two = text(store, block, paint);
+	CHECK(text(store, block, names) == "surface_masks_test.Grass, surface_masks_test.Rock");
+	CHECK(SetSurfaceMaskColour(store, ROCK, {0.25f, 0.5f, 0.75f}));
+
+	// What an undo record does: the text before goes back, then the text after.
+	// Only the mask that differs is reported.
+	MaskCursor cursor = FirstMaskChange(store);
+	REQUIRE(put(store, block, paint, one));
+	CHECK(PaintOf(store, block) == first);
+	auto changes = TakeMaskChanges(store, cursor);
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].Mask == ROCK);
+	REQUIRE(put(store, block, paint, two));
+	CHECK(text(store, block, paint) == two);
+	REQUIRE(put(store, block, paint, bare));
+	CHECK(store.Get<SurfaceMasks>(block) == nullptr);
+	REQUIRE(put(store, block, paint, two));
+
+	const Entity copy = store.CloneInstance(block);
+	CHECK(PaintOf(store, copy) == PaintOf(store, block));
+	(void)ClearSurface(store, copy, ROCK);
+	CHECK(text(store, block, paint) == two);
+
+	// Another world opening the file.
+	Store other("surface_masks.opened");
+	InstallServices(other);
+	const Entity opened = Block(other, {20.0f, 2.0f, 20.0f});
+	REQUIRE(put(other, WorkspaceOf(other), colours, text(store, WorkspaceOf(store), colours)));
+	REQUIRE(put(other, opened, paint, two));
+	CHECK(PaintOf(other, opened) == PaintOf(store, block));
+	CHECK(SurfaceMaskColour(other, ROCK) == Color3{0.25f, 0.5f, 0.75f});
+	CHECK(text(other, opened, paint) == two);
+	float cell = 0.0f;
+	CHECK(other.GetProperty(opened, size, &cell, sizeof(cell)));
+	CHECK(cell == 0.25f);
+
+	for (const std::string &bad :
+		 {std::string("nonsense"), two.substr(0, two.size() / 2), std::string("surface-masks:AAAA")})
+		CHECK_FALSE(put(other, opened, paint, bad));
+	CHECK(text(other, opened, paint) == two);
+	CHECK_FALSE(put(other, opened, names, std::string("Mine")));
+}

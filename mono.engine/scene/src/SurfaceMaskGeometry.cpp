@@ -1,0 +1,337 @@
+// Where a part's drawn triangles are, for painting and scattering on them.
+//
+// The drawn mesh and not the collider: a wedge collides as a box, and paint
+// belongs where it can be seen. A mesh is placed as the renderer places it, its
+// own box fitted to the part's size.
+
+#include "SurfaceMaskGrid.hpp"
+
+#include <engine/core/math/Raycast.hpp>
+#include <engine/core/math/Triangles.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <algorithm>
+
+namespace engine::scene {
+	namespace detail {
+		namespace {
+			// The least size a side is drawn at, so a flat mesh divides by something.
+			constexpr float THINNEST = 1e-4f;
+
+			// The cube a part without a mesh is drawn as, one metre a side. Also
+			// what stands for a built-in shape in a world nobody gave shapes.
+			const collision::TriangleMesh &UnitCube() {
+				static const collision::TriangleMesh CUBE = [] {
+					std::array<core::Vector3, 8> corners;
+					for (size_t corner = 0; corner < corners.size(); corner++)
+						corners[corner] = {
+							(corner & 1) != 0 ? 0.5f : -0.5f,
+							(corner & 2) != 0 ? 0.5f : -0.5f,
+							(corner & 4) != 0 ? 0.5f : -0.5f
+						};
+					constexpr std::array<uint32_t, 36> INDICES{
+						0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4,
+						2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6,
+					};
+					return collision::BuildTriangleMesh(corners, INDICES);
+				}();
+				return CUBE;
+			}
+
+			core::AABB BoxAround(const core::math::Triangle &triangle) {
+				core::AABB box{triangle.A, triangle.A};
+				box = box.Union({triangle.B, triangle.B});
+				return box.Union({triangle.C, triangle.C});
+			}
+
+			// The box a script's mesh is fitted by: the one it names, else the one
+			// around every vertex, used or not, as the uploader measures it.
+			core::AABB FitOf(const EditableMesh &mesh, const EditableMeshFit *fit) {
+				if (fit != nullptr) return {fit->Minimum, fit->Maximum};
+				core::AABB box{mesh.Positions.front(), mesh.Positions.front()};
+				for (const core::Vector3 &position : mesh.Positions)
+					box = box.Union({position, position});
+				return box;
+			}
+		}
+
+		size_t PlacedSurface::TriangleCount() const {
+			return Shape != nullptr ? Shape->TriangleCount() : Mesh->Indices.size() / 3;
+		}
+
+		core::math::Triangle PlacedSurface::TriangleAt(size_t triangle) const {
+			core::math::Triangle corners;
+			if (Shape != nullptr) {
+				corners = Shape->TriangleAt(triangle);
+			} else {
+				const std::vector<core::Vector3> &positions = Mesh->Positions;
+				const auto corner = [&](size_t at) {
+					const uint32_t index = Mesh->Indices[triangle * 3 + at];
+					return index < positions.size() ? positions[index] : core::Vector3{};
+				};
+				corners = {corner(0), corner(1), corner(2)};
+			}
+			corners.A = (corners.A - Centre) * Stretch;
+			corners.B = (corners.B - Centre) * Stretch;
+			corners.C = (corners.C - Centre) * Stretch;
+			return corners;
+		}
+
+		core::AABB PlacedSurface::WorldBounds() const {
+			return core::OrientedBoxBounds(Frame, Size * 0.5f);
+		}
+
+		void PlacedSurface::TrianglesIn(const core::AABB &local, std::vector<uint32_t> &out) const {
+			out.clear();
+			const size_t count = TriangleCount();
+			if (Shape != nullptr) {
+				const core::AABB box{local.Minimum / Stretch + Centre, local.Maximum / Stretch + Centre};
+				// Room for a brush's worth first. A full buffer can have been too small.
+				for (size_t room = std::min<size_t>(count, 256);; room = std::min(count, room * 8)) {
+					out.resize(room);
+					const size_t found = collision::OverlapTriangles(*Shape, box, out);
+					if (found < room || room == count) {
+						out.resize(found);
+						return;
+					}
+				}
+			}
+			for (size_t triangle = 0; triangle < count; triangle++)
+				if (BoxAround(TriangleAt(triangle)).Overlaps(local))
+					out.push_back(static_cast<uint32_t>(triangle));
+		}
+
+		void PlacedSurface::IndexTriangles() {
+			if (Shape != nullptr) return;
+			Built = std::make_shared<const collision::TriangleMesh>(
+				collision::BuildTriangleMesh(Mesh->Positions, Mesh->Indices)
+			);
+			Shape = Built.get();
+		}
+
+		std::optional<PlacedSurface> PlaceSurface(const ecs::Store &store, ecs::Entity surface) {
+			const Transform *transform = store.Get<Transform>(surface);
+			const Bounds *bounds = store.Get<Bounds>(surface);
+			const Visual *visual = store.Get<Visual>(surface);
+			if (transform == nullptr || bounds == nullptr || visual == nullptr) return std::nullopt;
+
+			PlacedSurface placed;
+			placed.Surface = surface;
+			placed.Holder = MaskHolderOf(store, surface);
+			placed.Frame = transform->Frame;
+			placed.Size = {
+				std::max(bounds->HalfExtent.X * 2.0f, THINNEST),
+				std::max(bounds->HalfExtent.Y * 2.0f, THINNEST),
+				std::max(bounds->HalfExtent.Z * 2.0f, THINNEST)
+			};
+
+			core::AABB fit;
+			uint64_t instance = 0;
+			if (visual->Mesh.IsValid()) {
+				// A mesh a script made is measured from its own arrays, because its
+				// baked shape leaves out the vertices no triangle uses.
+				const EditableMesh *mesh = nullptr;
+				if (EditableMeshInstanceOf(visual->Mesh, instance) && store.Alive(ecs::Entity{instance}))
+					mesh = store.Get<EditableMesh>(ecs::Entity{instance});
+				if (mesh != nullptr) {
+					if (mesh->Positions.empty() || mesh->Indices.size() < 3) return std::nullopt;
+					fit = FitOf(*mesh, store.Get<EditableMeshFit>(ecs::Entity{instance}));
+				}
+				const CollisionShapes *shapes = CollisionShapesOf(store);
+				placed.Shape = shapes != nullptr ? shapes->FindMesh(visual->Mesh) : nullptr;
+				// A mesh too large for one collider is baked empty, and one edited
+				// this tick is baked at the next step.
+				const EditableMeshCollision *ledger = store.Resource<EditableMeshCollision>();
+				const bool current = mesh == nullptr || [&] {
+					if (ledger == nullptr) return false;
+					const auto row = std::ranges::lower_bound(
+						ledger->Rows, instance, {}, &EditableMeshCollision::Baked::Instance
+					);
+					return row != ledger->Rows.end() && row->Instance == instance &&
+						   row->Revision == mesh->Revision;
+				}();
+				if (placed.Shape != nullptr && (placed.Shape->Indices.empty() || !current))
+					placed.Shape = nullptr;
+				if (placed.Shape != nullptr && mesh == nullptr) fit = placed.Shape->Bounds;
+				if (placed.Shape == nullptr) placed.Mesh = mesh;
+			}
+			if (placed.Shape == nullptr && placed.Mesh == nullptr) {
+				placed.Shape = &UnitCube();
+				fit = placed.Shape->Bounds;
+			}
+
+			placed.Centre = fit.Centre();
+			const core::Vector3 across = fit.Size();
+			placed.Stretch = {
+				placed.Size.X / std::max(across.X, THINNEST),
+				placed.Size.Y / std::max(across.Y, THINNEST),
+				placed.Size.Z / std::max(across.Z, THINNEST)
+			};
+			return placed;
+		}
+
+		void SurfacesOf(const ecs::Store &store, ecs::Entity holder, std::vector<ecs::Entity> &out) {
+			out.clear();
+			if (store.Get<Terrain>(holder) == nullptr) {
+				out.push_back(holder);
+				return;
+			}
+			// The walk hands out const rows only.
+			const_cast<ecs::Store &>(store).Each<const TerrainChunk>(
+				[&](ecs::Entity chunk, const TerrainChunk &) { out.push_back(chunk); }
+			);
+			std::ranges::sort(out, {}, &ecs::Entity::Id);
+		}
+
+		MaskSpace SpaceOf(const ecs::Store &store, const PlacedSurface &surface, const SurfaceMasks &masks) {
+			MaskSpace space;
+			space.Cell = masks.CellSize;
+			if (surface.Holder != surface.Surface) {
+				const world::WorldPoint zero = world::WorldPointOf(store, core::Vector3{});
+				space.World = true;
+				space.Frame = surface.Frame;
+				space.Origin = {zero.X, zero.Y, zero.Z};
+				return space;
+			}
+			space.Scale = masks.PaintedSize / surface.Size;
+			return space;
+		}
+
+		core::AABB LocalBox(const core::CFrame &frame, const core::AABB &world) {
+			const core::CFrame turned = frame.Inverse();
+			return core::OrientedBoxBounds(
+				core::CFrame(turned.PointToWorldSpace(world.Centre()), turned.Rotation()), world.Size() * 0.5f
+			);
+		}
+
+		bool InWorkspace(const ecs::Store &store, ecs::Entity instance) {
+			const ecs::Entity workspace = WorkspaceOf(store);
+			if (workspace == ecs::NULL_ENTITY) return true;
+			for (ecs::Entity at = store.ParentOf(instance); at != ecs::NULL_ENTITY; at = store.ParentOf(at))
+				if (at == workspace) return true;
+			return false;
+		}
+	}
+
+	bool CanWearMasks(const ecs::Store &store, ecs::Entity instance) {
+		if (!store.Alive(instance)) return false;
+		if (store.Get<Terrain>(instance) != nullptr) return true;
+		return store.Get<TerrainChunk>(instance) == nullptr && store.Get<Transform>(instance) != nullptr &&
+			   store.Get<Bounds>(instance) != nullptr && store.Get<Visual>(instance) != nullptr;
+	}
+
+	ecs::Entity MaskHolderOf(const ecs::Store &store, ecs::Entity surface) {
+		if (store.Get<TerrainChunk>(surface) == nullptr) return surface;
+		const ecs::Entity terrain = store.ParentOf(surface);
+		return terrain != ecs::NULL_ENTITY && store.Get<Terrain>(terrain) != nullptr ? terrain : surface;
+	}
+
+	namespace {
+		// The first outward triangle a ray meets on one part, nearer than `reach`.
+		std::optional<SurfaceHit>
+		MeetSurface(const detail::PlacedSurface &placed, const core::Ray &ray, float reach) {
+			const core::Ray local{
+				placed.Frame.PointToObjectSpace(ray.Origin), placed.Frame.VectorToObjectSpace(ray.Direction)
+			};
+			const core::Vector3 half = placed.Size * 0.5f;
+			const auto window = core::math::raycast::BoxWindow(local, core::AABB{half * -1.0f, half}, reach);
+			if (!window.Touched) return std::nullopt;
+
+			// Triangles near the stretch of the ray inside the part's box.
+			const core::Vector3 from = local.PointAt(window.Entry),
+								to = local.PointAt(std::min(window.Exit, reach));
+			std::vector<uint32_t> triangles;
+			placed.TrianglesIn(core::AABB{from, from}.Union({to, to}), triangles);
+			SurfaceHit nearest;
+			nearest.Distance = reach;
+			bool met = false;
+			for (const uint32_t triangle : triangles) {
+				const core::math::Triangle corners = placed.TriangleAt(triangle);
+				const auto hit = core::math::raycast::TriangleLine(local, corners, 1e-12f, false);
+				if (!hit || hit->Distance < 0.0f || hit->Distance >= nearest.Distance) continue;
+				met = true;
+				nearest.Distance = hit->Distance;
+				nearest.Normal = placed.Frame.VectorToWorldSpace(core::math::triangles::Normal(corners));
+			}
+			if (!met) return std::nullopt;
+			nearest.Surface = placed.Surface;
+			nearest.Position = ray.PointAt(nearest.Distance);
+			return nearest;
+		}
+	}
+
+	std::optional<SurfaceHit>
+	RaycastSurface(const ecs::Store &store, const core::Ray &ray, float maximumDistance, ecs::Entity only) {
+		if (only != ecs::NULL_ENTITY && store.Get<Terrain>(only) == nullptr) {
+			const std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, only);
+			return placed ? MeetSurface(*placed, ray, maximumDistance) : std::nullopt;
+		}
+		std::optional<SurfaceHit> nearest;
+		float reach = maximumDistance;
+		// The walk hands out const rows only.
+		const_cast<ecs::Store &>(store).Each<const Transform, const Bounds, const Visual>(
+			[&](ecs::Entity part, const Transform &transform, const Bounds &bounds, const Visual &visual) {
+				if (!visual.Visible) return;
+				if (only != ecs::NULL_ENTITY && MaskHolderOf(store, part) != only) return;
+				const core::math::OrientedBox box{transform.Frame, bounds.HalfExtent};
+				if (!core::math::raycast::Box(ray, box, reach).Touched) return;
+				if (!detail::InWorkspace(store, part)) return;
+				const std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, part);
+				if (!placed) return;
+				if (const std::optional<SurfaceHit> hit = MeetSurface(*placed, ray, reach)) {
+					nearest = hit;
+					reach = hit->Distance;
+				}
+			}
+		);
+		return nearest;
+	}
+
+	std::optional<SurfaceHit>
+	ClosestSurface(const ecs::Store &store, ecs::Entity surface, const core::Vector3 &position) {
+		std::vector<ecs::Entity> parts;
+		detail::SurfacesOf(store, surface, parts);
+		std::optional<SurfaceHit> nearest;
+		std::vector<uint32_t> triangles;
+		for (const ecs::Entity part : parts) {
+			std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, part);
+			if (!placed) continue;
+			const core::Vector3 half = placed->Size * 0.5f;
+			const core::AABB box{half * -1.0f, half};
+			const core::Vector3 local = placed->Frame.PointToObjectSpace(position);
+			const float outside = (box.ClosestPoint(local) - local).Magnitude();
+			if (nearest && outside >= nearest->Distance) continue;
+
+			// Twice the reach until something is met, so a small question of a large
+			// mesh looks at a few of its triangles.
+			const float farthest = outside + placed->Size.Magnitude();
+			for (float reach = std::max(outside * 1.01f, farthest / 256.0f);; reach *= 2.0f) {
+				const core::Vector3 around{reach, reach, reach};
+				placed->TrianglesIn({local - around, local + around}, triangles);
+				bool settled = reach >= farthest;
+				for (const uint32_t triangle : triangles) {
+					const core::math::Triangle corners = placed->TriangleAt(triangle);
+					const core::Vector3 closest = core::math::triangles::ClosestPoint(local, corners);
+					const float distance = (closest - local).Magnitude();
+					settled = settled || distance <= reach;
+					if (nearest && distance >= nearest->Distance) continue;
+					nearest = SurfaceHit{
+						part,
+						placed->Frame.PointToWorldSpace(closest),
+						placed->Frame.VectorToWorldSpace(core::math::triangles::Normal(corners)),
+						distance
+					};
+				}
+				if (settled) break;
+			}
+		}
+		return nearest;
+	}
+}

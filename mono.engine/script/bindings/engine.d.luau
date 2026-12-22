@@ -3168,6 +3168,7 @@ declare extern type BasePart extends PVInstance with
 	Lod1Distance: number
 	Lod2Distance: number
 	Lod3Distance: number
+	MaskCellSize: number
 	read Mass: number
 	Material: Enum_Material
 	MaterialInstance: Material?
@@ -3178,6 +3179,7 @@ declare extern type BasePart extends PVInstance with
 	ResampleMode: Enum_ResamplerMode
 	Size: Vector3
 	SurfaceColor: Color3
+	read SurfaceMaskNames: string
 	read SurfaceName: string
 	write SurfaceName: string?
 	Transparency: number
@@ -5712,7 +5714,9 @@ declare extern type Terrain extends Instance with
 	Enabled: boolean
 	read Generator: string
 	write Generator: string?
+	MaskCellSize: number
 	Seed: number
+	read SurfaceMaskNames: string
 	VerticalExtent: number
 	ViewDistance: number
 end

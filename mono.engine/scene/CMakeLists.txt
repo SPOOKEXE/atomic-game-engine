@@ -73,3 +73,21 @@ add_custom_command(
 	VERBATIM
 )
 target_sources(engine_scene PRIVATE "${stock_shaders}")
+
+option(MONO_FUZZ_SURFACE_MASKS "Build the painted mask reader with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_SURFACE_MASKS)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_SURFACE_MASKS requires Clang with libFuzzer")
+	endif()
+	# Keep archive extraction separate from the instrumented reader.
+	set_target_properties(engine_scene PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_surface_masks
+		fuzz/SurfaceMasks.cpp src/SurfaceMaskCodec.cpp src/SurfaceMaskGrid.cpp)
+	target_include_directories(fuzz_surface_masks PRIVATE include src)
+	target_link_libraries(fuzz_surface_masks PRIVATE Engine::scene)
+	target_compile_options(fuzz_surface_masks PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_surface_masks PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_surface_masks PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()

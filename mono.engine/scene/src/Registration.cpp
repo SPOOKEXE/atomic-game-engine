@@ -19,6 +19,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/Teams.hpp>
 #include <engine/scene/UpdateCadence.hpp>
@@ -3116,6 +3117,14 @@ namespace engine::scene {
 		 "Resource: how many surface panes may be drawn at once, from zero upward. Set through the "
 		 "`workspace.MaxSurfaces` property.",
 		 true},
+		{"scene.SurfaceMasks",
+		 "The surface masks painted on a part or on the terrain: per mask, the painted tiles by facing, "
+		 "depth and place, and the size and cell they were laid out at.",
+		 false},
+		{"scene.SurfaceMaskTable",
+		 "Resource: the surface masks this world names and the colour each is shown in, with the count "
+		 "their revisions are drawn from.",
+		 true},
 		{"scene.SurfaceTable",
 		 "Resource: the world's material table, mapping a `Surface::Material` name to its friction, "
 		 "restitution, rolling resistance, combine modes and conveyor velocity, plus the contact rules "
@@ -4274,6 +4283,8 @@ namespace engine::scene {
 		// at admission and cleared as the tick ends, so nothing is saved.
 		RegisterUnsaved<ParkedMotion>("scene.ParkedMotion");
 		RegisterUnsaved<VirtualDeviceRegistry>("scene.VirtualDeviceRegistry");
+		// Appended for the same reason: painted surface masks.
+		RegisterSurfaceMaskComponents();
 	}
 
 	void RegisterSceneClasses() {
