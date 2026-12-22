@@ -93,7 +93,9 @@ fi
 python_command=$(command -v python3 || command -v python)
 for program in $programs; do
 	binary="$build/$program/$program"
-	[ -f "$binary" ] || binary="$binary.exe"
+	# Asked by its full name: git-bash finds `client.exe` under `client`, and
+	# the Python that opens the file does not.
+	[ ! -f "$binary.exe" ] || binary="$binary.exe"
 	"$python_command" "$root/scripts/hooks-doc.py" --absent-from "$binary"
 done
 
