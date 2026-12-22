@@ -283,7 +283,7 @@ TEST_CASE(
 		}
 	}
 	Store &store = hall.World;
-	REQUIRE(engine::scene::ResolveMaterials(store) == 8);
+	REQUIRE(engine::scene::ResolveMaterials(store) == 10);
 
 	// Each exhibit wears all four outputs of its own script-authored graph.
 	const auto wears = [&](const char *partName, const char *graphName, float emissive) {
