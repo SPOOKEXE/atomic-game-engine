@@ -44,6 +44,8 @@ namespace {
 		{"gltf", ContentForm::Gltf, AssetKind::Mesh, true},
 		{"obj", ContentForm::Obj, AssetKind::Mesh, true},
 		{"fbx", ContentForm::Fbx, AssetKind::Mesh, true},
+		{"blend", ContentForm::Blend, AssetKind::Mesh, true},
+		{"psd", ContentForm::Psd, AssetKind::Texture, true},
 		{"pmx", ContentForm::Pmx, AssetKind::Mesh, true},
 		{"aanim", ContentForm::AAnim, AssetKind::Animation, false},
 		{"ashader", ContentForm::AShader, AssetKind::Shader, false},

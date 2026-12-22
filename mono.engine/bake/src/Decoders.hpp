@@ -61,6 +61,10 @@ namespace engine::bake {
 	// @return `false` on anything malformed or unsupported.
 	bool ReadBmp(std::span<const std::byte> bytes, assets::TextureData &out, std::string &failure);
 
+	// Reads the flattened picture of a Photoshop `.psd` or `.psb`. Layers are not
+	// composited, so a file saved without that picture is refused.
+	bool ReadPsd(std::span<const std::byte> bytes, assets::TextureData &out, std::string &failure);
+
 	// Rasterises the subset of SVG `Svg.cpp` draws, at an explicit size.
 	//
 	// **The one entry here that takes a size, because an SVG has none.** Every

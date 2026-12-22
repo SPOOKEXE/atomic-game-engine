@@ -5,6 +5,7 @@
 // @tier L9 · shared
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/bake/ImportNote.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -42,10 +43,58 @@ namespace engine::bake {
 		std::vector<std::byte> Bytes;
 	};
 
-	// Import result.
+	// Which channel of an image a value is read from: 0 is red, 3 is alpha.
+	struct ImportedMap {
+		// The image, as the model spells it. Empty means there is none.
+		std::string Image;
+		uint8_t Channel = 0;
+	};
+
+	// How a material treats alpha.
+	enum class ImportedAlpha : uint8_t { Opaque, Cutout, Blend };
+
+	// A surface as the source describes it, before it becomes an engine material.
+	//
+	// One vocabulary for every format, so conversion and its checks are written
+	// once. A factor multiplies its map, and a map with no factor is one.
+	struct ImportedMaterial {
+		std::string Name;
+
+		float BaseColour[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+		std::string BaseColourMap;
+
+		std::string NormalMap;
+
+		// Linear light. Black with a map means the map alone.
+		float Emissive[3] = {0.0f, 0.0f, 0.0f};
+		std::string EmissiveMap;
+
+		//@{
+		ImportedMap Occlusion;
+		ImportedMap Roughness;
+		ImportedMap Metalness;
+		ImportedMap Height;
+		float RoughnessFactor = 1.0f;
+		float MetalnessFactor = 0.0f;
+		//@}
+
+		float IndexOfRefraction = 1.5f;
+		float Transmission = 0.0f;
+		ImportedAlpha Alpha = ImportedAlpha::Opaque;
+	};
+
+	// Import result: the intermediate form every model reader produces and every
+	// later stage reads.
 	struct ImportedModel {
 		// The geometry, with node transforms baked in and bounds computed.
 		assets::MeshData Mesh;
+
+		// The surfaces, in the source's order. `Submesh::Material` names one.
+		// Empty for a format whose reader fills only the submesh fields.
+		std::vector<ImportedMaterial> Materials;
+
+		// What was approximated or left out, in source order.
+		std::vector<ImportNote> Notes;
 
 		// Images that arrived inside the model, in first-use order.
 		std::vector<EmbeddedImage> Embedded;

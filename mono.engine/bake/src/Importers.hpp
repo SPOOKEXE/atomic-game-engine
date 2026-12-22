@@ -48,4 +48,28 @@ namespace engine::bake {
 	// @param failure Set to why on failure.
 	// @return `false` on anything malformed or unsupported.
 	bool ReadPmx(std::span<const std::byte> bytes, ImportedModel &out, std::string &failure);
+
+	// Imports the meshes a Blender file shows in its active scene.
+	//
+	// Reads the file's own structure table, so one reader covers every version
+	// from 2.63, where polygons arrived, to the 5.x container. Collections hidden
+	// from renders are skipped, collection instances are expanded, and modifiers
+	// are named in the notes because their result is not in the file.
+	//
+	// @param bytes   The file, plain, gzip or Zstandard.
+	// @param out     Filled on success, left alone on failure.
+	// @param failure The object at fault and why.
+	// @return `false` on anything malformed or unsupported.
+	bool ReadBlend(std::span<const std::byte> bytes, ImportedModel &out, ImportNote &failure);
+
+	// Imports the meshes of an FBX 7 scene, binary or text.
+	//
+	// Units and axes come from the file. Skin clusters become the joint palette
+	// and blend shapes become morph targets. Animation is not read.
+	//
+	// @param bytes   The file.
+	// @param out     Filled on success, left alone on failure.
+	// @param failure The object at fault and why.
+	// @return `false` on anything malformed or unsupported.
+	bool ReadFbx(std::span<const std::byte> bytes, ImportedModel &out, ImportNote &failure);
 }

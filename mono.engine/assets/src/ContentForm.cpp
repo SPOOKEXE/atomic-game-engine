@@ -1,4 +1,5 @@
 #include <engine/assets/ContentForm.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 
 #include <algorithm>
 #include <array>
@@ -44,6 +45,7 @@ namespace engine::assets {
 			{ContentForm::Obj, "obj", AssetKind::Mesh, true},
 			{ContentForm::Fbx, "fbx", AssetKind::Mesh, true},
 			{ContentForm::Pmx, "pmx", AssetKind::Mesh, true},
+			{ContentForm::Blend, "blend", AssetKind::Mesh, true},
 
 			{ContentForm::ATex, "atex", AssetKind::Texture, false},
 			{ContentForm::ASeq, "aseq", AssetKind::Animation, false},
@@ -52,6 +54,8 @@ namespace engine::assets {
 			{ContentForm::Jpeg, "jpg", AssetKind::Texture, true},
 			{ContentForm::Bmp, "bmp", AssetKind::Texture, true},
 			{ContentForm::Tga, "tga", AssetKind::Texture, true},
+			{ContentForm::Psd, "psd", AssetKind::Texture, true},
+			{ContentForm::Psd, "psb", AssetKind::Texture, true},
 
 			// Already compressed for a GPU, and not this engine's to bake.
 			{ContentForm::Ktx2, "ktx2", AssetKind::Texture, false},
@@ -165,6 +169,8 @@ namespace engine::assets {
 	}
 
 	ContentForm FormOfName(std::string_view name) {
+		// What follows the last dot of a generated level is its ratio.
+		if (IsGeneratedLevel(name)) return ContentForm::AMesh;
 		const std::string extension = ExtensionOf(name);
 		if (extension.empty()) {
 			return ContentForm::Unknown;

@@ -57,6 +57,7 @@ namespace engine::assets {
 		Obj,
 		Fbx,
 		Pmx,
+		Blend,
 
 		// Textures. `ATex` is a baked image; `Ktx2`, `Dds` and `Basis` arrive
 		// already compressed for a GPU and are not this engine's to bake.
@@ -67,6 +68,8 @@ namespace engine::assets {
 		Jpeg,
 		Bmp,
 		Tga,
+		// Photoshop's `.psd` and its large `.psb`.
+		Psd,
 		Ktx2,
 		Dds,
 		Basis,
