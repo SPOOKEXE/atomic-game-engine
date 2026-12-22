@@ -25,7 +25,6 @@
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
-#include <engine/gui/InputContinuity.hpp>
 #include <engine/imagegraph/Content.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/Transport.hpp>
@@ -732,15 +731,6 @@ namespace client {
 		uint64_t DisplayedInterfaceSnapshot = 0;
 		engine::render::SpatialSnapshotStatus DisplayedInterfaceStatus =
 			engine::render::SpatialSnapshotStatus::NotRequested;
-		engine::world::WorldId QueuedInterfaceWorld;
-		uint64_t QueuedInterfaceStore = 0;
-		uint64_t QueuedInterfaceRuntime = 0;
-		std::optional<engine::gui::InputContinuity> InterfaceContinuity;
-		bool DeferredPointerEvents = false;
-		std::string DeferredPreedit;
-		int32_t DeferredPreeditStart = -1;
-		int32_t DeferredPreeditLength = -1;
-		uint64_t DeferredPreeditRevision = 0;
 		engine::render::AdornmentPointerRouter AdornmentRouter;
 		engine::render::AdornmentGeometry ClientAdornments;
 		engine::render::FrameStatistics Statistics;
@@ -1113,9 +1103,6 @@ namespace client {
 			engine::world::WorldId World;
 			engine::core::Name Authored;
 			bool HoldDisplayEye = false;
-			// True when the last draw from `View` was the eye resolved into this
-			// world, rather than a held or trailing redraw of the old route.
-			bool DrawnAsEye = false;
 			std::unique_ptr<engine::net::Transport> Socket;
 			std::unique_ptr<engine::replication::Connector> Connection;
 			std::unique_ptr<ContentSession> Content;

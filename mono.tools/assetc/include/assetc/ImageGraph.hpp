@@ -18,14 +18,6 @@ namespace assetc {
 		engine::imagegraph::Document &out,
 		std::string &failure
 	);
-	bool ReadImageGraphSourceFile(
-		const std::filesystem::path &allowedRoot,
-		const std::filesystem::path &project,
-		std::string_view reference,
-		const engine::assets::ContentPolicy &policy,
-		engine::imagegraph::Image &out,
-		std::string &failure
-	);
 	// grug reads source inside root and keeps the node's colour/data choice.
 	bool ReadImageGraphSourceFileTyped(
 		const std::filesystem::path &allowedRoot,

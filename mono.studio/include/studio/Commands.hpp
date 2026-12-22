@@ -491,7 +491,7 @@ namespace studio {
 		//
 		// **What an arriving `Create` needs.** A foreign create rebuilds a
 		// subtree that does not exist here, so there is no entity to `Track` -
-		// the id has to exist first and `ApplyForeign` binds it to whatever the
+		// the id has to exist first and applying binds it to whatever the
 		// rebuild produced. Minting one for a command that is then dropped
 		// costs a number, and the numbers are 64 bits wide.
 		//
@@ -866,26 +866,8 @@ namespace studio {
 			Listener = std::move(watcher);
 		}
 
-		// Points an id at a local instance.
-		//
-		// **What makes a foreign command applicable at all.** An `EditId` is
-		// this log's own name for an instance, so a command that arrived from
-		// another editor names ids this log has never issued. Before applying
-		// one, whoever carries it resolves each id to a local instance - by
-		// path, which is the only identity two editors share - and says so
-		// here.
-		//
-		// A `Create` binds its own subject as a side effect of rebuilding, so
-		// only the ids a command *reads* have to be adopted: the parent it
-		// hangs under, and the subject of anything that is not a create.
-		//
-		// @param id       The foreign id.
-		// @param world    Which local scene it lives in.
-		// @param instance What it names here.
-		// @since v0.13
-		void Adopt(EditId id, engine::world::WorldId world, engine::ecs::Entity instance);
-
-		// Records commands that arrived from somewhere else.
+		// Applies one foreign command outside undo, keeping in `command` what
+		// reversing it needs.
 		//
 		// **The other end of `Watcher::Committed`, and it must not enter the
 		// undo stack.** Somebody else's edit is not a step in *this* author's
@@ -894,20 +876,8 @@ namespace studio {
 		// would be an editor nobody could work in. Roblox's team create makes
 		// the same split and it is the right one.
 		//
-		// The ids in the commands are the sender's, so they are resolved
-		// through this log's own table by the same `Track`/`Rebind` mechanism
-		// an undo uses - a peer that has never seen the instance creates it
-		// from the document and binds the id.
-		//
-		// @param commands One waypoint's worth, in the order they were made.
-		// @return How many landed. A command whose subject does not resolve is
-		//         dropped and counted out rather than applied to whatever now
-		//         occupies the row.
-		// @since v0.13
-		size_t ApplyForeign(std::span<const Command> commands);
-
-		// Applies one foreign command outside undo, keeping in `command` what
-		// reversing it needs.
+		// Every id in the command is this log's own, from `Track` or `Mint`. The
+		// sender's ids name nothing here. `studio/EditStream.hpp` says why.
 		//
 		// @param command The command, updated as `Apply` captures its reverse.
 		// @return Whether it landed.
@@ -1200,7 +1170,7 @@ namespace studio {
 		// Whether anything is recorded at all. See `SetEnabled`.
 		bool Recording_ = true;
 
-		// Set while `Undo`, `Redo` or `ApplyForeign` is writing, so the writes
+		// Set while an undo, a redo or a foreign command is writing, so the writes
 		// they make are not themselves recorded.
 		//
 		// **The one flag in this class, and it earns its place.** Undo applies

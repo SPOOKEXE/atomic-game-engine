@@ -67,7 +67,6 @@ namespace client {
 		FrameObservationLease &operator=(const FrameObservationLease &) = delete;
 		explicit operator bool() const;
 		std::string Failure() const;
-		FrameObservationOptions Options() const;
 		uint64_t Generation() const;
 		uint64_t CapturedFrames() const;
 		size_t OwnedBytes() const;

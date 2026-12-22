@@ -114,16 +114,10 @@ namespace studio {
 			return ServiceList;
 		}
 
-		// Enum set names in dump order.
-		const std::vector<std::string> &EnumSets() const {
-			return EnumNames;
-		}
-
 	  private:
 		std::map<std::string, ApiType, std::less<>> Types;
 		std::vector<ApiGlobal> GlobalList;
 		std::vector<ApiService> ServiceList;
-		std::vector<std::string> EnumNames;
 	};
 
 	// The type key a declared type string names, or empty when it names

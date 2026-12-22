@@ -53,9 +53,6 @@ namespace studio::automation {
 	// Repeated names are harmless. Unknown names refuse the whole request.
 	bool ParseKeyboardModifiers(std::span<const std::string> names, uint8_t &modifiers, std::string &failure);
 
-	// Bounds text kept alive while an SDL text event crosses the frame loop.
-	bool ValidateTextInput(std::string_view text, std::string &failure);
-
 	// Builds one bounded capture batch from the scene views currently visible.
 	//
 	// Repeated views of one scene produce one file. `scene` narrows that set

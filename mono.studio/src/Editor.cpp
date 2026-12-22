@@ -5860,23 +5860,6 @@ namespace studio {
 		return true;
 	}
 
-	bool Editor::ExportWorldFile(WorldId world, const std::filesystem::path &path) {
-		if (!world.IsValid()) {
-			Say("no world to export", LogLevel::Warning);
-			return false;
-		}
-
-		if (!FlushExportBuffers()) return false;
-		std::string error;
-		if (!engine::game::ExportWorld(*Universe, world, path, error)) {
-			Say("export failed: " + error, LogLevel::Error);
-			return false;
-		}
-
-		Say("exported '" + std::string(Label(Universe->NameOf(world))) + "' to " + path.string());
-		return true;
-	}
-
 	engine::game::UniverseFileOptions Editor::UniverseOptions(bool includePublicCdns) const {
 		engine::game::UniverseFileOptions options = UniverseFileSettings;
 		options.Cdns.clear();
@@ -6077,33 +6060,6 @@ namespace studio {
 			Say("export failed", LogLevel::Error);
 		} else {
 			Say("export failed: " + report.Findings.front().Explanation, LogLevel::Error);
-		}
-	}
-
-	void
-	Editor::BeginWorldExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets) {
-		ExportOptions options;
-		options.Product = engine::game::ExportProduct::WorldFile;
-		options.IncludeProcessedAssets = groundAssets;
-		options.IncludeRawAuthoring = includeRawAssets;
-		engine::game::ProjectValidationReport report;
-		const auto request = BuildExportRequest(path, options, report);
-		if (!request || !BeginExport(*request)) {
-			Say("world export could not start", LogLevel::Warning);
-		}
-	}
-
-	void
-	Editor::BeginUniverseExport(const std::filesystem::path &path, bool groundAssets, bool includeRawAssets) {
-		ExportOptions options;
-		options.Product = engine::game::ExportProduct::UniverseFolder;
-		options.IncludeProcessedAssets = groundAssets;
-		options.IncludeRawAuthoring = includeRawAssets;
-		options.IncludePublicCdns = true;
-		engine::game::ProjectValidationReport report;
-		const auto request = BuildExportRequest(path, options, report);
-		if (!request || !BeginExport(*request)) {
-			Say("universe export could not start", LogLevel::Warning);
 		}
 	}
 
