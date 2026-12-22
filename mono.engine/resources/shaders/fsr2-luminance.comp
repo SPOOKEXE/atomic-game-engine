@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// FSR 2's shading change image, in place of the SDK's single pass downsampler:
+// the mean log luminance of each 32 by 32 drawn pixels, which is the one level
+// of that pyramid the rest reads. Also empties the depths the next pass fills.
+
+#define FSR2_COLOUR 0
+#define FSR2_WRITE_PREVIOUS_DEPTH 1
+#include "fsr2-callbacks.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D luminance;
+
+const int BLOCK = 32;
+
+shared float rowsOf[8][8];
+
+void main() {
+	// Each group is one texel, and each invocation a sixteenth of a row of it.
+	ivec2 corner = ivec2(gl_WorkGroupID.xy) * BLOCK + ivec2(gl_LocalInvocationID.xy) * (BLOCK / 8);
+	float sum = 0.0;
+	for (int y = 0; y < BLOCK / 8; ++y)
+		for (int x = 0; x < BLOCK / 8; ++x) {
+			ivec2 pixel = corner + ivec2(x, y);
+			if (any(greaterThanEqual(pixel, RenderSize()))) continue;
+			SetReconstructedDepth(pixel, 0x3F800000u);
+			sum += log(max(FSR2_EPSILON, RGBToLuma(LoadInputColor(pixel))));
+		}
+	rowsOf[gl_LocalInvocationID.y][gl_LocalInvocationID.x] = sum;
+	barrier();
+	if (gl_LocalInvocationIndex != 0u) return;
+	float total = 0.0;
+	for (int y = 0; y < 8; ++y)
+		for (int x = 0; x < 8; ++x)
+			total += rowsOf[y][x];
+	ivec2 covered = min(RenderSize() - ivec2(gl_WorkGroupID.xy) * BLOCK, ivec2(BLOCK));
+	imageStore(luminance, ivec2(gl_WorkGroupID.xy), vec4(total / float(covered.x * covered.y)));
+}

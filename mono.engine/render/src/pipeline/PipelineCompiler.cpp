@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -199,6 +200,99 @@ namespace engine::render {
 			return images;
 		}
 
+		// Whether something looks at the motion a `velocity` node finds. An upscale
+		// that keeps no history is wired to it and does not.
+		bool ReadsVelocity(const graph::RenderGraph &pipeline, const UpscalePlan &plan) {
+			std::vector<uint8_t> motion(pipeline.ResourceCount() + 1, 0);
+			for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+				const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+				if (node.Enabled && node.Kind == core::Name("velocity"))
+					for (const graph::ResourceId written : node.Writes)
+						motion[written.Value] = 1;
+			}
+			for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+				const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+				if (!node.Enabled || (value == plan.Node.Value && !plan.Temporal)) continue;
+				for (const graph::ResourceId read : node.Reads)
+					if (motion[read.Value] != 0) return true;
+			}
+			return false;
+		}
+
+		// Reads the `upscale` node and holds every image drawn before it at its scale.
+		//
+		// An image is after the node when the node writes it or when something that
+		// reads such an image writes it. What is left and written by a view node is
+		// the scene. The previous frame's picture is a copy of the finished view, so
+		// it keeps the view's size.
+		UpscalePlan SettleViewScale(graph::RenderGraph &pipeline) {
+			UpscalePlan plan;
+			for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+				const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+				if (node.Enabled && node.Kind == core::Name("upscale")) plan.Node = graph::NodeId{value};
+			}
+			const std::string *method =
+				plan.Node.IsValid() ? pipeline.Find(plan.Node)->Parameter(core::Name("method")) : nullptr;
+			if (method != nullptr) ParseUpscaleMethod(*method, plan.Method);
+			plan.Temporal = plan.Node.IsValid() && IsTemporal(plan.Method);
+			plan.Velocity = ReadsVelocity(pipeline, plan);
+			plan.History = plan.Temporal || plan.Velocity;
+			if (!plan.Node.IsValid()) return plan;
+			const graph::Node &upscale = *pipeline.Find(plan.Node);
+			const float scale = upscale.Number(core::Name("scale"), 0.667f);
+			plan.Scale = std::isfinite(scale)
+							 ? std::clamp(scale, static_cast<float>(graph::MINIMUM_VIEW_SCALE), 1.0f)
+							 : 1.0f;
+
+			std::vector<uint8_t> after(pipeline.ResourceCount() + 1, 0);
+			for (const graph::ResourceId written : upscale.Writes)
+				after[written.Value] = 1;
+			std::vector<uint8_t> scene(after.size(), 0);
+			for (bool changed = true; changed;) {
+				changed = false;
+				for (uint32_t value = 1; value <= pipeline.Count(); ++value) {
+					const graph::Node &node = *pipeline.Find(graph::NodeId{value});
+					if (!node.Enabled || value == plan.Node.Value) continue;
+					const bool follows =
+						std::any_of(node.Reads.begin(), node.Reads.end(), [&](graph::ResourceId read) {
+							return after[read.Value] != 0;
+						});
+					const bool draws = !follows && node.Scope == graph::NodeScope::View &&
+									   node.Kind != core::Name("last-frame");
+					for (const graph::ResourceId written : node.Writes) {
+						if (follows && after[written.Value] == 0) {
+							after[written.Value] = 1;
+							changed = true;
+						}
+						if (draws) scene[written.Value] = 1;
+					}
+				}
+			}
+			for (uint32_t value = 1; value <= pipeline.ResourceCount(); ++value)
+				if (scene[value] != 0 && after[value] == 0)
+					pipeline.SetViewScale(graph::ResourceId{value}, plan.Scale);
+			return plan;
+		}
+
+		// Why an `upscale` node cannot run, or empty when it can.
+		std::string RefuseUpscale(const graph::Node &node) {
+			const std::string *named = node.Parameter(core::Name("method"));
+			UpscaleMethod method = UpscaleMethod::Temporal;
+			if (named != nullptr && !ParseUpscaleMethod(*named, method))
+				return "\"" + *named + "\" is not an upscaling method";
+			if (const std::string reason = WhyUpscalerUnavailable(method); !reason.empty()) return reason;
+			for (const graph::ResourceId written : node.Writes)
+				if (std::find(node.Reads.begin(), node.Reads.end(), written) != node.Reads.end())
+					return "an upscale writes a larger image than it reads, so it needs an output of its own";
+			const auto reads = [&](const char *port) {
+				return std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name(port)) !=
+					   node.ReadPorts.end();
+			};
+			if (IsTemporal(method) && !(reads("depth") && reads("velocity")))
+				return std::string("the ") + Describe(method) + " method needs depth and velocity";
+			return {};
+		}
+
 		// What a pass does to an output besides drawing over it.
 		enum class OutputUse : uint8_t { Draw, Blend, Store };
 
@@ -206,6 +300,7 @@ namespace engine::render {
 			static constexpr std::array blends{
 				std::string_view("adornments"),
 				std::string_view("authored-passes"),
+				std::string_view("decals"),
 				std::string_view("deferred-lighting"),
 				std::string_view("forward"),
 				std::string_view("highlights"),
@@ -386,10 +481,10 @@ namespace engine::render {
 					const bool consumesInstanceUploads =
 						node->Kind == core::Name("select-lod") || node->Kind == core::Name("local-shadows") ||
 						node->Kind == core::Name("surface-capture") || node->Kind == core::Name("gbuffer") ||
-						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
-						node->Kind == core::Name("mirror-overlay") ||
+						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("decals") ||
+						node->Kind == core::Name("forward") || node->Kind == core::Name("mirror-overlay") ||
 						node->Kind == core::Name("transparent") || node->Kind == core::Name("highlights") ||
-						node->Kind == core::Name("transparent-layer");
+						node->Kind == core::Name("transparent-layer") || node->Kind == core::Name("velocity");
 					if (consumesInstanceUploads &&
 						!DependsOnKind(pipeline, scheduled.Node, core::Name("delta-upload"))) {
 						offender = node->Name;
@@ -403,6 +498,13 @@ namespace engine::render {
 							offender = node->Name;
 							reason = "a visual attachment needs one source and one target for inactive "
 									 "pass-through";
+							return false;
+						}
+					}
+					if (node->Kind == core::Name("upscale")) {
+						if (std::string refused = RefuseUpscale(*node); !refused.empty()) {
+							offender = node->Name;
+							reason = std::move(refused);
 							return false;
 						}
 					}
@@ -671,6 +773,8 @@ namespace engine::render {
 				std::string_view("depth-linearise"),
 				std::string_view("depth-validity"),
 				std::string_view("camera-motion"),
+				std::string_view("velocity"),
+				std::string_view("upscale"),
 				std::string_view("hzb"),
 				std::string_view("ssao"),
 				std::string_view("ssao-upsample"),
@@ -702,6 +806,7 @@ namespace engine::render {
 				std::string_view("gbuffer"),
 				std::string_view("foliage"),
 				std::string_view("depth-peel"),
+				std::string_view("decals"),
 				std::string_view("transparent-layer"),
 				std::string_view("transparent"),
 				std::string_view("highlights")
@@ -768,6 +873,7 @@ namespace engine::render {
 	) {
 		graph::RenderGraph pipeline = authored;
 		std::vector<ImageUse> images = SettleImages(pipeline);
+		const UpscalePlan upscale = SettleViewScale(pipeline);
 		graph::CompiledGraph compiled;
 		graph::ExecutionSchedule schedule;
 		PipelineCompilation result;
@@ -825,6 +931,7 @@ namespace engine::render {
 			.Roles = {},
 			.Images = std::move(images),
 			.Formats = {},
+			.Upscale = upscale,
 			.NodeLookup = std::move(nodeLookup),
 			.PlanDiagnostics = {},
 			.ResourceScopes = {},

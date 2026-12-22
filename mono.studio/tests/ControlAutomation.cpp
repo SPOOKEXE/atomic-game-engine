@@ -12,7 +12,6 @@ using studio::automation::ParseKeyboardModifiers;
 using studio::automation::ParseScreenshotTarget;
 using studio::automation::PlanScreenshots;
 using studio::automation::ScreenshotTarget;
-using studio::automation::ValidateTextInput;
 using studio::automation::VisibleScene;
 
 TEST_CASE("control automation accepts only the public spellings and safe targets", "[studio][control]") {
@@ -39,18 +38,6 @@ TEST_CASE("control automation accepts only the public spellings and safe targets
 		const std::array unknown{std::string("super")};
 		CHECK_FALSE(ParseKeyboardModifiers(unknown, modifiers, failure));
 		CHECK(failure == "modifier must be shift, control, alt or gui");
-	}
-
-	SECTION("emulated text is nonempty bounded C-compatible UTF-8") {
-		std::string failure;
-		CHECK(ValidateTextInput("hello, Studio", failure));
-		CHECK(failure.empty());
-		CHECK_FALSE(ValidateTextInput({}, failure));
-		CHECK(failure == "text must not be empty");
-		CHECK_FALSE(ValidateTextInput(std::string(16 * 1024 + 1, 'x'), failure));
-		CHECK(failure == "text must not exceed 16384 UTF-8 bytes");
-		CHECK_FALSE(ValidateTextInput(std::string_view("a\0b", 3), failure));
-		CHECK(failure == "text must not contain a null byte");
 	}
 
 	SECTION("each visible scene gets a safe distinct screenshot path") {

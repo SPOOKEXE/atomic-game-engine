@@ -1040,33 +1040,6 @@ namespace engine::ecs {
 		return found;
 	}
 
-	Entity FindFirstAncestor(const StoreState &state, Entity instance, std::string_view name) {
-		if (name.empty()) {
-			return NULL_ENTITY;
-		}
-
-		const core::Name wanted(name);
-		for (Entity walk = ParentOf(state, instance); walk != NULL_ENTITY; walk = ParentOf(state, walk)) {
-			if (InstanceNameOf(state, walk) == wanted) {
-				return walk;
-			}
-		}
-		return NULL_ENTITY;
-	}
-
-	Entity FindFirstAncestorOfClass(const StoreState &state, Entity instance, ClassId id) {
-		if (!id.IsValid()) {
-			return NULL_ENTITY;
-		}
-
-		for (Entity walk = ParentOf(state, instance); walk != NULL_ENTITY; walk = ParentOf(state, walk)) {
-			if (ClassOf(state, walk) == id) {
-				return walk;
-			}
-		}
-		return NULL_ENTITY;
-	}
-
 	Entity FindFirstAncestorWhichIsA(const StoreState &state, Entity instance, ClassId id) {
 		if (!id.IsValid()) {
 			return NULL_ENTITY;

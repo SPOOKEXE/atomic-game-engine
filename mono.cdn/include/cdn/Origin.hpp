@@ -140,12 +140,6 @@ namespace cdn {
 		Refused,
 	};
 
-	// Returns a stable, human-readable name for a request state.
-	//
-	// @param state The state to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(RequestState state);
-
 	// Where a bundle's uncompressed bytes come from.
 	//
 	// **A seam, not a placeholder.** The on-disk chunk layout is a separate

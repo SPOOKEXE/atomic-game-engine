@@ -453,7 +453,7 @@ TEST_CASE("text with an atlas lays out glyph quads", "[render][interfacemesh]") 
 		engine::gui::DrawList list;
 		list.Commands.push_back(Rectangle(0.0f, 0.0f, 10.0f, 10.0f));
 		mesh.Build(list, atlas);
-		const Vector2 white = InterfaceMesh::WhiteUV(atlas);
+		const Vector2 white = atlas.WhiteTexel();
 		REQUIRE(mesh.Vertices().size() == 4);
 		for (const auto &vertex : mesh.Vertices()) {
 			CHECK(vertex.U == Approx(white.X));

@@ -415,17 +415,6 @@ TEST_CASE("invalid settings fall back to the defaults", "[cdn][origin]") {
 	CHECK_FALSE(zeroed.IsValid());
 }
 
-TEST_CASE("every request state has a name", "[cdn][origin]") {
-	for (const RequestState state :
-		 {RequestState::Unknown,
-		  RequestState::Pending,
-		  RequestState::Ready,
-		  RequestState::Cancelled,
-		  RequestState::Refused}) {
-		CHECK(std::string(cdn::Describe(state)) != "?");
-	}
-}
-
 TEST_CASE(
 	"the pipeline reports itself to the frame graph and the metrics sink", "[cdn][origin][framegraph]"
 ) {

@@ -39,8 +39,6 @@ using engine::scene::CONSTRAINT_AXES;
 using engine::scene::ConstraintActuator;
 using engine::scene::ConstraintClass;
 using engine::scene::ConstraintMotion;
-using engine::scene::IsDrivenJoint;
-using engine::scene::IsRigidJoint;
 using engine::scene::JointBodies;
 using engine::scene::JointInstance;
 using engine::scene::RegisterSceneClasses;
@@ -71,8 +69,11 @@ TEST_CASE("the generic constraint default is every axis locked", "[scene][constr
 	Store store("constraints_test.weld");
 
 	const Constraint &joint = Prototype(store, "Constraint");
-	CHECK(IsRigidJoint(joint));
-	CHECK_FALSE(IsDrivenJoint(joint));
+	for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
+		CHECK(joint.Linear[axis] == ConstraintMotion::Locked);
+		CHECK(joint.Angular[axis] == ConstraintMotion::Locked);
+	}
+	CHECK(joint.Stiffness == 0.0f);
 }
 
 TEST_CASE("each class's prototype is the joint that class names", "[scene][constraints]") {
@@ -82,7 +83,6 @@ TEST_CASE("each class's prototype is the joint that class names", "[scene][const
 	Store store("constraints_test.family");
 
 	const Constraint &ball = Prototype(store, "BallSocketConstraint");
-	CHECK_FALSE(IsRigidJoint(ball));
 	for (size_t axis = 0; axis < CONSTRAINT_AXES; axis++) {
 		CHECK(ball.Angular[axis] == ConstraintMotion::Free);
 		CHECK(ball.Linear[axis] == ConstraintMotion::Locked);
@@ -106,14 +106,14 @@ TEST_CASE("each class's prototype is the joint that class names", "[scene][const
 		CHECK(rope.Linear[axis] == ConstraintMotion::Limited);
 		CHECK(rope.Angular[axis] == ConstraintMotion::Free);
 	}
-	CHECK_FALSE(IsDrivenJoint(rope));
+	CHECK(rope.Stiffness == 0.0f);
 
 	// A spring is a rope with a stiffness, which is what the one-component
 	// design buys: no new field, and the difference is a number an author can
 	// also type.
 	const Constraint &spring = Prototype(store, "SpringConstraint");
 	CHECK(spring.Linear[0] == ConstraintMotion::Limited);
-	CHECK(IsDrivenJoint(spring));
+	CHECK(spring.Stiffness > 0.0f);
 }
 
 TEST_CASE("every constraint class descends from the base", "[scene][constraints]") {
@@ -152,19 +152,6 @@ TEST_CASE("Weld and WeldConstraint use their Roblox part-based hierarchies", "[s
 	const Entity direct = store.CreateInstance(directClass, "WeldConstraint");
 	CHECK(store.Get<JointInstance>(weld) != nullptr);
 	CHECK(store.Get<engine::scene::WeldConstraint>(direct) != nullptr);
-}
-
-TEST_CASE("a stiffness with nothing free to move is still a weld", "[scene][constraints]") {
-	// `IsDrivenJoint` asks about the modes and the stiffness together, because a
-	// solver that built a drive row for a locked axis would fight its own
-	// hard constraint.
-	Constraint joint;
-	joint.Stiffness = 5000.0f;
-	CHECK(IsRigidJoint(joint));
-	CHECK_FALSE(IsDrivenJoint(joint));
-
-	joint.Angular[1] = ConstraintMotion::Free;
-	CHECK(IsDrivenJoint(joint));
 }
 
 TEST_CASE("the bodies come from the attachments and not from a cached pair", "[scene][constraints]") {

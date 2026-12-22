@@ -1357,20 +1357,14 @@ TEST_CASE("ancestors are searched upwards and exclude the instance", "[ecs][inst
 	store.SetParent(middle, top);
 	store.SetParent(leaf, middle);
 
-	CHECK(store.FindFirstAncestor(leaf, "Middle") == middle);
-	CHECK(store.FindFirstAncestor(leaf, "Top") == top);
-
-	// **Not itself.** `FindFirstAncestor("Leaf")` from `Leaf` is nothing, or
-	// every instance would be its own ancestor and the walk would never be
-	// asking a question.
-	CHECK(store.FindFirstAncestor(leaf, "Leaf") == NULL_ENTITY);
-	CHECK(store.FindFirstAncestor(top, "Top") == NULL_ENTITY);
-	CHECK(store.FindFirstAncestor(leaf, "Absent") == NULL_ENTITY);
-	CHECK(store.FindFirstAncestor(leaf, "") == NULL_ENTITY);
-
-	CHECK(store.FindFirstAncestorOfClass(leaf, tree.Model) == middle);
-	CHECK(store.FindFirstAncestorOfClass(leaf, tree.Part) == NULL_ENTITY);
 	CHECK(store.FindFirstAncestorWhichIsA(leaf, tree.PVInstance) == middle);
+	CHECK(store.FindFirstAncestorWhichIsA(middle, tree.Model) == top);
+
+	// **Not itself.** Asking a root or the only part for its own class is
+	// nothing, or every instance would be its own ancestor and the walk would
+	// never be asking a question.
+	CHECK(store.FindFirstAncestorWhichIsA(top, tree.Model) == NULL_ENTITY);
+	CHECK(store.FindFirstAncestorWhichIsA(leaf, tree.Part) == NULL_ENTITY);
 	CHECK(store.FindFirstAncestorWhichIsA(leaf, ClassId{}) == NULL_ENTITY);
 }
 

@@ -149,7 +149,6 @@ namespace engine::net::websocket {
 			std::array<std::byte, 16u * 1024u> ReadBuffer{};
 			std::vector<std::byte> Inbox;
 			std::deque<std::vector<std::byte>> Outbox;
-			bool Handshaken = false;
 			bool Writing = false;
 			bool Finished = false;
 		};
@@ -354,7 +353,6 @@ namespace engine::net::websocket {
 												 "Connection: Upgrade\r\n";
 					const std::string complete =
 						response + "Sec-WebSocket-Accept: " + AcceptKey(key) + "\r\n\r\n";
-					self->Handshaken = true;
 					self->Outbox.emplace_back(
 						reinterpret_cast<const std::byte *>(complete.data()),
 						reinterpret_cast<const std::byte *>(complete.data() + complete.size())

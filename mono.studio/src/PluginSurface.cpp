@@ -62,6 +62,7 @@
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Precision.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/script/Instances.hpp>
@@ -1504,9 +1505,11 @@ namespace studio {
 			}
 
 			// `GetNodes(profile)`: every node as `{ Name, Kind, Scope, Enabled,
-			// X, Y, Moved, Reads, Writes, Parameters, Composite }`, in the order
-			// they run. Composites are expanded, and `Composite` is the path of the
-			// one a node came out of, nil for a node of the profile's own. While a
+			// X, Y, Moved, Reads, Writes, Parameters, Composite, Subgraph,
+			// SubgraphNode }`, in the order they run. Composites are expanded, and
+			// `Composite` is the path of the one a node came out of, `Subgraph` the
+			// document that holds it and `SubgraphNode` its name there, all three nil
+			// for a node of the profile's own. While a
 			// composite waits for an input the profile's own nodes are listed as they
 			// are, composites with the kind `composite`. `Reads` and `Writes` are
 			// `{ { Port, Resource } }`, with `Resource` nil for an empty row. Nil for
@@ -1520,7 +1523,8 @@ namespace studio {
 				const engine::graph::PipelineDocumentStatus status =
 					engine::graph::ExpandDocument(*document, &profiles, expansion, refused);
 				if (status == engine::graph::PipelineDocumentStatus::UnboundInput) {
-					expansion = {.Flat = *document, .CompositeOf = {}};
+					expansion = {};
+					expansion.Flat = *document;
 				} else if (status != engine::graph::PipelineDocumentStatus::Ok) {
 					failure = "GetNodes: " + refused.Reason;
 					return false;
@@ -1558,9 +1562,14 @@ namespace studio {
 							HostValue::Of(std::string_view(parameter.Value))
 						);
 					item.Entries.emplace_back("Parameters", std::move(parameters));
-					if (const auto composite = expansion.CompositeOf.find(node.Name.Id());
-						composite != expansion.CompositeOf.end())
-						item.Entries.emplace_back("Composite", HostValue::Of(composite->second.Text()));
+					if (const auto source = expansion.NodeSources.find(node.Name.Id());
+						source != expansion.NodeSources.end()) {
+						item.Entries.emplace_back(
+							"Composite", HostValue::Of(source->second.Composite.Text())
+						);
+						item.Entries.emplace_back("Subgraph", HostValue::Of(source->second.Graph.Text()));
+						item.Entries.emplace_back("SubgraphNode", HostValue::Of(source->second.Inner.Text()));
+					}
 					nodes.push_back(std::move(item));
 				}
 				result = HostValue::List(std::move(nodes));
@@ -1571,7 +1580,9 @@ namespace studio {
 			// Category, Source, Repeatable, Inputs, Outputs }`: every registered kind
 			// sorted by kind, then every subgraph, with the category `Subsystem`. A
 			// port is `{ Name, Kind, Format, Required, Summary, Precisions }`, where
-			// `Precisions` lists the words an adjustable output may be given.
+			// `Precisions` lists the words an adjustable output may be given. A subgraph
+			// has `Version`, `Revision` and `Parameters` as well, each parameter being
+			// `{ Name, Default, Targets }` with targets `{ Node, Setting }`.
 			if (method == "GetNodeKinds") {
 				const auto ports = [](const std::vector<engine::graph::PortSpec> &specs, bool output) {
 					std::vector<HostValue> items;
@@ -1628,9 +1639,71 @@ namespace studio {
 					item.Entries.emplace_back("Repeatable", HostValue::Of(true));
 					item.Entries.emplace_back("Inputs", ports(graph.Inputs, false));
 					item.Entries.emplace_back("Outputs", ports(graph.Outputs, false));
+					item.Entries.emplace_back("Version", HostValue::Of(static_cast<double>(graph.Version)));
+					item.Entries.emplace_back(
+						"Revision",
+						HostValue::Of(std::string_view(engine::graph::RevisionText(graph.Revision)))
+					);
+					std::vector<HostValue> parameters;
+					for (const engine::graph::SubgraphParameter &parameter : graph.Parameters) {
+						HostValue listed(HostTag::Map);
+						listed.Entries.emplace_back("Name", HostValue::Of(parameter.Spec.Name.Text()));
+						listed.Entries.emplace_back(
+							"Default", HostValue::Of(std::string_view(parameter.Spec.Default))
+						);
+						std::vector<HostValue> targets;
+						for (const auto &target : parameter.Targets) {
+							HostValue at(HostTag::Map);
+							at.Entries.emplace_back("Node", HostValue::Of(target.Node.Text()));
+							at.Entries.emplace_back("Setting", HostValue::Of(target.Setting.Text()));
+							targets.push_back(std::move(at));
+						}
+						listed.Entries.emplace_back("Targets", HostValue::List(std::move(targets)));
+						parameters.push_back(std::move(listed));
+					}
+					item.Entries.emplace_back("Parameters", HostValue::List(std::move(parameters)));
 					kinds.push_back(std::move(item));
 				}
 				result = HostValue::List(std::move(kinds));
+				return true;
+			}
+
+			// `GetInstances(subgraph)`: every composite that names it, in every frame,
+			// as `{ Profile, Path, Version }`. `Path` is `outer/inner` for one inside
+			// another subgraph, and `Version` the one it was wired for, nil when it
+			// states none.
+			if (method == "GetInstances") {
+				const engine::core::Name wanted(At(arguments, 0).AsText());
+				std::vector<HostValue> found;
+				for (const engine::core::Name profile : engine::graph::FrameNames(profiles))
+					for (const engine::graph::SubgraphInstance &instance :
+						 engine::graph::InstancesIn(profiles, profile, *profiles.Find(profile))) {
+						if (instance.Graph != wanted) continue;
+						HostValue item(HostTag::Map);
+						item.Entries.emplace_back("Profile", HostValue::Of(profile.Text()));
+						item.Entries.emplace_back("Path", HostValue::Of(instance.Path.Text()));
+						if (instance.WiredFor != 0)
+							item.Entries.emplace_back(
+								"Version", HostValue::Of(static_cast<double>(instance.WiredFor))
+							);
+						found.push_back(std::move(item));
+					}
+				result = HostValue::List(std::move(found));
+				return true;
+			}
+
+			// `PublishSubgraph(subgraph)`: adds a copy that never changes, called
+			// `name@version`, and returns that name. One undoable step.
+			if (method == "PublishSubgraph") {
+				engine::core::Name published;
+				std::string error;
+				if (!Owner.PublishRenderPipeline(
+						engine::core::Name(At(arguments, 0).AsText()), published, error
+					)) {
+					failure = "PublishSubgraph: " + error;
+					return false;
+				}
+				result = HostValue::Of(published.Text());
 				return true;
 			}
 

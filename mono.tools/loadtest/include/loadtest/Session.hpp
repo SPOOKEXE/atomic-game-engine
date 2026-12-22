@@ -51,12 +51,6 @@ namespace loadtest {
 		TimedOut, ///< Nothing moved inside the deadline. Terminal.
 	};
 
-	// A short name for a stage, for a report line.
-	//
-	// @param stage The stage to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(Stage stage);
-
 	// What a connector says about itself, as the phase rule reads it.
 	//
 	// Three booleans rather than the connector, so the rule can be exercised

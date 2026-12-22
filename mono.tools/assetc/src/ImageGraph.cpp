@@ -105,18 +105,6 @@ namespace assetc {
 		}
 		return true;
 	}
-	bool ReadImageGraphSourceFile(
-		const fs::path &allowedRoot,
-		const fs::path &project,
-		std::string_view reference,
-		const engine::assets::ContentPolicy &policy,
-		engine::imagegraph::Image &out,
-		std::string &failure
-	) {
-		return ReadImageGraphSourceFileTyped(
-			allowedRoot, project, engine::imagegraph::Source{std::string(reference)}, policy, out, failure
-		);
-	}
 	bool ReadImageGraphSourceFileTyped(
 		const fs::path &allowedRoot,
 		const fs::path &project,

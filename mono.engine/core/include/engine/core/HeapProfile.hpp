@@ -429,9 +429,6 @@ namespace engine::core {
 		// @param enabled Whether `Sample` should record.
 		static void SetSamplingEnabled(bool enabled);
 
-		// Reports whether sampling is on.
-		static bool IsSampling();
-
 		// Records one reading of every tracked node, if sampling is on.
 		//
 		// Costs a walk of the tag tree, so it belongs on a timer - once a second

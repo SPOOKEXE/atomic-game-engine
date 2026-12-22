@@ -755,37 +755,6 @@ namespace studio {
 		return EditId{NextId++};
 	}
 
-	void CommandLog::Adopt(EditId id, WorldId world, Entity instance) {
-		if (!id) {
-			return;
-		}
-		Rebind(id, world, instance);
-
-		// The high-water mark moves with it, so a locally issued id can never
-		// collide with a foreign one this log has adopted. Without it two
-		// editors that both started at one would hand the same number to two
-		// different instances the moment either created something.
-		if (id.Value >= NextId) {
-			NextId = id.Value + 1;
-		}
-	}
-
-	size_t CommandLog::ApplyForeign(std::span<const Command> commands) {
-		if (!commands.empty()) ++Revision;
-		// **Applied and not recorded.** Somebody else's edit is not a step in
-		// this author's history: Ctrl+Z is a promise about what *you* did, and
-		// an editor that reversed a colleague's change because you pressed it
-		// once too often would be an editor nobody could work in.
-		size_t landed = 0;
-		for (const Command &command : commands) {
-			Command copy = command;
-			if (ApplyForeignCommand(copy)) {
-				landed++;
-			}
-		}
-		return landed;
-	}
-
 	bool CommandLog::ApplyForeignCommand(Command &command) {
 		++Revision;
 		const bool wasReplaying = Replaying;

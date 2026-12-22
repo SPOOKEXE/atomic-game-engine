@@ -2221,14 +2221,6 @@ namespace engine::scene {
 		return true;
 	}
 
-	bool InPlayerGui(const Store &store, Entity instance, Entity player) {
-		if (!store.Alive(instance) || !store.Alive(player) || !store.IsA(player, PlayerClass())) {
-			return false;
-		}
-		const Entity container = store.FindFirstChild(player, PLAYER_GUI_NAME);
-		return container != NULL_ENTITY && instance != container && store.IsDescendantOf(instance, container);
-	}
-
 	ecs::ClassId PlayerClass() {
 		ServiceClass();
 		return Classes::Find(core::Name("Player"));

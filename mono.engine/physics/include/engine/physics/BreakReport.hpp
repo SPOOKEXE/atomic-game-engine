@@ -34,8 +34,6 @@ namespace engine::physics {
 		Stress,
 	};
 
-	inline constexpr size_t BREAK_REPORT_KIND_COUNT = 2;
-
 	// How many reports one world tick may hold. Past it a report is dropped and
 	// counted, and its part is told again while it stays past the limit.
 	inline constexpr size_t MAXIMUM_BREAK_REPORTS = 1024;

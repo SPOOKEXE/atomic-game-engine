@@ -15,7 +15,6 @@
 
 TEST_SUITE_ID("engine.game.xml")
 
-using engine::game::EscapeXml;
 using engine::game::ParseXml;
 using engine::game::XmlDocument;
 using engine::game::XmlLimits;
@@ -257,12 +256,6 @@ TEST_CASE("the writer escapes, balances and bounds what the parser reads back", 
 		REQUIRE(document.Root()->Children.size() == 2);
 		CHECK(document.At(document.Root()->Children[0])->Name == "Empty");
 		CHECK(document.At(document.Root()->Children[1])->Text == "4, 1, 2");
-	}
-
-	// Escaping covers exactly the five reserved characters.
-	{
-		CHECK(EscapeXml("<&>\"'") == "&lt;&amp;&gt;&quot;&apos;");
-		CHECK(EscapeXml("plain text") == "plain text");
 	}
 
 	// An unbalanced or out-of-order write is reported.

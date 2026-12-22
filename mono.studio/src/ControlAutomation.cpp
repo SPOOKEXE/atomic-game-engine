@@ -66,23 +66,6 @@ namespace studio::automation {
 		return true;
 	}
 
-	bool ValidateTextInput(std::string_view text, std::string &failure) {
-		failure.clear();
-		if (text.empty()) {
-			failure = "text must not be empty";
-			return false;
-		}
-		if (text.size() > 16 * 1024) {
-			failure = "text must not exceed 16384 UTF-8 bytes";
-			return false;
-		}
-		if (text.find('\0') != std::string_view::npos) {
-			failure = "text must not contain a null byte";
-			return false;
-		}
-		return true;
-	}
-
 	std::vector<ScreenshotTask> PlanScreenshots(
 		const std::filesystem::path &directory,
 		ScreenshotTarget target,

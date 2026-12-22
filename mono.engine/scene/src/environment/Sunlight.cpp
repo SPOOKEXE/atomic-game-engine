@@ -185,13 +185,4 @@ namespace engine::scene {
 		lighting.Direction = Normalised(lighting.Direction);
 		return lighting;
 	}
-
-	Sun SunOf(const ecs::Store &store) {
-		const WorldLighting lighting = LightingOf(store);
-		Sun sun;
-		sun.Direction = lighting.Direction;
-		sun.Ambient = lighting.Ambient;
-
-		return sun;
-	}
 }

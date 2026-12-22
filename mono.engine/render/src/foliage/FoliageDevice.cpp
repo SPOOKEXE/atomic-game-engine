@@ -115,9 +115,9 @@ namespace engine::render {
 		Tried = true;
 		CullPipeline = state.LoadComputePipeline("foliage-cull.comp", 0, 4, 0, 2, FOLIAGE_CHUNK, 1);
 		ArgumentsPipeline = state.LoadComputePipeline("foliage-args.comp", 0, 2, 0, 1, 64, 1);
-		Vertex = state.LoadShader("foliage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 4);
+		Vertex = state.LoadShader("foliage.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
 		Fragment = state.LoadShader("foliage.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		ShadowVertex = state.LoadShader("foliage-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 4);
+		ShadowVertex = state.LoadShader("foliage-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 5);
 		ShadowFragment = state.LoadShader("foliage-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		if (!CullPipeline || !ArgumentsPipeline || !Vertex || !Fragment || !ShadowVertex || !ShadowFragment) {
 			ENGINE_WARN("foliage: its shaders did not load, so no plant is drawn");
@@ -282,6 +282,23 @@ namespace engine::render {
 
 	// --- One frame ------------------------------------------------------------
 
+	// The furthest any vertex of a mesh leans and shakes by its own channel, or
+	// below zero for a mesh without one. Read once for each version of a mesh.
+	glm::vec2 FoliageDevice::SwayOf(const MeshTable &meshes, const MeshEntry &mesh) {
+		constexpr uint8_t CHANNEL = 1u << 1;
+		if ((mesh.AttributeMask & CHANNEL) == 0) return glm::vec2(-1.0f);
+		// Meshes that stream leave their versions behind.
+		if (Sways.size() >= 4096) Sways.clear();
+		const auto [found, made] = Sways.try_emplace(mesh.Revision, 0.0f, 0.0f);
+		if (!made) return found->second;
+		const std::span<const float> values = meshes.AttributeValuesOf(mesh);
+		for (size_t record = 0; record + 16 <= values.size(); record += 16) {
+			const glm::vec2 sway(std::abs(values[record + 4]), std::abs(values[record + 5]));
+			if (std::isfinite(sway.x) && std::isfinite(sway.y)) found->second = glm::max(found->second, sway);
+		}
+		return found->second;
+	}
+
 	// The levels a species has on the device now. A level still on its way leaves
 	// its distance to the finer one.
 	uint32_t FoliageDevice::LadderOf(
@@ -327,7 +344,15 @@ namespace engine::render {
 			species.CullDistance > 0.0f ? species.CullDistance : FOLIAGE_NEVER,
 			FOLIAGE_FADE_SHARE
 		};
-		row.Wind = {std::max(species.WindStrength, 0.0f), std::max(species.WindFlutter, 0.0f), 0.0f, 0.0f};
+		// A mesh that brings its own sway says itself how far it goes, and the cull
+		// allows for it.
+		const glm::vec2 own = SwayOf(state.Meshes, *ladder.Meshes[0]);
+		row.Wind =
+			own.x >= 0.0f
+				? glm::vec4(own, 0.0f, 0.0f)
+				: glm::vec4(
+					  std::max(species.WindStrength, 0.0f), std::max(species.WindFlutter, 0.0f), 0.0f, 0.0f
+				  );
 		row.Levels = {ladder.Count, BucketCount, 0, 0};
 		BucketCount += ladder.Count;
 		return found->second;
@@ -746,9 +771,13 @@ namespace engine::render {
 		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 		SDL_GPUBuffer *const storage[]{
-			eye.Visible.Handle, BatchTable.Handle, SpeciesTable.Handle, Arena.Handle
+			eye.Visible.Handle,
+			BatchTable.Handle,
+			SpeciesTable.Handle,
+			Arena.Handle,
+			state.Meshes.Attributes()
 		};
-		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, 4);
+		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
 		const FoliageDrawUniforms uniforms{viewProjection, Wind, Clock};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_GPUTexture *bound = nullptr;

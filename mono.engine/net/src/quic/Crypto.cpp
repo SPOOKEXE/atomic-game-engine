@@ -38,18 +38,6 @@ namespace engine::net::quic {
 													   0xb3, 0x4d, 0x17, 0x9a, 0xe6, 0xa4, 0xc8,
 													   0x0c, 0xad, 0xcc, 0xbb, 0x7f, 0x0a};
 
-		// The key and nonce the Retry integrity tag is computed under. RFC 9001
-		// §5.8, version 1. Fixed and public: what the tag proves is that the
-		// sender saw the client's first packet, not that it holds a secret.
-		//@{
-		constexpr std::array<uint8_t, 16> RETRY_KEY{
-			0xbe, 0x0c, 0x69, 0x0b, 0x9f, 0x66, 0x57, 0x5a, 0x1d, 0x76, 0x6b, 0x54, 0xe3, 0x68, 0xc8, 0x4e
-		};
-		constexpr std::array<uint8_t, 12> RETRY_NONCE{
-			0x46, 0x15, 0x99, 0xd3, 0x5d, 0x63, 0x2b, 0xf2, 0x23, 0x98, 0x25, 0xbb
-		};
-		//@}
-
 		std::span<const std::byte> AsBytes(std::span<const uint8_t> raw) {
 			return {reinterpret_cast<const std::byte *>(raw.data()), raw.size()};
 		}
@@ -75,30 +63,6 @@ namespace engine::net::quic {
 			return 32;
 		}
 		return 0;
-	}
-
-	const char *Describe(Aead aead) {
-		switch (aead) {
-		case Aead::Aes128Gcm:
-			return "AEAD_AES_128_GCM";
-		case Aead::Aes256Gcm:
-			return "AEAD_AES_256_GCM";
-		case Aead::ChaCha20Poly1305:
-			return "AEAD_CHACHA20_POLY1305";
-		}
-		return "unknown";
-	}
-
-	const char *Describe(HeaderCipher cipher) {
-		switch (cipher) {
-		case HeaderCipher::Aes128:
-			return "AES-128-ECB";
-		case HeaderCipher::Aes256:
-			return "AES-256-ECB";
-		case HeaderCipher::ChaCha20:
-			return "ChaCha20";
-		}
-		return "unknown";
 	}
 
 	std::array<std::byte, SECRET_BYTES>
@@ -424,32 +388,5 @@ namespace engine::net::quic {
 		}
 		}
 		return false;
-	}
-
-	bool RetryTag(
-		std::span<const std::byte> original, std::span<const std::byte> retry, std::span<std::byte> out
-	) {
-		if (out.size() != TAG_BYTES || original.size() > 255) {
-			return false;
-		}
-
-		// The Retry pseudo-packet, RFC 9001 §5.8: the original Destination
-		// Connection ID with a length byte in front, then the Retry packet up to
-		// but not including the tag. All of it is associated data - there is no
-		// plaintext, because a Retry carries nothing to hide.
-		std::vector<std::byte> pseudo;
-		pseudo.reserve(1 + original.size() + retry.size());
-		pseudo.push_back(static_cast<std::byte>(original.size()));
-		pseudo.insert(pseudo.end(), original.begin(), original.end());
-		pseudo.insert(pseudo.end(), retry.begin(), retry.end());
-
-		return Seal(
-			Aead::Aes128Gcm,
-			AsBytes(std::span<const uint8_t>(RETRY_KEY)),
-			AsBytes(std::span<const uint8_t>(RETRY_NONCE)),
-			pseudo,
-			{},
-			out
-		);
 	}
 }

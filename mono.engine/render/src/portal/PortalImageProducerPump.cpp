@@ -375,7 +375,8 @@ namespace engine::render {
 		}
 		copiedBytes += state.WorldFrame.Particles.Blocks.size() * sizeof(effects::EmitterBlock) +
 					   state.WorldFrame.Particles.SpawnStates.size() * sizeof(effects::EmitterSpawnState) +
-					   state.WorldFrame.Particles.RuntimeStates.size() * sizeof(effects::EmitterRuntime);
+					   state.WorldFrame.Particles.RuntimeStates.size() * sizeof(effects::EmitterRuntime) +
+					   state.WorldFrame.Decals.Instances.size() * sizeof(effects::DecalInstance);
 		if (copied) {
 			copiedBytes += sizeof(lighting);
 		}
@@ -458,6 +459,8 @@ namespace engine::render {
 			view.LensTimeSeconds = static_cast<float>(state.Frames[index].PresentationSeconds);
 			view.Lighting = lighting;
 			view.OverrideLighting = true;
+			// Paint on surfaces, so every capture that has the surfaces has them.
+			view.Decals = &state.WorldFrame.Decals;
 
 			FrameOverlayHook *interface = nullptr;
 			if (CaptureIncludesWorldEffects(job.Request.Scope, job.Request.OrderedLayers)) {

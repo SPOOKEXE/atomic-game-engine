@@ -679,7 +679,8 @@ namespace engine::render {
 		const SDL_FColor *clearColour,
 		WorldColourTarget target,
 		bool storeDepth,
-		bool loadColour
+		bool loadColour,
+		bool loadDepth
 	) {
 
 		SDL_GPUColorTargetInfo colourInfo{};
@@ -698,7 +699,7 @@ namespace engine::render {
 		SDL_GPUDepthStencilTargetInfo depthInfo{};
 		depthInfo.texture = depth;
 		depthInfo.clear_depth = 1.0f;
-		depthInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+		depthInfo.load_op = loadDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		depthInfo.store_op = storeDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
 		depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		depthInfo.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
@@ -961,7 +962,7 @@ namespace engine::render {
 		if (role == Impl::ResourceRole::Scene) {
 			if (slot == Input.TargetSlot) {
 				return Impl::NamedTexture{
-					Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()
+					Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()
 				};
 			}
 			if (slot < State->SceneSlots.size()) {
@@ -1053,7 +1054,10 @@ namespace engine::render {
 				scope,
 				owner,
 				GraphHistorySignature(
-					Prepared.ContentSignature, Prepared.Matrices, Prepared.SceneWidth, Prepared.SceneHeight
+					Prepared.ContentSignature,
+					Prepared.OutputMatrices,
+					Prepared.OutputWidth,
+					Prepared.OutputHeight
 				)
 			);
 		}
@@ -1074,7 +1078,7 @@ namespace engine::render {
 			// Studio swapchain here makes an offscreen interface draw in one
 			// coordinate space while its pixel scissors are applied in another.
 			return State->EnsureGraphTarget(
-				*Prepared.Pipeline, resource, owner, Prepared.SceneWidth, Prepared.SceneHeight
+				*Prepared.Pipeline, resource, owner, Prepared.OutputWidth, Prepared.OutputHeight
 			);
 		}
 		return State->FindGraphTarget(*Prepared.Pipeline, desc->Name, scope, owner);
@@ -1101,8 +1105,8 @@ namespace engine::render {
 						  *Prepared.Pipeline,
 						  resource,
 						  owner,
-						  Prepared.SceneWidth,
-						  Prepared.SceneHeight,
+						  Prepared.OutputWidth,
+						  Prepared.OutputHeight,
 						  actualBytes
 					  )
 					: State->FindGraphBuffer(*Prepared.Pipeline, desc->Name, scope, owner);
@@ -1163,7 +1167,10 @@ namespace engine::render {
 				scope,
 				GraphHistoryOwner(scope, GraphTextureSlot(context), Input.World),
 				GraphHistorySignature(
-					Prepared.ContentSignature, Prepared.Matrices, Prepared.SceneWidth, Prepared.SceneHeight
+					Prepared.ContentSignature,
+					Prepared.OutputMatrices,
+					Prepared.OutputWidth,
+					Prepared.OutputHeight
 				)
 			);
 		}
@@ -1232,7 +1239,8 @@ namespace engine::render {
 		static const core::Name HIGHLIGHTS("highlights");
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES;
+		static const core::Name DECALS("decals");
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == DECALS;
 	}
 
 	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
@@ -1247,6 +1255,7 @@ namespace engine::render {
 		static const core::Name FOLIAGE("foliage");
 		if (node.Kind == FOLIAGE)
 			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
+		static const core::Name DECALS("decals");
 		if (!DrawsOverInput(node.Kind)) return false;
 		if (node.Kind == PASSES) {
 			const scene::PassStage stage = StageOf(node);
@@ -1262,11 +1271,15 @@ namespace engine::render {
 		if (node.Kind == REFLECTIONS)
 			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
+		if (node.Kind == DECALS) return !Live.Activity.Decals || OverEmptyScene(node);
 		return !Live.Activity.Highlights;
 	}
 
 	bool ViewRecording::OverEmptyScene(const graph::Node &node) {
-		const auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
+		// `decals` takes the hardware depth as well, and names the linear one apart.
+		auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("linear-depth"));
+		if (depth == node.ReadPorts.end())
+			depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
 		return Live.FarLinearDepth != nullptr && depth != node.ReadPorts.end() &&
 			   ResourceTexture(node.Reads[depth - node.ReadPorts.begin()], Input.TargetSlot, false).Texture ==
 				   Live.FarLinearDepth;
@@ -1316,7 +1329,7 @@ namespace engine::render {
 		if (!image.IsValid()) return false;
 		const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
-		desc->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, width, height);
+		desc->Resolve(Prepared.OutputWidth, Prepared.OutputHeight, width, height);
 		const SDL_GPUTextureFormat declared = DeviceFormat(desc->Format, State->DepthFormat);
 		if (image.Width != width || image.Height != height ||
 			(image.Format != declared && !(HoldsLight(image.Format) && HoldsLight(declared))))

@@ -319,8 +319,6 @@ namespace engine::render {
 			source.data(), source.size(), ToKind(stage), label.c_str(), "main", State->Options
 		);
 
-		result.Warnings = static_cast<uint32_t>(compiled.GetNumWarnings());
-
 		if (compiled.GetCompilationStatus() != shaderc_compilation_status_success) {
 			result.Failed = true;
 			result.Error = compiled.GetErrorMessage();

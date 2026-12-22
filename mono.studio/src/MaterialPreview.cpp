@@ -1,4 +1,6 @@
-// The material graph preview panel: the selected `MaterialGraph` on a shape.
+// The material graph preview: the selected `MaterialGraph` on a shape, with the
+// values of the selected `Material` when that is an instance of one. Drawn by
+// the Material Preview panel and beside the Material Graph panel's canvas.
 //
 // **Compiled here, under a namespace of its own, rather than demanded from the
 // world.** A world compiles the shaders its materials name and nothing else,
@@ -8,10 +10,13 @@
 // the way the world would (`CompileMaterialGraph`, then the shader assembly
 // with the world's own modules), installs both stages under
 // `studio.material-preview`, and draws through the shared preview slot under
-// that same name, like the mesh and procedural previews.
+// that same name, like the mesh and procedural previews. A document that does not
+// compile leaves the last one that did on the shape.
 //
 // **Two captured images, alternating**, so the picture on screen is never the
 // texture being replaced while the draw data that shows it is still in flight.
+
+#include "EditorState.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -24,8 +29,12 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/MakeDrawInstance.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <glm/gtc/quaternion.hpp>
@@ -60,95 +69,159 @@ namespace studio {
 		}
 	}
 
-	void Editor::DrawMaterialPreview() {
-		MaterialPreviewWanted = false;
-		if (!ShowMaterialPreview) {
+	bool Editor::UpdateMaterialPreview() {
+		MaterialGraphPanel &panel = State->MaterialGraph;
+		if (panel.Frame == ImGui::GetFrameCount()) return MaterialPreviewGraph != engine::ecs::NULL_ENTITY;
+		panel.Frame = ImGui::GetFrameCount();
+		++MaterialPreviewAge;
+		if (Universe == nullptr) {
+			MaterialPreviewGraph = {};
+			return false;
+		}
+		ENGINE_PROFILE_CAT("material preview graph", engine::core::ProfileCategory::Render);
+
+		// A graph, an instance of one, or a part wearing an instance.
+		const WorldId world = SelectionWorld.IsValid() ? static_cast<WorldId>(SelectionWorld) : WorldId{};
+		engine::ecs::Entity graph = engine::ecs::NULL_ENTITY, material = engine::ecs::NULL_ENTITY;
+		if (world.IsValid() && Selection.size() == 1)
+			Universe->Enter(world, [&](engine::ecs::Store &store) {
+				const engine::ecs::Entity selected = Selection.front();
+				if (!store.Alive(selected)) return;
+				if (store.IsA(selected, engine::scene::MaterialGraphClass())) {
+					graph = selected;
+					return;
+				}
+				material = store.Has<engine::scene::MaterialRef>(selected)
+							   ? selected
+							   : engine::scene::MaterialOf(store, selected);
+				graph = engine::scene::MaterialGraphNamed(
+					store, engine::scene::MaterialShaderOf(store, material)
+				);
+			});
+		if (graph != engine::ecs::NULL_ENTITY) {
+			if (MaterialPreviewWorld != world || MaterialPreviewGraph != graph) panel.PreviewReady = false;
+			MaterialPreviewWorld = world;
+			MaterialPreviewGraph = graph;
+			panel.Material = material;
+		}
+		// Selecting something else keeps the graph that was shown.
+		if (MaterialPreviewGraph == engine::ecs::NULL_ENTITY ||
+			!Universe->NameOf(MaterialPreviewWorld).IsValid()) {
+			MaterialPreviewGraph = {};
+			return false;
+		}
+		Universe->Enter(MaterialPreviewWorld, [&](engine::ecs::Store &store) {
+			graph = MaterialPreviewGraph;
+			const engine::scene::ShaderSource *source =
+				store.Alive(graph) && store.IsA(graph, engine::scene::MaterialGraphClass())
+					? store.Get<engine::scene::ShaderSource>(graph)
+					: nullptr;
+			if (source == nullptr) {
+				MaterialPreviewGraph = {};
+				return;
+			}
+			const engine::core::Name name = store.InstanceNameOf(graph);
+			MaterialPreviewName = name;
+			// The instance may have gone, or been pointed at another graph.
+			if (engine::scene::MaterialShaderOf(store, panel.Material) != name) panel.Material = {};
+			panel.Look = engine::scene::MaterialLook(store, panel.Material);
+			panel.Permutations = engine::scene::GraphPermutationsOf(store, graph);
+			panel.Instances.clear();
+			for (const engine::ecs::Entity instance : panel.Permutations.Materials)
+				panel.Instances.emplace_back(
+					store.InstanceNameOf(instance).Text(),
+					store.Get<engine::scene::MaterialRef>(instance)->Keywords.Text()
+				);
+
+			const auto *held = store.Get<engine::scene::MaterialRef>(panel.Material);
+			const engine::core::Name keywords = held == nullptr ? engine::core::Name{} : held->Keywords;
+			uint64_t key = store.Identity();
+			for (const uint64_t part :
+				 {graph.Id,
+				  uint64_t(source->Revision),
+				  uint64_t(name.Id()),
+				  uint64_t(keywords.Id()),
+				  engine::scene::ShaderModuleStamp(store)})
+				key = (key ^ part) * 0x9e3779b97f4a7c15ull;
+			if (key == panel.PreviewKey) return;
+			panel.PreviewKey = key;
+			CompileMaterialPreview(store, source->Code, keywords.Text());
+		});
+		return MaterialPreviewGraph != engine::ecs::NULL_ENTITY;
+	}
+
+	void Editor::CompileMaterialPreview(
+		engine::ecs::Store &store, const std::string &document, std::string_view keywords
+	) {
+		MaterialGraphPanel &panel = State->MaterialGraph;
+		const std::string name(MaterialPreviewName.Text());
+		engine::scene::CompiledGraph compiled = engine::scene::CompileMaterialGraph(document, name);
+		MaterialPreviewError = compiled.Error;
+		if (!compiled.Error.empty()) return;
+		if (const std::string set = engine::scene::ShaderKeywordSet(compiled.Source, keywords); !set.empty())
+			compiled.Source = engine::scene::ComposeLayers(compiled.Source, {}, set).Source;
+		// The world's own modules, as the world's shader library would resolve them.
+		const engine::render::ShaderModuleResolver modules =
+			[&store](std::string_view module) -> std::optional<std::string> {
+			engine::scene::ShaderText held =
+				engine::scene::ShaderModuleTextOf(store, engine::core::Name(module));
+			if (!held.Found) return std::nullopt;
+			return std::move(held.Code);
+		};
+		engine::render::ShaderAssembly assembled =
+			engine::render::AssembleShader(PREVIEW_SHADER.Text(), compiled.Source, modules);
+		MaterialPreviewError = assembled.Error;
+		// Moving a node or writing a comment changes the document and not this.
+		if (!assembled.Error.empty() || (panel.PreviewReady && panel.PreviewSource == assembled.Forward))
+			return;
+		MaterialPreviewCompiler.SetOptimise(true);
+		const auto forward =
+			MaterialPreviewCompiler.Compile(assembled.Forward, engine::render::ShaderStage::Fragment, name);
+		const auto gbuffer =
+			MaterialPreviewCompiler.Compile(assembled.GBuffer, engine::render::ShaderStage::Fragment, name);
+		if (forward.Failed || gbuffer.Failed) {
+			MaterialPreviewError = forward.Failed ? forward.Error : gbuffer.Error;
 			return;
 		}
+		if (!Renderer.AddMaterialShader(PREVIEW_SHADER, forward.SpirV, PREVIEW_OWNER, gbuffer.SpirV)) {
+			MaterialPreviewError = "the renderer refused the compiled graph";
+			return;
+		}
+		panel.PreviewSource = std::move(assembled.Forward);
+		panel.PreviewReady = true;
+	}
+
+	void Editor::DrawMaterialPreviewPicture(float side) {
+		if (MaterialPreviewTurning) MaterialPreviewOrbit += TURN_RATE * ImGui::GetIO().DeltaTime;
+		side = std::min(side, ImGui::GetContentRegionAvail().x);
+		if (MaterialPreviewHandle != nullptr && side > 8.0f) {
+			ImGui::Image(ImTextureRef(MaterialPreviewHandle), ImVec2(side, side));
+			// Dragging the picture turns it.
+			if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+				MaterialPreviewOrbit += ImGui::GetIO().MouseDelta.x * 0.01f;
+		} else {
+			ImGui::TextDisabled("Rendering...");
+		}
+		MaterialPreviewWanted = State->MaterialGraph.PreviewReady;
+	}
+
+	void Editor::DrawMaterialPreview() {
+		// The Material Graph panel draws after this one and may ask again.
+		MaterialPreviewWanted = false;
+		if (!ShowMaterialPreview) return;
 		if (!BeginPanel("Material Preview", &ShowMaterialPreview)) {
 			ImGui::End();
 			return;
 		}
-		++MaterialPreviewAge;
-
-		// The selection, if it is one material graph.
-		const WorldId world = SelectionWorld.IsValid() ? static_cast<WorldId>(SelectionWorld) : WorldId{};
-		engine::ecs::Entity graph{};
-		engine::core::Name name;
-		std::string error;
-		bool changed = false;
-		if (Universe && world.IsValid() && Selection.size() == 1) {
-			Universe->Enter(world, [&](engine::ecs::Store &store) {
-				const engine::ecs::Entity selected = Selection.front();
-				if (!store.Alive(selected) || !store.IsA(selected, engine::scene::MaterialGraphClass())) {
-					return;
-				}
-				const engine::scene::ShaderSource *source = store.Get<engine::scene::ShaderSource>(selected);
-				if (source == nullptr) {
-					return;
-				}
-				graph = selected;
-				name = store.InstanceNameOf(selected);
-				if (MaterialPreviewWorld == world && MaterialPreviewGraph == graph &&
-					MaterialPreviewRevision == source->Revision) {
-					error = MaterialPreviewError;
-					return;
-				}
-				changed = true;
-				MaterialPreviewRevision = source->Revision;
-				const engine::scene::CompiledGraph compiled =
-					engine::scene::CompileMaterialGraph(source->Code, name.Text());
-				if (!compiled.Error.empty()) {
-					error = compiled.Error;
-					return;
-				}
-				// The world's own modules, as the world's shader library would
-				// resolve them.
-				const engine::render::ShaderModuleResolver modules =
-					[&store](std::string_view module) -> std::optional<std::string> {
-					engine::scene::ShaderText held =
-						engine::scene::ShaderModuleTextOf(store, engine::core::Name(module));
-					if (!held.Found) return std::nullopt;
-					return std::move(held.Code);
-				};
-				const engine::render::ShaderAssembly assembled =
-					engine::render::AssembleShader(PREVIEW_SHADER.Text(), compiled.Source, modules);
-				if (!assembled.Error.empty()) {
-					error = assembled.Error;
-					return;
-				}
-				MaterialPreviewCompiler.SetOptimise(true);
-				const auto forward = MaterialPreviewCompiler.Compile(
-					assembled.Forward, engine::render::ShaderStage::Fragment, name.Text()
-				);
-				const auto gbuffer = MaterialPreviewCompiler.Compile(
-					assembled.GBuffer, engine::render::ShaderStage::Fragment, name.Text()
-				);
-				if (forward.Failed || gbuffer.Failed) {
-					error = forward.Failed ? forward.Error : gbuffer.Error;
-					return;
-				}
-				if (!Renderer.AddMaterialShader(
-						PREVIEW_SHADER, forward.SpirV, PREVIEW_OWNER, gbuffer.SpirV
-					)) {
-					error = "the renderer refused the compiled graph";
-				}
-			});
-		}
-		if (graph == engine::ecs::Entity{}) {
-			MaterialPreviewGraph = {};
-			ImGui::TextDisabled("Select a MaterialGraph.");
+		if (!UpdateMaterialPreview()) {
+			ImGui::TextDisabled("Select a MaterialGraph, or a Material that uses one.");
 			ImGui::End();
 			return;
 		}
-		MaterialPreviewWorld = world;
-		MaterialPreviewGraph = graph;
-		MaterialPreviewName = name;
-		if (changed) {
-			MaterialPreviewError = error;
-		}
-
-		ImGui::TextUnformatted(name.Text().data(), name.Text().data() + name.Text().size());
+		ImGui::TextUnformatted(
+			MaterialPreviewName.Text().data(),
+			MaterialPreviewName.Text().data() + MaterialPreviewName.Text().size()
+		);
 		ImGui::SetNextItemWidth(120);
 		ImGui::Combo("##shape", &MaterialPreviewShape, SHAPES, 3);
 		ImGui::SameLine();
@@ -158,21 +231,7 @@ namespace studio {
 			ImGui::TextWrapped("%s", MaterialPreviewError.c_str());
 			ImGui::PopStyleColor();
 		}
-
-		if (MaterialPreviewTurning) {
-			MaterialPreviewOrbit += TURN_RATE * ImGui::GetIO().DeltaTime;
-		}
-		const float side = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y);
-		if (MaterialPreviewHandle != nullptr && side > 8.0f) {
-			ImGui::Image(ImTextureRef(MaterialPreviewHandle), ImVec2(side, side));
-			// Dragging the picture turns it.
-			if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-				MaterialPreviewOrbit += ImGui::GetIO().MouseDelta.x * 0.01f;
-			}
-		} else {
-			ImGui::TextDisabled("Rendering...");
-		}
-		MaterialPreviewWanted = MaterialPreviewError.empty();
+		DrawMaterialPreviewPicture(ImGui::GetContentRegionAvail().y);
 		ImGui::End();
 	}
 
@@ -195,7 +254,9 @@ namespace studio {
 			}
 			MaterialPreviewMeshes = true;
 		}
-		scene::DrawInstance instance;
+		scene::DrawInstance instance = scene::MakeDrawInstance(
+			{}, scene::Bounds{}, scene::Visual{}, &State->MaterialGraph.Look, nullptr, 0
+		);
 		instance.Mesh = ShapeMesh(MaterialPreviewShape);
 		instance.HalfExtent = MaterialPreviewShape == 2 ? core::Vector3{1, 0.01f, 1} : core::Vector3{1, 1, 1};
 		instance.Shader = PREVIEW_SHADER;

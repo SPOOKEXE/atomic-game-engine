@@ -319,7 +319,6 @@ namespace client {
 					PortalPrevious->View, PortalPrevious->World, observedView, width, height
 				)) {
 				view = std::move(observedView);
-				PortalPrevious->DrawnAsEye = false;
 				// Input ownership changes between frames. Keep the already drawn source
 				// route for this one display draw, then resolve the adopted eye normally.
 				PortalPrevious->HoldDisplayEye = false;

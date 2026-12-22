@@ -1221,7 +1221,7 @@ namespace engine::ecs {
 		// above is an intersection - the entities carrying all of the named
 		// components - and this is the union. The distinction matters because the
 		// union has an answer the caller cannot assemble from the intersection at
-		// any sensible price: calling `EachRuns` once per component and merging
+		// any sensible price: calling `EachConstRuns` once per component and merging
 		// visits an entity once per component it carries, so the merge is over
 		// carrier rows rather than entities, and testing every entity against every
 		// component in turn is a directory lookup and a binary search per pair.
@@ -1744,20 +1744,6 @@ namespace engine::ecs {
 		// @param recursive Whether to search the whole subtree.
 		// @return The instance, or NULL_ENTITY when none matches.
 		Entity FindFirstChildWhichIsA(Entity instance, ClassId id, bool recursive = false) const;
-
-		// The nearest ancestor with a name.
-		//
-		// @param instance The instance to search above. Not itself considered.
-		// @param name     The name to find. An empty name matches nothing.
-		// @return The ancestor, or NULL_ENTITY when none matches.
-		Entity FindFirstAncestor(Entity instance, std::string_view name) const;
-
-		// The nearest ancestor created as exactly a class.
-		//
-		// @param instance The instance to search above. Not itself considered.
-		// @param id       The class to match.
-		// @return The ancestor, or NULL_ENTITY when none matches.
-		Entity FindFirstAncestorOfClass(Entity instance, ClassId id) const;
 
 		// The nearest ancestor of a class or one derived from it.
 		//
@@ -2332,21 +2318,32 @@ namespace engine::ecs {
 			});
 		}
 
-		// Visits all rows without exposing mutable column pointers.
-		// @param component The component type to visit.
-		// @param body Receives each contiguous run of entities and const values.
+		// `EachMatching`, batched by chunk and with the value column in hand -
+		// for a caller that would otherwise call `GetComponent` once per entity
+		// `EachMatching` visits.
+		//
+		// **The runtime-named counterpart of `VisitBatch`**, and read-only: it
+		// hands out const values, so it never marks the component as escaped.
+		// A templated `Each<T>` resolves its column once per table because the
+		// type is known at compile time; paying a full `GetComponent` per
+		// entity instead is a directory lookup, an archetype fetch and a binary
+		// search in its component set each time. This is that lookup hoisted to
+		// once per chunk, the same trade `EachConstChangedRuns` makes for a
+		// component with `DirtyBits` - this visits every row of a matching table
+		// rather than only the changed ones.
+		//
+		// @param component The component to walk. Every table carrying it is
+		//                   visited; a component nothing carries costs one
+		//                   query-plan lookup and calls `body` zero times.
+		// @param body      Called as `body(const Entity *, const void *, size_t rows)`
+		//                  once per chunk-bounded run, with `rows` always
+		//                  non-zero. The value pointer is null for a tag
+		//                  component, which has no bytes to point at.
 		void EachConstRuns(
 			ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
 		);
 
-		// Visits dirty rows without exposing mutable column pointers.
-		// @param component The observed component type to visit.
-		// @param body Receives each contiguous run of changed entities and const values.
-		void EachConstChangedRuns(
-			ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
-		);
-
-		// `EachChangedBatch`, for a component named at runtime.
+		// `EachChangedBatch`, for a component named at runtime and read-only.
 		//
 		// The shape replication needs. It resolves component *names* at startup
 		// - an id means something else in the process it is talking to - so it
@@ -2358,39 +2355,12 @@ namespace engine::ecs {
 		// `TypeDescriptor`, which is what makes a type with a custom serialiser
 		// cross correctly rather than as its object representation.
 		//
-		// @param component The component to walk.
-		// @param body      Called as `body(const Entity *, void *, size_t rows)`
+		// @param component The observed component to walk.
+		// @param body      Called as `body(const Entity *, const void *, size_t rows)`
 		//                  for each run, with `rows` always non-zero.
-
-		void EachChangedRuns(
-			ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body
+		void EachConstChangedRuns(
+			ComponentId component, const std::function<void(const Entity *, const void *, size_t)> &body
 		);
-
-		// `EachMatching`, batched by chunk and with the value column in hand -
-		// for a caller that would otherwise call `GetComponent` once per entity
-		// `EachMatching` visits.
-		//
-		// **The runtime-named counterpart of `VisitBatch`.** A templated
-		// `Each<T>` resolves its column once per table because the type is
-		// known at compile time; a caller naming a component by id used to have
-		// no equivalent and paid a full `GetComponent` - a directory lookup, an
-		// archetype fetch, a binary search in its component set - per entity
-		// even though `EachMatching` had already found the right table. This is
-		// that lookup hoisted to once per chunk instead of once per row, the
-		// same trade `EachChangedRuns` already makes for a component with
-		// `DirtyBits` - this is for one that does not carry them, because it
-		// visits every row of a matching table rather than only the changed
-		// ones.
-		//
-		// @param component The component to walk. Every table carrying it is
-		//                   visited; a component nothing carries costs one
-		//                   query-plan lookup and calls `body` zero times.
-		// @param body      Called as `body(const Entity *, void *, size_t rows)`
-		//                  once per chunk-bounded run, with `rows` always
-		//                  non-zero. `void*` is null for a tag component, which
-		//                  has no bytes to point at.
-		// @since v0.18
-		void EachRuns(ComponentId component, const std::function<void(const Entity *, void *, size_t)> &body);
 
 		// --- change signals --------------------------------------------------
 
@@ -2965,7 +2935,7 @@ namespace engine::ecs {
 			const std::function<void(const Entity *, void *, size_t)> &body
 		);
 
-		// `EachRuns`'s worker. `subject` is `terms[0]` - the caller names one
+		// `EachConstRuns`'s worker. `subject` is `terms[0]` - the caller names one
 		// term and `VisitTables` resolves `Columns` in the caller's order, so
 		// there is no `SubjectPosition` search to do here the way
 		// `VisitChangedRuns` needs one for a subject that rides alongside a

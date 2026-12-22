@@ -184,11 +184,6 @@ namespace studio {
 		}
 	}
 
-	void *Editor::ThumbnailFor(const std::string &name) {
-		PreviewState ignored = PreviewState::Pending;
-		return ThumbnailFor(name, ignored);
-	}
-
 	void *Editor::ThumbnailFor(const std::string &name, PreviewState &state) {
 		state = PreviewState::Pending;
 		if (name.empty()) {

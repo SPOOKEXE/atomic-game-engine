@@ -156,16 +156,6 @@ namespace engine::graph {
 		return nullptr;
 	}
 
-	const char *Describe(PortDirection direction) {
-		switch (direction) {
-		case PortDirection::Input:
-			return "input";
-		case PortDirection::Output:
-			return "output";
-		}
-		return "?";
-	}
-
 	const char *Describe(NodeCategory category) {
 		switch (category) {
 		case NodeCategory::Draw:
@@ -371,6 +361,15 @@ namespace engine::graph {
 					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
 				);
 			}
+			if (spec.Kind == core::Name("upscale")) {
+				spec.Params.push_back(
+					SelectParam("method", "Method", "temporal", {"temporal", "fsr1", "fsr2"})
+				);
+				spec.Params.push_back(
+					NumberParam("scale", "Drawn part of each side", "0.667", MINIMUM_VIEW_SCALE, 1.0)
+				);
+				spec.Params.push_back(NumberParam("sharpness", "Sharpness", "0.2", 0.0, 1.0));
+			}
 			if (spec.Kind == core::Name("exposure-grade")) {
 				spec.Params.push_back(NumberParam("exposure", "Exposure stops", "0", -16.0, 16.0));
 				spec.Params.push_back(NumberParam("contrast", "Contrast", "1", 0.0, 4.0));
@@ -541,6 +540,7 @@ namespace engine::graph {
 				{"dof", "colour", A::Unused, R::Positive},
 				{"god-rays", "colour", A::Unused, R::Positive},
 				{"motion-blur", "colour", A::Unused, R::Positive},
+				{"upscale", "colour", A::Unused, R::Positive},
 				{"bloom", "bloom", A::Unused, R::Positive},
 				// The same scene after the tone map.
 				{"tonemap", "colour", A::Unused, R::Unit},
@@ -654,9 +654,12 @@ namespace engine::graph {
 				 "gbuffer",
 				 "foliage",
 				 "depth-peel",
+				 "decals",
 				 "depth-linearise",
 				 "depth-validity",
 				 "camera-motion",
+				 "velocity",
+				 "upscale",
 				 "depth-compose",
 				 "ambient-response",
 				 "ambient-merge",
@@ -755,7 +758,8 @@ namespace engine::graph {
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
 			// The reflections draw over their image after the dispatches that trace them.
-			const bool traces = spec.Kind == core::Name("screen-space-reflections");
+			// The upscaler accumulates in compute and sharpens into its output.
+			const bool traces = Named(spec.Kind, {"screen-space-reflections", "upscale"});
 			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute || traces;
 			spec.Needs.StorageTextures =
 				traces ||
@@ -774,6 +778,8 @@ namespace engine::graph {
 				 "gbuffer",
 				 "foliage",
 				 "depth-peel",
+				 "decals",
+				 "velocity",
 				 "transparent",
 				 "highlights",
 				 "wormholes"}
@@ -1086,10 +1092,19 @@ namespace engine::graph {
 			 "Velocity",
 			 C::Draw,
 			 S::View,
-			 {},
-			 {{"velocity", K::Colour, RG16, true, "Per-pixel screen motion."}},
-			 "Where every pixel was last frame. Feeds temporal resolve and motion blur.",
-			 true},
+			 {{"depth", K::Texture, D24, true, "The opaque hardware depth."},
+			  {"entities", K::Entities, F::R8, false, "What to draw."},
+			  {"instances", K::Buffer, F::R8, true, "The uploaded instance attributes."}},
+			 {{"velocity",
+			   K::Colour,
+			   RG16,
+			   true,
+			   "How far each pixel moved since the last frame, as a part of the image."}},
+			 "Where every pixel was last frame. The camera's motion is worked out from depth, sky "
+			 "included; opaque rows that moved, bent or deformed are drawn over it. Jitter is left out. "
+			 "Feeds `upscale`, `taa` and motion blur.",
+			 false,
+			 "velocity-camera.frag"},
 
 			{"camera-motion",
 			 "Camera Motion",
@@ -1263,11 +1278,20 @@ namespace engine::graph {
 			 "Decals",
 			 C::Draw,
 			 S::View,
-			 {{"depth", K::Texture, R32, true, "Linear depth, to project against."},
-			  {"normal", K::Texture, LDR, false, "For box-projection decals."}},
-			 {{"albedo", K::Colour, RGBA8, true, "The modified surface."},
-			  {"material", K::Colour, RGBA8, true, "And its properties."}},
-			 "Projected modifications to the G-buffer, after it is filled."},
+			 {{"albedo", K::Colour, RGBA8, true, "The surfaces' colour."},
+			  {"normal", K::Colour, LDR, true, "Their normals."},
+			  {"material", K::Colour, RGBA8, true, "Their roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Their glow."},
+			  {"linear-depth", K::Texture, R32, true, "Where each surface point is."},
+			  {"depth", K::Depth, D24, true, "What each decal's box is tested against."},
+			  {"entities", K::Entities, F::R8, false, "The instances a receiver rule tells apart."},
+			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same colour, painted in place."},
+			  {"normal", K::Colour, LDR, true, "The same normals, painted in place."},
+			  {"material", K::Colour, RGBA8, true, "The same properties, painted in place."},
+			  {"emissive", K::Colour, RGBA16, true, "The same glow, painted in place."}},
+			 "Paints each ProjectedDecal and its stamps onto the surfaces inside its box, before they are "
+			 "lit. Wire each output to the resource it reads. Free while the view has no decal."},
 
 			// --- depth derivatives ---------------------------------------------
 			{"depth-linearise",
@@ -1997,12 +2021,21 @@ namespace engine::graph {
 			 "Upscale",
 			 C::Composite,
 			 S::View,
-			 {{"source", K::Texture, RGBA16, true, "The low-resolution frame."},
-			  {"depth", K::Texture, R32, false, "For a depth-aware upscale."},
-			  {"edges", K::Texture, RGBA16, false, "Depth discontinuities."}},
-			 {{"colour", K::Colour, RGBA16, true, "At full resolution."}},
-			 "Spatial upscale. Depth-aware when given depth, which is the "
-			 "difference between usable and pixelated."},
+			 {{"source", K::Texture, RGBA16, true, "The scene in linear light, at the drawn size."},
+			  {"depth", K::Texture, D24, false, "The opaque hardware depth. Temporal methods need it."},
+			  {"velocity", K::Texture, RG16, false, "Screen motion. Temporal methods need it."},
+			  {"opaque",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The scene before translucency. Where it differs from the source, history counts for "
+			   "less."}},
+			 {{"colour", K::Colour, RGBA16, true, "The scene at the view's size."}},
+			 "Splits a view in two: every image drawn before this node is held at `scale` times the "
+			 "view's size, and every node after it works at the full size. A temporal method also "
+			 "jitters the camera and keeps a history for each view.",
+			 false,
+			 "temporal-upscale.comp"},
 
 			{"pack-channels",
 			 "Pack channels",

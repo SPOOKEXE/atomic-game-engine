@@ -793,18 +793,6 @@ namespace engine::script {
 		// @param kind Which signal.
 		bool Any(SignalKind kind) const;
 
-		// Every instance with at least one connection of a kind, in the order
-		// their first connection was made.
-		//
-		// **Insertion order, not hash order**, and that is the whole reason this
-		// is not a bare walk of the map. `.Changed` fires per instance, so the
-		// order instances are visited in is the order a script sees its world
-		// change - and a hash walk would make that depend on pointer values.
-		//
-		// @param kind Which signal.
-		// @param body Called with each subject.
-		void EachSubject(SignalKind kind, const std::function<void(ecs::Entity)> &body) const;
-
 		// Drops every connection on one instance and reports what to release.
 		//
 		// Called when an instance is destroyed: a `.Changed` connection on a row
@@ -857,8 +845,7 @@ namespace engine::script {
 		// signal in the world.
 		std::unordered_map<ConnectionId, uint64_t> Owners;
 
-		// Subjects in first-connection order, per kind. What `EachSubject`
-		// walks, and the reason a hash map alone is not enough.
+		// The subjects that hold a connection, per kind. What `Any` asks.
 		std::unordered_map<uint8_t, std::vector<ecs::Entity>> SubjectOrder;
 
 		// How deep a fire is, so a nested one does not compact a list an outer

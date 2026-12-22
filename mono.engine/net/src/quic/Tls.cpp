@@ -234,18 +234,6 @@ namespace engine::net::quic {
 		constexpr size_t MESSAGE_HEADER_BYTES = 4;
 	}
 
-	const char *Describe(Level level) {
-		switch (level) {
-		case Level::Initial:
-			return "initial";
-		case Level::Handshake:
-			return "handshake";
-		case Level::Application:
-			return "application";
-		}
-		return "unknown";
-	}
-
 	std::array<std::byte, IDENTITY_BYTES> IdentityFor(std::span<const std::byte> seed) {
 		std::array<std::byte, IDENTITY_BYTES> identity{};
 		if (seed.size() != IDENTITY_SEED_BYTES) {

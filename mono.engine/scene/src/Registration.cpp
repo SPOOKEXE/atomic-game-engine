@@ -1612,6 +1612,19 @@ namespace engine::scene {
 			}
 		}
 
+		// A name, so a hand-written pair.
+		void WriteBakedShaders(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *baked = static_cast<const BakedShader *>(source);
+			for (size_t index = 0; index < count; index++)
+				writer.WriteName(baked[index].Asset);
+		}
+
+		void ReadBakedShaders(core::ByteReader &reader, void *destination, size_t count) {
+			auto *baked = static_cast<BakedShader *>(destination);
+			for (size_t index = 0; index < count; index++)
+				baked[index].Asset = reader.ReadName();
+		}
+
 		// Starts a row that holds maps. No name is this long, so a row written
 		// before they existed still reads.
 		constexpr uint32_t MATERIAL_ROW_MARK = 0xFFFFFFFFu;
@@ -3025,6 +3038,10 @@ namespace engine::scene {
 		{"scene.ShaderSource",
 		 "The fragment-stage GLSL a `ShaderScript` holds, verbatim and not interned, with a revision "
 		 "bumped on every write so a compiler knows when to rebuild."},
+		{"scene.BakedShader",
+		 "Optional row on a `MaterialGraph`: the `.ashader` asset its used shaders were baked into. A client "
+		 "asks for the asset and installs its words where the text still matches, and compiles where it "
+		 "does not."},
 		{"scene.ShaderLens",
 		 "A placed spherical HDR image-warp region. It only bends what is behind it and adds no colour. "
 		 "Its lens shader name and numeric controls are authored world data; the renderer resolves a "
@@ -4315,6 +4332,8 @@ namespace engine::scene {
 		RegisterFoliageComponents();
 		RegisterUnsaved<AutomationState>("scene.AutomationState");
 		RegisterUnsaved<VirtualDevicePlayback>("scene.VirtualDevicePlayback");
+		// Appended for the same reason: what a material graph was baked into.
+		ecs::Components::Register<BakedShader>("scene.BakedShader", WriteBakedShaders, ReadBakedShaders);
 	}
 
 	void RegisterSceneClasses() {

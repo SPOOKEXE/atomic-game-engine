@@ -148,17 +148,6 @@ namespace engine::script {
 		});
 	}
 
-	std::vector<const ecs::PropertyDescriptor *>
-	ScriptableProperties(const ecs::Store &store, ecs::Entity instance) {
-		std::vector<const ecs::PropertyDescriptor *> properties;
-		for (const ecs::PropertyDescriptor &property : store.PropertiesOf(instance)) {
-			if (property.Scriptable) {
-				properties.push_back(&property);
-			}
-		}
-		return properties;
-	}
-
 	namespace {
 		// Which scriptable property each name read on a class resolves to,
 		// null included, so a script's member reads stop scanning the class's

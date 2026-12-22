@@ -172,27 +172,6 @@ TEST_CASE("each player receives and routes only their PlayerGui copy", "[gui][se
 	CHECK(serverList.Commands().Elements == 0);
 }
 
-TEST_CASE("the gui inset is the screen's reserved strip", "[gui][services]") {
-	// **Read from the screen rather than stored**, because the inset belongs to
-	// the surface being drawn to. A service holding its own copy would be a
-	// second answer, and it would drift the first time a panel resized.
-	engine::gui::Screen screen;
-	screen.TopInset = 36.0f;
-
-	CHECK(GuiInset(screen).Y == Approx(36.0f));
-	CHECK(GuiInset(screen).X == Approx(0.0f));
-	screen.SafeArea.Left = 18.0f;
-	screen.SafeArea.Top = 42.0f;
-	screen.Occluded.Left = 12.0f;
-	screen.Occluded.Top = 30.0f;
-	CHECK(GuiInset(screen).X == Approx(18.0f));
-	CHECK(GuiInset(screen).Y == Approx(42.0f));
-
-	// Zero by default, because this engine has no top bar of its own and a
-	// reserved strip nothing occupies is dead space an author cannot explain.
-	CHECK(GuiInset(engine::gui::Screen{}).Y == Approx(0.0f));
-}
-
 TEST_CASE("Button.Selected and SelectedObject stay one answer", "[gui][services]") {
 	World world("gui_services.button_selected");
 	const Entity first = world.Button("First", 0.0f, 0.0f, 100.0f, 40.0f);

@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "surface-planes.glsl"
 
 // Screen-space reflections over the lit image, added through Fresnel: the
 // surface's reflectance (water's 0.04 scaled by Specular, or the albedo for
@@ -51,13 +53,14 @@ void main() {
 		return;
 	}
 	vec2 geometry = inUv * composite.Geometry.xy;
-	vec3 normal = normalize(texture(normalImage, geometry).xyz * 2.0 - 1.0);
+	vec4 packed = texture(normalImage, geometry);
+	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
 	vec4 material = texture(materialImage, geometry);
 	vec3 albedo = texture(albedoImage, geometry).rgb;
 	vec3 world = ClipWorld(inUv, depth);
 	vec3 toEye = normalize(composite.Eye.xyz - world);
 	float facing = clamp(dot(normal, toEye), 0.0, 1.0);
-	vec3 reflectance = mix(vec3(0.04 * clamp(material.a, 0.0, 1.0)), albedo, clamp(material.g, 0.0, 1.0));
+	vec3 reflectance = mix(vec3(0.04 * clamp(material.a, 0.0, 1.0)), albedo, SurfaceMetalness(packed.a, material.g));
 	vec3 response = EnvironmentBrdf(reflectance, clamp(material.r, 0.0, 1.0), facing);
 	outColour = vec4(reflected.rgb * response * reflected.a * clamp(material.b, 0.0, 1.0), 0.0);
 }

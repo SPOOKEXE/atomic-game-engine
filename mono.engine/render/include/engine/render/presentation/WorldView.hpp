@@ -6,6 +6,7 @@
 //
 // @tier L12 · client
 
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -167,6 +168,8 @@ namespace engine::render {
 		scene::MeshDeformRows MeshDeformers;
 		// Detached particle data owned by this packet.
 		ParticleFrame Particles;
+		// The world's projected decals.
+		effects::DecalFrame Decals;
 		// Device-local generic particles. This is a copied request and field,
 		// never a borrowed ECS row.
 		std::optional<GpuParticleFieldView> GpuParticles;

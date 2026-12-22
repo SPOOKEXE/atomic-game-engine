@@ -90,13 +90,6 @@ namespace engine::net::quic {
 		Application,
 	};
 
-	// Returns a stable, human-readable name for an encryption level.
-	//
-	// @param level The level.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(Level level);
-
 	// An Ed25519 public key - a server's identity, and the whole of what a
 	// client pins.
 	inline constexpr size_t IDENTITY_BYTES = 32;

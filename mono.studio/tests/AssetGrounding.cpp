@@ -120,7 +120,7 @@ TEST_CASE("grounding copies verified processed assets and their signed manifest"
 	for (size_t attempt = 0; attempt < 100 && grounding.State != studio::AssetGroundingState::Complete;
 		 attempt++) {
 		client->Pump();
-		studio::PumpAssetGrounding(grounding, *client);
+		studio::PumpAssetGrounding(grounding, client.get());
 	}
 	REQUIRE(grounding.State == studio::AssetGroundingState::Complete);
 	CHECK(grounding.Completed == 2);
@@ -171,7 +171,7 @@ TEST_CASE("raw-only grounding uses an explicit authoring root and still skips li
 	REQUIRE(studio::BeginAssetGrounding(grounding, assetsPath, sources, authoringPath, false));
 	for (size_t attempt = 0; attempt < 32 && grounding.State != studio::AssetGroundingState::Complete;
 		 attempt++) {
-		studio::PumpAssetGrounding(grounding, static_cast<engine::delivery::AssetClient *>(nullptr));
+		studio::PumpAssetGrounding(grounding, nullptr);
 	}
 	REQUIRE(grounding.State == studio::AssetGroundingState::Complete);
 	CHECK(std::filesystem::is_regular_file(authoringPath / "1-raw-source/nested/source.txt"));
@@ -435,7 +435,14 @@ TEST_CASE("standalone world export grounds processed and raw assets before writi
 	editor.Content.RawFolders.push_back(rawPath);
 
 	const std::filesystem::path exportPath = tree.Root / "export" / "standalone.aworld";
-	editor.BeginWorldExport(exportPath, true, true);
+	studio::ExportOptions choices;
+	choices.Product = engine::game::ExportProduct::WorldFile;
+	choices.IncludeProcessedAssets = true;
+	choices.IncludeRawAuthoring = true;
+	engine::game::ProjectValidationReport report;
+	const auto request = studio::BuildExportRequest(exportPath, choices, report);
+	REQUIRE(request.has_value());
+	REQUIRE(editor.BeginExport(*request));
 	for (size_t attempt = 0; attempt < 100 && !std::filesystem::is_regular_file(exportPath); attempt++) {
 		editor.ContentClient->Pump();
 		editor.PumpAssetExport();
@@ -583,7 +590,13 @@ TEST_CASE(
 	);
 
 	const std::filesystem::path exported = tree.Root / "copy.auniverse";
-	editor.BeginUniverseExport(exported, false, false);
+	studio::ExportOptions choices;
+	choices.Product = engine::game::ExportProduct::UniverseFolder;
+	choices.IncludePublicCdns = true;
+	engine::game::ProjectValidationReport report;
+	const auto request = studio::BuildExportRequest(exported, choices, report);
+	REQUIRE(request.has_value());
+	REQUIRE(editor.BeginExport(*request));
 	REQUIRE(std::filesystem::is_regular_file(exported));
 	CHECK(editor.GamePath == tree.Root / "original.agame");
 

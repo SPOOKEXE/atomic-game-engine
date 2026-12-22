@@ -2387,6 +2387,20 @@ ray-trace-bench samples="5":
         exit 1
     fi
 
+# Finding the rows that moved among 100,000, then each upscaling method from half
+# size on a headless device.
+[group('bench-render')]
+[doc("Measure motion vectors and the upscalers.")]
+upscale-bench samples="5":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.upscale --samples {{samples}}; then
+        echo "upscale-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]
@@ -2642,15 +2656,6 @@ client-frame-bench samples="5" build_preset="bench":
     cmake --build --preset {{build_preset}} --target bench_client
     ./.cache/build/{{build_preset}}/bench/bench_client --suite client.bench.frame --samples {{samples}}
 
-# Repeated public ParticleEmitter:Emit calls plus one enabled-emitter tick. This
-# is the Luau boundary row for the ECS burst queue, measured in the bench preset.
-[group('bench-render')]
-[doc("Measure particle emission.")]
-particle-emit-bench samples="5":
-    cmake --preset bench > /dev/null
-    cmake --build --preset bench --target benchrunner bench_scriptluau
-    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scriptluau.bench.bindings --all --samples {{samples}}
-
 # Actual ordinary-emitter CPU recording/self cost, GPU timestamps and residency.
 # Device waits are outside CPU recording spans, so these numbers are not FPS.
 [group('bench-render')]
@@ -2664,6 +2669,16 @@ ordinary-particle-bench samples="1":
         echo "ordinary-particle-bench failed or exceeded its 300s device deadline" >&2
         exit 1
     fi
+
+# Projected decals: CPU recording and delayed Vulkan pass timings, from none to a full pool.
+[group('bench-render')]
+[doc("Measure projected decals in view.")]
+projected-decal-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    MONO_DECAL_REPORT=1 timeout --foreground --kill-after=10s 300s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.decals --samples {{samples}}
 
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]
@@ -3624,18 +3639,6 @@ metrics-lookup-bench:
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_core
     ATOMIC_METRICS_LOOKUP_PROFILE=1 timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_core --suite engine.core.bench.instrumentation --samples 5
-
-# Actual Audio Window observer/cache paths. Optional in-memory stdout capture by root driver.
-[group('bench-engine')]
-[doc("Actual Audio Window observer/cache paths.")]
-audio-window-panel-bench samples="5":
-    test "{{samples}}" -ge 1 -a "{{samples}}" -le 5
-    cmake --preset release-tests > /dev/null
-    cmake --build --preset release-tests --target test_studio
-    ./.cache/build/release-tests/tests/test_studio '[studio][audio_window_presentation]'
-    cmake --preset bench > /dev/null
-    cmake --build --preset bench --target bench_studio
-    ./.cache/build/bench/bench/bench_studio --suite studio.bench.audio-window --samples {{samples}}
 
 # grug measure whole CPU image evaluation and prepared audio blocks. timings invalid with heap probes.
 # tracked C++ payload only; fixtures and full-output references stay outside each measured call.

@@ -1212,15 +1212,16 @@ TEST_CASE("waypoint listeners hear each committed step once and cannot replace i
 
 		// The peer's world is its own and the sender's ids mean nothing here, so
 		// both are repointed the way a real edit stream does before applying: the
-		// world by name, and each id the command *reads* by resolving it locally.
-		// A create binds its own subject as a side effect of rebuilding.
+		// world by name, each id the command *reads* by resolving it locally, and
+		// a fresh id for the subject a create is about to make.
 		const Entity ours = peer.Workspace();
 		for (studio::Command &command : sent) {
 			command.World = peer.Scene;
-			peer.Log.Adopt(command.OldParent, peer.Scene, ours);
+			command.OldParent = peer.Log.Track(peer.Scene, ours);
+			command.Subject = peer.Log.Mint();
+			command.DocumentBindings.clear();
+			CHECK(peer.Log.ApplyForeignCommand(command));
 		}
-
-		CHECK(peer.Log.ApplyForeign(sent) == 2);
 		CHECK(peer.ChildCount(peer.Workspace()) == 4);
 
 		// **Applied and not recorded.** Ctrl+Z is a promise about what you did, and

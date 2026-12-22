@@ -98,24 +98,6 @@ namespace engine::gui {
 		return "unknown node link result";
 	}
 
-	const char *Describe(NodeBypassResult result) {
-		switch (result) {
-		case NodeBypassResult::Valid:
-			return "bypass mapping is valid";
-		case NodeBypassResult::NotANode:
-			return "instance is not a node canvas node";
-		case NodeBypassResult::NotBypassing:
-			return "node bypass mode is not enabled";
-		case NodeBypassResult::MissingPort:
-			return "bypass mapping names a missing port";
-		case NodeBypassResult::WrongDirection:
-			return "bypass mapping must run from an input to an output";
-		case NodeBypassResult::TypeMismatch:
-			return "bypass port value types do not match";
-		}
-		return "unknown node bypass result";
-	}
-
 	NodeBypassResult ValidateNodeCanvasBypass(const ecs::Store &store, Entity node) {
 		const NodeCanvasNode *state = store.Get<NodeCanvasNode>(node);
 		if (state == nullptr) {

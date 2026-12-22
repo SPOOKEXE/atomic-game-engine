@@ -156,6 +156,32 @@ TEST_CASE("plants are batched by tile, painted, erased, saved and copied", "[sce
 	CHECK(scene::EraseFoliage(store, field, {1000, 0, 0}, 100.0f) == 0);
 }
 
+TEST_CASE("a species is found under its field first and then the oldest anywhere", "[scene][foliage]") {
+	scene::RegisterSceneClasses();
+	ecs::Store store("foliage-names");
+	const core::Name pine("Pine");
+	const auto species = [&](float strength, ecs::Entity parent) {
+		const ecs::Entity made = store.CreateInstance(scene::FoliageSpeciesClass(), "Pine");
+		store.GetMutable<scene::FoliageSpecies>(made)->WindStrength = strength;
+		if (parent != ecs::NULL_ENTITY) REQUIRE(store.SetParent(made, parent));
+		return made;
+	};
+	const ecs::Entity bare = store.CreateInstance(scene::FoliageFieldClass(), "Bare");
+	const ecs::Entity own = store.CreateInstance(scene::FoliageFieldClass(), "Own");
+	const ecs::Entity oldest = species(1.0f, ecs::NULL_ENTITY);
+	species(2.0f, ecs::NULL_ENTITY);
+	species(3.0f, own);
+	const scene::FoliageSpeciesTable table(store);
+	REQUIRE(table.Find(bare, pine) != nullptr);
+	CHECK(table.Find(bare, pine)->WindStrength == 1.0f);
+	CHECK(table.Find(ecs::NULL_ENTITY, pine)->WindStrength == 1.0f);
+	CHECK(table.Find(own, pine)->WindStrength == 3.0f);
+	CHECK(table.Find(own, core::Name("Oak")) == nullptr);
+	CHECK(table.Find(own, {}) == nullptr);
+	store.DestroyInstance(oldest);
+	CHECK(scene::FindFoliageSpecies(store, bare, pine)->WindStrength == 2.0f);
+}
+
 TEST_CASE("a generated field is rebuilt from its recipe and never saved", "[scene][foliage]") {
 	scene::RegisterSceneClasses();
 	ecs::Store store("foliage-generated");

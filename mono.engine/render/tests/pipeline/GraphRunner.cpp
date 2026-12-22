@@ -149,6 +149,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "gbuffer@0",
 				   "foliage@0",
 				   "depth-linearise@0",
+				   "decals@0",
 				   "ssao@0",
 				   "ssao-upsample@0",
 				   "deferred-lighting@0",
@@ -176,7 +177,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 48);
+	CHECK(runner.Submitted() == 49);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

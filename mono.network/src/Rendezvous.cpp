@@ -140,23 +140,6 @@ namespace network {
 		}
 	}
 
-	const char *Describe(ReachState state) {
-		switch (state) {
-		case ReachState::Idle:
-			return "idle";
-		case ReachState::Locating:
-			return "locating";
-		case ReachState::Punching:
-			return "punching";
-		case ReachState::Reached:
-			return "reached";
-		case ReachState::Failed:
-			return "failed";
-		}
-		// No default label, so adding a state is a warning here.
-		return "?";
-	}
-
 	bool IsRendezvousMessage(std::span<const std::byte> datagram) {
 		if (datagram.size() < HEADER_BYTES) {
 			return false;

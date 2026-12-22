@@ -64,6 +64,13 @@ namespace engine::ecs {
 
 namespace engine::scene {
 
+	// The `.ashader` a graph's shaders were baked into, on a `MaterialGraph` that
+	// was baked. A machine with the asset installs its words instead of compiling;
+	// text the bake does not hold compiles as it always did.
+	struct BakedShader {
+		core::Name Asset;
+	};
+
 	// One shader script's text and how many times it has been written.
 	//
 	// **A revision beside the code rather than a hash of it.** A library
@@ -93,6 +100,13 @@ namespace engine::scene {
 		// the same as no script: the first says "compile nothing and say why",
 		// the second says "look for a built-in of that name".
 		bool Found = false;
+
+		// Why a material graph's present document does not compile, or empty. Code is
+		// then the last one that did, so what is drawn stays drawn.
+		std::string Error{};
+
+		// The asset its source was baked into (`BakedShader`), or invalid.
+		core::Name Baked = {};
 
 		// Whether the text is the engine's own (`StockSurfaceShader`), which a
 		// shader installed for the world under the same name comes before.
@@ -125,10 +139,12 @@ namespace engine::scene {
 	std::optional<std::string_view> StockShaderModule(std::string_view name);
 
 	// The text of the module with that instance name, found as `ShaderScriptNamed`
-	// finds a script, or a stock module of that name when the world has none.
+	// finds a script; else the functions of a `MaterialGraph` of that name; else a
+	// stock module's.
 	ShaderText ShaderModuleTextOf(ecs::Store &store, const core::Name &name);
 
-	// A value that changes when any module is added, removed, renamed or edited,
+	// A value that changes when any module, or graph whose functions make it one,
+	// is added, removed, renamed or edited,
 	// so a library knows to assemble again.
 	uint64_t ShaderModuleStamp(ecs::Store &store);
 
@@ -142,7 +158,8 @@ namespace engine::scene {
 	// this process: it is never saved or replicated.
 	void SetShaderError(ecs::Store &store, ecs::Entity script, std::string_view error);
 
-	// The recorded reason, or empty.
+	// Why a script's latest text did not compile, or empty. A material graph's own
+	// mistakes come before what the GLSL compiler said.
 	std::string ShaderErrorOf(const ecs::Store &store, ecs::Entity script);
 
 	// The shader script in this world with that instance name.

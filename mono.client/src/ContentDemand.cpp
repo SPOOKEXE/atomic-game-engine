@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
@@ -7,6 +8,7 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
@@ -85,6 +87,7 @@ namespace client {
 		uint64_t revision = 0xcbf29ce484222325ull;
 		ObserveRevision<engine::scene::Visual>(store, revision);
 		ObserveRevision<engine::scene::MaterialRef>(store, revision);
+		ObserveRevision<engine::scene::BakedShader>(store, revision);
 		ObserveRevision<engine::scene::Sound>(store, revision);
 		ObserveRevision<engine::scene::LocalSound>(store, revision);
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
@@ -99,6 +102,7 @@ namespace client {
 		ObserveRevision<engine::effects::Beam>(store, revision);
 		ObserveRevision<engine::effects::Trail>(store, revision);
 		ObserveRevision<engine::effects::Decal>(store, revision);
+		ObserveRevision<engine::effects::ProjectedDecal>(store, revision);
 		ObserveRevision<engine::effects::Texture>(store, revision);
 		ObserveRevision<engine::scene::SkyboxTextures>(store, revision);
 		ObserveRevision<engine::scene::AnimationClip>(store, revision);
@@ -182,6 +186,13 @@ namespace client {
 				if (materials.Repeat(names)) return;
 				for (const engine::core::Name &name : names)
 					if (name != material.Shader || name.Text().ends_with(".ashader")) Want(out, seen, name);
+			}
+		);
+
+		// What a material graph's shaders were compiled into.
+		store.Each<const engine::scene::BakedShader>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::BakedShader &baked) {
+				Want(out, seen, baked.Asset);
 			}
 		);
 
@@ -283,6 +294,16 @@ namespace client {
 		store.Each<const engine::effects::Decal>([&out, &seen](
 													 engine::ecs::Entity, const engine::effects::Decal &decal
 												 ) { Want(out, seen, decal.Image); });
+
+		store.Each<const engine::effects::ProjectedDecal>(
+			[&out, &seen](engine::ecs::Entity, const engine::effects::ProjectedDecal &decal) {
+				Want(out, seen, decal.ColourMap);
+				Want(out, seen, decal.NormalMap);
+				Want(out, seen, decal.RoughnessMap);
+				Want(out, seen, decal.MetalnessMap);
+				Want(out, seen, decal.EmissiveMap);
+			}
+		);
 
 		store.Each<const engine::effects::Texture>(
 			[&out, &seen](engine::ecs::Entity, const engine::effects::Texture &texture) {

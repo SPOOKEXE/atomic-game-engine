@@ -58,6 +58,26 @@
 TEST_SUITE_ID("engine.game.roundtrip")
 TEST_TIER("fast")
 
+namespace {
+	// Parses a forest and builds it under one parent, as a cell arrival does.
+	bool ReadForest(
+		engine::ecs::Store &store,
+		std::string_view document,
+		engine::ecs::Entity parent,
+		std::string &error,
+		std::vector<engine::ecs::Entity> &roots,
+		std::vector<engine::game::InstanceDocumentIdentity> &identities
+	) {
+		roots.clear();
+		identities.clear();
+		engine::game::PreparedInstanceForest forest;
+		return engine::game::PrepareInstanceForest(document, forest, error) &&
+			   engine::game::RestoreInstanceForest(
+				   store, forest, {&parent, 1}, false, error, roots, &identities
+			   );
+	}
+}
+
 using engine::core::CFrame;
 using engine::core::Color3;
 using engine::core::Name;
@@ -625,7 +645,7 @@ TEST_CASE("instance forests retain references and sources across roots", "[game]
 	std::vector<Entity> restoredRoots;
 	std::vector<game::InstanceDocumentIdentity> after;
 	std::string error;
-	REQUIRE(game::ReadInstanceForestDocument(target, document, parent, error, restoredRoots, &after));
+	REQUIRE(ReadForest(target, document, parent, error, restoredRoots, after));
 	REQUIRE(restoredRoots.size() == roots.size());
 	REQUIRE(before.size() == after.size());
 	const auto restored = [&](Entity original) {
@@ -656,37 +676,31 @@ TEST_CASE("instance forests retain references and sources across roots", "[game]
 	CHECK(before.empty());
 	CHECK(game::WriteInstanceForestDocument(source, std::array{model, part}).empty());
 	CHECK(game::WriteInstanceForestDocument(source, {}).empty());
-	CHECK_FALSE(
-		game::ReadInstanceForestDocument(
-			target,
-			"<Instance format=\"1\"><Item id=\"1\"/><Item id=\"1\"/></Instance>",
-			parent,
-			error,
-			restoredRoots,
-			&after
-		)
-	);
+	CHECK_FALSE(ReadForest(
+		target,
+		"<Instance format=\"1\"><Item id=\"1\"/><Item id=\"1\"/></Instance>",
+		parent,
+		error,
+		restoredRoots,
+		after
+	));
 	CHECK(restoredRoots.empty());
 	CHECK(after.empty());
 	const Entity invalidParent = target.Create();
-	CHECK_FALSE(
-		game::ReadInstanceForestDocument(target, document, invalidParent, error, restoredRoots, &after)
-	);
+	CHECK_FALSE(ReadForest(target, document, invalidParent, error, restoredRoots, after));
 	CHECK_FALSE(error.empty());
 	CHECK(restoredRoots.empty());
 	CHECK(after.empty());
-	CHECK_FALSE(
-		game::ReadInstanceForestDocument(
-			target,
-			"<Instance format=\"1\"><Sources><Source path=\"Scripts/forest.luau\">changed</Source>"
-			"</Sources><Item class=\"Part\" name=\"Partial\" id=\"1\" />"
-			"<Item class=\"MissingClass\" name=\"Bad\" id=\"2\" /></Instance>",
-			parent,
-			error,
-			restoredRoots,
-			&after
-		)
-	);
+	CHECK_FALSE(ReadForest(
+		target,
+		"<Instance format=\"1\"><Sources><Source path=\"Scripts/forest.luau\">changed</Source>"
+		"</Sources><Item class=\"Part\" name=\"Partial\" id=\"1\" />"
+		"<Item class=\"MissingClass\" name=\"Bad\" id=\"2\" /></Instance>",
+		parent,
+		error,
+		restoredRoots,
+		after
+	));
 	CHECK(restoredRoots.empty());
 	CHECK(after.empty());
 	CHECK(target.FindFirstChild(parent, "Partial") == NULL_ENTITY);

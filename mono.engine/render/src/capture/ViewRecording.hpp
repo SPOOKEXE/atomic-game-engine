@@ -16,6 +16,7 @@
 
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "capture/ForwardPicture.hpp"
 #include "capture/PreparedView.hpp"
 #include "capture/RecordingState.hpp"
 #include "capture/ViewInput.hpp"
@@ -39,6 +40,7 @@
 namespace engine::render {
 	struct WeatherShadowLightingUniforms;
 	struct AtlasQuadrant;
+	class DecalReceiverPlan;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
 	// the real ones do not exist. The pipelines declare both slots and a draw
@@ -263,7 +265,8 @@ namespace engine::render {
 			const SDL_FColor *clearColour = nullptr,
 			WorldColourTarget target = WorldColourTarget::Display,
 			bool storeDepth = false,
-			bool loadColour = false
+			bool loadColour = false,
+			bool loadDepth = false
 		);
 
 		// The state `OpenScenePass` primes a pass with, again: what a capture
@@ -340,6 +343,51 @@ namespace engine::render {
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		// The plants of the sun's far map, over the parts already in it.
 		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
+		// The view's projected decals, painted on the surface images. See
+		// `nodes/DecalNodes.cpp`.
+		bool RecordNodeDecals(const graph::RunContext &context);
+		// Whether this view's pipeline shows projected decals and it has some, so the
+		// pictures it captures must keep their depth for `PaintCaptureDecals`.
+		bool ShowsDecals() const;
+		// Paints the decals a forward picture sees on its opaque surfaces, before
+		// anything blended is drawn. Ends `pass` for it and opens another in its place
+		// that keeps the colour and depth, or leaves it open when the picture sees none.
+		//
+		// @param lighting What the picture's surfaces were lit with.
+		// @return `false` when the device refused; `pass` is then null.
+		bool PaintCaptureDecals(
+			const ForwardPicture &picture, const LightingUniforms &lighting, SDL_GPURenderPass *&pass
+		);
+		// Draws which receiver class covers each pixel of a picture.
+		//
+		// @param firstSlot The draw slot of the plan's first row.
+		// @param image     The mask, or null when every row is plain scenery.
+		// @return `false` when the device refused.
+		bool MarkDecalReceivers(
+			const DecalReceiverPlan &receivers,
+			const MaskedPicture &picture,
+			uint32_t firstSlot,
+			SDL_GPUTexture *&image
+		);
+
+		// Readies the instance mask at a size, with every slot unmarked.
+		//
+		// @return The mask to fill `Marks` of, or null when the device refused.
+		InstanceMask *PrepareInstanceMask(uint32_t width, uint32_t height);
+		// Clears the mask and opens its pass over the scene depth. The caller ends it.
+		SDL_GPURenderPass *BeginInstanceMask(const InstanceMask &mask, const MaskedPicture &picture);
+		// This view as a mask sees it.
+		MaskedPicture MaskedView(const Impl::NamedTexture &depth) const;
+		// Draws the slots that carry one mark.
+		//
+		// @param tested Whether the scene hides them.
+		void DrawInstanceMask(
+			SDL_GPURenderPass *pass,
+			InstanceMask &mask,
+			const MaskedPicture &picture,
+			bool tested,
+			uint8_t mark
+		);
 
 		// What a port of the running node reads, or nothing when it is not wired.
 		Impl::NamedTexture ReadPort(const graph::RunContext &context, core::Name port);
@@ -577,6 +625,17 @@ namespace engine::render {
 		bool RecordNodeTonemap(const graph::RunContext &context);
 		// `adornments`; see `nodes/AdornmentNodes.cpp`.
 		bool RecordNodeAdornments(const graph::RunContext &context);
+		// `velocity` and `upscale`, in `nodes/UpscaleNodes.cpp`.
+		bool RecordNodeVelocity(const graph::RunContext &context);
+		bool RecordNodeUpscale(const graph::RunContext &context);
+		bool RecordTemporalUpscale(
+			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+		);
+		// AMD FSR 2.2, in `upscale/Fsr2.cpp`.
+		bool RecordFsr2(
+			const graph::RunContext &context, const Impl::NamedTexture &source, SDL_GPUTexture *&result
+		);
+		bool DepthServes(const Impl::NamedTexture &depth, const Impl::NamedTexture &target) const;
 		bool RecordNodeShadow(const graph::RunContext &context);
 		bool RecordNodeSurfaceCapture(const graph::RunContext &context);
 		bool RecordNodeCpuStage(const graph::RunContext &context);

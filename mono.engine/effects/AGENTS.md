@@ -1,7 +1,7 @@
 # effects - module invariants
 
-L8, `shared` tier. Particles, beams and trails, sized for 100,000 emitters of five
-particles. Read the header of `Particles.hpp` first: it lists the arrangements that
+L8, `shared` tier. Particles, beams, trails and projected decals. Particles are sized
+for 100,000 emitters of five. Read the header of `Particles.hpp` first: it lists the arrangements that
 number rules out.
 
 ## Particles
@@ -32,6 +32,16 @@ number rules out.
   `ReadTrails` restores it empty, which `engine.effects.ribbon` checks. Do not split
   the component to shrink the file.
 
+## Projected decals
+
+- `ProjectedDecals.hpp` states the pool's two limits and its one eviction rule. A
+  stamp is a row in `DecalPool`, never an instance, and reads its look from its
+  `ProjectedDecal`.
+- `CollectDecals` runs once a frame for each world a view shows, and leaves
+  `DecalFrame::Revision` at zero with nothing to paint. The renderer's cache relies
+  on equal revisions meaning equal rows.
+- `DecalInstance` has no padding, because its bytes are compared.
+
 ## Absent on purpose
 
 Particle collision and `WindAffectsDrag` are not declared. A property nothing reads
@@ -45,11 +55,13 @@ Not `render`, `assets` or `physics`. The host turns the stream into a
 
 ## What replicates
 
-`ParticleEmitter`, `Beam`, `Trail`, `Decal` and `Texture` cross to clients, and only the authored half:
+`ParticleEmitter`, `Beam`, `Trail`, `Decal`, `Texture` and `ProjectedDecal` cross to
+clients, and only the authored half:
 
 - They are observed, never signed: they are the widest rows in the engine and are written about once.
-- The particle pool, `EmitterSlot`, `TrailHistory` and `RibbonBuffer` belong to one process. A client adds its own when
-  an effect arrives, so a new per-run field goes in one of those and not in an authored row.
+- The particle pool, `EmitterSlot`, `TrailHistory`, `RibbonBuffer`, `DecalPool` and
+  `DecalFade` belong to one process. A client adds its own when an effect arrives, so a
+  new per-run field goes in one of those and not in an authored row.
 
 ## Measuring
 

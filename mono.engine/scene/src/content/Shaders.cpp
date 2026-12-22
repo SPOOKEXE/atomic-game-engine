@@ -104,6 +104,37 @@ namespace engine::scene {
 			return property;
 		}
 
+		// `BakedShader` as a property: naming an asset adds the row, and an empty
+		// name takes it away.
+		ecs::PropertyDescriptor BakedShaderProperty() {
+			ecs::PropertyDescriptor property;
+			property.Name = core::Name("BakedShader");
+			property.Type = ecs::PropertyType::Name;
+			property.Size = sizeof(core::Name);
+			property.Kind = ecs::PropertyKind::Structural;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<BakedShader>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const BakedShader *baked = store.Get<BakedShader>(instance);
+				*static_cast<core::Name *>(out) = baked == nullptr ? core::Name{} : baked->Asset;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				const core::Name asset = *static_cast<const core::Name *>(value);
+				if (asset.IsValid() && !asset.Text().empty())
+					store.Set(instance, BakedShader{asset});
+				else if (store.Has<BakedShader>(instance))
+					store.Remove<BakedShader>(instance);
+				return true;
+			};
+			return property;
+		}
+
+		core::Name BakedShaderOf(const ecs::Store &store, ecs::Entity source) {
+			const BakedShader *baked = store.Get<BakedShader>(source);
+			return baked == nullptr ? core::Name{} : baked->Asset;
+		}
+
 		// The class, built once for the process.
 		//
 		// A function-local static in `ShaderScriptClass`, so the class exists
@@ -168,6 +199,8 @@ namespace engine::scene {
 			ecs::Classes::Computed(graph, SourceProperty());
 			ecs::Classes::Computed(graph, RevisionProperty());
 			ecs::Classes::Computed(graph, CompileErrorProperty());
+			ecs::Classes::Computed(graph, BakedShaderProperty());
+			(void)ecs::Classes::SetPropertiesTag(graph, "BakedShader", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "Source", core::Name("Rendering"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "Revision", core::Name("Data"));
 			(void)ecs::Classes::SetPropertiesTag(graph, "CompileError", core::Name("Data"));
@@ -177,6 +210,10 @@ namespace engine::scene {
 				{"Revision", "How many times Source has been written, read-only; a new value recompiles."},
 				{"CompileError",
 				 "Why the latest Source did not compile on this machine, or empty, read-only."},
+				{"BakedShader",
+				 "The .ashader asset holding this graph's compiled shaders, or empty; text it does not hold "
+				 "is "
+				 "compiled."},
 			};
 			ecs::Classes::Document(graph, GRAPH_PROPERTY_DOCS);
 			return graph;
@@ -266,6 +303,16 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 		});
 		const ShaderSource *held = found == ecs::NULL_ENTITY ? nullptr : store.Get<ShaderSource>(found);
 		if (held == nullptr) {
+			const ecs::Entity graph = MaterialGraphNamed(store, name);
+			const CompiledGraphs::Entry *compiled = CompiledGraphOf(store, graph);
+			if (compiled != nullptr && !compiled->Functions.empty())
+				return ShaderText{
+					.Code = compiled->Functions,
+					.StoreIdentity = store.Identity(),
+					.Source = graph,
+					.Revision = compiled->Revision,
+					.Found = true
+				};
 			// A world's own module of the name wins; the stock one answers otherwise.
 			const auto stock = StockShaderModule(name.Text());
 			if (!stock) return {};
@@ -284,10 +331,15 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 
 	uint64_t ShaderModuleStamp(ecs::Store &store) {
 		const ecs::ClassId moduleClass = ShaderModuleClass();
+		const ecs::ClassId graphClass = MaterialGraphClass();
 		// A sum, so archetype order does not matter.
 		uint64_t stamp = 0;
 		store.Each<const ShaderSource>([&](ecs::Entity entity, const ShaderSource &source) {
-			if (!store.IsA(entity, moduleClass)) return;
+			// Only a graph with functions is a module. The word is looked for in the text
+			// rather than compiled for: a false hit costs one more assembly.
+			if (!store.IsA(entity, moduleClass) &&
+				(!store.IsA(entity, graphClass) || source.Code.find("function") == std::string::npos))
+				return;
 			uint64_t row = entity.Id * 0x9E3779B97F4A7C15ull;
 			row ^= (uint64_t(store.InstanceNameOf(entity).Id()) << 32) | source.Revision;
 			row *= 0xBF58476D1CE4E5B9ull;
@@ -312,6 +364,10 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 	}
 
 	std::string ShaderErrorOf(const ecs::Store &store, ecs::Entity script) {
+		if (const CompiledGraphs *graphs = store.Resource<CompiledGraphs>()) {
+			const auto found = graphs->Entries.find(script.Id);
+			if (found != graphs->Entries.end() && !found->second.Error.empty()) return found->second.Error;
+		}
 		const ShaderDiagnostics *held = store.Resource<ShaderDiagnostics>();
 		if (held == nullptr) return {};
 		const auto found = held->Errors.find(script.Id);
@@ -366,39 +422,25 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 	ShaderText ShaderTextOf(ecs::Store &store, const core::Name &name) {
 		const ecs::Entity script = ShaderScriptNamed(store, name);
 		if (script == ecs::NULL_ENTITY && name.IsValid()) {
-			// A material graph, compiled once per revision. A graph that does not
-			// compile becomes a surface that reports why on the graph.
-			const ecs::ClassId graphClass = MaterialGraphClass();
-			ecs::Entity graph = ecs::NULL_ENTITY;
-			store.Each<const ShaderSource>([&](ecs::Entity entity, const ShaderSource &) {
-				if (store.IsA(entity, graphClass) && store.InstanceNameOf(entity) == name &&
-					(graph == ecs::NULL_ENTITY || entity.Id < graph.Id))
-					graph = entity;
-			});
-			if (const ShaderSource *held =
-					graph == ecs::NULL_ENTITY ? nullptr : store.Get<ShaderSource>(graph)) {
-				if (!store.HasResource<CompiledGraphs>()) store.SetResource(CompiledGraphs{});
-				auto &cache = store.ResourceMutable<CompiledGraphs>()->Entries[graph.Id];
-				if (cache.Revision != held->Revision || cache.Code.empty()) {
-					const CompiledGraph compiled = CompileMaterialGraph(held->Code, name.Text());
-					cache.Revision = held->Revision;
-					cache.Code = compiled.Error.empty()
-									 ? compiled.Source
-									 : "#error " + compiled.Error +
-										   "\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n";
-				}
+			// A material graph, compiled once per revision.
+			const ecs::Entity graph = MaterialGraphNamed(store, name);
+			if (const CompiledGraphs::Entry *compiled = CompiledGraphOf(store, graph))
 				return ShaderText{
-					.Code = cache.Code,
+					// One that never compiled is a surface that says why.
+					.Code = !compiled->Code.empty()
+								? compiled->Code
+								: "#error " + compiled->Error +
+									  "\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n",
 					.StoreIdentity = store.Identity(),
 					.Source = graph,
-					.Revision = held->Revision,
-					.Found = true
+					.Revision = compiled->Revision,
+					.Found = true,
+					.Error = compiled->Error,
+					.Baked = BakedShaderOf(store, graph)
 				};
-			}
 		}
 		if (script == ecs::NULL_ENTITY) {
-			// A layer stack's generated surface. Its name is its content, so one
-			// revision is all it has.
+			// A layer stack's generated surface, named by its stack.
 			if (const LayeredShaders *layered = store.Resource<LayeredShaders>()) {
 				const auto found = layered->Surfaces.find(name.Id());
 				if (name.IsValid() && found != layered->Surfaces.end())
@@ -406,8 +448,9 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 						.Code = found->second.Source,
 						.StoreIdentity = store.Identity(),
 						.Source = found->second.Reporter,
-						.Revision = 1,
-						.Found = true
+						.Revision = found->second.Revision,
+						.Found = true,
+						.Baked = BakedShaderOf(store, found->second.Reporter)
 					};
 			}
 			if (const auto stock = StockSurfaceShader(name.Text()))
@@ -487,7 +530,10 @@ void Layer(SurfaceInput i, inout SurfaceOutput o) {
 		// **Walked over the materials**, which is what a world asks for rather
 		// than what it holds - the header carries the argument.
 		store.Each<const MaterialRef>([&out](ecs::Entity, const MaterialRef &material) {
-			if (material.Shader.IsValid()) out.push_back(material.Shader);
+			// One with keywords is drawn by the surface generated for them, which is
+			// below when a part wears it, so its plain shader is not built for it.
+			const bool switched = material.Keywords.IsValid() && !material.Keywords.Text().empty();
+			if (material.Shader.IsValid() && !switched) out.push_back(material.Shader);
 		});
 		store.Each<const ContentEffect>([&out](ecs::Entity, const ContentEffect &effect) {
 			if (effect.Shader.IsValid()) out.push_back(effect.Shader);

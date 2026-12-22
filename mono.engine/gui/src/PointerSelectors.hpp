@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PointerDecision.hpp"
+#include "PointerLimits.hpp"
 
 #include <engine/gui/Components.hpp>
 #include <engine/gui/DrawList.hpp>
@@ -61,35 +61,6 @@ namespace engine::gui::detail {
 		if (scrolling.Elastic == ElasticBehavior::Never) return false;
 		if (scrolling.Elastic == ElasticBehavior::Always) return true;
 		return PointerScrolls(scrolling, state, vertical);
-	}
-	// Fields used when a displayed scrollbar or canvas gesture starts.
-	template <class Access> PointerScrollWitness PointerScrollState(const Access &access, Entity node) {
-		PointerScrollWitness result;
-		if (const auto *scroll = access.ScrollingOf(node)) {
-			result.Flags |= 1;
-			if (scroll->Enabled) result.Flags |= 2;
-			result.CanvasPosition = scroll->CanvasPosition;
-			result.Direction = static_cast<uint8_t>(scroll->Direction);
-			result.Elastic = static_cast<uint8_t>(scroll->Elastic);
-		}
-		if (const auto *state = access.ScrollStateOf(node)) {
-			result.Flags |= 4;
-			result.CanvasSize = state->CanvasSize;
-			result.WindowSize = state->WindowSize;
-			result.VerticalThumb = state->VerticalThumb;
-			result.HorizontalThumb = state->HorizontalThumb;
-		}
-		if (const auto *motion = access.ScrollMotionOf(node)) {
-			result.Flags |= 8;
-			result.Overshoot = motion->Overshoot;
-		}
-		if (const auto *resolved = access.ResolvedOf(node)) {
-			result.Flags |= 16;
-			result.Position = resolved->AbsolutePosition;
-			result.Size = resolved->AbsoluteSize;
-			result.Rotation = resolved->AbsoluteRotation;
-		}
-		return result;
 	}
 	struct VisiblePick {
 		Entity Source, Collector, Collection;

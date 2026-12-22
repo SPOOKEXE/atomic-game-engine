@@ -13,10 +13,9 @@ namespace engine::scene {
 	namespace {
 		// Brings a recipe inside the limits the header states.
 		//
-		// **Clamped on read rather than refused on write**, which is `SunOf`'s
-		// rule about normalising a direction: the values arrive from a save file
-		// and a wire as often as from a property setter, and a reader that
-		// trusted them would turn somebody else's number into an allocation.
+		// **Clamped on read rather than refused on write**: the values arrive from
+		// a save file and a wire as often as from a property setter, and a reader
+		// that trusted them would turn somebody else's number into an allocation.
 		Terrain Clamped(Terrain terrain) {
 			terrain.ChunkExtent = std::clamp(terrain.ChunkExtent, 0.0f, MAX_CHUNK_EXTENT);
 			terrain.VerticalExtent = std::max(terrain.VerticalExtent, 0.0f);

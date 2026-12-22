@@ -36,12 +36,14 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -581,6 +583,16 @@ namespace studio {
 
 		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Audio) {
 			(void)State->Sounds.Add(interned, bytes);
+			return;
+		}
+
+		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Shader) {
+			engine::assets::ShaderData shader;
+			if (!engine::assets::Shader::Read(reader, shader) ||
+				shader.ShaderAbi != engine::render::BAKED_SURFACE_ABI)
+				return;
+			if (const auto error = Shaders.InstallBaked(interned, shader))
+				ENGINE_WARN("baked shaders {} refused: {}", name, *error);
 			return;
 		}
 

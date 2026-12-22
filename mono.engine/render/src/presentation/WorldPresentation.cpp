@@ -934,6 +934,7 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Highlight);
 			}
 			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
+			objects = FoldPresentation(objects, view.Decals != nullptr ? view.Decals->Revision : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());
@@ -1822,12 +1823,14 @@ namespace engine::render {
 			return graph::PipelineDocument{};
 		};
 
+		// What this world draws with now goes only once something takes its place.
+		const std::vector<core::Name> installed = renderer.Pipelines();
 		const std::string suffix = "#" + std::to_string(world);
-		for (const core::Name key : renderer.Pipelines()) {
-			if (key.Text().ends_with(suffix)) {
-				(void)renderer.RemovePipeline(key);
-			}
-		}
+		const auto replaceWith = [&](core::Name kept) {
+			for (const core::Name key : installed)
+				if (key != kept && key.Text().ends_with(suffix)) (void)renderer.RemovePipeline(key);
+			return kept;
+		};
 
 		graph::PipelineSet defaults;
 		const graph::PipelineSet *available = &profiles;
@@ -1855,19 +1858,22 @@ namespace engine::render {
 			assert(document != nullptr);
 
 			const core::Name key = WorldPipelineKey(name, world);
-			if (renderer.SetPipelineDocument(key, *document, available)) {
-				return key;
+			if (renderer.SetPipelineDocument(key, *document, available)) return replaceWith(key);
+			// An update that cannot run leaves the last working frame of that profile.
+			if (std::find(installed.begin(), installed.end(), key) != installed.end()) {
+				ENGINE_WARN(
+					"pipeline '{}': the update was refused, so the last working frame stays", name.Text()
+				);
+				return replaceWith(key);
 			}
 		}
 
 		if (profiles.Count() > 0 && tier != DefaultPipelineTier::Unavailable) {
 			const graph::PipelineDocument fallback = defaultDocument();
 			const core::Name key = WorldPipelineKey(core::Name("Default PBR"), world);
-			if (renderer.SetPipelineDocument(key, fallback)) {
-				return key;
-			}
+			if (renderer.SetPipelineDocument(key, fallback)) return replaceWith(key);
 		}
-		return {};
+		return replaceWith({});
 	}
 
 	// What each component is for, shown on hover in Studio. Hidden rows are

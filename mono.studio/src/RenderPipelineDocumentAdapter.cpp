@@ -2,6 +2,7 @@
 
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/RenderGraph.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 
 #include <algorithm>
 #include <studio/RenderPipelineCatalogue.hpp>
@@ -67,6 +68,9 @@ namespace studio::render_pipeline {
 			case EditKind::Preview:
 			case EditKind::Input:
 			case EditKind::Output:
+			case EditKind::Version:
+			case EditKind::Parameter:
+			case EditKind::Migrate:
 				break;
 			}
 		}
@@ -507,17 +511,30 @@ namespace studio::render_pipeline {
 			error = "no node named '" + std::string(name.Text()) + "'";
 			return false;
 		}
-		if (node->Kind == Name(engine::graph::COMPOSITE_KIND)) {
-			error = "'" + std::string(name.Text()) + "' is a composite; set a node inside it by its name";
-			return false;
-		}
 		const NodeKindSpec *spec = engine::graph::NodeCatalogue::Find(node->Kind);
-		if (spec == nullptr ||
-			std::none_of(
-				spec->Params.begin(), spec->Params.end(), [&](const engine::graph::ParameterSpec &known) {
-					return known.Name == parameter;
-				}
-			)) {
+		if (node->Kind == Name(engine::graph::COMPOSITE_KIND)) {
+			Name graph;
+			for (const engine::graph::NodeParameter &held : node->Parameters)
+				if (held.Key == Name(engine::graph::COMPOSITE_GRAPH_SETTING)) graph = Name(held.Value);
+			const PipelineDocument *inner = library.Find(graph);
+			if (inner == nullptr) inner = engine::graph::BuiltinSubgraph(graph);
+			const std::vector<engine::graph::SubgraphParameter> parameters =
+				inner == nullptr ? std::vector<engine::graph::SubgraphParameter>{}
+								 : engine::graph::ParametersOf(*inner, &library);
+			if (std::none_of(parameters.begin(), parameters.end(), [&](const auto &known) {
+					return known.Spec.Name == parameter;
+				})) {
+				error = "subgraph '" + std::string(graph.Text()) + "' has no parameter '" +
+						std::string(parameter.Text()) + "'; set a node inside '" + std::string(name.Text()) +
+						"' by its name";
+				return false;
+			}
+		} else if (spec == nullptr ||
+				   std::none_of(
+					   spec->Params.begin(),
+					   spec->Params.end(),
+					   [&](const engine::graph::ParameterSpec &known) { return known.Name == parameter; }
+				   )) {
 			error = "kind '" + std::string(node->Kind.Text()) + "' has no parameter '" +
 					std::string(parameter.Text()) + "'";
 			return false;

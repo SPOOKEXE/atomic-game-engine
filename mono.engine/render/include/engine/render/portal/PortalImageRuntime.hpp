@@ -184,18 +184,6 @@ namespace engine::render {
 		// A pending request never relabels its camera or sampling matrix. Poll applies expiry.
 		// Copying this snapshot does not extend the GPU image lifetime.
 		std::optional<PortalImageCapture> Capture(std::string_view portal) const;
-		// One host-owned lease for an exact completed imported tree. The first deadline
-		// is fixed, at most ten seconds from now; repeated pins cannot renew it.
-		// New demands can remain pending; accepted replacement or invalidation retires the lease.
-		std::optional<Time> PinCapture(
-			std::string_view portal,
-			uint64_t exactTree,
-			const PortalExchangeKey &exactEye,
-			Time now,
-			Time requestedDeadline
-		);
-		// Releases one host pin on the exact retained tree.
-		void UnpinCapture(uint64_t exactTree);
 		// A replaced transport cannot deliver its old requests. Keep unexpired
 		// images, but allow the next Issue to use a new correlation immediately.
 		void RestartRequests();

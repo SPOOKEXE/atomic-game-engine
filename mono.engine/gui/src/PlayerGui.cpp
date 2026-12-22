@@ -487,11 +487,6 @@ namespace engine::gui {
 																				   : ecs::NULL_ENTITY;
 	}
 
-	Entity PlayerGuiSourceOf(const Store &store, Entity copy) {
-		const auto *binding = store.Get<PlayerGuiCopy>(copy);
-		return binding != nullptr && binding->Active ? binding->Source : ecs::NULL_ENTITY;
-	}
-
 	size_t RefreshPlayerGuiProjection(Store &store, Entity player, Entity character) {
 		ENGINE_PROFILE_CAT("player gui projection", core::ProfileCategory::Interface);
 		const Entity target = store.FindFirstChild(player, "PlayerGui");

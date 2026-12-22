@@ -426,12 +426,6 @@ namespace engine::script {
 		return std::exchange(state->Outbox, {});
 	}
 
-	std::vector<TextChatDelivery> TakeTextChatOutgoing(ecs::Store &store) {
-		auto *state = store.ResourceMutable<TextChatState>();
-		if (state == nullptr) return {};
-		return std::exchange(state->Outgoing, {});
-	}
-
 	void DeliverTextChat(
 		ecs::Store &store, ecs::Entity player, const std::function<bool(const TextChatMessage &)> &send
 	) {
@@ -453,16 +447,6 @@ namespace engine::script {
 
 	void AcceptTextChatMessage(ecs::Store &store, TextChatMessage message) {
 		Log(ReachTextChat(store), std::move(message));
-	}
-
-	std::vector<std::string> TextChatChannelNames(const ecs::Store &store) {
-		std::vector<std::string> out;
-		const ecs::Entity service = scene::ChatServiceOf(store);
-		if (service == ecs::NULL_ENTITY) return out;
-		store.EachChild(service, [&](ecs::Entity child) {
-			if (store.Has<scene::ChatChannel>(child)) out.emplace_back(store.InstanceNameOf(child).Text());
-		});
-		return out;
 	}
 
 	std::span<const TextChatMessage> TextChatLogOf(const ecs::Store &store) {

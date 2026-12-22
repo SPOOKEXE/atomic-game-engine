@@ -29,6 +29,8 @@
 #include <type_traits>
 
 namespace engine::render {
+	struct TemporalView;
+
 	// Room for `N` entries that are written before they are read, up to a count
 	// kept beside it. Left unconstructed: a `PreparedView` is made for every view
 	// of every frame, and constructing 2,048 accepted views, each with an
@@ -89,9 +91,15 @@ namespace engine::render {
 		// Where the world goes. `SceneWidth`/`SceneHeight` is the rectangle the
 		// world fills; `TargetWidth`/`TargetHeight` is the attachment holding
 		// it, which is block-rounded and usually bigger. See `SCENE_TARGET_BLOCK`.
+		//
+		// `OutputWidth`/`OutputHeight` is what the view shows. It is the same as the
+		// scene's until an `upscale` node draws the scene smaller, and then every
+		// pass after that node works at this size. See `graph::ResourceDesc::ViewScale`.
 		bool Offscreen = false;
 		uint32_t SceneWidth = 0;
 		uint32_t SceneHeight = 0;
+		uint32_t OutputWidth = 0;
+		uint32_t OutputHeight = 0;
 		uint32_t TargetWidth = 0;
 		uint32_t TargetHeight = 0;
 
@@ -101,6 +109,12 @@ namespace engine::render {
 		scene::Camera DrawCamera;
 		scene::CameraMatrices Matrices;
 		scene::CameraMatrices BehaviourMatrices;
+		// `Matrices` before a temporal upscale's jitter: the camera of everything
+		// drawn over the finished scene, and of any comparison between frames.
+		scene::CameraMatrices OutputMatrices;
+		// What this view remembers from the last frame, or null when its pipeline
+		// asks for nothing; see `UpscalePlan::History`.
+		TemporalView *Temporal = nullptr;
 		// The directional shadow fit. In a large world it is the near cascade,
 		// focused on the eye; see `graph::DirectionalShadowDomain`.
 		glm::mat4 LightViewProjection{1.0f};

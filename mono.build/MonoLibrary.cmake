@@ -683,7 +683,6 @@ function(mono_add_tests name)
 	_mono_stage_moltenvk(${target} "${_mono_test_all_deps}" "${MONO_STAGE_ROOT}/tests")
 
 	add_test(NAME ${name} COMMAND ${target})
-	set_property(GLOBAL APPEND PROPERTY MONO_ALL_TEST_TARGETS ${target})
 endfunction()
 
 # ---------------------------------------------------------------------------
@@ -756,7 +755,6 @@ function(mono_add_benchmarks name)
 	endif()
 	_mono_transitive_deps("${ARG_DEPS}" _mono_bench_all_deps)
 	_mono_stage_moltenvk(${target} "${_mono_bench_all_deps}" "${MONO_STAGE_ROOT}/bench")
-	set_property(GLOBAL APPEND PROPERTY MONO_ALL_BENCH_TARGETS ${target})
 endfunction()
 
 # ---------------------------------------------------------------------------

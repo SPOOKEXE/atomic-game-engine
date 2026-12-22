@@ -368,7 +368,9 @@ namespace engine::render {
 	// Installs one universe rendering profile under a world-qualified key.
 	//
 	// The selected profile is tried first, followed by Default PBR and the
-	// remaining authored profiles. Invalid documents are reported and skipped.
+	// remaining authored profiles. Invalid documents are reported and skipped,
+	// except that a refused update to a profile this world already draws with leaves
+	// the installed one in place. Nothing is removed before its replacement is in.
 	// An invalid return selects the renderer's engine default graph.
 	//
 	// @param profiles The universe-authored pipeline documents.

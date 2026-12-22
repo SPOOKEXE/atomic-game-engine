@@ -252,17 +252,6 @@ namespace engine::net {
 			return Counters;
 		}
 
-		// The transport underneath.
-		//
-		// For the calls this does not forward - a concrete implementation's own
-		// accessors. Sending through it bypasses nothing, since loss is applied
-		// on arrival.
-		//
-		// @return The wrapped transport, or null if there never was one.
-		Transport *Beneath() const {
-			return Inner.get();
-		}
-
 	  private:
 		// One datagram waiting to be handed over, and who sent it.
 		struct Waiting {

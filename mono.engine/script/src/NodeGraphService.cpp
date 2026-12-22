@@ -399,14 +399,6 @@ namespace engine::script {
 
 	NodeGraphLibrary::~NodeGraphLibrary() = default;
 
-	const NodeGraphLimits &NodeGraphLibrary::Limits() const {
-		return Owned->Bounds;
-	}
-
-	size_t NodeGraphLibrary::ObjectCount() const {
-		return Owned->Objects.size();
-	}
-
 	NodeGraphLibrary::State &NodeGraphLibrary::Data() {
 		return *Owned;
 	}

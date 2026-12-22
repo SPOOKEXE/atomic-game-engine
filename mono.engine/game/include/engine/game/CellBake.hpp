@@ -176,19 +176,6 @@ namespace engine::game {
 		std::string &error
 	);
 
-	// Encodes one declared cell from the live authored tree, without recording
-	// it. The same bytes `BakeCells` gives it.
-	//
-	// @return False with `error` set when the cell is empty or may not be baked.
-	bool BakeCell(
-		ecs::Store &store,
-		std::string_view world,
-		ecs::Entity row,
-		const assets::Manifest *catalogue,
-		BakedCell &out,
-		std::string &error
-	);
-
 	// Writes the bundles below a content store's `baked/` folder, where the
 	// publisher reads, and removes this world's bundles that are no longer
 	// baked.

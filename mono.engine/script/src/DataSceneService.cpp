@@ -3265,10 +3265,6 @@ namespace engine::script {
 		};
 	}
 
-	DataSceneResult GetCaptureChannels(const ecs::Store &) {
-		return CaptureUnavailable();
-	}
-
 	DataSceneResult GetCaptureChannels(const ecs::Store &, const std::shared_ptr<DataCaptureBridge> &bridge) {
 		return CaptureChannels(bridge);
 	}

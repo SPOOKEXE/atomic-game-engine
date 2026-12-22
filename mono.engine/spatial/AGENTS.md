@@ -17,10 +17,6 @@ nothing on a `Proxy` that only an ECS could fill.
   depends on history.
 - `ProxyTree` and `DynamicBvh` are the ones you can edit. `physics` keeps its
   still bulk in a grid and what moved since in a `ProxyTree`.
-- `ChunkMap` is a partition: each proxy is in exactly one chunk, by its centre,
-  so groups can go to threads. Do not bin by bounds, hash the chunk order or put
-  an index in a chunk. A proxy can stick out of its chunk. It has no caller
-  outside this module today.
 - Swapping or replacing an index is an algorithmic change. It needs a `release`
   measurement (`just spatial-hashgrid-bench`, `just dynamic-bvh-bench`) and the
   number in a comment.

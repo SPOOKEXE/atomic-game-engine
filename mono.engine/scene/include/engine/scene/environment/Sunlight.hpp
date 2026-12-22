@@ -182,17 +182,4 @@ namespace engine::scene {
 	//         `Lighting` service.
 	// @since v0.16
 	WorldLighting LightingOf(const ecs::Store &store);
-
-	// The world's sun, or the default when it has never set one.
-	//
-	// **A free function rather than `store.Resource<Sun>()` at every call
-	// site**, because "no sun resource" and "the default sun" have to be the
-	// same answer: a world loaded from a file that predates this must light the
-	// way it always did, and a caller that forgot the null check would light it
-	// black.
-	//
-	// @param store The world.
-	// @return Its sun, with `Direction` normalised.
-	// @since v0.15
-	Sun SunOf(const ecs::Store &store);
 }

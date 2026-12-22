@@ -215,7 +215,8 @@ TEST_CASE("a TypeScript scene that throws names its own line", "[script][sourcem
 	// line 3 back to source line 12 - the shape a stripped block of type
 	// annotations produces, where the generated file is far shorter than the
 	// file somebody wrote.
-	Write(generated, "const a = 1;\nconst b = 2;\nthrow new Error('deliberate');\n");
+	const std::string program = "const a = 1;\nconst b = 2;\nthrow new Error('deliberate');\n";
+	Write(generated, program);
 	Write(
 		std::filesystem::path(generated.string() + ".map"),
 		R"({"version":3,"file":"scene.js","sources":["scene.ts"],"names":[],)"
@@ -226,7 +227,7 @@ TEST_CASE("a TypeScript scene that throws names its own line", "[script][sourcem
 	const auto runtime = MakeJavaScriptRuntime(store);
 	REQUIRE(runtime != nullptr);
 
-	REQUIRE_FALSE(runtime->RunFile(generated.string()));
+	REQUIRE_FALSE(runtime->Run(program, generated.string()));
 
 	const std::string &error = runtime->LastError();
 	INFO(error);

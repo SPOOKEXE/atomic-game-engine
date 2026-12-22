@@ -99,7 +99,6 @@ layout(set = 2, binding = 0) uniform Pass {
 
 WeatherField effectiveField;
 
-#define WEATHER_FIELD_CELLS inputField.cells
 #define WEATHER_FIELD_PAGES pageTable.keys
 #include "weather-field.glsl"
 

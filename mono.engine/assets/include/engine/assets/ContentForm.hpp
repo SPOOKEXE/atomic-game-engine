@@ -155,12 +155,6 @@ namespace engine::assets {
 	// @return A view valid for the lifetime of the process.
 	const char *Describe(ContentForm form);
 
-	// The form `Describe` wrote.
-	//
-	// @param text The lowercase name.
-	// @return The form, or `Unknown` for anything else.
-	ContentForm FormFromName(std::string_view text);
-
 	// The form a content name's extension claims.
 	//
 	// @param name The content name, as the manifest holds it. A dot inside a

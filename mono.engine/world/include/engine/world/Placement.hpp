@@ -91,12 +91,6 @@ namespace engine::world {
 		core::Name Host;
 	};
 
-	// Returns a stable, human-readable name for a placement action.
-	//
-	// @param action The action to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(PlacementAction action);
-
 	// Picks a host for one world.
 	//
 	// The host with the largest free share of its capacity wins, then the one

@@ -946,6 +946,8 @@ declare namespace Enum {
 	interface ConstraintMotion extends EnumItem { readonly __enum: "ConstraintMotion"; }
 	interface ContextActionResult extends EnumItem { readonly __enum: "ContextActionResult"; }
 	interface CornerMode extends EnumItem { readonly __enum: "CornerMode"; }
+	interface DecalReceivers extends EnumItem { readonly __enum: "DecalReceivers"; }
+	interface DecalShape extends EnumItem { readonly __enum: "DecalShape"; }
 	interface DeformColliderShape extends EnumItem { readonly __enum: "DeformColliderShape"; }
 	interface DeformTeleportMode extends EnumItem { readonly __enum: "DeformTeleportMode"; }
 	interface DevComputerMovementMode extends EnumItem { readonly __enum: "DevComputerMovementMode"; }
@@ -1213,6 +1215,16 @@ declare namespace Enum {
 		readonly None: CornerMode;
 		readonly Rounded: CornerMode;
 		readonly Pill: CornerMode;
+	};
+	const DecalReceivers: {
+		readonly Scenery: DecalReceivers;
+		readonly Everything: DecalReceivers;
+		readonly Characters: DecalReceivers;
+		readonly ParentOnly: DecalReceivers;
+	};
+	const DecalShape: {
+		readonly Box: DecalShape;
+		readonly Ellipse: DecalShape;
 	};
 	const DeformColliderShape: {
 		readonly Sphere: DeformColliderShape;
@@ -2610,6 +2622,7 @@ declare interface Instance {
 	IsAncestorOf(descendant: Instance): boolean;
 	ClearAllChildren(): void;
 	Emit(count: number): void;
+	Stamp(place: CFrame, part?: Instance | null): boolean;
 	GetPivot(): CFrame;
 	PivotTo(target: CFrame): void;
 	BulkMoveTo(parts: Instance[], placements: CFrame[]): void;
@@ -4110,6 +4123,7 @@ declare interface MaterialLayer extends Instance {
 }
 
 declare interface MaterialGraph extends Instance {
+	BakedShader: string;
 	readonly CompileError: string;
 	readonly Revision: number;
 	Source: string;
@@ -4398,6 +4412,42 @@ declare interface Texture extends FaceInstance {
 	Texture: string;
 	Transparency: number;
 	ZIndex: number;
+}
+
+declare interface ProjectedDecal extends Attachment {
+	AngleFadeEnd: number;
+	AngleFadeStart: number;
+	Color: Color3;
+	ColorMap: string;
+	ColorWeight: number;
+	DepthFade: number;
+	EdgeFade: number;
+	EmissiveMap: string;
+	EmissiveStrength: number;
+	EmissiveTint: Color3;
+	Enabled: boolean;
+	FadeDistance: number;
+	FadeInTime: number;
+	FadeOutTime: number;
+	Flatness: number;
+	IgnoreTag: string;
+	Lifetime: number;
+	MaxStamps: number;
+	Metalness: number;
+	MetalnessMap: string;
+	NormalMap: string;
+	NormalWeight: number;
+	RandomSpin: boolean;
+	ReceiverTag: string;
+	Receivers: Enum.DecalReceivers;
+	Roughness: number;
+	RoughnessMap: string;
+	Shape: Enum.DecalShape;
+	Size: Vector3;
+	SizeVariation: number;
+	SortOrder: number;
+	SurfaceWeight: number;
+	Transparency: number;
 }
 
 declare interface InputActionMap extends ValueBase {
@@ -7069,6 +7119,11 @@ declare interface RenderPipelineService {
 	// What `AddNode` takes: every registered node kind, sorted by `Kind`, then
 	// every subgraph, with the category `Subsystem`.
 	GetNodeKinds(): RenderPipelineNodeKind[];
+	// Every composite that names a subgraph, in every profile.
+	GetInstances(subgraph: string): RenderPipelineInstance[];
+	// Adds a copy of a subgraph that never changes, called `name@version`, and
+	// returns that name. Throws when that version is published with other content.
+	PublishSubgraph(subgraph: string): string;
 
 	// The edits. Each is one undoable step in Studio's history, groups into a
 	// `ChangeHistoryService` recording like any other edit, and throws with
@@ -7114,6 +7169,9 @@ declare interface RenderPipelineNode {
 	Parameters: { [key: string]: string };
 	// The composite it came out of, as `outer/inner` when they nest.
 	Composite?: string;
+	// The subgraph that holds it and its name in there.
+	Subgraph?: string;
+	SubgraphNode?: string;
 }
 
 // One slot of a node kind.
@@ -7140,6 +7198,26 @@ declare interface RenderPipelineNodeKind {
 	Repeatable: boolean;
 	Inputs: RenderPipelinePort[];
 	Outputs: RenderPipelinePort[];
+	// A subgraph's own: the version it states, a hash of its content, and what a
+	// composite of it may set.
+	Version?: number;
+	Revision?: string;
+	Parameters?: RenderPipelineParameter[];
+}
+
+// A setting a subgraph hands to its composites, and what it drives.
+declare interface RenderPipelineParameter {
+	Name: string;
+	Default: string;
+	Targets: { Node: string; Setting: string }[];
+}
+
+// One composite of a subgraph. `Path` is `outer/inner` for one inside another
+// subgraph, and `Version` the one it was wired for.
+declare interface RenderPipelineInstance {
+	Profile: string;
+	Path: string;
+	Version?: number;
 }
 
 declare const RenderPipelineService: RenderPipelineService;
@@ -7362,6 +7440,7 @@ declare const Instance: {
 		(className: "FaceInstance", parent?: Instance): FaceInstance;
 		(className: "Decal", parent?: Instance): Decal;
 		(className: "Texture", parent?: Instance): Texture;
+		(className: "ProjectedDecal", parent?: Instance): ProjectedDecal;
 		(className: "InputActionMap", parent?: Instance): InputActionMap;
 		(className: "SelectionBox", parent?: Instance): SelectionBox;
 		(className: "SelectionSphere", parent?: Instance): SelectionSphere;

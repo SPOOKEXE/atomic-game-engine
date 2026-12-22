@@ -6,7 +6,6 @@
 #include "PointerFrameFacts.hpp"
 #include "PointerSelectors.hpp"
 #include "TargetedSemantic.hpp"
-#include "TypingFrame.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -157,9 +156,6 @@ namespace engine::gui {
 			bool IsSpatial(Entity node) const {
 				return World.Get<SpatialCanvas>(node) != nullptr;
 			}
-			bool AllowsNode(Entity node, Entity collector) const {
-				return Allow(node, collector);
-			}
 			bool Allows(Entity node, Entity collector) const {
 				return Allow(node, collector);
 			}
@@ -189,12 +185,6 @@ namespace engine::gui {
 			}
 			const ScrollState *ScrollStateOf(Entity node) const {
 				return World.Get<ScrollState>(node);
-			}
-			const ScrollMotion *ScrollMotionOf(Entity node) const {
-				return World.Get<ScrollMotion>(node);
-			}
-			const NodeCanvas *NodeCanvasOf(Entity node) const {
-				return World.Get<NodeCanvas>(node);
 			}
 			const Resolved *ResolvedOf(Entity node) const {
 				return World.Get<Resolved>(node);
@@ -1638,15 +1628,8 @@ namespace engine::gui {
 		charge(State->SpatialCanvases);
 		for (const auto &node : State->Nodes)
 			charge(node.EntryText);
-		for (const auto &command : State->Commands) {
+		for (const auto &command : State->Commands)
 			charge(command.Key);
-			charge(command.Shaping.Glyphs);
-			charge(command.Shaping.Runs);
-			charge(command.Shaping.Lines);
-			charge(command.Shaping.CaretStops);
-			charge(command.Shaping.GraphemeBoundaries);
-			charge(command.Shaping.LineBreakBoundaries);
-		}
 		const auto chargeWitness = [&](size_t bytes) {
 			if (total > std::numeric_limits<size_t>::max() - bytes)
 				total = std::numeric_limits<size_t>::max();
@@ -1665,9 +1648,6 @@ namespace engine::gui {
 	}
 	uint64_t PointerFrame::StoreIdentity() const {
 		return Valid() ? State->StoreIdentity : 0;
-	}
-	core::Vector2 PointerFrame::CanvasSize() const {
-		return Valid() ? State->CanvasSize : core::Vector2{};
 	}
 	bool PointerFrame::ExpectsScreenLayer() const {
 		return Valid() && State->ExpectsScreen;
@@ -1795,17 +1775,6 @@ namespace engine::gui {
 		} catch (const std::bad_alloc &) {}
 		return result;
 	}
-	bool Router::MatchesPointerFrame(
-		Store &store, const DrawList &list, const PointerFrame &frame, const Pointer &pointer
-	) const {
-		if (!frame.Valid()) return false;
-		try {
-			return MatchesPointerScene(store, list, detail::SamplePointerFrameFacts(*frame.State, pointer));
-		} catch (const std::bad_alloc &) {
-			return false;
-		}
-	}
-
 	bool Router::MatchesVisibleFrame(
 		Store &store, const DrawList &list, const PointerFrame &frame, const Pointer &pointer
 	) const {
@@ -1816,158 +1785,6 @@ namespace engine::gui {
 		const auto original = detail::PointerVisible(*frame.State, pointer);
 		const auto current = detail::PointerVisible(live, pointer);
 		return original == current && (original.Source == NULL_ENTITY || store.Alive(original.Source));
-	}
-
-	PointerDecision Router::DecidePointer(Store &store, const DrawList &list, const Pointer &pointer) const {
-		PointerDecision result;
-		result.Sample = pointer;
-		result.Store = store.Identity();
-		const auto preview = PreviewModals(store, list);
-		result.ModalOverflow = preview.Overflow;
-		for (size_t i = 0; i < preview.Count; ++i) {
-			const auto &scope = preview.Contexts[i];
-			if (scope.NextModal == NULL_ENTITY) continue;
-			result.Modals.push_back(
-				{scope.Collector,
-				 scope.Modal,
-				 scope.NextModal,
-				 scope.FocusBeforeModal,
-				 scope.SelectionBeforeModal}
-			);
-		}
-		const auto modalFor = [&](Entity collector) {
-			for (size_t i = 0; i < preview.Count; ++i)
-				if (preview.Contexts[i].Collector == collector) return preview.Contexts[i].NextModal;
-			return NULL_ENTITY;
-		};
-		auto allows = [&](Entity entity, Entity) {
-			const Entity modal = modalFor(CollectorOf(store, entity));
-			if (modal == NULL_ENTITY && preview.Overflow) return false;
-			return modal == NULL_ENTITY || entity == modal || store.IsDescendantOf(entity, modal);
-		};
-		auto collector = [&](Entity entity) { return CollectorOf(store, entity); };
-		LivePointerAccess access{store, list, allows, collector};
-		result.Hovered = detail::PointerPick(access, pointer);
-		if (pointer.Inside && pointer.Down) {
-			const auto bar = detail::PointerBar(access, pointer);
-			const auto drag = detail::PointerDrag(access, pointer);
-			const auto canvas = detail::PointerCanvas(access, pointer);
-			result.VisualGraph = detail::PointerGraph(access, pointer).Target;
-			result.VisualBar = bar.Target;
-			result.VisualBarGrab = bar.Grab;
-			result.VisualBarVertical = bar.Vertical;
-			result.VisualBarState = detail::PointerScrollState(access, bar.Target);
-			result.VisualDrag = drag.Target;
-			result.VisualDetector = drag.Detector;
-			result.VisualDragPoint = drag.Point;
-			result.VisualDragStart = drag.Start;
-			result.VisualDragAngle = drag.Angle;
-			result.VisualCanvas = canvas.Target;
-			result.VisualCanvasState = detail::PointerScrollState(access, canvas.Target);
-			if (const auto *motion = store.Get<ScrollMotion>(canvas.Target))
-				result.VisualCanvasOvershoot = motion->Overshoot;
-		}
-		if (pointer.Inside && pointer.Wheel != 0) {
-			const auto wheel = detail::PointerWheel(access, pointer);
-			result.VisualWheel = wheel.Target;
-			result.VisualWheelGraph = wheel.Graph;
-			result.VisualWheelOrigin = wheel.Origin;
-			result.VisualWheelPoint = wheel.Point;
-			if (const auto *graph = store.Get<NodeCanvas>(wheel.Target)) {
-				result.VisualWheelValues = {
-					graph->Pan.X, graph->Pan.Y, graph->Zoom, graph->MinimumZoom, graph->MaximumZoom
-				};
-			} else if (const auto *scrolling = store.Get<Scrolling>(wheel.Target)) {
-				if (const auto *state = store.Get<ScrollState>(wheel.Target)) {
-					result.VisualWheelValues = {
-						scrolling->CanvasPosition.X,
-						scrolling->CanvasPosition.Y,
-						state->CanvasSize.X,
-						state->CanvasSize.Y,
-						state->WindowSize.X,
-						state->WindowSize.Y
-					};
-					result.VisualWheelFlags = static_cast<uint8_t>(scrolling->Direction);
-				}
-			}
-		}
-		if (const auto *entry = store.Get<Entry>(result.Hovered)) {
-			if (const auto caret = detail::PointerCaret(access, pointer, result.Hovered))
-				result.VisualCaret = *caret;
-			if (pointer.Inside && pointer.Down) {
-				result.VisualEntryClearOnFocus = entry->ClearTextOnFocus;
-				if (const auto *label = store.Get<Label>(result.Hovered)) {
-					if (label->Text.size() > detail::MAX_POINTER_ENTRY_TEXT_BYTES) {
-						result.Valid = false;
-						return result;
-					}
-					result.VisualEntryHasLabel = true;
-					result.VisualEntryText = label->Text;
-				}
-			}
-		}
-		size_t keyBytes = 0;
-		for (size_t index = list.Commands.size(); index > 0; --index) {
-			const auto &command = list.Commands[index - 1];
-			if (!detail::PointerCollectorAllowed(access, pointer, command.Collector) ||
-				!detail::PointerContains(access, command, pointer.Position))
-				continue;
-			if (result.Hits.size() == MAX_POINTER_HITS ||
-				command.Key.size() > MAX_POINTER_KEY_BYTES - keyBytes) {
-				result.Valid = false;
-				break;
-			}
-			keyBytes += command.Key.size();
-			result.Hits.push_back(
-				{command.Source,
-				 command.Collector,
-				 command.Collection,
-				 command.Key,
-				 command.Index,
-				 command.Bounds,
-				 command.Clip,
-				 detail::PointerLogical(access, command.Collector, pointer.Position),
-				 command.Rotation,
-				 static_cast<uint8_t>(Reaches(store, command.Source))}
-			);
-		}
-		return result;
-	}
-
-	bool
-	Router::MatchesPointerScene(Store &store, const DrawList &list, const PointerDecision &decision) const {
-		if (!decision.Valid || store.Identity() != decision.Store) return false;
-		const auto current = DecidePointer(store, list, decision.Sample);
-		if (!current.Valid || current.Hovered != decision.Hovered || current.Hits != decision.Hits ||
-			current.VisualBar != decision.VisualBar || current.VisualBarGrab != decision.VisualBarGrab ||
-			current.VisualBarVertical != decision.VisualBarVertical ||
-			current.VisualBarState != decision.VisualBarState ||
-			current.VisualCanvasState != decision.VisualCanvasState ||
-			current.VisualDrag != decision.VisualDrag || current.VisualDetector != decision.VisualDetector ||
-			current.VisualDragPoint != decision.VisualDragPoint ||
-			current.VisualDragStart != decision.VisualDragStart ||
-			current.VisualDragAngle != decision.VisualDragAngle ||
-			current.VisualCanvas != decision.VisualCanvas || current.VisualGraph != decision.VisualGraph ||
-			current.VisualCanvasOvershoot != decision.VisualCanvasOvershoot ||
-			current.VisualCaret != decision.VisualCaret ||
-			current.VisualEntryClearOnFocus != decision.VisualEntryClearOnFocus ||
-			current.VisualEntryHasLabel != decision.VisualEntryHasLabel ||
-			current.VisualEntryText != decision.VisualEntryText ||
-			current.VisualWheel != decision.VisualWheel ||
-			current.VisualWheelGraph != decision.VisualWheelGraph ||
-			current.VisualWheelOrigin != decision.VisualWheelOrigin ||
-			current.VisualWheelPoint != decision.VisualWheelPoint ||
-			current.VisualWheelValues != decision.VisualWheelValues ||
-			current.VisualWheelFlags != decision.VisualWheelFlags ||
-			current.ModalOverflow != decision.ModalOverflow ||
-			current.Modals.size() != decision.Modals.size())
-			return false;
-		for (size_t index = 0; index < current.Modals.size(); ++index) {
-			if (current.Modals[index].Collector != decision.Modals[index].Collector ||
-				current.Modals[index].Next != decision.Modals[index].Next)
-				return false;
-		}
-		return true;
 	}
 
 	bool Router::WantsPointer(const Store &store, const DrawList &list, const Pointer &pointer) const {
@@ -2987,248 +2804,6 @@ namespace engine::gui {
 		}
 	}
 
-	bool
-	Router::MatchesTypingFrame(const Store &store, const DrawList &list, const PointerFrame &frame) const {
-		if (!frame.Valid()) return false;
-		return detail::MatchesTypingFrame(store, list, *frame.State, [&](Entity e) {
-			return CollectorOf(store, e);
-		});
-	}
-
-	bool Router::MatchesCapturedCanvasFrame(
-		Store &store,
-		const DrawList &list,
-		const PointerFrame &frame,
-		const Pointer &pointer,
-		const RouterCaptureWitness &continuity,
-		uint64_t routerIncarnation
-	) const {
-		if (!frame.Valid() || frame.State->StoreIdentity != store.Identity() || Canvas == NULL_ENTITY ||
-			Holding != NULL_ENTITY || Dragging != NULL_ENTITY || Detector != NULL_ENTITY ||
-			Dragged != NULL_ENTITY || !WasDown || !pointer.Down || pointer.Cancelled ||
-			pointer.Wheel != 0.0f || !MatchesRouterContinuity(store, continuity, routerIncarnation))
-			return false;
-		try {
-			const auto preview = PreviewModals(store, list);
-			if (preview.Overflow) return false;
-			for (size_t i = 0; i < preview.Count; ++i)
-				if (preview.Contexts[i].Modal != preview.Contexts[i].NextModal) return false;
-			const auto saved = detail::SamplePointerFrameFacts(*frame.State, pointer);
-			const auto current = DecidePointer(store, list, pointer);
-			if (!saved.Valid || !current.Valid || saved.Hovered != current.Hovered ||
-				saved.Hits != current.Hits || saved.ModalOverflow != current.ModalOverflow ||
-				saved.Modals.size() != current.Modals.size())
-				return false;
-			for (size_t i = 0; i < saved.Modals.size(); ++i)
-				if (saved.Modals[i].Collector != current.Modals[i].Collector ||
-					saved.Modals[i].Next != current.Modals[i].Next)
-					return false;
-			const auto sameLocal = [&](Entity e) {
-				if (e == NULL_ENTITY) return true;
-				const auto *node = frame.State->Find(e);
-				if (!node || node->Alive != store.Alive(e)) return false;
-				const auto *resolved = store.Get<Resolved>(e);
-				if ((resolved != nullptr) != node->ResolvedValue.has_value()) return false;
-				if (!resolved) return true;
-				if (resolved->AbsolutePosition != node->ResolvedValue->AbsolutePosition) return false;
-				Entity liveCollector, savedCollector;
-				for (auto it = list.Commands.rbegin(); it != list.Commands.rend(); ++it)
-					if (it->Source == e) {
-						liveCollector = it->Collector;
-						break;
-					}
-				for (auto it = frame.State->Commands.rbegin(); it != frame.State->Commands.rend(); ++it)
-					if (it->Source == e) {
-						savedCollector = it->Collector;
-						break;
-					}
-				return liveCollector == savedCollector &&
-					   LogicalPoint(list, liveCollector, pointer.Position) ==
-						   detail::PointerLogical(*frame.State, savedCollector, pointer.Position);
-			};
-			if (!sameLocal(Over) || !sameLocal(current.Hovered)) return false;
-			const auto *canvas = frame.State->Find(Canvas);
-			const auto *scrolling = store.Get<Scrolling>(Canvas);
-			const auto *state = store.Get<ScrollState>(Canvas);
-			const auto *motion = store.Get<ScrollMotion>(Canvas);
-			const Entity currentCollector = CollectorOf(store, Canvas);
-			if (!canvas || !canvas->ScrollingValue || !canvas->ScrollValue || !scrolling || !state ||
-				!motion || !canvas->Alive || !store.Alive(Canvas) || currentCollector == NULL_ENTITY ||
-				canvas->Collector != currentCollector ||
-				scrolling->CanvasPosition != canvas->ScrollingValue->CanvasPosition ||
-				scrolling->Enabled != canvas->ScrollingValue->Enabled ||
-				scrolling->Direction != canvas->ScrollingValue->Direction ||
-				scrolling->Elastic != canvas->ScrollingValue->Elastic ||
-				state->CanvasSize != canvas->ScrollValue->CanvasSize ||
-				state->WindowSize != canvas->ScrollValue->WindowSize)
-				return false;
-			const ScrollMotion before = canvas->MotionValue.value_or(ScrollMotion{});
-			if (!motion->Held || motion->ReleasedAt != -1.0 || motion->Pull != before.Overshoot ||
-				motion->Released != Vector2{} || motion->Overshoot != before.Overshoot ||
-				motion->LastPoint != LogicalPoint(list, currentCollector, Last))
-				return false;
-			return (pointer.Collector == currentCollector ||
-					(pointer.Collector == NULL_ENTITY && pointer.ScreenOnly &&
-					 !frame.State->IsSpatial(currentCollector))) &&
-				   LogicalPoint(list, currentCollector, pointer.Position) ==
-					   detail::PointerLogical(*frame.State, canvas->Collector, pointer.Position);
-		} catch (const std::bad_alloc &) {
-			return false;
-		}
-	}
-
-	bool Router::MatchesCapturedDetectorFrame(
-		Store &store,
-		const DrawList &list,
-		const PointerFrame &frame,
-		const Pointer &pointer,
-		const RouterCaptureWitness &continuity,
-		uint64_t routerIncarnation
-	) const {
-		if (!frame.Valid() || frame.State->StoreIdentity != store.Identity() || Detector == NULL_ENTITY ||
-			Dragged == NULL_ENTITY || Holding != NULL_ENTITY || Dragging != NULL_ENTITY ||
-			Canvas != NULL_ENTITY || !WasDown || pointer.Cancelled || pointer.Wheel != 0.0f ||
-			!MatchesRouterContinuity(store, continuity, routerIncarnation))
-			return false;
-
-		try {
-			const auto preview = PreviewModals(store, list);
-			if (preview.Overflow) return false;
-			for (size_t i = 0; i < preview.Count; ++i)
-				if (preview.Contexts[i].Modal != preview.Contexts[i].NextModal) return false;
-			const auto saved = detail::SamplePointerFrameFacts(*frame.State, pointer);
-			const auto current = DecidePointer(store, list, pointer);
-			if (!saved.Valid || !current.Valid || saved.ModalOverflow != current.ModalOverflow ||
-				saved.Modals.size() != current.Modals.size())
-				return false;
-			// Without a causal mutation receipt, moved hit geometry cannot be
-			// distinguished from an unrelated authored write.
-			if (saved.Hits != current.Hits || saved.Hovered != current.Hovered) return false;
-			for (size_t i = 0; i < saved.Modals.size(); ++i)
-				if (saved.Modals[i].Collector != current.Modals[i].Collector ||
-					saved.Modals[i].Next != current.Modals[i].Next)
-					return false;
-			const auto sameLocal = [&](Entity e) {
-				if (e == NULL_ENTITY) return true;
-				const auto *node = frame.State->Find(e);
-				if (!node || node->Alive != store.Alive(e)) return false;
-				const auto *resolved = store.Get<Resolved>(e);
-				if ((resolved != nullptr) != node->ResolvedValue.has_value()) return false;
-				if (!resolved) return true;
-				if (resolved->AbsolutePosition != node->ResolvedValue->AbsolutePosition) return false;
-				Entity liveCollector, savedCollector;
-				for (auto it = list.Commands.rbegin(); it != list.Commands.rend(); ++it)
-					if (it->Source == e) {
-						liveCollector = it->Collector;
-						break;
-					}
-				for (auto it = frame.State->Commands.rbegin(); it != frame.State->Commands.rend(); ++it)
-					if (it->Source == e) {
-						savedCollector = it->Collector;
-						break;
-					}
-				return liveCollector == savedCollector &&
-					   LogicalPoint(list, liveCollector, pointer.Position) ==
-						   detail::PointerLogical(*frame.State, savedCollector, pointer.Position);
-			};
-			if (!sameLocal(Over) || !sameLocal(current.Hovered)) return false;
-			const auto *dragged = frame.State->Find(Dragged);
-			const auto *element = store.Get<Element>(Dragged);
-			const auto *resolved = store.Get<Resolved>(Dragged);
-			const auto *detector = store.Get<DragDetector>(Detector);
-			if (!dragged || dragged->Detector != Detector || !dragged->DetectorValue || !detector ||
-				!dragged->ElementValue || !dragged->ResolvedValue || !element || !resolved ||
-				element->Position != dragged->ElementValue->Position ||
-				element->Rotation != dragged->ElementValue->Rotation ||
-				resolved->AbsolutePosition != dragged->ResolvedValue->AbsolutePosition ||
-				resolved->AbsoluteSize != dragged->ResolvedValue->AbsoluteSize ||
-				resolved->AbsoluteRotation != dragged->ResolvedValue->AbsoluteRotation ||
-				resolved->Clip != dragged->ResolvedValue->Clip)
-				return false;
-			const auto &oldDetector = *dragged->DetectorValue;
-			if (detector->BoundingUI != oldDetector.BoundingUI || detector->Axis != oldDetector.Axis ||
-				detector->MinTranslation != oldDetector.MinTranslation ||
-				detector->MaxTranslation != oldDetector.MaxTranslation ||
-				detector->Style != oldDetector.Style || detector->Response != oldDetector.Response ||
-				detector->Enabled != oldDetector.Enabled || store.ParentOf(Dragged) != dragged->Parent)
-				return false;
-			const auto sameBounds = [&](Entity entity) {
-				if (entity == NULL_ENTITY) return true;
-				const auto *old = frame.State->Find(entity);
-				if (!old || old->Alive != store.Alive(entity)) return false;
-				const auto *now = store.Get<Resolved>(entity);
-				if ((now != nullptr) != old->ResolvedValue.has_value()) return false;
-				return !now || (now->AbsolutePosition == old->ResolvedValue->AbsolutePosition &&
-								now->AbsoluteSize == old->ResolvedValue->AbsoluteSize);
-			};
-			if (!sameBounds(dragged->Parent) || !sameBounds(detector->BoundingUI)) return false;
-			const Entity collector = CollectorOf(store, Dragged);
-			return dragged && dragged->Alive && store.Alive(Dragged) && store.Alive(Detector) &&
-				   store.Get<DragDetector>(Detector) && store.Get<Element>(Dragged) &&
-				   store.Get<Resolved>(Dragged) && store.IsDescendantOf(Detector, Dragged) &&
-				   collector != NULL_ENTITY && dragged->Collector == collector &&
-				   CollectorOf(store, Detector) == collector &&
-				   (pointer.Collector == collector ||
-					(pointer.Collector == NULL_ENTITY && pointer.ScreenOnly &&
-					 !frame.State->IsSpatial(collector))) &&
-				   LogicalPoint(list, collector, pointer.Position) ==
-					   detail::PointerLogical(*frame.State, collector, pointer.Position);
-		} catch (const std::bad_alloc &) {
-			return false;
-		}
-	}
-
-	bool Router::MatchesIdlePointerFrame(
-		Store &store,
-		const DrawList &list,
-		const PointerFrame &frame,
-		const Pointer &pointer,
-		const RouterCaptureWitness &continuity,
-		uint64_t routerIncarnation
-	) const {
-		if (!frame.Valid() || frame.State->StoreIdentity != store.Identity() || !Started || WasDown ||
-			pointer.Down || pointer.Cancelled || pointer.Wheel != 0.0f || Holding != NULL_ENTITY ||
-			Dragging != NULL_ENTITY || Detector != NULL_ENTITY || Dragged != NULL_ENTITY ||
-			Canvas != NULL_ENTITY || !MatchesRouterContinuity(store, continuity, routerIncarnation))
-			return false;
-		try {
-			const auto preview = PreviewModals(store, list);
-			if (preview.Overflow) return false;
-			for (size_t i = 0; i < preview.Count; ++i)
-				if (preview.Contexts[i].Modal != preview.Contexts[i].NextModal) return false;
-			const auto saved = detail::SamplePointerFrameFacts(*frame.State, pointer);
-			const auto current = DecidePointer(store, list, pointer);
-			if (!saved.Valid || !current.Valid || saved.Hovered != Over || current.Hovered != Over ||
-				saved.ModalOverflow != current.ModalOverflow || saved.Modals != current.Modals)
-				return false;
-			if (pointer.Position == Last || Over == NULL_ENTITY) return true;
-			if (saved.Hits != current.Hits) return false;
-			const auto *node = frame.State->Find(Over);
-			const auto *resolved = store.Get<Resolved>(Over);
-			if (!node || node->Alive != store.Alive(Over) ||
-				(resolved != nullptr) != node->ResolvedValue.has_value())
-				return false;
-			if (!resolved) return true;
-			if (resolved->AbsolutePosition != node->ResolvedValue->AbsolutePosition) return false;
-			Entity liveCollector, savedCollector;
-			for (auto it = list.Commands.rbegin(); it != list.Commands.rend(); ++it)
-				if (it->Source == Over) {
-					liveCollector = it->Collector;
-					break;
-				}
-			for (auto it = frame.State->Commands.rbegin(); it != frame.State->Commands.rend(); ++it)
-				if (it->Source == Over) {
-					savedCollector = it->Collector;
-					break;
-				}
-			return liveCollector == savedCollector &&
-				   LogicalPoint(list, liveCollector, pointer.Position) ==
-					   detail::PointerLogical(*frame.State, savedCollector, pointer.Position);
-		} catch (const std::bad_alloc &) {
-			return false;
-		}
-	}
-
 	ecs::Entity Router::GraphHeld() const {
 		return Graph != nullptr && Graph->Holding() ? Graph->GestureCanvas() : NULL_ENTITY;
 	}
@@ -3264,11 +2839,6 @@ namespace engine::gui {
 
 	std::span<const ecs::Entity> Router::NodeSelection() const {
 		return Graph != nullptr ? Graph->Selection() : std::span<const ecs::Entity>{};
-	}
-
-	void
-	Router::SelectNodes(const ecs::Store &store, ecs::Entity canvas, std::span<const ecs::Entity> nodes) {
-		Editor().Select(store, canvas, {nodes.begin(), nodes.end()});
 	}
 
 	ecs::Entity Router::NodeCanvasFocused() const {

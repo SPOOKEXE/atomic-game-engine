@@ -475,8 +475,6 @@ namespace engine::render {
 			return "release-portal-import";
 		case RenderRelease::DropCaptureTree:
 			return "drop-capture-tree";
-		case RenderRelease::ReleaseCaptureTreeLease:
-			return "release-capture-tree-lease";
 		}
 		return {};
 	}

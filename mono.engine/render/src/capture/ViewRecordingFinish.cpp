@@ -158,6 +158,7 @@ namespace engine::render {
 			Live.Activity.Highlights = GraphEnabled(core::Name("highlights")) && Prepared.HaveInstances &&
 									   !Input.Source->Highlights.empty() &&
 									   !Input.Source->HighlightSources.empty();
+			Live.Activity.Decals = ShowsDecals();
 			const bool worldInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
 										Input.GameInterfaceHook->AffectsScene();
 			Live.Activity.Transparent =
@@ -174,12 +175,12 @@ namespace engine::render {
 			// Project at the view's far distance so an ordinary short camera still sees its sun.
 			const float distance =
 				std::max(Prepared.DrawCamera.NearPlane * 2.0f, Prepared.DrawCamera.FarPlane * 0.99f);
-			Live.GodRayClip = Prepared.Matrices.ViewProjection * glm::vec4{
-																	 eye.X - State->Sun.x * distance,
-																	 eye.Y - State->Sun.y * distance,
-																	 eye.Z - State->Sun.z * distance,
-																	 1.0f
-																 };
+			Live.GodRayClip = Prepared.OutputMatrices.ViewProjection * glm::vec4{
+																		   eye.X - State->Sun.x * distance,
+																		   eye.Y - State->Sun.y * distance,
+																		   eye.Z - State->Sun.z * distance,
+																		   1.0f
+																	   };
 			Live.Activity.GodRays = Live.GodRayClip.w > 0.0f &&
 									std::abs(Live.GodRayClip.x) <= Live.GodRayClip.w &&
 									std::abs(Live.GodRayClip.y) <= Live.GodRayClip.w &&
@@ -625,7 +626,7 @@ namespace engine::render {
 				(owned.Request.ExpectedSnapshotId &&
 				 *owned.Request.ExpectedSnapshotId != Input.Source->SnapshotId))
 				continue;
-			const uint64_t bytes = static_cast<uint64_t>(Prepared.SceneWidth) * Prepared.SceneHeight * 4;
+			const uint64_t bytes = static_cast<uint64_t>(Prepared.OutputWidth) * Prepared.OutputHeight * 4;
 			size_t retainedBytes = 0;
 			for (const auto &held : State->SceneCaptures) {
 				retainedBytes += held.Transfer != nullptr
@@ -644,11 +645,11 @@ namespace engine::render {
 			owned.Result.ViewSlot = Input.TargetSlot;
 			owned.Result.CameraFrame = Input.CameraFrame;
 			owned.Result.Camera = Prepared.DrawCamera;
-			owned.Result.Projection = Prepared.Matrices.Projection;
+			owned.Result.Projection = Prepared.OutputMatrices.Projection;
 			owned.Result.Pipeline = Prepared.Pipeline->Name;
 			owned.Result.PipelineRevision = Prepared.Pipeline->Revision;
-			owned.Result.Width = Prepared.SceneWidth;
-			owned.Result.Height = Prepared.SceneHeight;
+			owned.Result.Width = Prepared.OutputWidth;
+			owned.Result.Height = Prepared.OutputHeight;
 			owned.Format = State->ColourFormat();
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
@@ -663,13 +664,13 @@ namespace engine::render {
 			}
 			SDL_GPUTextureRegion source{};
 			source.texture = State->SlotAt(Input.TargetSlot).Texture;
-			source.w = Prepared.SceneWidth;
-			source.h = Prepared.SceneHeight;
+			source.w = Prepared.OutputWidth;
+			source.h = Prepared.OutputHeight;
 			source.d = 1;
 			SDL_GPUTextureTransferInfo destination{};
 			destination.transfer_buffer = owned.Transfer;
-			destination.pixels_per_row = Prepared.SceneWidth;
-			destination.rows_per_layer = Prepared.SceneHeight;
+			destination.pixels_per_row = Prepared.OutputWidth;
+			destination.rows_per_layer = Prepared.OutputHeight;
 			gpu::DownloadTexture(copy, &source, &destination, bytes, "scene capture readback");
 			SDL_EndGPUCopyPass(copy);
 			Count(RenderCounter::SceneCaptureDownloadBytes, bytes);
@@ -693,7 +694,9 @@ namespace engine::render {
 		std::filesystem::path capturePath = Live.AuthoredCapturePath;
 		if (!captureSource.IsValid() && explicitSceneCapture) {
 			const Impl::SceneSlot &scene = State->SlotAt(Input.TargetSlot);
-			captureSource = {scene.Texture, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()};
+			captureSource = {
+				scene.Texture, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()
+			};
 			capturePath = State->CapturePath;
 		} else if (!captureSource.IsValid() && explicitWindowCapture) {
 			captureSource = {

@@ -241,6 +241,10 @@ namespace engine::render {
 		GridCompositeWriteBytes,
 		ReflectionsTraces,
 		HighlightsStyles,
+		DecalsDrawn,
+		DecalsUploadBytes,
+		DecalsReceiverClasses,
+		DecalsRefusedReceivers,
 		AdornmentsRecords,
 		AdornmentsUploadBytes,
 		AdornmentsDropped,
@@ -260,8 +264,8 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 135;
-	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 139;
+	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.
 	std::string_view Describe(RenderCounter counter);
@@ -427,7 +431,6 @@ namespace engine::render {
 		ReplacePortalImage,
 		ReleasePortalImport,
 		DropCaptureTree,
-		ReleaseCaptureTreeLease,
 	};
 
 	// A release's stable name in tools.

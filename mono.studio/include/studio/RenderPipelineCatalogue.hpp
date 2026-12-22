@@ -18,6 +18,7 @@
 #include <engine/ang/Registry.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 
 #include <map>
 #include <span>
@@ -47,6 +48,12 @@ namespace studio {
 		bool BuiltIn = false;
 		std::vector<engine::graph::PortSpec> Inputs{};
 		std::vector<engine::graph::PortSpec> Outputs{};
+		// What a composite of it may set.
+		std::vector<engine::graph::SubgraphParameter> Parameters{};
+		uint32_t Version = 1;
+		// Whether the document says its version, or is at 1 for want of one.
+		bool StatesVersion = false;
+		uint64_t Revision = 0;
 		// Why it cannot be expanded, or empty.
 		std::string Error{};
 	};

@@ -1,5 +1,7 @@
 #include "PointerFrameFacts.hpp"
 
+#include "PointerSelectors.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/testing/Suite.hpp>
@@ -40,7 +42,6 @@ TEST_CASE("a pointer frame retains its own routing facts after the source change
 		store.DestroyInstance(button);
 	}
 	REQUIRE(frame.Valid);
-	CHECK(frame.CanvasSize == core::Vector2{800, 600});
 	REQUIRE(frame.SpatialCanvases.size() == 1);
 	CHECK(frame.SpatialCanvases[0].Collector == collector);
 	CHECK(frame.SpatialCanvases[0].Canvas.Size == core::Vector2{320, 200});
@@ -48,20 +49,14 @@ TEST_CASE("a pointer frame retains its own routing facts after the source change
 	pointer.Position = {25, 25};
 	pointer.Collector = collector;
 	pointer.Down = true;
-	const auto sample = detail::SamplePointerFrameFacts(frame, pointer);
-	REQUIRE(sample.Valid);
-	CHECK(sample.Hovered == button);
-	REQUIRE(sample.Hits.size() == 1);
-	CHECK(sample.Hits[0].Key == "original");
+	CHECK(detail::PointerPick(frame, pointer) == button);
+	REQUIRE(frame.Commands.size() == 1);
+	CHECK(frame.Commands[0].Key == "original");
 	pointer.Inside = false;
-	const auto outside = detail::SamplePointerFrameFacts(frame, pointer);
-	REQUIRE(outside.Valid);
-	CHECK(outside.Hovered == ecs::NULL_ENTITY);
+	CHECK(detail::PointerPick(frame, pointer) == ecs::NULL_ENTITY);
 	pointer.Inside = true;
 	frame.ModalOverflow = true;
-	const auto overflow = detail::SamplePointerFrameFacts(frame, pointer);
-	REQUIRE(overflow.Valid);
-	CHECK(overflow.Hovered == ecs::NULL_ENTITY);
+	CHECK(detail::PointerPick(frame, pointer) == ecs::NULL_ENTITY);
 }
 
 TEST_CASE("a pointer frame refuses excessive command and key payloads", "[gui][pointer]") {
@@ -99,14 +94,11 @@ TEST_CASE("pointer frames own and bound textbox focus text", "[gui][pointer]") {
 	REQUIRE(detail::CapturePointerFrameFacts(store, list, {}, false, frame));
 	label->Text = "changed";
 	settings->ClearTextOnFocus = false;
-	Pointer pointer;
-	pointer.Position = {20, 20};
-	pointer.Down = true;
-	const auto sample = detail::SamplePointerFrameFacts(frame, pointer);
-	REQUIRE(sample.Valid);
-	CHECK(sample.VisualEntryClearOnFocus);
-	CHECK(sample.VisualEntryHasLabel);
-	CHECK(sample.VisualEntryText == "original");
+	const auto *saved = frame.Find(entry);
+	REQUIRE(saved);
+	CHECK(saved->EntryClearOnFocus);
+	CHECK(saved->EntryHasLabel);
+	CHECK(saved->EntryText == "original");
 	label->Text.assign(detail::MAX_POINTER_ENTRY_TEXT_BYTES + 1, 'x');
 	CHECK_FALSE(detail::CapturePointerFrameFacts(store, list, {}, false, frame));
 	CHECK_FALSE(frame.Valid);

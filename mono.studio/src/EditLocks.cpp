@@ -5,19 +5,6 @@
 
 namespace studio {
 
-	const char *Describe(Turn turn) {
-		switch (turn) {
-		case Turn::Granted:
-			return "granted";
-		case Turn::Queued:
-			return "queued";
-		case Turn::Refused:
-			return "refused";
-		}
-		// No default label, so adding a turn is a warning here.
-		return "?";
-	}
-
 	LockTable::LockTable(const LockSettings &settings) : Limits(settings) {
 		if (Limits.GrantSeconds <= 0.0) {
 			Limits.GrantSeconds = LockSettings{}.GrantSeconds;
@@ -189,10 +176,5 @@ namespace studio {
 		if (Leases.size() > Limits.MaximumHolds) {
 			Leases.resize(Limits.MaximumHolds);
 		}
-	}
-
-	void LockTable::Clear() {
-		Leases.clear();
-		Waiters.clear();
 	}
 }

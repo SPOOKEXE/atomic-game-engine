@@ -159,6 +159,19 @@ enable "depth-peel" no
 node "depth-linearise" view
 reads "depth" "depth"
 writes "linear-depth" "linear"
+node "decals" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "linear-depth"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
 )"},
 
 			{"engine.lighting", R"(renderpipeline 4
@@ -469,6 +482,34 @@ node "wormholes" view
 reads "display" "colour"
 reads "linear-depth" "depth"
 reads "environment-clouds" "environment"
+writes "result" "colour"
+)"},
+
+			// A scene drawn small, built back up to the view's size. `opaque` is the
+			// scene before anything translucent went over it, which is how the
+			// upscaler tells a smoke trail from a surface.
+			{"engine.upscale", R"(renderpipeline 4
+resource "colour" colour RGBA16F
+resource "opaque" colour RGBA16F
+resource "depth" depth D24S8
+resource "ordered-entities" entities R8
+resource "lod-instances" buffer R8
+input "colour"
+input "opaque" optional
+input "depth"
+input "ordered-entities"
+input "lod-instances"
+output "result"
+node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
+node "upscale" view
+reads "colour" "source"
+reads "depth" "depth"
+reads "velocity" "velocity"
+reads "opaque" "opaque"
 writes "result" "colour"
 )"},
 

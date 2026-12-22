@@ -183,12 +183,11 @@ namespace engine::replication {
 
 	bool QuicSession::Receive(std::span<const std::byte> datagram, double nowSeconds) {
 		const bool taken = Connection_->Receive(datagram, nowSeconds);
-		Take(nowSeconds);
+		Take();
 		return taken;
 	}
 
-	void QuicSession::Take(double nowSeconds) {
-		(void)nowSeconds;
+	void QuicSession::Take() {
 		for (const net::quic::Arrival &arrival : Connection_->Inbound()) {
 			Arrived.push_back(arrival.Bytes);
 		}
@@ -210,7 +209,7 @@ namespace engine::replication {
 		// thread, so a session that is not otherwise sending still has to be
 		// turned over or nothing retransmits and nothing times out.
 		Connection_->Flush(nowSeconds);
-		Take(nowSeconds);
+		Take();
 	}
 
 	bool QuicSession::Carrying() const {

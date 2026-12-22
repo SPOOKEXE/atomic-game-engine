@@ -53,24 +53,10 @@ namespace engine::render {
 		Shutdown();
 	}
 
-	bool TextureTable::Initialise(SDL_GPUDevice *device, bool retainSources, size_t maximumBytes) {
-		Device = device;
-		RetainSources = retainSources;
-		MaximumBytes = maximumBytes == 0 ? MAXIMUM_BYTES : maximumBytes;
-		if (Device == nullptr) {
-			return false;
-		}
-
-		SDL_GPUSamplerCreateInfo sampler{};
-		sampler.min_filter = SDL_GPU_FILTER_LINEAR;
-		sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
-		sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
-
-		// Imported model coordinates may exceed one; repeat avoids edge smearing.
-		sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-		sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-		sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-
+	namespace {
+		// How materials are sampled: smooth across texels and levels, and repeating,
+		// because imported model coordinates may exceed one.
+		//
 		// **`max_lod` is the field that turns the chain on**, and leaving it at
 		// its zero-initialised value is the whole of how a mip chain gets built,
 		// uploaded and never sampled: `mipmap_mode` has said LINEAR since v0.8,
@@ -79,9 +65,41 @@ namespace engine::render {
 		// "as many levels as the texture has" is spelled as here - SDL takes a
 		// LOD clamp rather than a level count, so a per-texture number would have
 		// to be a per-texture sampler.
-		sampler.min_lod = 0.0f;
-		sampler.max_lod = 32.0f;
+		SDL_GPUSamplerCreateInfo MaterialSamplerInfo() {
+			SDL_GPUSamplerCreateInfo sampler{};
+			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+			sampler.min_lod = 0.0f;
+			sampler.max_lod = 32.0f;
+			return sampler;
+		}
+	}
 
+	SDL_GPUSampler *TextureTable::BiasedSampler(float bias) {
+		const long step = std::lround(std::clamp(-bias, 0.0f, 2.0f) * 4.0f);
+		if (step == 0) return SharedSampler;
+		SDL_GPUSampler *&sampler = BiasedSamplers[static_cast<size_t>(step - 1)];
+		if (sampler == nullptr) {
+			SDL_GPUSamplerCreateInfo info = MaterialSamplerInfo();
+			info.mip_lod_bias = -0.25f * static_cast<float>(step);
+			sampler = SDL_CreateGPUSampler(Device, &info);
+		}
+		return sampler != nullptr ? sampler : SharedSampler;
+	}
+
+	bool TextureTable::Initialise(SDL_GPUDevice *device, bool retainSources, size_t maximumBytes) {
+		Device = device;
+		RetainSources = retainSources;
+		MaximumBytes = maximumBytes == 0 ? MAXIMUM_BYTES : maximumBytes;
+		if (Device == nullptr) {
+			return false;
+		}
+
+		SDL_GPUSamplerCreateInfo sampler = MaterialSamplerInfo();
 		SharedSampler = SDL_CreateGPUSampler(Device, &sampler);
 		if (SharedSampler == nullptr) {
 			ENGINE_ERROR("texture table: sampler: {}", SDL_GetError());
@@ -181,6 +199,10 @@ namespace engine::render {
 		Awaiting.clear();
 		DefaultHandle = nullptr;
 		MissingHandle = nullptr;
+		for (SDL_GPUSampler *&sampler : BiasedSamplers)
+			if (SDL_GPUSampler *const held = std::exchange(sampler, nullptr);
+				held != nullptr && Device != nullptr)
+				SDL_ReleaseGPUSampler(Device, held);
 		SharedSampler = nullptr;
 		NearestSampler = nullptr;
 		UploadedBytes = 0;

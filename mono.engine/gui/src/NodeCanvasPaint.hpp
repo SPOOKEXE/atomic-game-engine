@@ -99,8 +99,6 @@ namespace engine::gui::detail {
 	  public:
 		NodeCanvasIndex(const ecs::Store &store, ecs::Entity canvas);
 
-		ecs::Entity Node(core::Name id) const;
-
 		// The port of `node` with this id and direction, or null.
 		ecs::Entity Port(core::Name node, core::Name port, NodePortDirection direction) const;
 
@@ -111,7 +109,6 @@ namespace engine::gui::detail {
 			ecs::Entity Port;
 		};
 		struct NodeEntry {
-			ecs::Entity Node;
 			std::vector<PortEntry> Ports;
 		};
 		std::unordered_map<core::Name, NodeEntry> Nodes;

@@ -1,6 +1,7 @@
 #include "RenderPipelineWorkspace.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,6 +17,7 @@ TEST_DEPENDS("studio.renderpipelinecomposites")
 using namespace engine::graph;
 using engine::core::Name;
 namespace ang = engine::ang;
+using studio::RenderPipelineBoundaryPort;
 using studio::RenderPipelineWorkspace;
 
 namespace {
@@ -207,6 +209,154 @@ TEST_CASE("a boundary edit reaches every composite that uses it", "[studio][pipe
 		CHECK(panel.Work.Canvas().FindNode(studio::RENDER_INPUTS) != nullptr);
 		CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Unchanged);
 	}
+}
+
+TEST_CASE("a subgraph's parameters, versions and instances are edited as one asset", "[studio][pipeline]") {
+	const Name glow("my.glow");
+	const Name main("main");
+	const auto parse = [](const std::string &body) {
+		PipelineDocument document;
+		PipelineDocumentError error;
+		const bool read = Read("renderpipeline 4\n" + body, document, error) == PipelineDocumentStatus::Ok;
+		INFO(error.Reason);
+		REQUIRE(read);
+		return document;
+	};
+	Panel panel;
+	panel.Profiles = {};
+	panel.Profiles.Set(glow, parse(R"(resource "in" colour RGBA16F
+input "in"
+output "out"
+node "soften" "blur" view
+reads "in" "source"
+writes "out" "colour"
+set "radius" "6"
+)"));
+	panel.Profiles.Set(main, parse(R"(resource "lit" colour RGBA16F external=yes
+node "near" "composite" view
+set "graph" "my.glow"
+reads "lit" "in"
+writes "a" "out"
+node "far" "composite" view
+set "graph" "my.glow"
+reads "a" "in"
+writes "b" "out"
+)"));
+	RenderPipelineWorkspace &work = panel.Work;
+	const auto says = [&](Name document, const char *line) {
+		INFO(panel.Text(document));
+		return panel.Text(document).find(line) != std::string::npos;
+	};
+	const auto does = [&](bool done) {
+		INFO(work.Status);
+		REQUIRE(done);
+	};
+
+	REQUIRE(work.Open(panel.Profiles, glow));
+	CHECK(work.Users().size() == 2);
+	does(work.Expose("soften", Name("radius"), Name("spread")));
+	REQUIRE(work.Parameters().size() == 1);
+	CHECK(work.Parameters()[0].Node == Name("soften"));
+	// One setting has one owner, and a name a composite needs is taken.
+	CHECK_FALSE(work.Expose("soften", Name("radius"), Name("again")));
+	CHECK_FALSE(work.Expose("soften", Name("sigma"), Name("graph")));
+	panel.Saves();
+	CHECK(says(glow, "parameter \"spread\" \"soften\" \"radius\""));
+
+	// The composite shows it with the subgraph's own value, and an edit is one line.
+	REQUIRE(work.Open(panel.Profiles, main));
+	const auto type = work.Catalogue().Types().FindNode(work.Canvas().FindNode("far")->Def);
+	REQUIRE(type != nullptr);
+	REQUIRE(type->FindParam("spread") != nullptr);
+	CHECK(type->FindParam("spread")->Default == ang::Value(6.0));
+	panel.Set("far", "spread", ang::Value(12.0));
+	panel.Saves();
+	CHECK(says(main, "set \"spread\" \"12\""));
+
+	// An edit of the subgraph says what else it changes.
+	REQUIRE(work.Open(panel.Profiles, glow));
+	panel.Set("soften", "radius", ang::Value(9.0));
+	panel.Saves();
+	CHECK(work.Status.find("2 instances in 1 frame") != std::string::npos);
+
+	// The next version renames a pass, a port and the parameter. Everybody follows.
+	does(work.RaiseVersion());
+	does(work.RenameParameter(Name("spread"), Name("reach")));
+	does(work.RenameParameter(Name("reach"), Name("width")));
+	RenderPipelineBoundaryPort port = work.Ports(true)[0];
+	port.Name = Name("picture");
+	does(work.ChangePort(true, Name("in"), port));
+	panel.Set("soften", studio::RENDER_PIPELINE_LABEL, ang::Value(std::string("smooth")));
+	panel.Saves();
+	CHECK(says(glow, "version 2"));
+	CHECK(says(glow, "migrate 1 parameter \"spread\" \"width\""));
+	CHECK(says(glow, "migrate 1 input \"in\" \"picture\""));
+	CHECK(says(glow, "parameter \"width\" \"smooth\" \"radius\""));
+	CHECK(says(main, "set \"width\" \"12\""));
+	CHECK(says(main, "\"picture\""));
+
+	// A frame from elsewhere that was wired for version 1 opens with every wire on.
+	panel.Profiles.Set(Name("other"), parse(R"(resource "lit" colour RGBA16F external=yes
+node "g" "composite" view
+set "graph" "my.glow"
+set "version" "1"
+set "spread" "3"
+reads "lit" "in"
+writes "a" "out"
+)"));
+	const std::string ran = Frame(*panel.Profiles.Find(Name("other")), panel.Profiles);
+	REQUIRE(work.Open(panel.Profiles, Name("other")));
+	CHECK(work.Status.find("1 composite brought") != std::string::npos);
+	CHECK(work.Canvas().FindNode("g")->Params.at("width") == ang::Value(3.0));
+	panel.Saves();
+	CHECK(says(Name("other"), "set \"version\" \"2\""));
+	CHECK(Frame(*panel.Profiles.Find(Name("other")), panel.Profiles) == ran);
+
+	// A published copy is another revision to choose, and cannot be edited.
+	std::string error;
+	const Name published = PublishSubgraph(panel.Profiles, glow, error);
+	REQUIRE(published == Name("my.glow@2"));
+	REQUIRE(work.Open(panel.Profiles, main));
+	CHECK(work.RevisionsOf(glow) == work.RevisionsOf(published));
+	REQUIRE(work.RevisionsOf(glow).size() == 2);
+	does(work.UseRevision("near", published));
+	panel.Saves();
+	CHECK(says(main, "set \"graph\" \"my.glow@2\""));
+	const std::string kept = panel.Text(published);
+	REQUIRE(work.Open(panel.Profiles, published));
+	panel.Set("smooth", "radius", ang::Value(1.0));
+	CHECK(panel.Save() == RenderPipelineWorkspace::SaveResult::Refused);
+	CHECK(work.Status.find("never changes") != std::string::npos);
+	CHECK(panel.Text(published) == kept);
+
+	// Taking a composite apart keeps the value it gave.
+	REQUIRE(work.Open(panel.Profiles, main));
+	const std::string flat = Frame(*panel.Profiles.Find(main), panel.Profiles);
+	does(work.Expand("far"));
+	panel.Saves();
+	CHECK_FALSE(says(main, "\"my.glow\"\n"));
+	CHECK(Frame(*panel.Profiles.Find(main), panel.Profiles) == flat);
+	RenderGraph graph;
+	PipelineDocumentError refused;
+	REQUIRE(
+		ReplayDocument(*panel.Profiles.Find(main), &panel.Profiles, graph, refused) ==
+		PipelineDocumentStatus::Ok
+	);
+	std::string radius;
+	for (const NodeParameter &held : graph.Find(NodeId{static_cast<uint32_t>(graph.Count())})->Parameters)
+		if (held.Key == Name("radius")) radius = held.Value;
+	CHECK(radius == "12");
+
+	// Removing a parameter takes the lines that set it, and undo brings both back.
+	REQUIRE(work.Open(panel.Profiles, glow));
+	does(work.RemoveParameter(Name("width")));
+	panel.Saves();
+	CHECK(says(glow, "migrate 1 parameter \"spread\"\n"));
+	CHECK_FALSE(says(Name("other"), "\"width\""));
+	REQUIRE(work.Undo());
+	panel.Saves();
+	CHECK(says(glow, "parameter \"width\""));
+	CHECK(says(Name("other"), "set \"width\" \"3\""));
 }
 
 TEST_CASE("make subsystem and expand keep the frame", "[studio][pipeline]") {

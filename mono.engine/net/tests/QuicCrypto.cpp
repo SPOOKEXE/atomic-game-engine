@@ -222,30 +222,6 @@ TEST_CASE("a short sample is refused", "[net][quic][crypto]") {
 	CHECK_FALSE(Mask(HeaderCipher::Aes128, key, sample, mask));
 }
 
-// --- Retry ------------------------------------------------------------------
-
-TEST_CASE("the Retry integrity tag matches RFC 9001 A.4", "[net][quic][crypto]") {
-	const std::vector<std::byte> original = Hex("8394c8f03e515708");
-	const std::vector<std::byte> retry = Hex("ff000000010008f067a5502a4262b5746f6b656e");
-
-	std::array<std::byte, TAG_BYTES> tag{};
-	REQUIRE(RetryTag(original, retry, tag));
-	CHECK(Same(tag, "04a265ba2eff4d829058fb3f0f2496ba"));
-}
-
-TEST_CASE("a Retry tag over a different original connection id differs", "[net][quic][crypto]") {
-	// What the tag proves is that whoever sent the Retry saw the client's first
-	// packet. A tag that did not depend on the original connection id would
-	// prove nothing and an off-path attacker could forge one.
-	const std::vector<std::byte> retry = Hex("ff000000010008f067a5502a4262b5746f6b656e");
-
-	std::array<std::byte, TAG_BYTES> mine{};
-	std::array<std::byte, TAG_BYTES> theirs{};
-	REQUIRE(RetryTag(Hex("8394c8f03e515708"), retry, mine));
-	REQUIRE(RetryTag(Hex("8394c8f03e515709"), retry, theirs));
-	CHECK(mine != theirs);
-}
-
 // --- the shared helpers -----------------------------------------------------
 
 TEST_CASE("a byte comparison refuses different lengths", "[net][quic][crypto]") {
@@ -255,14 +231,11 @@ TEST_CASE("a byte comparison refuses different lengths", "[net][quic][crypto]") 
 	CHECK(SameBytes(left, left));
 }
 
-TEST_CASE("every suite names itself and states its key length", "[net][quic][crypto]") {
+TEST_CASE("every suite states its key length", "[net][quic][crypto]") {
 	CHECK(KeyBytes(Aead::Aes128Gcm) == 16);
 	CHECK(KeyBytes(Aead::Aes256Gcm) == 32);
 	CHECK(KeyBytes(Aead::ChaCha20Poly1305) == 32);
 	CHECK(KeyBytes(HeaderCipher::Aes128) == 16);
 	CHECK(KeyBytes(HeaderCipher::Aes256) == 32);
 	CHECK(KeyBytes(HeaderCipher::ChaCha20) == 32);
-
-	CHECK(std::string_view(Describe(Aead::ChaCha20Poly1305)) == "AEAD_CHACHA20_POLY1305");
-	CHECK(std::string_view(Describe(HeaderCipher::ChaCha20)) == "ChaCha20");
 }

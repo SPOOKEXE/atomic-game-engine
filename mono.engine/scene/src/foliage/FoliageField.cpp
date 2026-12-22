@@ -467,20 +467,24 @@ namespace engine::scene {
 		return count;
 	}
 
-	const FoliageSpecies *FindFoliageSpecies(ecs::Store &store, ecs::Entity field, const core::Name &name) {
-		if (!name.IsValid()) return nullptr;
-		if (field != ecs::NULL_ENTITY) {
-			const ecs::Entity child = store.FindFirstChild(field, name.Text());
-			if (child != ecs::NULL_ENTITY)
-				if (const auto *species = store.Get<FoliageSpecies>(child)) return species;
-		}
-		// The oldest instance of that name, so two copies always give one answer.
-		ecs::Entity found = ecs::NULL_ENTITY;
-		store.Each<const FoliageSpecies>([&](ecs::Entity entity, const FoliageSpecies &) {
-			if ((found == ecs::NULL_ENTITY || entity.Id < found.Id) && store.InstanceNameOf(entity) == name)
-				found = entity;
+	FoliageSpeciesTable::FoliageSpeciesTable(ecs::Store &store) {
+		store.Each<const FoliageSpecies>([&](ecs::Entity entity, const FoliageSpecies &species) {
+			Entries[store.InstanceNameOf(entity).Id()].push_back({entity, store.ParentOf(entity), &species});
 		});
-		return found == ecs::NULL_ENTITY ? nullptr : store.Get<FoliageSpecies>(found);
+		for (auto &[name, entries] : Entries)
+			std::ranges::sort(entries, {}, [](const Entry &entry) { return entry.Instance.Id; });
+	}
+
+	const FoliageSpecies *FoliageSpeciesTable::Find(ecs::Entity field, const core::Name &name) const {
+		const auto found = name.IsValid() ? Entries.find(name.Id()) : Entries.end();
+		if (found == Entries.end()) return nullptr;
+		const auto own = std::ranges::find(found->second, field, &Entry::Parent);
+		const bool child = field != ecs::NULL_ENTITY && own != found->second.end();
+		return child ? own->Species : found->second.front().Species;
+	}
+
+	const FoliageSpecies *FindFoliageSpecies(ecs::Store &store, ecs::Entity field, const core::Name &name) {
+		return FoliageSpeciesTable(store).Find(field, name);
 	}
 
 	bool SetFoliageBatches(ecs::Store &store, ecs::Entity field, std::vector<FoliageBatch> batches) {

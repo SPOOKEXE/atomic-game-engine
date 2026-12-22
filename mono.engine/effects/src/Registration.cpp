@@ -6,12 +6,14 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 
@@ -261,8 +263,8 @@ namespace engine::effects {
 	}
 
 	namespace {
-		// Moves live particles, the noise that pushes them and recorded trail
-		// points with a world's origin.
+		// Moves live particles, the noise that pushes them, recorded trail points
+		// and the stamps on no part with a world's origin.
 		// An emitter's own frame and the ribbons are worked out again from the
 		// instances, which the scene moves.
 		void ShiftEffects(ecs::Store &store, const core::Vector3 &delta) {
@@ -276,6 +278,10 @@ namespace engine::effects {
 					block.NoisePhase = NoisePhaseAt(origin, block.NoiseFrequency);
 					if (block.NoiseStrength != 0.0f) block.Revision++;
 				}
+			}
+			if (auto *decals = store.ResourceMutable<DecalPool>()) {
+				for (DecalStamp &stamp : decals->Stamps)
+					if (stamp.Anchor == ecs::NULL_ENTITY) stamp.Frame.Position = stamp.Frame.Position + delta;
 			}
 			store.Each<TrailHistory>([&](ecs::Entity entity, TrailHistory &history) {
 				if (scene::HasOwnSpace(store, entity)) return;
@@ -311,6 +317,28 @@ namespace engine::effects {
 			);
 			ecs::Components::Register<Decal>("effects.Decal", WriteDecals, ReadDecals);
 			ecs::Components::Register<Texture>("effects.Texture", WriteTextures, ReadTextures);
+			// Seven names, two of them tags, past the numbers.
+			constexpr uint32_t PROJECTED_DECAL_BYTES =
+				static_cast<uint32_t>(sizeof(ProjectedDecal)) + 7 * 1024;
+			ecs::Components::Register<ProjectedDecal>(
+				"effects.ProjectedDecal", WriteProjectedDecals, ReadProjectedDecals, PROJECTED_DECAL_BYTES
+			);
+			// How far a decal has faded in and the stamps in the air belong to one
+			// run on one machine, so neither is written and a load starts over.
+			ecs::Components::Register<DecalFade>(
+				"effects.DecalFade",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(static_cast<DecalFade *>(destination), count, DecalFade{});
+				}
+			);
+			ecs::Components::Register<DecalPool>(
+				"effects.DecalPool",
+				[](core::ByteWriter &, const void *, size_t) {},
+				[](core::ByteReader &, void *destination, size_t count) {
+					std::fill_n(static_cast<DecalPool *>(destination), count, DecalPool{});
+				}
+			);
 			ecs::Components::Register<ParticleSystem>("effects.ParticleSystem", WriteSystems, ReadSystems);
 
 			// **The ribbon buffer, and forgetting it was caught by a snapshot test
@@ -361,6 +389,13 @@ namespace engine::effects {
 		{"effects.Decal",
 		 "A single image projected onto one face of its parent BasePart, with colour, transparency and draw "
 		 "order."},
+		{"effects.DecalFade",
+		 "How far one projected decal has faded in and for how long it has been enabled, kept by each "
+		 "machine that draws it.",
+		 true},
+		{"effects.DecalPool",
+		 "Per-world singleton holding every stamp of a projected decal, oldest first, under one hard limit.",
+		 true},
 		{"effects.EmitterSlot",
 		 "Which row of the particle pool's block table an emitter owns, kept on the emitter's own row so the "
 		 "per-frame passes read a column instead of a hash map.",
@@ -372,6 +407,9 @@ namespace engine::effects {
 		 "Per-world singleton particle pool: the particle slots a step writes, the per-emitter blocks, the "
 		 "free lists that hand slots and blocks out, and last step's statistics.",
 		 true},
+		{"effects.ProjectedDecal",
+		 "A box that paints the surfaces inside it: colour, normal, roughness, metalness and glow, the "
+		 "fades by depth, angle, distance and time, which surfaces it takes, and how many stamps it allows."},
 		{"effects.RibbonBuffer",
 		 "Per-world singleton holding the vertices and per-ribbon runs that this frame's beams and trails "
 		 "were built into, ready for the renderer.",

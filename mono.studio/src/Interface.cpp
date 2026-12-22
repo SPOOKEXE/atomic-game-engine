@@ -126,6 +126,7 @@ namespace studio {
 			{"Render Pipeline", PluginDock::Bottom},
 			{"Asset Pipeline", PluginDock::Bottom},
 			{"Material Preview", PluginDock::Right},
+			{"Material Graph", PluginDock::Bottom},
 			{"Image Composer", PluginDock::Bottom},
 			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},
@@ -502,9 +503,8 @@ namespace studio {
 			detail::SubmitStudioDockSpace(dockspace, viewport);
 		}
 
-		// Reset before any panel draws: the claim is a within-frame fact, not
-		// state that carries. See `ViewportClaimed`.
-		ViewportClaimed = false;
+		// Reset before any panel draws: which panel is steered is a within-frame
+		// fact, not state that carries.
 		SteeredViewport = NO_VIEWPORT;
 
 		// Draw lists and rectangles belong to this frame. The rendered camera
@@ -521,7 +521,7 @@ namespace studio {
 		// almost nothing, which is the correct reading rather than an absence.
 		// The `+` on a tab strip is added by whichever panel draws first in each
 		// node - see `DrawViewport` - so the record of which nodes have one is a
-		// within-frame fact, like `ViewportClaimed` above it.
+		// within-frame fact, like `SteeredViewport` above it.
 		TabbedNodes.clear();
 
 		{
@@ -624,6 +624,7 @@ namespace studio {
 			Skinned("Image Composer", [&] { DrawImageComposer(); });
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
+			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -1566,10 +1567,6 @@ namespace studio {
 						.Add = ImGui::GetIO().KeyCtrl,
 					};
 				}
-
-				// Held for the rest of the frame so a later panel's stale
-				// `IsWindowFocused` cannot take it back. See the note above.
-				ViewportClaimed = true;
 			}
 		}
 
@@ -1702,6 +1699,7 @@ namespace studio {
 			{"assetPipeline", "Asset Pipeline", &ShowAssetPipeline},
 			{"procedural", "Procedural Generation", &ShowProcedural},
 			{"materialPreview", "Material Preview", &ShowMaterialPreview},
+			{"materialGraph", "Material Graph", &ShowMaterialGraph},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
 			{"teamCreate", "Team Create", &ShowTeamCreate},

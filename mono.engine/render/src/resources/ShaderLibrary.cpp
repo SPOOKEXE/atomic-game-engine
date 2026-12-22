@@ -1,4 +1,5 @@
 #include "resources/MaterialSamplerAdmission.hpp"
+#include "resources/ShaderPlan.hpp"
 
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
@@ -10,6 +11,7 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -27,25 +30,12 @@
 
 namespace engine::render {
 
-	// Every compile one assembled `ShaderScript` needs, filled by `Refresh`.
-	struct CompiledAssembly {
-		ShaderCompilation Forward;
-		ShaderCompilation GBuffer;
-		ShaderCompilation Bake;
-		// `ContentPrograms[index]` lands at `Content[index - 1]`.
-		std::array<ShaderCompilation, CONTENT_PROGRAM_COUNT - 1> Content;
-		std::array<ShaderCompilation, 4> Vertex;
-	};
-
-	// One compile of one pending script; `Out` points into its `CompiledAssembly`.
-	struct CompileTask {
-		std::string_view Source;
-		ShaderStage Stage = ShaderStage::Fragment;
-		std::string_view Name;
-		ShaderCompilation *Out = nullptr;
-	};
-
 	namespace {
+		// How long a graph whose bake was named and has not arrived waits for it
+		// before its shaders are compiled here. The asset is a few hundred
+		// kilobytes and is asked for with the world, so past this it is not coming.
+		constexpr std::chrono::milliseconds BAKED_PATIENCE{3000};
+
 		uint64_t ModuleKey(core::Name name, core::Name owner) {
 			return (uint64_t(owner.Id()) << 32) | name.Id();
 		}
@@ -88,38 +78,6 @@ namespace engine::render {
 			module.Capabilities = std::move(result.Capabilities);
 			module.Optimizations = std::move(result.Optimizations);
 			return true;
-		}
-
-		// Appends the compiles `assembled` needs. An assembly error needs none.
-		void PlanCompiles(
-			const ShaderAssembly &assembled,
-			std::string_view name,
-			CompiledAssembly &out,
-			std::vector<CompileTask> &tasks
-		) {
-			if (!assembled.Error.empty()) return;
-			tasks.push_back(
-				{assembled.Forward,
-				 assembled.Compute ? ShaderStage::Compute : ShaderStage::Fragment,
-				 name,
-				 &out.Forward}
-			);
-			if (assembled.Surface)
-				tasks.push_back({assembled.GBuffer, ShaderStage::Fragment, name, &out.GBuffer});
-			// A content hook is compiled into every program it reaches.
-			for (size_t index = 1; assembled.Content && index < assembled.ContentPrograms.size(); ++index)
-				tasks.push_back(
-					{assembled.ContentPrograms[index],
-					 IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
-					 name,
-					 &out.Content[index - 1]}
-				);
-			// Only a generated layer prefix is ever baked.
-			if (assembled.Surface && name.starts_with("bake/"))
-				tasks.push_back({assembled.Bake, ShaderStage::Fragment, name, &out.Bake});
-			for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage)
-				if (!assembled.Vertex[stage].empty())
-					tasks.push_back({assembled.Vertex[stage], ShaderStage::Vertex, name, &out.Vertex[stage]});
 		}
 
 		// The shaders this engine ships.
@@ -179,6 +137,31 @@ namespace engine::render {
 		// Both ids are process-local. Names remain the serialized identity.
 		std::unordered_map<uint64_t, ShaderModule> Modules;
 		std::unordered_map<uint64_t, ShaderModule> Cooked;
+
+		// The programs of the `BakeMaterialGraph` assets installed, by owner and
+		// asset name. The empty owner's serve every world.
+		std::unordered_map<uint64_t, BakedPrograms> Baked;
+
+		// When a shader first waited for the bake its graph names.
+		std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> Waiting;
+
+		const BakedPrograms *BakedOf(core::Name asset, core::Name owner) const {
+			if (!asset.IsValid()) return nullptr;
+			for (const core::Name scope : {owner, core::Name{}})
+				if (const auto held = Baked.find(ModuleKey(asset, scope)); held != Baked.end())
+					return &held->second;
+			return nullptr;
+		}
+
+		// Whether `text`'s bake is still expected, so its shader is not compiled yet.
+		bool AwaitsBake(const scene::ShaderText &text, uint64_t key, core::Name owner) {
+			if (!text.Baked.IsValid() || BakedOf(text.Baked, owner) != nullptr) {
+				Waiting.erase(key);
+				return false;
+			}
+			const auto now = std::chrono::steady_clock::now();
+			return now - Waiting.try_emplace(key, now).first->second < BAKED_PATIENCE;
+		}
 
 		// What moved on the last `Refresh`, including what was dropped.
 		std::vector<core::Name> Changed;
@@ -279,6 +262,31 @@ namespace engine::render {
 		return std::nullopt;
 	}
 
+	std::optional<std::string>
+	ShaderLibrary::InstallBaked(core::Name name, const assets::ShaderData &data, core::Name owner) {
+		ENGINE_PROFILE_CAT("baked surface admission", core::ProfileCategory::Assets);
+		if (!name.IsValid()) return "baked shaders require a name";
+		const uint64_t key = ModuleKey(name, owner);
+		size_t count = 0, bytes = 0;
+		for (const auto &[heldKey, held] : State->Baked) {
+			if (heldKey == key || static_cast<uint32_t>(heldKey >> 32) != owner.Id()) continue;
+			count += held.size();
+			for (const auto &[program, words] : held)
+				bytes += words.size() * sizeof(uint32_t);
+		}
+		BakedPrograms programs;
+		if (auto error = ReadBakedPrograms(data, programs)) return error;
+		size_t arriving = 0;
+		for (const auto &[program, words] : programs)
+			arriving += words.size() * sizeof(uint32_t);
+		if (count + programs.size() > MAXIMUM_BAKED_PROGRAMS || bytes + arriving > MAXIMUM_BAKED_BYTES)
+			return "baked shader owner budget exceeded";
+		State->Baked[key] = std::move(programs);
+		core::Metrics::Count("shader.baked.installed_spirv_bytes", arriving);
+		core::Metrics::Count("shader.baked.installations", 1);
+		return std::nullopt;
+	}
+
 	size_t ShaderLibrary::Refresh(ecs::Store &store, core::Name owner) {
 		State->Changed.clear();
 		State->Pending.clear();
@@ -330,6 +338,10 @@ namespace engine::render {
 			const auto found = State->Modules.find(ModuleKey(name, owner));
 			const bool held = found != State->Modules.end();
 
+			// A shader already held draws on while its replacement compiles, so only
+			// one never built waits.
+			if (text.Found && !held && State->AwaitsBake(text, ModuleKey(name, owner), owner)) continue;
+
 			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
 			if (text.Found && !(text.Stock && cooked != State->Cooked.end())) {
 				// Failed overrides also record the attempt, so a retained built-in
@@ -352,14 +364,16 @@ namespace engine::render {
 					found->second.AttemptModuleStamp = moduleStamp;
 					continue;
 				}
-				if (held && found->second.Authored && found->second.StoreIdentity != text.StoreIdentity &&
-					found->second.AttemptCodeHash == codeHash) {
-					// The same text in another store, such as a Play replica. A new
+				if (held && found->second.Authored && found->second.AttemptCodeHash == codeHash &&
+					(found->second.StoreIdentity != text.StoreIdentity || !text.Error.empty())) {
+					// The same text in another store, such as a Play replica, or a graph
+					// whose edit does not compile and which stands by its last text. A new
 					// revision in the same store still compiles, as an edit should.
 					found->second.StoreIdentity = text.StoreIdentity;
 					found->second.AttemptSource = text.Source;
 					found->second.AttemptRevision = text.Revision;
 					found->second.AttemptModuleStamp = moduleStamp;
+					if (!text.Error.empty()) found->second.AttemptError = text.Error;
 					scene::SetShaderError(store, text.Source, found->second.AttemptError);
 					continue;
 				}
@@ -418,9 +432,31 @@ namespace engine::render {
 		// **Every compile the walk found runs side by side.** Each is a glslang
 		// parse plus optimisation of tens of kilobytes, so a world arriving
 		// with several surfaces waits for the slowest compile, not their sum.
+		//
+		// A program the graph's bake holds is taken from it. The key is the text
+		// that would be compiled, so an edit since the bake, or an engine whose
+		// own GLSL moved, finds nothing and compiles.
 		State->Tasks.clear();
-		for (auto &pending : State->Pending)
+		for (auto &pending : State->Pending) {
+			const size_t first = State->Tasks.size();
 			PlanCompiles(pending.Assembled, pending.Name.Text(), pending.Output, State->Tasks);
+			const BakedPrograms *baked = State->BakedOf(pending.Text.Baked, owner);
+			if (baked == nullptr) continue;
+			size_t left = first;
+			for (size_t index = first; index < State->Tasks.size(); ++index) {
+				const CompileTask task = State->Tasks[index];
+				const auto held = baked->find(ProgramKey(task.Stage, task.Source));
+				if (held == baked->end()) {
+					State->Tasks[left++] = task;
+					continue;
+				}
+				task.Out->SpirV = held->second;
+				task.Out->Capabilities = InspectShaderCapabilities(held->second);
+			}
+			core::Metrics::Count("shader.baked.hits", State->Tasks.size() - left);
+			core::Metrics::Count("shader.baked.misses", left - first);
+			State->Tasks.resize(left);
+		}
 		parallel::Jobs::For(
 			State->Tasks.size(),
 			1,
@@ -471,6 +507,7 @@ namespace engine::render {
 			const bool changed = ApplySourceCompilation(module, std::move(result), text, name);
 			module.AttemptCodeHash = pending.CodeHash;
 			module.AttemptModuleStamp = moduleStamp;
+			if (module.AttemptError.empty()) module.AttemptError = text.Error;
 			if (changed && module.Error.empty()) {
 				module.GBufferSpirV = std::move(gbuffer);
 				module.VertexSpirV = std::move(vertex);
@@ -616,6 +653,12 @@ namespace engine::render {
 		};
 		const size_t materials = drop(State->Modules, State->Changed);
 		std::erase_if(State->Cooked, [owner](const auto &entry) {
+			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
+		});
+		std::erase_if(State->Baked, [owner](const auto &entry) {
+			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
+		});
+		std::erase_if(State->Waiting, [owner](const auto &entry) {
 			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
 		});
 		return materials + drop(State->LensModules, State->LensChanged);

@@ -370,19 +370,6 @@ namespace engine::ecs {
 		// @return The ids, oldest first.
 		static std::vector<ComponentId> All();
 
-		// Forgets every described component.
-		//
-		// **For tests, and for a host tearing one universe down before building
-		// another.** It does not unregister anything from `Components` - an id,
-		// once minted, means that type for the life of the process, which is the
-		// property the whole table rests on. What it releases is the *schemas*,
-		// so a second registration under a name this one used is a fresh
-		// registration rather than a conflict with a definition nothing holds.
-		//
-		// A running world must not call this: its columns reach their schema to
-		// destroy their rows.
-		static void Clear();
-
 		// The `PropertyType` a spelling names.
 		//
 		// **One vocabulary for both script runtimes, the manifest and any game

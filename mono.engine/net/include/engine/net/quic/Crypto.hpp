@@ -134,20 +134,6 @@ namespace engine::net::quic {
 	// @since v0.19
 	size_t KeyBytes(HeaderCipher cipher);
 
-	// Returns a stable, human-readable name for an AEAD.
-	//
-	// @param aead The suite.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(Aead aead);
-
-	// Returns a stable, human-readable name for a header cipher.
-	//
-	// @param cipher The cipher.
-	// @return A view valid for the lifetime of the process.
-	// @since v0.19
-	const char *Describe(HeaderCipher cipher);
-
 	// HKDF-Extract with SHA-256, RFC 5869 §2.2.
 	//
 	// Split out from expansion rather than folded into one `DeriveKey` call
@@ -395,20 +381,4 @@ namespace engine::net::quic {
 		std::span<const std::byte> sample,
 		std::span<std::byte> out
 	);
-
-	// The integrity tag on a Retry packet, RFC 9001 §5.8.
-	//
-	// A fixed key and a fixed nonce, published in the RFC, over a pseudo-packet
-	// that begins with the original Destination Connection ID. It authenticates
-	// nothing secret and is not meant to: what it proves is that the Retry came
-	// from something on the path that saw the client's first packet, which is
-	// the whole of what an off-path attacker must not be able to forge.
-	//
-	// @param original The client's original Destination Connection ID.
-	// @param retry    The Retry packet without its trailing tag.
-	// @param out      Where the tag goes. Must be `TAG_BYTES` long.
-	// @return `false` when `out` is the wrong length.
-	// @since v0.19
-	bool
-	RetryTag(std::span<const std::byte> original, std::span<const std::byte> retry, std::span<std::byte> out);
 }

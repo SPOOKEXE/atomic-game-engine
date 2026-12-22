@@ -20,6 +20,8 @@ check catches a link to `render` and cannot catch a GPU layout written here.
   its last Material child. A frame calls `SyncMaterials`, which returns at once
   when nothing moved. Code that reads a look outside a frame, on a server or
   for an export, calls `ResolvedAppearance`, which writes nothing.
+- A `MaterialGraph` is text and the text is the document: the canvas, a script and a save all write it. A
+  parameter is data and a keyword is a shader, so only a new keyword set in use compiles anything.
 - What resolution writes into `SurfaceAppearance` is never saved or sent. A new
   derived field stays out of `WriteSurfaceAppearances`.
 - `Visual::Mesh`, `Surface::Material` and a collider's geometry are

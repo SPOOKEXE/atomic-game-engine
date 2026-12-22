@@ -13,6 +13,7 @@
 
 #include "DeviceMonitor.hpp"
 #include "LocalizationPanel.hpp"
+#include "MaterialGraphPanel.hpp"
 #include "PhysicsSettings.hpp"
 #include "PlayedSounds.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
@@ -22,6 +23,7 @@
 #include "StreamingPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Highlights.hpp>
@@ -220,6 +222,8 @@ namespace studio {
 		// merged in. Rebuilt per viewport; kept for their capacity.
 		engine::gui::HighlightFrame Highlights;
 		engine::gui::HighlightFrame ReplicaHighlights;
+		// The drawn viewport's projected decals. Rebuilt per viewport.
+		engine::effects::DecalFrame Decals;
 		// One per panel, indexed like `Overlays`; see `Editor::ResolveAdornments`.
 		std::vector<engine::render::AdornmentGeometry> Adornments;
 		// The lines diagnostics add to the viewport being built. Kept for capacity.
@@ -287,6 +291,7 @@ namespace studio {
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
+		MaterialGraphPanel MaterialGraph;
 		StreamingPanel Streaming;
 		DeviceMonitor Devices;
 		PhysicsSettingsPanel PhysicsSettings;

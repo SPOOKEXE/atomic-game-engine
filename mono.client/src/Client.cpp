@@ -14,11 +14,6 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/control/Surface.hpp>
-#include <engine/control/features/DataCapture.hpp>
-#include <engine/control/features/DataScene.hpp>
-#include <engine/control/features/PhysicsObservation.hpp>
-#include <engine/control/features/Script.hpp>
-#include <engine/control/features/Universe.hpp>
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
@@ -29,6 +24,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
@@ -5354,6 +5350,7 @@ namespace client {
 			deformSeconds = store.Time().Elapsed;
 			// Rows of this world carry no `SourceWorld`, so the sources name none.
 			engine::gui::CollectHighlights(store, {}, Highlights);
+			engine::effects::CollectDecals(store, Decals);
 			ClientAdornments.Build(store);
 		});
 		if (!deformRows.Rows.empty()) {
@@ -5386,6 +5383,7 @@ namespace client {
 		view.DeformSeconds = deformSeconds;
 		view.Highlights = Highlights.Styles;
 		view.HighlightSources = Highlights.Sources;
+		view.Decals = &Decals;
 		view.Adornments = &ClientAdornments;
 		if (Settings.EnableParticles) {
 			const auto &particles =

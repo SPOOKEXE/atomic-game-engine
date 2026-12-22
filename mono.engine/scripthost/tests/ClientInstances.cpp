@@ -3,6 +3,8 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/effects/Registration.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -484,4 +486,64 @@ probe.SetAttribute('method_write', methodWrite);
 		REQUIRE(value.Type == ecs::PropertyType::Bool);
 		CHECK_FALSE(value.Bool);
 	}
+}
+
+// A stamp is a row of the process that made it, so stamping is the one thing a
+// client script does to a decal the server owns.
+TEST_CASE("a client script stamps and clears a decal the server made", "[scripting][client][decal]") {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	effects::RegisterEffectClasses();
+	ecs::Store store("script.client-stamps");
+	scene::InstallServices(store);
+	const auto decal = store.CreateInstance(ecs::Classes::Find(core::Name("ProjectedDecal")), "Hole");
+	REQUIRE(store.SetParent(decal, scene::WorkspaceOf(store)));
+
+	const auto runtime = script::MakeRuntime(store, language, {.Role = script::HostRole::OfBoth()});
+	const auto run = [&](std::string_view source, bool local) {
+		const bool ran = runtime->RunInstance(StageScript(store, source, language, local));
+		INFO(runtime->LastError());
+		CHECK(ran);
+	};
+	const auto stamps = [&]() -> size_t {
+		const auto *pool = store.Resource<effects::DecalPool>();
+		return pool == nullptr ? 0 : pool->Stamps.size();
+	};
+	const bool luau = language == script::Language::Luau;
+
+	run(luau ? R"(
+local hole = workspace.Hole
+assert(hole:Stamp(CFrame.new(1, 2, 3)))
+assert(hole:Stamp(CFrame.new(4, 5, 6)))
+assert(not pcall(function() hole.Enabled = false end))
+local mine = Instance.new('ProjectedDecal', workspace)
+mine.Name = 'Mine'
+assert(mine:Stamp(CFrame.new(7, 8, 9)))
+)"
+			 : R"(
+const hole = workspace.FindFirstChild('Hole');
+if (!hole.Stamp(CFrame.new(1, 2, 3)) || !hole.Stamp(CFrame.new(4, 5, 6))) throw new Error('stamp refused');
+let wrote = true;
+try { hole.Enabled = false; } catch (_) { wrote = false; }
+if (wrote) throw new Error('a client wrote a server decal');
+const mine = Instance.new('ProjectedDecal', workspace);
+mine.Name = 'Mine';
+if (!mine.Stamp(CFrame.new(7, 8, 9))) throw new Error('own stamp refused');
+)",
+		true);
+	CHECK(stamps() == 3);
+	CHECK(store.Get<effects::ProjectedDecal>(decal)->Enabled);
+
+	run(luau ? "assert(workspace.Hole:Clear())"
+			 : "if (!workspace.FindFirstChild('Hole').Clear()) throw new Error('nothing cleared');",
+		true);
+	CHECK(stamps() == 1);
+
+	run(luau ? "assert(workspace.Hole:Stamp(CFrame.new(0, 1, 0))) assert(workspace:FindFirstChild('Mine') == "
+			   "nil)"
+			 : "if (!workspace.FindFirstChild('Hole').Stamp(CFrame.new(0, 1, 0)) || "
+			   "workspace.FindFirstChild('Mine') !== null) throw new Error('server stamp');",
+		false);
+	CHECK(stamps() == 2);
 }

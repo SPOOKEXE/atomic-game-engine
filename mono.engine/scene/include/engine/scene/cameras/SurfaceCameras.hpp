@@ -496,9 +496,9 @@ namespace engine::scene {
 
 	// The world's authored depth, or `AUTOMATIC_SURFACE_BOUNCES`.
 	//
-	// **A free function rather than the resource at each call site**, for
-	// `SunOf`'s reason: "no resource" and "the automatic default" have to be one
-	// answer, and a caller that forgot the null check would resolve nothing.
+	// **A free function rather than the resource at each call site**: "no
+	// resource" and "the automatic default" have to be one answer, and a caller
+	// that forgot the null check would resolve nothing.
 	//
 	// @param store The world.
 	// @return What it asked for, which is zero unless something set it.

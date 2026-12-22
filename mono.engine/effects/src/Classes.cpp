@@ -5,8 +5,10 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/ContentEffect.hpp>
 
@@ -77,6 +79,16 @@ namespace engine::effects {
 
 		const core::Name &NormalIdEnum() {
 			static const core::Name name("NormalId");
+			return name;
+		}
+
+		const core::Name &DecalReceiversEnum() {
+			static const core::Name name("DecalReceivers");
+			return name;
+		}
+
+		const core::Name &DecalShapeEnum() {
+			static const core::Name name("DecalShape");
 			return name;
 		}
 
@@ -332,6 +344,126 @@ namespace engine::effects {
 			{"ZIndex", "Draw order among images on the same face, 0 to 10; higher draws on top."},
 			{"Face", "Which face of the parent part the image is on."},
 		};
+
+		constexpr ecs::PropertyDoc PROJECTED_DECAL_PROPERTY_DOCS[] = {
+			{"Size", "Width, height and depth of the box, in metres; surfaces inside it are painted."},
+			{"Color", "Tint multiplied into ColorMap."},
+			{"ColorMap", "The image; its alpha masks every channel. None paints a plain shape."},
+			{"NormalMap", "Normal map laid over the surface; none keeps the surface's own normal."},
+			{"RoughnessMap", "Roughness texture multiplied by Roughness, used by SurfaceWeight."},
+			{"MetalnessMap", "Metalness texture multiplied by Metalness, used by SurfaceWeight."},
+			{"EmissiveMap", "Glow texture multiplied by EmissiveTint and EmissiveStrength."},
+			{"EmissiveTint", "Colour of the glow added to the surface."},
+			{"EmissiveStrength", "How bright the glow is; 0 adds none."},
+			{"Transparency", "How see-through the whole decal is, 0 solid to 1 invisible."},
+			{"ColorWeight", "How far the surface's colour is replaced, 0 to 1."},
+			{"NormalWeight", "How strongly NormalMap applies, 0 to 1."},
+			{"SurfaceWeight", "How far the surface's roughness and metalness are replaced, 0 to 1."},
+			{"Flatness", "How far the surface's normal turns to the decal's axis, 0 to 1; for puddles."},
+			{"Roughness", "Roughness that SurfaceWeight blends in, 0 mirror to 1 matt."},
+			{"Metalness", "Metalness that SurfaceWeight blends in, 0 to 1."},
+			{"DepthFade", "Share of the box's half depth over which the decal fades at both ends."},
+			{"EdgeFade", "Share of the half size over which the outline fades, 0 sharp to 1."},
+			{"AngleFadeStart", "Angle between surface and decal where it starts to fade, in degrees."},
+			{"AngleFadeEnd", "Angle between surface and decal where it is gone, in degrees."},
+			{"FadeDistance", "Camera distance where the decal is gone, in metres; 0 never fades."},
+			{"Lifetime", "Seconds shown before it fades out; 0 stays. Stamps are then removed."},
+			{"FadeInTime", "Seconds to appear, when enabled or stamped."},
+			{"FadeOutTime", "Seconds to disappear, when disabled, at its lifetime's end or over a limit."},
+			{"SizeVariation", "Largest share a stamp's size differs by, 0 to 1."},
+			{"RandomSpin", "Turns each stamp by a random angle."},
+			{"ReceiverTag", "Paints only parts with this tag; empty paints any."},
+			{"IgnoreTag", "Never paints parts with this tag."},
+			{"SortOrder", "Draw order where decals overlap; higher is on top."},
+			{"MaxStamps", "Most stamps of this decal at once; one more removes the oldest."},
+			{"Receivers", "What it paints: scenery, everything, characters, or only its parent part."},
+			{"Shape", "Outline the picture is cut to: the box, or the ellipse inside it."},
+			{"Enabled", "Whether the decal's own box paints; its stamps always do."},
+		};
+
+		void RegisterProjectedDecal() {
+			ecs::EnumTable::Register(
+				DecalReceiversEnum().Text(),
+				std::array<std::string_view, 4>{"Scenery", "Everything", "Characters", "ParentOnly"}
+			);
+			ecs::EnumTable::Register(
+				DecalShapeEnum().Text(), std::array<std::string_view, 2>{"Box", "Ellipse"}
+			);
+
+			using Row = ProjectedDecal;
+			const ecs::ClassId decal = ecs::Classes::Register(
+				"ProjectedDecal",
+				scene::AttachmentClass(),
+				std::array{ecs::Components::Of<Row>(), ecs::Components::Of<DecalFade>()}
+			);
+			ecs::Classes::Property<&Row::Size>(decal, "Size");
+			ecs::Classes::Property<&Row::Colour>(decal, "Color");
+			ecs::Classes::Property<&Row::ColourMap>(decal, "ColorMap");
+			ecs::Classes::Property<&Row::NormalMap>(decal, "NormalMap");
+			ecs::Classes::Property<&Row::RoughnessMap>(decal, "RoughnessMap");
+			ecs::Classes::Property<&Row::MetalnessMap>(decal, "MetalnessMap");
+			ecs::Classes::Property<&Row::EmissiveMap>(decal, "EmissiveMap");
+			ecs::Classes::Property<&Row::EmissiveTint>(decal, "EmissiveTint");
+			ecs::Classes::ClampedProperty<&Row::EmissiveStrength, 0.0f, 100.0f>(decal, "EmissiveStrength");
+			ecs::Classes::ClampedProperty<&Row::Transparency, 0.0f, 1.0f>(decal, "Transparency");
+			ecs::Classes::ClampedProperty<&Row::ColourWeight, 0.0f, 1.0f>(decal, "ColorWeight");
+			ecs::Classes::ClampedProperty<&Row::NormalWeight, 0.0f, 1.0f>(decal, "NormalWeight");
+			ecs::Classes::ClampedProperty<&Row::SurfaceWeight, 0.0f, 1.0f>(decal, "SurfaceWeight");
+			ecs::Classes::ClampedProperty<&Row::Flatness, 0.0f, 1.0f>(decal, "Flatness");
+			ecs::Classes::ClampedProperty<&Row::Roughness, 0.0f, 1.0f>(decal, "Roughness");
+			ecs::Classes::ClampedProperty<&Row::Metalness, 0.0f, 1.0f>(decal, "Metalness");
+			ecs::Classes::ClampedProperty<&Row::DepthFade, 0.0f, 1.0f>(decal, "DepthFade");
+			ecs::Classes::ClampedProperty<&Row::EdgeFade, 0.0f, 1.0f>(decal, "EdgeFade");
+			ecs::Classes::ClampedProperty<&Row::AngleFadeStart, 0.0f, 180.0f>(decal, "AngleFadeStart");
+			ecs::Classes::ClampedProperty<&Row::AngleFadeEnd, 0.0f, 180.0f>(decal, "AngleFadeEnd");
+			ecs::Classes::ClampedProperty<&Row::FadeDistance, 0.0f, 100000.0f>(decal, "FadeDistance");
+			ecs::Classes::ClampedProperty<&Row::Lifetime, 0.0f, 100000.0f>(decal, "Lifetime");
+			ecs::Classes::ClampedProperty<&Row::FadeInTime, 0.0f, 1000.0f>(decal, "FadeInTime");
+			ecs::Classes::ClampedProperty<&Row::FadeOutTime, 0.0f, 1000.0f>(decal, "FadeOutTime");
+			ecs::Classes::ClampedProperty<&Row::SizeVariation, 0.0f, 1.0f>(decal, "SizeVariation");
+			ecs::Classes::Property<&Row::RandomSpin>(decal, "RandomSpin");
+			ecs::Classes::Property<&Row::ReceiverTag>(decal, "ReceiverTag");
+			ecs::Classes::Property<&Row::IgnoreTag>(decal, "IgnoreTag");
+			ecs::Classes::Computed(
+				decal, ClampedIntegerProperty<Row, &Row::SortOrder, -1000000, 1000000>("SortOrder")
+			);
+			ecs::Classes::Computed(
+				decal, ClampedIntegerProperty<Row, &Row::MaxStamps, 0, MAX_DECAL_STAMPS>("MaxStamps")
+			);
+			ecs::Classes::Computed(
+				decal, EnumProperty<Row, &Row::Receivers, DecalReceiversEnum>("Receivers")
+			);
+			ecs::Classes::Computed(decal, EnumProperty<Row, &Row::Shape, DecalShapeEnum>("Shape"));
+			ecs::Classes::Property<&Row::Enabled>(decal, "Enabled");
+
+			TagDeclaredProperties(decal, core::Name("Appearance"));
+			for (const std::string_view property :
+				 {"ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMap"})
+				TagProperty(decal, property, "Image");
+			for (const std::string_view property : {"Size", "Shape"})
+				TagProperty(decal, property, "Geometry");
+			for (const std::string_view property :
+				 {"DepthFade",
+				  "EdgeFade",
+				  "AngleFadeStart",
+				  "AngleFadeEnd",
+				  "FadeDistance",
+				  "SortOrder",
+				  "Receivers",
+				  "ReceiverTag",
+				  "IgnoreTag"})
+				TagProperty(decal, property, "Rendering");
+			for (const std::string_view property :
+				 {"Enabled",
+				  "Lifetime",
+				  "FadeInTime",
+				  "FadeOutTime",
+				  "MaxStamps",
+				  "RandomSpin",
+				  "SizeVariation"})
+				TagProperty(decal, property, "Behavior");
+			ecs::Classes::Document(decal, PROJECTED_DECAL_PROPERTY_DOCS);
+		}
 
 		ecs::ClassId RegisterTree() {
 			RegisterEffectComponents();
@@ -597,6 +729,8 @@ namespace engine::effects {
 			ecs::Classes::Document(trail, TRAIL_PROPERTY_DOCS);
 			ecs::Classes::Document(decal, DECAL_PROPERTY_DOCS);
 			ecs::Classes::Document(texture, TEXTURE_PROPERTY_DOCS);
+
+			RegisterProjectedDecal();
 
 			return emitter;
 		}

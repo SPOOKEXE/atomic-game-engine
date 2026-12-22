@@ -37,7 +37,7 @@ namespace engine::scene {
 	// completion for a setting that does nothing. `ListenerType.CFrame` and
 	// `ListenerType.ObjectCFrame` place the ear *and turn it*, and
 	// `client::SoundStage` posts a position with no facing - `audio::ListenerPose`
-	// has a forward and a right vector, and nothing sets either - so a listener
+	// has a right vector, and nothing sets it - so a listener
 	// with a rotation would be a rotation the panning ignores.
 	//
 	// The ordinals are this file's own and are free to move; nothing serialises

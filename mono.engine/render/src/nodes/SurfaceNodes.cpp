@@ -13,6 +13,13 @@
 #include <span>
 
 namespace engine::render {
+	namespace {
+		// What a capture draws into: its own textures, or an atlas page.
+		struct CaptureImages {
+			RendererAccess::Impl::NamedTexture Colour;
+			RendererAccess::Impl::NamedTexture Depth;
+		};
+	}
 
 	void ViewRecording::RegisterSurfaceNodes(ContextNodeTable<ViewRecording> &nodes) {
 		nodes.Set(core::Name("surface-capture"), &ViewRecording::RecordNodeSurfaceCapture);
@@ -246,12 +253,17 @@ namespace engine::render {
 			}
 			return false;
 		};
+		// Captures that see projected decals leave their pass to paint them and come
+		// back to it, so the pass has to keep its depth.
+		const bool decals = ShowsDecals();
 		// Everything one capture draws, into an open pass whose viewport is
 		// already its rectangle. `cornerX`, `cornerY` is where that rectangle
 		// starts in the target, for the shaders that read pixel positions, and
 		// `ribbonFirst` where its faced ribbon vertices start in the buffer.
+		// `target` is what the pass draws into; `pass` may be another on return.
 		const auto drawCapture = [&](const SurfaceCaptureEntry &entry,
-									 SDL_GPURenderPass *pass,
+									 SDL_GPURenderPass *&pass,
+									 const CaptureImages &target,
 									 uint32_t cornerX = 0,
 									 uint32_t cornerY = 0,
 									 uint32_t ribbonFirst = 0) {
@@ -459,6 +471,19 @@ namespace engine::render {
 					begin = end;
 				}
 			}
+			if (decals && !PaintCaptureDecals(
+							  {.Rows =
+								   {.Depth = target.Depth,
+									.Area = {int(cornerX), int(cornerY), int(entry.Width), int(entry.Height)},
+									.ViewProjection = entry.Matrices.ViewProjection,
+									.TagFilter = filter},
+							   .Colour = target.Colour,
+							   .Eye = entry.Frame.Position},
+							  lighting,
+							  pass
+						  )) {
+				return false;
+			}
 			// Each recursive capture owns its reflected eye and oblique pane clip.
 			DrawGroundGrid(
 				pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr, State->ActiveFormats
@@ -576,7 +601,8 @@ namespace engine::render {
 		const TargetFormats formats = PackTargetFormats(bank.Format, State->DepthFormat);
 		// One capture inside an open atlas page pass, at `x`, `y` of the page.
 		const auto captureInto = [&](const SurfaceCaptureEntry &entry,
-									 SDL_GPURenderPass *pass,
+									 SDL_GPURenderPass *&pass,
+									 const CaptureImages &target,
 									 uint32_t x,
 									 uint32_t y,
 									 uint32_t ribbonFirst) {
@@ -585,7 +611,7 @@ namespace engine::render {
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
 			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
-			if (!drawCapture(entry, pass, x, y, ribbonFirst)) {
+			if (!drawCapture(entry, pass, target, x, y, ribbonFirst)) {
 				return false;
 			}
 			finishCapture(entry);
@@ -593,6 +619,12 @@ namespace engine::render {
 		};
 		// Opens a pass on a root atlas page. The page keeps its other cells'
 		// pictures, so each cell about to be drawn is cleared on its own.
+		const auto pageImages = [&](SDL_GPUTexture *page) {
+			return CaptureImages{
+				{page, CAPTURE_ATLAS_PAGE, CAPTURE_ATLAS_PAGE, bank.Format},
+				{bank.AtlasDepth, CAPTURE_ATLAS_PAGE, CAPTURE_ATLAS_PAGE, State->DepthFormat}
+			};
+		};
 		const auto openPage = [&](SDL_GPUTexture *page, std::span<const SDL_Rect> cleared) {
 			auto *pass = OpenScenePass(
 				page,
@@ -603,7 +635,7 @@ namespace engine::render {
 				Prepared.SceneLights,
 				nullptr,
 				WorldColourTarget::Hdr,
-				false,
+				decals,
 				true
 			);
 			if (pass == nullptr) {
@@ -644,8 +676,9 @@ namespace engine::render {
 				if (pass == nullptr) {
 					return false;
 				}
-				const bool drawn = captureInto(entry, pass, cell.X, cell.Y, 0);
-				SDL_EndGPURenderPass(pass);
+				const bool drawn =
+					captureInto(entry, pass, pageImages(bank.RootPages[cell.Page]), cell.X, cell.Y, 0);
+				if (pass != nullptr) SDL_EndGPURenderPass(pass);
 				return drawn;
 			}
 			const uint32_t level = Prepared.CaptureLevels - entry.Depth;
@@ -679,8 +712,13 @@ namespace engine::render {
 			if (pass == nullptr) {
 				return false;
 			}
-			const bool drawn = drawCapture(entry, pass);
-			SDL_EndGPURenderPass(pass);
+			const bool drawn = drawCapture(
+				entry,
+				pass,
+				{{colour, entry.Width, entry.Height, bank.Format},
+				 {depth, entry.Width, entry.Height, State->DepthFormat}}
+			);
+			if (pass != nullptr) SDL_EndGPURenderPass(pass);
 			if (!drawn || !RecordCaptureWeather(
 							  context,
 							  colour,
@@ -776,8 +814,10 @@ namespace engine::render {
 				const auto &entry = captures.Entries[rootOrder[at]];
 				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
 				const auto ribbonFirst = uint32_t((at - begin) * ribbonVertices);
-				if (!captureInto(entry, pass, cell.X, cell.Y, ribbonFirst)) {
-					SDL_EndGPURenderPass(pass);
+				if (!captureInto(
+						entry, pass, pageImages(bank.RootPages[page]), cell.X, cell.Y, ribbonFirst
+					)) {
+					if (pass != nullptr) SDL_EndGPURenderPass(pass);
 					return false;
 				}
 			}

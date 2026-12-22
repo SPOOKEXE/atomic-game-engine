@@ -122,6 +122,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   gives a non-empty error.
 - `ShaderLibrary` is the one path from a name to a module: a `ShaderScript` in the
   world, an installed cooked material, a built-in, then a diagnostic.
+- `ShaderPlan` says which stages a surface needs, for `ShaderLibrary` and `BakeShaders` alike. A baked program is
+  filed by the hash of its stage and whole GLSL, so a stale bake is never drawn: it is compiled again.
 - A new selectable built-in `.frag` is two changes: the file in `resources/` and
   its name in `BuiltInShaderNames`.
 - `src/resources/ShaderBinary.hpp` picks format, file and entry point together from

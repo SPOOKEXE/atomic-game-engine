@@ -50,28 +50,14 @@ namespace studio {
 		return true;
 	}
 
-	bool DataFactoryHost::Tick(float frameSeconds) {
-		if (Worlds == nullptr || Lifecycle == nullptr) return false;
-		// Requests held while the editor was busy run before the tick, so the
-		// world they produce is the one that advances.
-		Lifecycle->RunDeferredRequests();
-		for (const engine::world::WorldId world : Worlds->Worlds()) {
-			if (Worlds->StateOf(world) != engine::world::WorldState::Active) continue;
-			Worlds->Tick(frameSeconds);
-			return true;
-		}
-		return false;
-	}
-
 	void DataFactoryHost::InstallTools(DataFactoryControlHookContext context) {
-		auto &[surface, rendererReady] = context;
+		engine::control::Surface &surface = context.Surface;
 		if (Lifecycle == nullptr) return;
 		CloseControlHooks();
 
 		// Studio has a renderer, but this host slice has no snapshot-bound
 		// presenter yet. Do not list render_only until one can complete it.
 		const engine::control::DataFactoryToolSet tools{.RenderOnly = false};
-		(void)rendererReady;
 		std::string failure;
 		const auto abortActivation = [this](std::string message) {
 			FactorySelectionHook.Close();

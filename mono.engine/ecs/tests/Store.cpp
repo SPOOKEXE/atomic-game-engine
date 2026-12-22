@@ -378,7 +378,7 @@ TEST_CASE("source mutation evidence covers writes and membership without observa
 }
 
 TEST_CASE("mutable access escape survives writes and change clearing", "[ecs][store]") {
-	const int exposure = GENERATE(0, 1, 2, 3, 4, 5, 6, 7, 8);
+	const int exposure = GENERATE(0, 1, 2, 3, 4, 5, 6);
 	Store store("escape");
 	const auto id = engine::ecs::Components::Of<Position>();
 	const Entity entity = store.Create();
@@ -402,16 +402,10 @@ TEST_CASE("mutable access escape survives writes and change clearing", "[ecs][st
 		store.EachParallel<Position>([](Entity, Position &) {}, 1);
 		break;
 	case 5:
-		store.EachRuns(id, [](const Entity *, void *, size_t) {});
-		break;
-	case 6:
 		store.EachChanged<Position>([](Entity, Position &) {});
 		break;
-	case 7:
+	case 6:
 		store.EachChangedBatch<Position>([](const Entity *, Position *, size_t) {});
-		break;
-	case 8:
-		store.EachChangedRuns(id, [](const Entity *, void *, size_t) {});
 		break;
 	}
 	REQUIRE(store.ComponentMutationEscaped(id));

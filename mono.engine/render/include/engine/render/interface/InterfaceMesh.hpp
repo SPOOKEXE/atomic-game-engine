@@ -303,14 +303,6 @@ namespace engine::render {
 			return BatchData;
 		}
 
-		// Where in the atlas a solid quad samples.
-		//
-		// **One texel of pure white, baked into every atlas.** Without it a
-		// filled rectangle would need a second pipeline with no texture bound,
-		// and two pipelines is two places for the blend state to be set
-		// differently. See `GlyphAtlas::WhiteTexel`.
-		static core::Vector2 WhiteUV(const GlyphAtlas &atlas);
-
 	  private:
 		// One element's rotation, resolved once per command.
 		//

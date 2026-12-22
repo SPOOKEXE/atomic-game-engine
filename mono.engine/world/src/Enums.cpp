@@ -46,16 +46,6 @@ namespace engine::world {
 		return "?";
 	}
 
-	const char *Describe(ExecutionMode mode) {
-		switch (mode) {
-		case ExecutionMode::WorldParallel:
-			return "world-parallel";
-		case ExecutionMode::WorldSerial:
-			return "world-serial";
-		}
-		return "?";
-	}
-
 	const char *Describe(WorldStatus status) {
 		switch (status) {
 		case WorldStatus::Ok:

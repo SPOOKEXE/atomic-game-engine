@@ -494,12 +494,15 @@ namespace engine::render {
 		WeatherGenerations.clear();
 	}
 
-	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
+	void Renderer::Impl::ForgetWeatherTemporalPipeline(core::Name pipeline) {
 		std::erase_if(WeatherTemporalTargets, [this, pipeline](auto &target) {
 			if (target.Pipeline != pipeline) return false;
 			ReleaseWeatherTemporalHistory(Device, target.History);
 			return true;
 		});
+	}
+
+	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
 		std::erase_if(WeatherGenerations, [this, pipeline](WeatherGpuGeneration &generation) {
 			if (generation.Pipeline != pipeline) return false;
 			ReleaseWeatherGpuClock(Device, generation.Clock);

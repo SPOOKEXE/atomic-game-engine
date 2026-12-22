@@ -2,13 +2,11 @@
 
 #include <engine/wormhole/Rider.hpp>
 
-#include <algorithm>
 #include <cmath>
 
 namespace engine::wormhole {
 
 	namespace {
-		using detail::PlacedState;
 		using detail::SETTLE_ITERATIONS;
 	}
 
@@ -21,57 +19,6 @@ namespace engine::wormhole {
 			return std::nullopt;
 		}
 		return WormholeRider{*state, speed};
-	}
-
-	RiderStep AdvanceRider(
-		const WormholeShape &authored,
-		double authoredLens,
-		WormholeRider &rider,
-		double seconds,
-		const MarchSettings &settings
-	) {
-		const double lensRadius = LensBound(authored, authoredLens);
-		RiderStep result;
-		result.W = rider.State.Position.W;
-		if (!(rider.Speed > 0.0) || !(seconds > 0.0)) {
-			return result;
-		}
-		const double total = rider.Speed * seconds;
-		const detail::ResolvedShape shape = detail::Resolve(authored);
-		PlacedState placed = detail::Place(shape, rider.State);
-		double travelled = 0.0;
-		// Stop a rounding hair short rather than take a step of 1e-18.
-		const double finish = total - 1e-12 * shape.Feature;
-		while (travelled < finish && result.Substeps < settings.MaximumSteps) {
-			double length =
-				std::min(detail::RiderStepLength(shape, rider.State, settings), total - travelled);
-			const std::optional<PlacedState> next = detail::StepHalving(shape, placed, length);
-			if (!next) {
-				result.Lost = true;
-				break;
-			}
-			const double before = rider.State.Position.W;
-			const double after = next->State.Position.W;
-			if (!result.CrossedCentre && (before < 0.0) != (after < 0.0)) {
-				result.CrossedCentre = true;
-				const double fraction = before / (before - after);
-				result.CrossingSeconds = (travelled + fraction * length) / rider.Speed;
-			}
-			placed = *next;
-			rider.State = placed.State;
-			travelled += length;
-			++result.Substeps;
-			if (detail::HasLeftLens(shape, lensRadius, rider.State)) {
-				result.Left = true;
-				result.LeftSide = SideOf(rider.State.Position);
-				result.Position = rider.State.Position.Spatial();
-				result.Velocity = rider.State.Direction.Spatial().Unit() * rider.Speed;
-				result.RemainingSeconds = std::max(total - travelled, 0.0) / rider.Speed;
-				break;
-			}
-		}
-		result.W = rider.State.Position.W;
-		return result;
 	}
 
 	bool RescaleRider(WormholeRider &rider, const WormholeShape &from, const WormholeShape &target) {

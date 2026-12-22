@@ -93,25 +93,4 @@ namespace engine::ecs {
 		RestoreSnapshot,
 		PreserveLocal,
 	};
-
-	// Returns a stable, human-readable name for an apply mode.
-	//
-	// @param mode The mode to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(ApplyMode mode);
-
-	// Returns a stable, human-readable name for a snapshot status.
-	//
-	// For logs and for the diagnostic surfaces above this layer. Not a format:
-	// nothing parses these back.
-	//
-	// @param status The status to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(SnapshotStatus status);
-
-	// Returns a stable, human-readable name for a component kind.
-	//
-	// @param kind The kind to name.
-	// @return A view valid for the lifetime of the process.
-	const char *Describe(ComponentKind kind);
 }

@@ -88,7 +88,7 @@ TEST_CASE("refusals reach only the sender and are not logged", "[script][textcha
 	);
 	CHECK(SubmitTextChat(room.World, Entity{}, TEXT_CHAT_GENERAL, "ghost") == TextChatStatus::NoSender);
 
-	const auto outgoing = TakeTextChatOutgoing(room.World);
+	const auto outgoing = ReachTextChat(room.World).Outgoing;
 	REQUIRE(outgoing.size() == 4);
 	for (const TextChatDelivery &delivery : outgoing) {
 		CHECK(delivery.Recipients == std::vector<Entity>{room.Bob});
@@ -131,7 +131,7 @@ TEST_CASE("channels and members are instances the checks read", "[script][textch
 
 	CHECK(SubmitTextChat(room.World, room.Bob, "Red", "let me in") == TextChatStatus::NotMember);
 	CHECK(SubmitTextChat(room.World, room.Alice, "Red", "secret") == TextChatStatus::Success);
-	auto outgoing = TakeTextChatOutgoing(room.World);
+	auto outgoing = ReachTextChat(room.World).Outgoing;
 	REQUIRE(outgoing.size() == 2);
 	CHECK(outgoing[1].Recipients == std::vector<Entity>{room.Alice});
 
@@ -153,13 +153,12 @@ TEST_CASE("channels and members are instances the checks read", "[script][textch
 	const Entity blue = AddChatChannel(room.World, "Blue", true);
 	CHECK(SubmitTextChat(room.World, room.Bob, "Blue", "joined") == TextChatStatus::Success);
 	CHECK(FindChatMember(room.World, blue, room.Bob) != Entity{});
-	CHECK(TextChatChannelNames(room.World) == std::vector<std::string>{"General", "System", "Red", "Blue"});
 }
 
 TEST_CASE("system messages reach everybody and a client queues its sends", "[script][textchat]") {
 	Room room;
 	REQUIRE(PostSystemMessage(room.World, TEXT_CHAT_SYSTEM, "server restarting") == TextChatStatus::Success);
-	const auto outgoing = TakeTextChatOutgoing(room.World);
+	const auto outgoing = ReachTextChat(room.World).Outgoing;
 	REQUIRE(outgoing.size() == 1);
 	CHECK(outgoing[0].Message.SenderName == "System");
 	CHECK(outgoing[0].Message.SenderUserId == 0);

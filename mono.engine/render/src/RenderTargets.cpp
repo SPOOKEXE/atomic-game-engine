@@ -15,6 +15,7 @@
 #include "pipeline/GraphBufferRoles.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -754,6 +755,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::CommitPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
+		if (Temporal) Temporal->Submitted(GpuCommandIdentity(command), true);
 		for (auto &slot : SceneSlots) {
 			auto &working = slot.ForwardWorking;
 			if (working.Command != GpuCommandIdentity(command) || command == nullptr) continue;
@@ -785,6 +787,7 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::DiscardPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
+		if (Temporal) Temporal->Submitted(command != nullptr ? GpuCommandIdentity(command) : nullptr, false);
 		// A failed batch can still submit a partial image. Its intermediate targets
 		// cannot promise old pixels, so invalidate bindings and retry the scene.
 		for (auto &slot : SceneSlots) {
@@ -1458,7 +1461,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = DepthFormat;
-		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = CAPTURE_ATLAS_PAGE;
 		info.height = CAPTURE_ATLAS_PAGE;
 		info.layer_count_or_depth = 1;

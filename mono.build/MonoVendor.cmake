@@ -762,8 +762,6 @@ if(MONO_BUILD_CLIENT)
 	# Setting GLSLANG_ENABLE_INSTALL in the cache does not help either: that
 	# plain set() creates a normal variable which shadows the cache entry for
 	# glslang's scope, and CMP0077 makes its option() honour the normal one.
-	set(SPIRV_HEADERS_SKIP_EXAMPLES ON CACHE BOOL "" FORCE)
-	set(SPIRV_HEADERS_SKIP_INSTALL  ON CACHE BOOL "" FORCE)
 	add_subdirectory("${MONO_VENDOR}/shaderc/third_party/spirv-headers" EXCLUDE_FROM_ALL)
 	# spirv-headers, unlike the other two, is added by shaderc with no
 	# `if (NOT TARGET ...)` guard, so it would be added twice and CMake stops
@@ -899,9 +897,9 @@ endif()
 # nothing about who may link it; that stays a tier question, decided by whatever
 # module first lists it.
 #
-# Nothing links it yet. EXCLUDE_FROM_ALL keeps all 202 objects out of an
-# ordinary build until something asks for Vendor::cryptopp, so the cost today is
-# roughly a second of configure time for the ISA probes.
+# EXCLUDE_FROM_ALL keeps all 202 objects out of a build that links nothing
+# from Vendor::cryptopp, so the cost there is roughly a second of configure time
+# for the ISA probes.
 if(NOT EXISTS "${MONO_VENDOR}/cryptopp-cmake/CMakeLists.txt")
 	message(FATAL_ERROR "mono.vendor/cryptopp-cmake is missing. Run `just setup`.")
 endif()
@@ -1095,13 +1093,12 @@ mono_vendor_system(mono_miniz)
 add_library(Vendor::miniz ALIAS mono_miniz)
 
 # --- Luau -------------------------------------------------------------------
-# The script VM, vendored ahead of its consumer.
+# The script VM.
 #
 # Luau was settled as the VM before the bindings manifest generates its
 # declaration files, because a `.d.ts` and a Luau type file are written against
-# a value model rather than in the abstract. This is that answer. **Nothing
-# links it yet** - v0.6 is where a script runs - and EXCLUDE_FROM_ALL is what
-# makes vendoring it early cost nothing until then.
+# a value model rather than in the abstract. This is that answer.
+# EXCLUDE_FROM_ALL keeps it out of a build that links no script module.
 #
 # MIT, twice over: Roblox's own text in LICENSE.txt and Lua.org's in
 # lua_LICENSE.txt, since Luau is a fork of Lua 5.1. Both are permissive and both
@@ -1197,8 +1194,7 @@ add_library(Vendor::luau_analysis ALIAS Luau.Analysis)
 # never create `Luau.CodeGen` one block up. MIT, Bellard and Gordon, continued by the ng
 # fork after the two projects merged efforts. No external dependencies.
 #
-# **Nothing links it yet** - v0.6 is where a script runs - and EXCLUDE_FROM_ALL
-# is what keeps that free.
+# EXCLUDE_FROM_ALL keeps it out of a build that links no script module.
 if(NOT EXISTS "${MONO_VENDOR}/quickjs/CMakeLists.txt")
 	message(FATAL_ERROR "mono.vendor/quickjs is missing. Run `just setup`.")
 endif()

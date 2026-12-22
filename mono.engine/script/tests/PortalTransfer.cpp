@@ -1481,10 +1481,6 @@ TEST_CASE(
 	"portal observations follow one traced transfer across both worlds",
 	"[script][portal-transfer][portal-observation]"
 ) {
-	CHECK(
-		std::vector<std::string_view>(PortalObservationHooks().begin(), PortalObservationHooks().end()) ==
-		std::vector<std::string_view>{"portal.arrival", "portal.input", "portal.handoff"}
-	);
 	Pair pair;
 	constexpr uint64_t TRACE = 0xabc;
 	pair.Worlds.Enter(pair.Source, [&](ecs::Store &store) {

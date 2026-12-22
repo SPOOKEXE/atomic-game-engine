@@ -51,6 +51,15 @@ starts from `FlatDocument`. The order is fixed:
    undeclared name.
 4. Resolve precision onto those resources.
 
+Parameters are applied by step 1, versions before it: a composite's lines are renamed
+first and never looked up under an old name after that. Settings that name an inner
+node are the more exact line and win over a parameter.
+
+`SubgraphAssets.hpp` is the one place that decides whether an edited set may replace
+another. A host brings the check of one document (`PipelineAdmission`) and adds no rule
+of its own. `UnchangedResources` decides which history survives; a node property that
+changes what a pass draws has to be in its fingerprint.
+
 ## Golden frames
 
 - `tests/golden/DefaultFrames.pipelines` is the expanded default frame. Add a new

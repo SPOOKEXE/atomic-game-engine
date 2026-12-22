@@ -98,6 +98,9 @@ namespace engine::render {
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
+	struct InstanceMask;
+	struct DecalResources;
+	struct TemporalResources;
 	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
@@ -847,6 +850,7 @@ namespace engine::render {
 		// page, field and shadow resources, so one left behind would hand a
 		// reinstalled pipeline of the same name freed buffers and textures.
 		void ForgetWeatherPipeline(core::Name pipeline);
+		void ForgetWeatherTemporalPipeline(core::Name pipeline);
 		void ReleaseWeatherPipelines();
 
 		// Each owner selects one grade. Missing owners use the engine tonemap.
@@ -1412,7 +1416,25 @@ namespace engine::render {
 			uint32_t localY,
 			uint32_t localZ
 		);
-		void ReleaseGraphState(core::Name pipeline);
+		// What a replaced frame hands on to the next one. Everything else it retained is
+		// released, so history restarts wherever what feeds it changed.
+		struct KeptGraphState {
+			// Resources whose history still means the same thing.
+			std::vector<core::Name> History;
+			// The baked weather volume and its buffers, and the clouds' own temporal
+			// history.
+			bool WeatherField = false;
+			bool WeatherHistory = false;
+
+			bool Keeps(core::Name resource) const {
+				return std::find(History.begin(), History.end(), resource) != History.end();
+			}
+		};
+		static KeptGraphState KeptAcross(const InstalledPipeline &before, const InstalledPipeline &after);
+		void ReleaseGraphState(core::Name pipeline) {
+			ReleaseGraphState(pipeline, KeptGraphState());
+		}
+		void ReleaseGraphState(core::Name pipeline, const KeptGraphState &kept);
 		void ReleaseAllGraphState();
 
 		// The same geometry and the same shaders as the opaque pipeline, with
@@ -1839,14 +1861,29 @@ namespace engine::render {
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
-		// The highlight mask, its pipelines and the composite, owned by
-		// `nodes/HighlightNodes.cpp`.
+		// The highlights' composite, owned by `nodes/HighlightNodes.cpp`.
 		std::shared_ptr<HighlightResources> Highlights;
-		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
-		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
-		// by `Highlights`; null until the first highlight draws.
-		std::array<TargetPipeline, 2> HighlightMaskPipelines{};
-		std::array<TargetPipeline, 2> PackedHighlightMaskPipelines{};
+		// The projected decals' pipeline and per-view rows, owned by
+		// `nodes/DecalNodes.cpp`.
+		std::shared_ptr<DecalResources> Decals;
+		// Which rows cover a pixel, for highlights and decals. See
+		// `nodes/InstanceMask.hpp`.
+		std::shared_ptr<InstanceMask> RowMask;
+		// Its pipelines without and with the depth test, and their packed-mesh
+		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
+		// mask is drawn.
+		std::array<TargetPipeline, 2> InstanceMaskPipelines{};
+		std::array<TargetPipeline, 2> PackedInstanceMaskPipelines{};
+		// What views remember between frames, and the passes that read it, in
+		// `upscale/TemporalViews.hpp`; made by the first pipeline that asks.
+		std::shared_ptr<TemporalResources> Temporal;
+		// The pipelines the `velocity` node draws moved rows with, held here so
+		// `DrawSlots` finds the packed one.
+		TargetPipeline VelocityPipeline;
+		TargetPipeline PackedVelocityPipeline;
+		// How far below their own level materials are read in the view being drawn,
+		// zero or less; see `TextureTable::Sampler`.
+		float MaterialMipBias = 0.0f;
 		// The `adornments` node's pipelines and per-view rows, owned by
 		// `nodes/AdornmentNodes.cpp`.
 		std::shared_ptr<AdornmentResources> Adornments;
@@ -1944,6 +1981,8 @@ namespace engine::render {
 		// another view's buffers, and it draws no instanced geometry, so this is
 		// never read; it exists so a scene pass always binds valid buffers.
 		SDL_GPUBuffer *EmptyStorageBuffer = nullptr;
+		// Makes `EmptyStorageBuffer` when it is first asked for; null when refused.
+		SDL_GPUBuffer *EnsureEmptyStorage();
 
 		// Packed rows are world-owned. Several cameras looking at one world share
 		// this pool and upload changed rows once; each target keeps only its own

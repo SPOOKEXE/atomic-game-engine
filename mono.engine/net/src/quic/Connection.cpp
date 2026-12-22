@@ -145,20 +145,6 @@ namespace engine::net::quic {
 		}
 	}
 
-	const char *Describe(ConnectionState state) {
-		switch (state) {
-		case ConnectionState::Handshaking:
-			return "handshaking";
-		case ConnectionState::Established:
-			return "established";
-		case ConnectionState::Closing:
-			return "closing";
-		case ConnectionState::Closed:
-			return "closed";
-		}
-		return "unknown";
-	}
-
 	// Everything ngtcp2-shaped, so that no vendor type reaches a public header.
 	// `net/AGENTS.md`'s rule for asio, kept for this.
 	struct Connection::Internals {
@@ -919,10 +905,7 @@ namespace engine::net::quic {
 
 	// --- construction --------------------------------------------------------
 
-	Connection::Connection(Transport &transport, const Endpoint &peer, ConnectionSettings settings)
-		: Wire(&transport), Address(peer) {
-		(void)settings;
-	}
+	Connection::Connection(Transport &transport, const Endpoint &peer) : Wire(&transport), Address(peer) {}
 
 	Connection::~Connection() = default;
 
@@ -1007,7 +990,7 @@ namespace engine::net::quic {
 			return nullptr;
 		}
 
-		std::unique_ptr<Connection> connection(new Connection(transport, peer, settings));
+		std::unique_ptr<Connection> connection(new Connection(transport, peer));
 		connection->Inside = std::make_unique<Internals>(Tls::Role::Client, settings);
 		Internals &inside = *connection->Inside;
 		inside.Server = false;
@@ -1077,7 +1060,7 @@ namespace engine::net::quic {
 			return nullptr;
 		}
 
-		std::unique_ptr<Connection> connection(new Connection(transport, peer, settings));
+		std::unique_ptr<Connection> connection(new Connection(transport, peer));
 		connection->Inside = std::make_unique<Internals>(Tls::Role::Server, settings);
 		Internals &inside = *connection->Inside;
 		inside.Server = true;

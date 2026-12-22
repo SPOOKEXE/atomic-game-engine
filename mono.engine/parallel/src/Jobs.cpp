@@ -27,18 +27,6 @@
 
 namespace engine::parallel {
 
-	const char *Describe(JobContext context) {
-		switch (context) {
-		case JobContext::Serial:
-			return "Serial";
-		case JobContext::Threaded:
-			return "Threaded";
-		case JobContext::Processed:
-			return "Processed";
-		}
-		return "Unknown";
-	}
-
 	namespace {
 		struct Pool;
 

@@ -13,6 +13,8 @@
 --   `Material.Shader`, and the same shader shows a `SurfaceCamera` view on the
 --   monitor pane. A second `ShaderScript` grades the whole screen through
 --   `Lighting.PostProcessShader`.
+-- * A material graph: `Dissolve` compiles to one shader, and two materials of it
+--   eat away two crates, each with its own colour and amount.
 -- * Image Composer graphs: the galaxy triangle grows a nebula and star field
 --   from noise and voronoi nodes into four PBR slots, moved by named inputs.
 --   The rune tablet's graph uses every node kind, fed by a Luau-drawn
@@ -425,6 +427,55 @@ meshMaterial.Name = "ShaderMaterial"
 meshMaterial.Shader = surfaceShader.Name
 meshMaterial.Parent = shaderMesh
 
+-- One material graph and two materials of it. Studio's Material Graph panel opens
+-- it as nodes; `#@ x y` is where each stands. Both materials draw with the graph's
+-- own shader and keep their own values, and `GLOW` adds the lit rim to one of them.
+local dissolve = Instance.new("MaterialGraph")
+dissolve.Name = "Dissolve"
+dissolve.Source = [[
+parameter float amount = 0.4    #@ 0 220
+parameter vec3 edge = 1, 0.45, 0.1    #@ 0 330
+keyword GLOW
+base default
+function float Band float x float at float width    #@ 0 0
+node inner = smoothstep at (add at width) x    #@ 200 0; 200 90
+return sub 1 inner    #@ 400 0
+node grain = noise uv 9    #@ 200 0
+node fine = noise uv 34    #@ 200 110
+node field = mix grain fine 0.3    #@ 400 0
+node rim = call Band field amount 0.07    #@ 600 110
+output Albedo = mix base.Albedo edge rim    #@ 820 0
+output@GLOW Emissive = mul edge (mul rim 6)    #@ 820 110; 620 260
+output Roughness = mix base.Roughness 1 rim    #@ 820 220
+discard step amount field    #@ 820 330
+]]
+dissolve.Parent = workspace
+
+local dissolving: { Material } = {}
+for index, look in
+	{
+		{ Name = "Ember", Keywords = "GLOW", Edge = { 1, 0.35, 0.06 }, Colour = Color3.fromRGB(92, 66, 48) },
+		{ Name = "Frost", Keywords = "", Edge = { 0.55, 0.85, 1 }, Colour = Color3.fromRGB(70, 96, 120) },
+	}
+do
+	local x = if index == 1 then -3 else 3
+	Block(`{look.Name}Pedestal`, Vector3.new(1.8, 0.6, 1.8), Vector3.new(x, 0.3 + GROUND_LIFT, 8), DARK_STONE)
+	local crate = Instance.new("Part")
+	crate.Name = `{look.Name}Crate`
+	crate.Anchored = true
+	crate.Size = Vector3.new(1.5, 1.5, 1.5)
+	crate.CFrame = CFrame.new(x, 1.6, 8) * CFrame.Angles(0, 0.6, 0)
+	crate.Color = look.Colour
+	crate.Parent = workspace
+	local material = Instance.new("Material")
+	material.Name = look.Name
+	material.Shader = dissolve.Name
+	material.Keywords = look.Keywords
+	material:SetMaterialParameter("edge", Vector3.new(look.Edge[1], look.Edge[2], look.Edge[3]))
+	material.Parent = crate
+	table.insert(dissolving, material)
+end
+
 -- The monitor pane on the right of the dais turns its front face to the
 -- visitor, so its surface camera shows the hall as seen from the exhibit.
 local panePosition = Vector3.new(10, DAIS_TOP + 3.2, -8)
@@ -699,6 +750,9 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 		return
 	end
 	pending = 0
+	for index, material in dissolving do
+		material:SetMaterialParameter("amount", 0.42 + math.sin(elapsed * 0.7 + index * 2) * 0.24)
+	end
 	galaxyGraph:SetInput("spin", (elapsed * 4) % 360)
 	galaxyGraph:SetInput("glowspin", (-elapsed * 2.5) % 360)
 	galaxyGraph:SetInput("swirl", 160 + math.sin(elapsed * 0.4) * 50)

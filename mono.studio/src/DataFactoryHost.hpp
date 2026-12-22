@@ -22,8 +22,8 @@ namespace studio {
 		// Keep unaffected world instances and their runtime state across replacement.
 		bool RetainUnaffectedWorlds = false;
 		// Whether the editor could replace a world now. A lifecycle request made
-		// while it cannot is held and runs at the next `Tick` or
-		// `RunDeferredRequests` that finds the editor free.
+		// while it cannot is held and runs at the next `RunDeferredRequests` that
+		// finds the editor free.
 		engine::world::DataFactorySafePoint SafePoint = {};
 		engine::world::DataFactoryCandidatePrepare CandidatePrepare = {};
 		engine::world::DataFactoryCandidateFinal CandidateFinal = {};
@@ -53,8 +53,6 @@ namespace studio {
 	struct DataFactoryControlHookContext {
 		// Surface receiving the data-factory control rows.
 		engine::control::Surface &Surface;
-		// Whether renderer-dependent rows may be installed.
-		bool RendererReady = false;
 	};
 
 	// Binds one empty Studio universe to the shared factory lifecycle and MCP
@@ -70,9 +68,6 @@ namespace studio {
 		Start(engine::world::Universe &universe, DataFactoryHostCallbacks callbacks, std::string &detail);
 		// Adds data-factory control rows whose availability matches renderer state.
 		void InstallTools(DataFactoryControlHookContext context);
-
-		// Advances the isolated factory universe only while its lifecycle has resumed it.
-		bool Tick(float frameSeconds);
 
 		// Returns the mutable lifecycle session while this host remains started.
 		engine::world::DataFactorySession *Session() {

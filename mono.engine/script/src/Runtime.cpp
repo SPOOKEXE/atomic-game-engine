@@ -28,9 +28,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <limits>
-#include <sstream>
 
 #ifdef _MSC_VER
 #include <windows.h>
@@ -378,18 +376,6 @@ namespace engine::script {
 		std::optional<TeleportJoin> join = ReadTeleportJoin(Store, local->Instance);
 		TeleportArrivalTaken = join.has_value();
 		return join;
-	}
-
-	bool Runtime::RunFile(const std::string &path) {
-		std::ifstream file(path, std::ios::binary);
-		if (!file) {
-			Error = "could not open " + path;
-			return false;
-		}
-
-		std::ostringstream contents;
-		contents << file.rdbuf();
-		return Run(contents.str(), path);
 	}
 
 	size_t Runtime::RunWorldScripts() {

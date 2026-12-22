@@ -1521,7 +1521,7 @@ namespace engine::script {
 		}
 
 		// **`script` names the instance, and it is set before the chunk runs.**
-		// That is the whole difference from `RunFile`: a chunk run this way can
+		// That is the whole difference from `Run`: a chunk run this way can
 		// reach its own parent and its own siblings, which is what makes a game
 		// of many scripts possible rather than one file that builds a world.
 		//
