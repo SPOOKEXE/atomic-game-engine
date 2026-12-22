@@ -3,6 +3,7 @@
 #include <engine/core/SecureWipe.hpp>
 #include <engine/net/Cipher.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cryptopp/chachapoly.h>
 #include <cryptopp/misc.h>
@@ -125,7 +126,8 @@ namespace engine::net {
 	}
 
 	Cipher::Opener::Opener(Opener &&other) noexcept
-		: Key(other.Key), NoncePrefix(other.NoncePrefix), Plain(std::move(other.Plain)) {
+		: Key(other.Key), NoncePrefix(other.NoncePrefix), Plain(std::move(other.Plain)), Opened(other.Opened),
+		  Newest(other.Newest) {
 		core::SecureWipe(other.Key);
 	}
 
@@ -135,9 +137,30 @@ namespace engine::net {
 			Key = other.Key;
 			NoncePrefix = other.NoncePrefix;
 			Plain = std::move(other.Plain);
+			Opened = other.Opened;
+			Newest = other.Newest;
 			core::SecureWipe(other.Key);
 		}
 		return *this;
+	}
+
+	bool Cipher::Opener::Repeats(uint64_t counter) const {
+		if (counter > Newest) {
+			return false;
+		}
+		const uint64_t behind = Newest - counter;
+		// Nothing opened yet leaves every bit clear, so the first frame passes
+		// whatever its counter.
+		return Opened.any() && (behind >= REPLAY_WINDOW || Opened[static_cast<size_t>(behind)]);
+	}
+
+	void Cipher::Opener::Record(uint64_t counter) {
+		if (counter > Newest) {
+			const uint64_t ahead = counter - Newest;
+			Opened <<= static_cast<size_t>(std::min<uint64_t>(ahead, REPLAY_WINDOW));
+			Newest = counter;
+		}
+		Opened.set(static_cast<size_t>(Newest - counter));
 	}
 
 	std::optional<std::span<const std::byte>> Cipher::Opener::Open(
@@ -149,6 +172,12 @@ namespace engine::net {
 			// A frame too short to hold a tag. Refused before anything is
 			// measured against it, because the subtraction below would wrap.
 			core::Metrics::Count("net.cipher.refused", 1.0);
+			return std::nullopt;
+		}
+
+		if (Repeats(counter)) {
+			// Counted apart from a forgery: a duplicating network does this too.
+			core::Metrics::Count("net.cipher.repeated", 1.0);
 			return std::nullopt;
 		}
 
@@ -190,6 +219,9 @@ namespace engine::net {
 			return std::nullopt;
 		}
 
+		// Only an authenticated frame moves the window, or a forged counter would
+		// shut out everything the real sender has in flight.
+		Record(counter);
 		core::Metrics::Count("net.cipher.opened", 1.0);
 		return std::span<const std::byte>(Plain);
 	}
