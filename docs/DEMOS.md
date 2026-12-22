@@ -45,6 +45,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Localization` | A shop in five languages, switched while it runs. |
 | `Autoplay` | A small game that a script plays with `AutomationService`: it presses Start, picks up four coins over hurdles and claims the prize, with the mouse and the keyboard only. F11 takes the input back. |
 | `VirtualHands` | Two hands from another program, 21 points each, and a lamp that a pinch lights. Run it with `--device-bridge 8740`, and feed it with `python3 scripts/devices/hand_tracker.py --synthetic 60`. |
+| `InputActions` | A crane yard: walking and driving are two contexts of one action map, the panel shows what each action is bound to on the device used last, and two buttons rebind an action and turn holding into pressing. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs

@@ -134,6 +134,91 @@ action as `Cancelled`, never as `Completed`.
 
 They are all in the context `Gameplay`. A project replaces one by naming it.
 
+## From a script
+
+`InputActionService` is for client scripts, in Luau and in JavaScript.
+
+```luau
+local InputActionService = game:GetService("InputActionService")
+
+InputActionService:AddMap({
+	contexts = { { name = "Boat", priority = 10 } },
+	actions = {
+		{ name = "Horn", contexts = { "Boat" }, bindings = { "keyboard/h", "gamepad/button/west" } },
+	},
+})
+local token = InputActionService:PushContext("Boat")
+InputActionService:GetActionSignal("Horn", "Performed"):Connect(function()
+	print("press " .. (InputActionService:GetBindingDisplay("Horn") or "nothing") .. " to honk")
+end)
+-- On leaving the boat.
+InputActionService:PopContext(token)
+```
+
+What a script adds lies over the project's own maps and goes when the scripts end.
+A project's `InputActionMap` is read when the first script asks, and again on the tick
+after one is added or changed.
+`GetActionValue` answers with the tick's sample, and in a render step with the
+newest input. Transitions arrive before `Heartbeat`, in the order they happened.
+`InputBegan` and the rest of `UserInputService` are unchanged and hear the same
+devices, up to a frame earlier.
+
+A `player` argument is a local player from 1 to 8. `AddLocalPlayer` makes one and
+`AssignDevice` gives them a pad. `DeviceActivated` says that somebody pressed a
+device that is nobody's, which is how a second player joins.
+
+`OpenControls` publishes an on-screen control. The engine's own thumbstick and jump
+button do that, so `Move` and `Jump` hear them as they hear a pad.
+
+## What a player changes
+
+A player's bindings lie over the map and never change it. The client keeps them in
+`input` beside the content store, one file for each map name and local player, and
+Studio's Play uses the same files. `--input-profiles DIR` picks another folder and
+`--input-profiles none` keeps nothing. A run that is `--headless` or has a set length
+reads none, so that it plays the same everywhere.
+
+A file is found by the map's name. Give each project's map one, or its players' changes
+are kept under `Default` with those of every other project without a name.
+
+| After | A player's changes |
+|---|---|
+| Another map, and back | are read again |
+| A binding moved within its action | stay, by the binding's `id` |
+| An action was renamed, with `aliases` | follow it |
+| A binding or action was removed | wait in the file until it is back |
+| A pad was unplugged, or another took its slot | stay: they are the player's and not the pad's |
+| The file cannot be read whole | what can be is used, and the old file is kept as `.bak` |
+
+In the client, **Esc**, then **Controls**, lists every binding. Enter waits for the new
+control, and Delete puts a row back. When the control already does something else in a
+context that can be live at the same time, the page asks: take it, swap the two, use
+it for both, or change nothing. A game with its own page uses `BeginRebind`,
+`GetRebind` and `ResolveRebind`. `"rebindable": false` keeps an action off both.
+
+The page also has what a player needs of every game: sticks swapped or inverted, a
+dead zone, sensitivities, longer holds and taps, and holding an action turned into
+pressing it on and off. `"toggleable": true` offers the last for an action. With the
+sticks swapped, prompts and bindings name the stick the player really uses.
+
+While the page waits for a control, no named action happens. `UserInputService` still
+reports the press, and `GuiService.MenuIsOpen` is true.
+
+## In Studio
+
+**Windows > Engine > Input Actions** has the maps of the open world.
+
+| Tab | What it is for |
+|---|---|
+| Map | actions, contexts and bindings as tables, with every check of the map; undo works |
+| Conflicts | the pairs of bindings one press drives, and whether both can be live at once |
+| Monitor | the played world's values, contexts, devices and drop counters |
+| Trace | each event, the tick that took it, how long it waited for that tick, and whether a binding or the interface took it |
+| Profile | what the player changed, and what in it no longer has a binding |
+
+Renaming an action there adds the old name to `aliases`. Import and Export use the same
+JSON as `Value`. The live tabs show the world of the viewport in focus while it plays.
+
 ## Virtual controls
 
 Software that acts as a device opens a source and publishes typed values:

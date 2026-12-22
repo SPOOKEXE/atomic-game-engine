@@ -2,24 +2,34 @@
 
 ## Status
 
-This document describes future work. It extends the current SDL translator,
-world input resources, script services, client intent path, Studio keybinds,
-replication input channel, and recording tools. It does not claim that named
-game actions, touch layouts, input profiles, local multiplayer, pen input, or
-XR input exist today. Raw touch exists: `input::Translator` records fingers and
-their gestures in `scene::TouchState`, `UserInputService` fires the touch
-signals, and the default `ControlModule` builds a script-owned thumbstick and
-jump button (see [player scripts](characters/player-scripts.md#touch-and-click-to-move)). General scripted devices and external tracking ingress
-are built: see [virtual devices](../engine/VIRTUAL_DEVICES.md) and the
-[VirtualDeviceService plan](virtual-device-service.md).
+Built in v0.28.0, as the [guide](../engine/INPUT_ACTIONS.md) describes it: normalized
+devices (`input::DeviceAdapter`), action maps with their compiler, evaluator, contexts,
+consumption, profiles, rebinding, accessibility and up to eight local players
+(`mono.engine/inputactions`), `InputActionService` in Luau and JavaScript, the default
+character and camera controls on named actions, the on-screen controls as a virtual
+source, the client's controls page and Studio's Input Actions panel. Scripted devices,
+their transports and script automation are the
+[VirtualDeviceService plan](virtual-device-service.md)'s, built as
+[virtual devices](../engine/VIRTUAL_DEVICES.md) and
+[automation](../engine/AUTOMATION.md).
 
-The first production target is deliberately smaller than the complete device
-matrix: keyboard, mouse, and mapped gamepads feeding named and typed actions,
-with deterministic fixed-tick samples, rebinding, context stacks, accessibility
-transforms, character intent, scripting parity, Studio authoring, and useful
-latency diagnostics. Touch follows on the same action path. Pen and XR add new
-physical control kinds only after the action model has proved it can carry
-them.
+Where the two differ, the guide and the code are right and this text is the design they
+came from. The names that changed: `InputActionService` is one service rather than a
+root under `UserInputService`, a project's map is an `InputActionMap` instance with a
+JSON `Value` rather than a binary asset, and a person's profile is JSON as well.
+
+Not built, by the section that asks for it:
+
+| Section | What is missing |
+|---|---|
+| Touch | an authored `TouchLayout`, its editor and previews, and `ContextActionService` touch buttons. The engine's thumbstick and jump button are controls that actions bind |
+| Pen, XR and tracked sources | all of it: no adapter opens such a device. `Pose` actions and their validity work from a virtual source |
+| Processors | screen-density normalization and smoothing |
+| Accessibility | sticky modifiers, one-handed schemes, a tolerance for chords, touch target sizes |
+| Device output | rumble and trigger effects |
+| Local multiplayer | a second character on one client. Up to eight local players have their own devices, contexts, profiles and actions, and a game decides what the others drive, because a client has one `LocalPlayer` |
+| Recording levels | files of an action trace or a physical trace. A recording holds the accepted character intent, and Studio's trace is a ring in memory |
+| End-to-end latency | anything after the tick sample. The trace gives the wait from an event to the tick that took it |
 
 ## Product goal
 
