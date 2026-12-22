@@ -6,6 +6,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/DeviceFeed.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <algorithm>
 #include <array>
@@ -282,6 +283,8 @@ namespace engine::control {
 
 		// Sessions that ended and whose devices have not been told.
 		std::vector<std::string> Gone;
+		// The world `Serve` fed last.
+		world::WorldId Served;
 	};
 
 	DeviceBridge::DeviceBridge() : State(std::make_unique<Impl>()) {}
@@ -440,6 +443,15 @@ namespace engine::control {
 		for (const std::string &session : state.Gone)
 			(void)script::EndDeviceFeed(store, session, {}, "SourceLost");
 		state.Gone.clear();
+	}
+
+	void DeviceBridge::Serve(world::Universe &universe, world::WorldId played, double now) {
+		if (!Running()) return;
+		Poll(now);
+		if (State->Served.IsValid() && State->Served != played && universe.NameOf(State->Served).IsValid())
+			(void)universe.Enter(State->Served, [this](ecs::Store &store) { Leave(store); });
+		State->Served = played;
+		if (played.IsValid()) (void)universe.Enter(played, [this](ecs::Store &store) { Deliver(store); });
 	}
 
 	void DeviceBridge::Leave(ecs::Store &store) {

@@ -23,6 +23,11 @@ namespace engine::ecs {
 	class Store;
 }
 
+namespace engine::world {
+	class Universe;
+	struct WorldId;
+}
+
 namespace engine::control {
 	// The port tools assume. Not used unless a flag names it.
 	inline constexpr uint16_t DEFAULT_DEVICE_BRIDGE_PORT = 8740;
@@ -96,6 +101,12 @@ namespace engine::control {
 
 		// Disconnects everything the bridge fed in a world that is no longer played.
 		void Leave(ecs::Store &store);
+
+		// A host's whole share of a frame: `Poll`, then `Deliver` to the world that is
+		// played. A world that is played no longer is left first.
+		//
+		// @param played The world, or an invalid id for none. Samples wait until there is one.
+		void Serve(world::Universe &universe, world::WorldId played, double now);
 
 		// What has happened so far.
 		DeviceBridgeStatistics Statistics() const;

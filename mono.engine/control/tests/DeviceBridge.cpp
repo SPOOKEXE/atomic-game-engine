@@ -11,6 +11,7 @@
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/VirtualDeviceService.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -67,7 +68,7 @@ namespace {
 			INFO(failure);
 			REQUIRE(started);
 			scene::VirtualDeviceSchema schema;
-			schema.Fields.push_back({"On"});
+			schema.Fields.emplace_back().Name = "On";
 			REQUIRE(
 				scene::EnsureVirtualDevices(Store).Define(
 					"Pad",
@@ -319,6 +320,82 @@ TEST_CASE("a producer that sends too fast waits and loses nothing it was not tol
 	}));
 	CHECK(bench.Bridge.Statistics().Refused > 0);
 	CHECK(Has(Ask(bench, producer), R"("reason":"QueueFull")"));
+}
+
+TEST_CASE("a producer follows the world that is played, and comes back", "[devicebridge]") {
+	Bench bench;
+	Producer producer(bench.Bridge.Port());
+	producer.Send(Hello(bench.Token()));
+	(void)Ask(bench, producer);
+
+	world::Universe universe;
+	const world::WorldId worlds[] = {
+		universe.Create({.Name = core::Name("devices.first")}),
+		universe.Create({.Name = core::Name("devices.second")}),
+	};
+	for (const world::WorldId world : worlds) {
+		REQUIRE(universe.Enter(world, [](ecs::Store &store) {
+			auto &registry = scene::EnsureVirtualDevices(store);
+			scene::VirtualDeviceSchema schema;
+			schema.Fields.emplace_back().Name = "On";
+			uint64_t definition = 0;
+			REQUIRE(registry.Define(
+				"Pad", scene::VirtualDeviceMultiplicity::Multiple, std::move(schema), OWNER, false, definition
+			));
+			scene::VirtualDeviceOptions options;
+			options.Name = options.ExternalSource = "pad";
+			ecs::Entity device;
+			REQUIRE(registry.CreateDevice(store, definition, options, OWNER, 0, device));
+		}) == world::WorldStatus::Ok);
+	}
+	// Commits what waits, as the runtime that owns the device would.
+	const auto taken = [&](world::WorldId world) {
+		size_t good = 0;
+		(void)universe.Enter(world, [&](ecs::Store &store) {
+			auto *ingress = store.ResourceMutable<script::VirtualDeviceIngress>();
+			if (ingress == nullptr) return;
+			auto &registry = scene::EnsureVirtualDevices(store);
+			for (const auto &sample : ingress->Take(OWNER.Runtime)) {
+				const scene::VirtualDeviceInput on{"On", true};
+				REQUIRE(registry.Admit(sample.Device, sample.Source, 0));
+				REQUIRE(registry.Commit(sample.Device, {&on, 1}, sample.Source, sample.Admission, 0));
+				good++;
+			}
+		});
+		return good;
+	};
+	const auto status = [&](world::WorldId world) {
+		auto now = VirtualDeviceStatus::Count;
+		(void)universe.Enter(world, [&](ecs::Store &store) {
+			now = scene::EnsureVirtualDevices(store).Devices()[0].Status;
+		});
+		return now;
+	};
+	uint64_t sequence = 0;
+	const auto feeds = [&](world::WorldId world) {
+		producer.Send(
+			"{\"type\":\"sample\",\"source\":\"pad\",\"sequence\":" + std::to_string(++sequence) +
+			",\"data\":{\"On\":true}}\n"
+		);
+		return bench.Until([&] {
+			bench.Bridge.Serve(universe, world, bench.Now);
+			return taken(world) == 1;
+		});
+	};
+	// Nothing is played yet: what comes waits, and no world hears of it.
+	bench.Bridge.Serve(universe, {}, bench.Now);
+	REQUIRE(feeds(worlds[0]));
+	CHECK(status(worlds[0]) == VirtualDeviceStatus::Connected);
+	REQUIRE(feeds(worlds[1]));
+	CHECK(status(worlds[0]) == VirtualDeviceStatus::Disconnected);
+	CHECK(status(worlds[1]) == VirtualDeviceStatus::Connected);
+	// The same connection is as good in the first world as it was.
+	REQUIRE(feeds(worlds[0]));
+	CHECK(status(worlds[0]) == VirtualDeviceStatus::Connected);
+	CHECK(status(worlds[1]) == VirtualDeviceStatus::Disconnected);
+	// A world that has gone is nobody's to leave.
+	REQUIRE(universe.Destroy(worlds[0]) == world::WorldStatus::Ok);
+	REQUIRE(feeds(worlds[1]));
 }
 
 TEST_CASE("a token file is kept, made or refused", "[devicebridge]") {
