@@ -24,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -108,6 +109,8 @@ namespace engine::script {
 
 		// How many samples a device has waiting.
 		size_t Pending(ecs::Entity device) const;
+		// Whether a sample of this source session waits for a device.
+		bool WaitsFor(ecs::Entity device, std::string_view session) const;
 		// How many raw bytes a device has waiting.
 		size_t PendingBytes(ecs::Entity device) const;
 		// How many samples are waiting in the world.

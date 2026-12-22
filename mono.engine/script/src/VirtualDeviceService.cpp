@@ -1058,6 +1058,12 @@ namespace engine::script {
 		));
 	}
 
+	bool VirtualDeviceIngress::WaitsFor(ecs::Entity device, std::string_view session) const {
+		return std::any_of(Waiting.begin(), Waiting.end(), [&](const PendingDeviceSample &sample) {
+			return sample.Device == device && sample.Source.Session == session;
+		});
+	}
+
 	size_t VirtualDeviceIngress::PendingBytes(ecs::Entity device) const {
 		size_t bytes = 0;
 		for (const PendingDeviceSample &sample : Waiting) {

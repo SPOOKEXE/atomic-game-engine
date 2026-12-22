@@ -556,6 +556,12 @@ namespace engine::scene {
 		if (VirtualDeviceResult profile = CheckProfile(*of->Schema, options.Profile); !profile)
 			return profile;
 		for (const VirtualDevice &live : Live) {
+			// Which of two would get a sample would depend on the order they were made in.
+			if (!options.ExternalSource.empty() && live.Options.ExternalSource == options.ExternalSource)
+				return Refused(
+					VirtualDeviceRefusal::AlreadyExists,
+					Quoted(live.Options.Name) + " already takes the source " + Quoted(options.ExternalSource)
+				);
 			if (live.Definition == definition && live.Options.LocalPlayer == options.LocalPlayer &&
 				(singleton || live.Options.Name == options.Name)) {
 				return Refused(

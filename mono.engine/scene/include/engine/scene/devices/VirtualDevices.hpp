@@ -257,7 +257,8 @@ namespace engine::scene {
 		uint32_t StaleAfterTicks = DEFAULT_VIRTUAL_DEVICE_STALE_TICKS;
 		// Made by a server for its own use, hidden from every client runtime.
 		bool ServerLocal = false;
-		// The host bridge source allowed to feed it, or empty for scripts only.
+		// The host bridge source allowed to feed it, or empty for scripts only. One live device takes a
+		// source.
 		std::string ExternalSource;
 		// Corrections, or an empty name for none.
 		VirtualDeviceProfile Profile;
