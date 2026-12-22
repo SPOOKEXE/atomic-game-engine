@@ -3,6 +3,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -78,8 +79,11 @@ namespace engine::render {
 		}
 	}
 
-	engine::assets::MeshData
-	BuildMeshData(const engine::scene::EditableMesh &mesh, const engine::scene::EditableMeshFit *fit) {
+	engine::assets::MeshData BuildMeshData(
+		const engine::scene::EditableMesh &mesh,
+		const engine::scene::EditableMeshFit *fit,
+		const engine::scene::MorphTargets *morphs
+	) {
 		// **Built once per semantic revision rather than maintained beside the
 		// scene arrays.** `EditableMeshUploader` records both drawable and
 		// incomplete revisions, and bulk transactions advance one revision for a
@@ -147,6 +151,21 @@ namespace engine::render {
 			if (mesh.Attributes[channel].size() == mesh.Positions.size())
 				built.Attributes[channel] = mesh.Attributes[channel];
 		built.Indices = mesh.Indices;
+		if (morphs != nullptr)
+			for (const engine::scene::MorphShape &shape : morphs->Shapes) {
+				engine::assets::MorphTarget target;
+				target.Name = shape.Name.Text();
+				target.DefaultWeight = shape.DefaultWeight;
+				// The mesh may have lost vertices since the target was made.
+				for (const engine::scene::MorphVertex &vertex : shape.Vertices)
+					if (vertex.Vertex < built.Vertices.size())
+						target.Deltas.push_back(
+							{vertex.Vertex,
+							 {vertex.Position.X, vertex.Position.Y, vertex.Position.Z},
+							 {vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z}}
+						);
+				if (!target.Deltas.empty()) built.Morphs.push_back(std::move(target));
+			}
 
 		// **One submesh run per distinct triangle colour, rather than one run
 		// carrying the average of the whole mesh.**
@@ -458,6 +477,7 @@ namespace engine::render {
 
 			const engine::core::Name name = engine::scene::EditableMeshContentName(store, entity);
 			const engine::scene::EditableMeshFit *fit = store.Get<engine::scene::EditableMeshFit>(entity);
+			const engine::scene::MorphTargets *morphs = store.Get<engine::scene::MorphTargets>(entity);
 			if (found != uploadedRevisions.end() && found->second.Patchable &&
 				found->second.Packing == mesh.Packing.Revision && !mesh.Packing.Enabled() &&
 				mesh.StreamChanges.Covers(found->second.Mesh, mesh.Revision) &&
@@ -471,12 +491,13 @@ namespace engine::render {
 				// A level that cannot follow is rebuilt from the patched mesh.
 				found->second.Mesh = mesh.Revision;
 				uploaded++;
-				uploaded +=
-					Lods.RefreshSource(store, renderer, name, BuildMeshData(mesh, fit), owner, mesh.Welds);
+				uploaded += Lods.RefreshSource(
+					store, renderer, name, BuildMeshData(mesh, fit, morphs), owner, mesh.Welds
+				);
 				return;
 			}
 
-			engine::assets::MeshData built = BuildMeshData(mesh, fit);
+			engine::assets::MeshData built = BuildMeshData(mesh, fit, morphs);
 			if (!built.IsValid()) {
 				// An author mid-edit - vertices added, no triangle yet -
 				// is the ordinary state right after `Instance.
@@ -488,10 +509,10 @@ namespace engine::render {
 				return;
 			}
 
-			// The packed format carries no skin or shader channels, so such a mesh
+			// The packed format carries no skin, morphs or shader channels, so such a mesh
 			// uploads in the full vertex format even when packing is on.
 			const bool extras =
-				built.JointCount != 0 ||
+				built.JointCount != 0 || !built.Morphs.empty() ||
 				std::any_of(built.Attributes.begin(), built.Attributes.end(), [](const auto &channel) {
 					return !channel.empty();
 				});

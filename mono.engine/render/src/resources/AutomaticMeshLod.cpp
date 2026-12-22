@@ -11,6 +11,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/lod/InheritedLod.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <algorithm>
 #include <array>
@@ -528,7 +529,11 @@ namespace engine::render {
 													  const scene::EditableMesh &editable) {
 				if (out.IsValid() || scene::EditableMeshContentName(store, entity) != source.Base) return;
 				editableFound = true;
-				out = BuildMeshData(editable, store.Get<scene::EditableMeshFit>(entity));
+				out = BuildMeshData(
+					editable,
+					store.Get<scene::EditableMeshFit>(entity),
+					store.Get<scene::MorphTargets>(entity)
+				);
 			});
 			if (out.IsValid()) return MeshCopyStatus::Copied;
 			return editableFound ? MeshCopyStatus::Invalid : MeshCopyStatus::Missing;

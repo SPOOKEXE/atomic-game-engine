@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <unordered_map>
 
 namespace engine::render {
@@ -210,6 +211,11 @@ namespace engine::render {
 			// The four channels at rest, sixteen floats a vertex, or empty.
 			std::vector<float> RestAttributes;
 			float LargestRadius = 0.0f;
+			// The targets `MorphWords` was built from, their weights this frame
+			// and whether any is away from what the mesh already holds.
+			std::shared_ptr<const std::vector<assets::MorphTarget>> Morphs;
+			bool Morphed = false;
+			Buffer MorphWords, MorphWeights;
 			Buffer TopologyWords, RestRows, TensionRest, Frames, Attributes, Palette, Adjacency, Active;
 			std::array<Buffer, 2> Deformed;
 			uint32_t Current = 0;
@@ -380,11 +386,12 @@ namespace engine::render {
 
 		void Release(Entry &entry) {
 			for (Buffer *buffer :
-				 {&entry.TopologyWords, &entry.RestRows,	   &entry.TensionRest,	&entry.Frames,
-				  &entry.Attributes,	&entry.Palette,		   &entry.Adjacency,	&entry.Active,
-				  &entry.Deformed[0],	&entry.Deformed[1],	   &entry.FineTopology, &entry.FineRest,
-				  &entry.Anchors,		&entry.GuessA,		   &entry.GuessB,		&entry.Offsets,
-				  &entry.FineDeformed,	&entry.FineAttributes, &entry.FineFrames,	&entry.WrinkleTension})
+				 {&entry.MorphWords,   &entry.MorphWeights,	 &entry.TopologyWords, &entry.RestRows,
+				  &entry.TensionRest,  &entry.Frames,		 &entry.Attributes,	   &entry.Palette,
+				  &entry.Adjacency,	   &entry.Active,		 &entry.Deformed[0],   &entry.Deformed[1],
+				  &entry.FineTopology, &entry.FineRest,		 &entry.Anchors,	   &entry.GuessA,
+				  &entry.GuessB,	   &entry.Offsets,		 &entry.FineDeformed,  &entry.FineAttributes,
+				  &entry.FineFrames,   &entry.WrinkleTension})
 				Release(*buffer);
 			for (TensionGpu &tension : entry.Tensions) {
 				Release(tension.State);
@@ -509,6 +516,7 @@ namespace engine::render {
 			const scene::DeviceClothPart *cloth
 		);
 		void BuildWrinkle(Entry &entry, const scene::WrinkleMesh &wrinkle, core::Name name, core::Name owner);
+		void PrepareMorphs(Entry &entry, const MeshEntry &mesh, std::span<const scene::MorphWeight> weights);
 		void RunTension(
 			SDL_GPUCommandBuffer *command,
 			Entry &entry,
@@ -550,6 +558,57 @@ namespace engine::render {
 		void PollTimings();
 		void LogTimings();
 	};
+
+	// The targets as `deform-skin.comp` walks them: for each vertex where its
+	// moves start, one more for the last one's end, then every move as the target
+	// it belongs to and a position. Built once for a set of targets; the weights
+	// go up every frame there are any.
+	void MeshDeformStage::State::PrepareMorphs(
+		Entry &entry, const MeshEntry &mesh, std::span<const scene::MorphWeight> weights
+	) {
+		entry.Morphed = false;
+		if (mesh.Morphs == nullptr) return;
+		if (entry.Morphs != mesh.Morphs) {
+			const uint32_t vertices = mesh.VertexCount;
+			std::vector<uint32_t> words(size_t(vertices) + 1, 0u);
+			size_t moves = 0;
+			for (const assets::MorphTarget &target : *mesh.Morphs)
+				for (const assets::MorphDelta &delta : target.Deltas) {
+					words[size_t(delta.Vertex) + 1]++;
+					moves++;
+				}
+			for (size_t vertex = 0; vertex < vertices; ++vertex)
+				words[vertex + 1] += words[vertex];
+			std::vector<uint32_t> next(words.begin(), words.end() - 1);
+			for (uint32_t &start : words)
+				start = vertices + 1 + start * 4;
+			words.resize(words.size() + moves * 4);
+			for (size_t target = 0; target < mesh.Morphs->size(); ++target)
+				for (const assets::MorphDelta &delta : (*mesh.Morphs)[target].Deltas) {
+					const size_t at = size_t(vertices) + 1 + size_t(next[delta.Vertex]++) * 4;
+					words[at] = static_cast<uint32_t>(target);
+					for (size_t axis = 0; axis < 3; ++axis)
+						words[at + 1 + axis] = std::bit_cast<uint32_t>(delta.Position[axis]);
+				}
+			if (!Ensure(entry.MorphWords, words.size() * 4)) return;
+			Stage<uint32_t>(entry.MorphWords, words);
+			entry.Morphs = mesh.Morphs;
+		}
+		std::vector<float> values(mesh.Morphs->size(), 0.0f);
+		for (size_t target = 0; target < values.size(); ++target) {
+			const assets::MorphTarget &shape = (*mesh.Morphs)[target];
+			const auto shown = std::ranges::find_if(weights, [&](const scene::MorphWeight &weight) {
+				return weight.Target.Text() == shape.Name;
+			});
+			if (shown != weights.end()) values[target] = shown->Weight - shape.DefaultWeight;
+			entry.Morphed = entry.Morphed || values[target] != 0.0f;
+		}
+		if (!entry.Morphed) return;
+		if (Ensure(entry.MorphWeights, values.size() * 4))
+			Stage<float>(entry.MorphWeights, values);
+		else
+			entry.Morphed = false;
+	}
 
 	bool MeshDeformStage::State::BuildStatic(
 		Entry &entry,
@@ -1534,6 +1593,7 @@ namespace engine::render {
 					if (state.Ensure(entry.Palette, palette.size() * 16))
 						state.Stage<glm::vec4>(entry.Palette, palette);
 				}
+				state.PrepareMorphs(entry, source, row.Morphs);
 				for (const scene::DeformStep &step : row.Steps)
 					if (step.Kind == scene::DeformStepKind::SkinContact)
 						item.Contacts.push_back(state.PrepareContact(
@@ -1598,16 +1658,20 @@ namespace engine::render {
 			base.Scale = glm::vec4(item.Skin.Scale, dt);
 			base.Counts = glm::uvec4(entry.VertexCount, triangles, item.FirstVertex, item.Joints);
 			Buffer &deformed = entry.Deformed[entry.Current];
+			DeformUniforms skinning = base;
+			skinning.Slots = glm::uvec4(entry.Morphed ? 1u : 0u, 0u, 0u, 0u);
 			state.Dispatch(
 				command,
-				state.Pipeline("deform-skin.comp", 5, 2, 64),
+				state.Pipeline("deform-skin.comp", 7, 2, 64),
 				{entry.TopologyWords.Handle,
 				 entry.RestRows.Handle,
 				 state.Host.Meshes.Vertices(),
 				 state.Host.Meshes.Attributes(),
-				 state.Or(entry.Palette)},
+				 state.Or(entry.Palette),
+				 state.Or(entry.MorphWords),
+				 state.Or(entry.MorphWeights)},
 				{deformed.Handle, entry.Attributes.Handle},
-				base,
+				skinning,
 				Groups(entry.VertexCount, 64)
 			);
 			if (item.Row->Cloth) {

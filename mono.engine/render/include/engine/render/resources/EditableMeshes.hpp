@@ -32,6 +32,7 @@ namespace engine::render {
 
 namespace engine::scene {
 	struct EditableMesh;
+	struct MorphTargets;
 }
 
 namespace engine::render {
@@ -47,9 +48,12 @@ namespace engine::render {
 	//         right after `Instance.new("EditableMesh")`.
 	// @since v0.18
 	//
-	// `fit`, when given, is the box the mesh is placed by in place of its own.
+	// `fit`, when given, is the box the mesh is placed by in place of its own,
+	// and `morphs` the targets beside it.
 	engine::assets::MeshData BuildMeshData(
-		const engine::scene::EditableMesh &mesh, const engine::scene::EditableMeshFit *fit = nullptr
+		const engine::scene::EditableMesh &mesh,
+		const engine::scene::EditableMeshFit *fit = nullptr,
+		const engine::scene::MorphTargets *morphs = nullptr
 	);
 	// Packs the editable mesh streams for GPU upload without a device.
 	PackedMeshData BuildPackedMeshData(const engine::scene::EditableMesh &mesh);

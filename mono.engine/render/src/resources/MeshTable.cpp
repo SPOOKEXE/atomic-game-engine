@@ -429,6 +429,8 @@ namespace engine::render {
 		entry.Whole.VertexOffset = static_cast<int32_t>(vertexAt);
 		entry.VertexCount = static_cast<uint32_t>(mesh.Vertices.size());
 		entry.JointCount = mesh.JointCount;
+		if (!mesh.Morphs.empty())
+			entry.Morphs = std::make_shared<const std::vector<assets::MorphTarget>>(mesh.Morphs);
 		if (carrying) {
 			// A reused run holds an old mesh's values, so absent channels are
 			// cleared rather than assumed zero.
@@ -977,6 +979,7 @@ namespace engine::render {
 			HostIndices.begin() + static_cast<ptrdiff_t>(indexAt + entry.Whole.IndexCount)
 		);
 		copied.JointCount = entry.JointCount;
+		if (entry.Morphs != nullptr) copied.Morphs = *entry.Morphs;
 		for (size_t index = 0; index < entry.Runs.size(); ++index) {
 			const MeshRange &run = entry.Runs[index];
 			if (run.FirstIndex < indexAt || run.FirstIndex - indexAt > entry.Whole.IndexCount ||

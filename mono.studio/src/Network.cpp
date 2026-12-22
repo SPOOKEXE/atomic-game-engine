@@ -26,8 +26,8 @@
 #include "EditorState.hpp"
 #include "ProfilerFlame.hpp"
 
-#include <engine/assets/Animation.hpp>
 #include <engine/assets/Builtin.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/assets/LocalStore.hpp>
@@ -653,8 +653,8 @@ namespace studio {
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Animation) {
-				engine::assets::AnimationData animation;
-				if (!engine::assets::Animation::Read(reader, animation)) {
+				engine::assets::PlayableClip animation;
+				if (!engine::assets::PlayableClip::Read(reader, animation)) {
 					RecordContentAssetFailure(name);
 					continue;
 				}

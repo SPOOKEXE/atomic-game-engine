@@ -1,7 +1,7 @@
 #include "ContentSequence.hpp"
 #include "FrameObservation.hpp"
 
-#include <engine/assets/Animation.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
@@ -642,8 +642,8 @@ namespace client {
 					ContentTextures++;
 					continue;
 				}
-				engine::assets::AnimationData animation;
-				if (!engine::assets::Animation::Read(reader, animation)) {
+				engine::assets::PlayableClip animation;
+				if (!engine::assets::PlayableClip::Read(reader, animation)) {
 					ENGINE_WARN("content: {} is not an animation this engine reads", asset->Name);
 					continue;
 				}

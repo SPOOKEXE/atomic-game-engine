@@ -28,8 +28,8 @@
 // exist; this program is the first caller with a reason to use them.
 
 #include <engine/angview/View.hpp>
-#include <engine/assets/Animation.hpp>
 #include <engine/assets/AssetKind.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/control/HookClient.hpp>
@@ -3381,7 +3381,7 @@ namespace studio {
 		// Each world's project folder by world name, so a restored or reloaded
 		// world gets back the `SourceRoot` its snapshot does not carry.
 		std::unordered_map<std::string, std::string> SourceRoots;
-		std::unordered_map<uint32_t, engine::assets::AnimationData> ContentAnimationFacts;
+		std::unordered_map<uint32_t, engine::assets::PlayableClip> ContentAnimationFacts;
 		std::unordered_map<uint32_t, engine::scene::FlipbookFacts> &ContentTextureFacts;
 
 		// The collision geometry of every mesh this session has taken in.
