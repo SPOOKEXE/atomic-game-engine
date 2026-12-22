@@ -346,6 +346,8 @@ namespace engine::examples {
 		std::shared_ptr<script::Runtime> runtime =
 			limits != nullptr ? script::MakeRuntime(store, script::LanguageOf(path), *limits)
 							  : script::MakeRuntime(store, script::LanguageOf(path));
+		// As `game::StartWorldScripts` does, and before the scripts for the same reason.
+		if (runtime->Role().Client) inputactions::InstallInputActions(store, scheduler);
 
 		if (runtime->RunWorldScripts() == 0) {
 			error = runtime->LastError().empty() ? "the scene script did not run" : runtime->LastError();
