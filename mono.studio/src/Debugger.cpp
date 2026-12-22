@@ -10,8 +10,8 @@
 // expected a step debugger and got this one needs to be told at the point of use
 // rather than discovering it by pressing a button that is not there.
 
+#include <engine/script/BreakpointHost.hpp>
 #include <engine/script/Debugger.hpp>
-#include <engine/script/Runtime.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
@@ -23,22 +23,42 @@
 
 namespace studio {
 
-	using engine::ecs::Store;
 	using engine::script::BreakAction;
 	using engine::script::Breakpoint;
 	using engine::script::DebugFrame;
 	using engine::script::DebugHit;
 	using engine::script::DebugLocal;
-	using engine::world::WorldId;
-	using studio::Label;
+	using engine::script::DebugRun;
 
 	namespace {
-		const DebugHit *FindCapture(std::span<const DebugHit> hits, uint64_t id) {
+		// The most captures of one run these panels list. The Breakpoint History
+		// panel shows the rest.
+		constexpr size_t MAXIMUM_LISTED_HITS = 256;
+
+		const DebugHit *FindCapture(const std::vector<const DebugHit *> &hits, uint64_t id) {
 			if (id == 0) return nullptr;
-			const auto found = std::find_if(hits.begin(), hits.end(), [id](const DebugHit &hit) {
-				return hit.CaptureId == id;
+			const auto found = std::find_if(hits.begin(), hits.end(), [id](const DebugHit *hit) {
+				return hit->CaptureId == id;
 			});
-			return found == hits.end() ? nullptr : &*found;
+			return found == hits.end() ? nullptr : *found;
+		}
+
+		// What a breakpoint does, in a few words.
+		std::string DescribeAction(const Breakpoint &point) {
+			std::string text;
+			const auto add = [&](const char *word) {
+				if (!text.empty()) text += " + ";
+				text += word;
+			};
+			if (Has(point.Action, BreakAction::Stop))
+				add("stop");
+			else if (point.Action != BreakAction::Profile)
+				add("capture");
+			if (Has(point.Action, BreakAction::Profile)) add("profile");
+			if (point.Filter.Skip > 0) text += ", after " + std::to_string(point.Filter.Skip);
+			if (point.Filter.Every > 1) text += ", every " + std::to_string(point.Filter.Every);
+			if (point.Filter.Limit > 0) text += ", at most " + std::to_string(point.Filter.Limit);
+			return text;
 		}
 	}
 
@@ -61,15 +81,16 @@ namespace studio {
 		ImGui::InputInt("##break-line", &BreakLine, 0, 0);
 		ImGui::SameLine();
 
-		const bool valid = !BreakSource.empty() && BreakLine > 0;
+		ImGui::SetNextItemWidth(70.0f * Settings.Scale);
+		ImGui::InputInt("##break-end", &BreakEndLine, 0, 0);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("End line of a measured span. Zero for a breakpoint on one line.");
+		ImGui::SameLine();
+
+		const bool valid =
+			!BreakSource.empty() && BreakLine > 0 && BreakEndLine >= 0 && BreakEndLine != BreakLine;
 		ImGui::BeginDisabled(!valid);
 		if (ImGui::Button("Add")) {
-			// **Into the editor's list first, then mirrored into anything
-			// already running.** The editor's is the one that survives a Stop;
-			// a runtime's is a copy it was handed at `BeginRun`. Adding only to
-			// the live runtimes would make a breakpoint disappear the next time
-			// somebody pressed Stop, which is the behaviour this arrangement
-			// exists to prevent.
 			// **The same refusal the gutter gives, from the same function.** A
 			// panel that accepted what a gutter click refused would be two
 			// answers to one question.
@@ -79,18 +100,19 @@ namespace studio {
 				Say("cannot break in " + BreakSource + ": " + std::string(refused),
 					engine::core::LogLevel::Warning);
 			} else {
-				const BreakAction action = BreakStops ? BreakAction::Stop : BreakAction::Capture;
-				Breakpoints.Add(BreakSource, BreakLine, action);
-
-				// Every running world, because a breakpoint is a thing about a
-				// *script* and the same script may be running in several -
-				// asking which one somebody meant would be a question with no
-				// answer they could give.
-				for (WorldRun &run : Runs) {
-					if (run.Runtime != nullptr) {
-						run.Runtime->Debug().Add(BreakSource, BreakLine, action);
-					}
-				}
+				Breakpoint point;
+				point.Source = BreakSource;
+				point.Line = BreakLine;
+				point.EndLine = BreakEndLine;
+				point.Action = BreakStops ? BreakAction::Stop : BreakAction::None;
+				if (BreakProfiles || point.IsSpan()) point.Action = point.Action | BreakAction::Profile;
+				// A breakpoint captures unless it is only there to measure.
+				if (BreakCaptures) point.Action = point.Action | BreakAction::Capture;
+				point.Filter.Skip = static_cast<uint64_t>(std::max(BreakSkip, 0));
+				point.Filter.Every = static_cast<uint64_t>(std::max(BreakEvery, 1));
+				point.Filter.Limit = static_cast<uint64_t>(std::max(BreakLimit, 0));
+				if (!BreakpointsHost().Add(point))
+					Say("there are too many breakpoints", engine::core::LogLevel::Warning);
 			}
 		}
 		ImGui::EndDisabled();
@@ -105,14 +127,27 @@ namespace studio {
 			ImGui::PopStyleColor();
 		}
 
+		ImGui::Checkbox("capture", &BreakCaptures);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Records the stack and every local, and lets the script carry on.");
+		ImGui::SameLine();
+		ImGui::Checkbox("profile", &BreakProfiles);
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Measures what runs from one hit to the next, or to the end line.");
 		ImGui::SameLine();
 		ImGui::Checkbox("stop", &BreakStops);
-		if (ImGui::IsItemHovered()) {
-			ImGui::SetTooltip(
-				"Stop ends that script's run with an ordinary error.\n"
-				"Capture records the stack and lets it carry on."
-			);
-		}
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Ends that script's run with an ordinary error.");
+
+		// Which hits to act on. Every hit is counted whatever these say.
+		const auto number = [&](const char *label, int &value, const char *hint) {
+			ImGui::SameLine();
+			ImGui::SetNextItemWidth(56.0f * Settings.Scale);
+			ImGui::InputInt(label, &value, 0, 0);
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", hint);
+		};
+		number("after", BreakSkip, "Ignore this many hits first.");
+		number("every", BreakEvery, "Then act on every Nth hit.");
+		number("at most", BreakLimit, "Stop acting after this many. Zero for no limit.");
 
 		// The thing somebody has to know before they trust this panel.
 		ImGui::TextDisabled("captures the stack - it does not pause the world");
@@ -126,140 +161,67 @@ namespace studio {
 
 		ImGui::Separator();
 
-		// --- the breakpoints, which belong to the editor ----------------------
-		{
-			std::string removeSource;
-			int removeLine = 0;
-
-			for (const Breakpoint &point : Breakpoints.Breakpoints()) {
-				ImGui::PushID(point.Line);
-				ImGui::PushID(point.Source.c_str());
-
-				bool enabled = point.Enabled;
-				if (ImGui::Checkbox("##on", &enabled)) {
-					Breakpoints.Enable(point.Source, point.Line, enabled);
-					for (WorldRun &run : Runs) {
-						if (run.Runtime != nullptr) {
-							run.Runtime->Debug().Enable(point.Source, point.Line, enabled);
-						}
-					}
-				}
-
-				ImGui::SameLine();
-				ImGui::Text("%s:%d", point.Source.c_str(), point.Line);
-
-				// **Summed across the runs, because the master list never fires
-				// one.** The editor's copy is the record of what somebody asked
-				// for; the counting happens in the VMs.
-				uint64_t hits = 0;
-				for (const WorldRun &run : Runs) {
-					if (run.Runtime == nullptr) {
-						continue;
-					}
-					for (const Breakpoint &live : run.Runtime->Debug().Breakpoints()) {
-						if (live.Line == point.Line && live.Source == point.Source) {
-							hits += live.Hits;
-						}
-					}
-				}
-
-				ImGui::SameLine();
-				ImGui::TextDisabled(
-					"%s · %llu hit%s",
-					point.Action == BreakAction::Stop ? "stop" : "capture",
-					static_cast<unsigned long long>(hits),
-					hits == 1 ? "" : "s"
-				);
-
-				ImGui::SameLine();
-				if (ImGui::SmallButton("x")) {
-					removeSource = point.Source;
-					removeLine = point.Line;
-				}
-
-				ImGui::PopID();
-				ImGui::PopID();
-			}
-
-			if (removeLine > 0) {
-				Breakpoints.Remove(removeSource, removeLine);
-				for (WorldRun &run : Runs) {
-					if (run.Runtime != nullptr) {
-						run.Runtime->Debug().Remove(removeSource, removeLine);
-					}
-				}
-			}
-
-			if (Breakpoints.Breakpoints().empty()) {
-				ImGui::TextDisabled("no breakpoints");
-			}
-		}
-
+		DrawBreakpointList();
 		ImGui::Separator();
 
-		if (Runs.empty()) {
+		const std::vector<DebugRun> runs = BreakpointsHost().Runs();
+		if (runs.empty()) {
 			ImGui::TextDisabled("nothing is running - press Play or Run");
 			ImGui::End();
 			return;
 		}
 
-		for (WorldRun &run : Runs) {
-			if (run.Runtime == nullptr) {
-				continue;
-			}
+		for (const DebugRun &run : runs) {
+			engine::script::Debugger &debug = *run.Debug;
+			const std::vector<const DebugHit *> hits = debug.Latest(MAXIMUM_LISTED_HITS);
 
-			engine::script::Debugger &debug = run.Runtime->Debug();
-			const std::string world(studio::Label(this->Universe->NameOf(run.World)));
-
-			char header[192];
+			char header[256];
 			std::snprintf(
 				header,
 				sizeof(header),
-				"%s - %zu breakpoint%s, %zu caught###%u",
-				world.c_str(),
-				debug.Breakpoints().size(),
-				debug.Breakpoints().size() == 1 ? "" : "s",
-				debug.Hits().size(),
-				run.World.Index
+				"%s%s - %zu caught###run%llu",
+				run.World.c_str(),
+				run.Ended ? " (ended)" : "",
+				hits.size(),
+				static_cast<unsigned long long>(run.Identity)
 			);
 
 			if (!ImGui::CollapsingHeader(header, ImGuiTreeNodeFlags_DefaultOpen)) {
 				continue;
 			}
 
-			ImGui::PushID(static_cast<int>(run.World.Index));
+			ImGui::PushID(reinterpret_cast<const void *>(static_cast<uintptr_t>(run.Identity)));
 
 			// --- what this world caught ------------------------------------------
 			//
 			// The breakpoints themselves are above and belong to the editor;
 			// what is per-world is what actually fired here.
 
-			if (SelectedRuntime == run.Runtime->Identity() && SelectedHit != 0 &&
-				FindCapture(debug.Hits(), SelectedHit) == nullptr) {
+			if (SelectedRuntime == run.Identity && SelectedHit != 0 &&
+				FindCapture(hits, SelectedHit) == nullptr) {
 				SelectedRuntime = 0;
 				SelectedHit = 0;
 				SelectedFrame = 0;
 			}
-			if (debug.Hits().empty()) {
+			if (hits.empty()) {
 				ImGui::TextDisabled("nothing caught yet");
 			} else {
 				if (ImGui::SmallButton("Clear caught")) {
 					debug.ClearHits();
-					if (SelectedRuntime == run.Runtime->Identity()) {
+					if (SelectedRuntime == run.Identity) {
 						SelectedRuntime = 0;
 						SelectedHit = 0;
 						SelectedFrame = 0;
 					}
+					ImGui::PopID();
+					continue;
 				}
-
-				const std::span<const DebugHit> hits = debug.Hits();
+				ImGui::SameLine();
+				if (ImGui::SmallButton("History")) ShowBreakpointHistory = true;
 
 				// **A list beside a detail view rather than a tree of trees.**
-				// The old shape put every frame of every hit inside nested
-				// nodes, so reading one local meant opening three things and
-				// the panel was mostly disclosure triangles. A capture has two
-				// axes - which hit, and which frame of it - and two lists is
-				// what that is.
+				// A capture has two axes - which hit, and which frame of it - and
+				// two lists is what that is.
 				const float side = 220.0f * Settings.Scale;
 				ImGui::BeginChild("##hits", ImVec2(side, 180.0f * Settings.Scale), true);
 
@@ -268,23 +230,23 @@ namespace studio {
 				// it - and making them scroll there every time would be an
 				// interface arguing with its own data.
 				for (size_t index = hits.size(); index-- > 0;) {
-					const DebugHit &hit = hits[index];
+					const DebugHit &hit = *hits[index];
 
-					char label[192];
+					char label[224];
 					std::snprintf(
 						label,
 						sizeof(label),
-						"%.*s:%d###hit%llu",
+						"%.*s:%d  #%llu###hit%llu",
 						120,
 						hit.Source.c_str(),
 						hit.Line,
+						static_cast<unsigned long long>(hit.HitIndex),
 						static_cast<unsigned long long>(hit.CaptureId)
 					);
 
-					const bool chosen =
-						SelectedRuntime == run.Runtime->Identity() && SelectedHit == hit.CaptureId;
+					const bool chosen = SelectedRuntime == run.Identity && SelectedHit == hit.CaptureId;
 					if (ImGui::Selectable(label, chosen)) {
-						SelectedRuntime = run.Runtime->Identity();
+						SelectedRuntime = run.Identity;
 						SelectedHit = hit.CaptureId;
 
 						// **The innermost frame, which is where the breakpoint
@@ -297,70 +259,12 @@ namespace studio {
 
 				ImGui::SameLine();
 				ImGui::BeginChild("##frames", ImVec2(0.0f, 180.0f * Settings.Scale), true);
-
 				const DebugHit *selected =
-					SelectedRuntime == run.Runtime->Identity() ? FindCapture(hits, SelectedHit) : nullptr;
-				if (selected == nullptr) {
+					SelectedRuntime == run.Identity ? FindCapture(hits, SelectedHit) : nullptr;
+				if (selected == nullptr)
 					ImGui::TextDisabled("pick a capture");
-				} else {
-					const DebugHit &hit = *selected;
-
-					if (hit.Instance != engine::ecs::NULL_ENTITY) {
-						// Which script was running, when the runtime knew - a
-						// path alone does not say which of two instances
-						// sharing a module was the one that got here.
-						ImGui::TextDisabled("script #%llu", static_cast<unsigned long long>(hit.Instance.Id));
-					}
-
-					if (ImGui::BeginTabBar("##capture")) {
-						if (ImGui::BeginTabItem("Call Stack")) {
-							// Innermost first, which is the order a stack is
-							// read in and the order the capture walked it.
-							for (size_t at = 0; at < hit.Frames.size(); at++) {
-								const DebugFrame &frame = hit.Frames[at];
-
-								char row[224];
-								std::snprintf(
-									row,
-									sizeof(row),
-									"%zu  %s  %s:%d###frame%zu",
-									at,
-									frame.Function.empty() ? "(chunk)" : frame.Function.c_str(),
-									frame.Source.c_str(),
-									frame.Line,
-									at
-								);
-
-								if (ImGui::Selectable(row, SelectedFrame == at)) {
-									SelectedFrame = at;
-								}
-							}
-							ImGui::EndTabItem();
-						}
-
-						const DebugFrame *frame =
-							SelectedFrame < hit.Frames.size() ? &hit.Frames[SelectedFrame] : nullptr;
-
-						// **Locals and upvalues are two tabs, not one list.** A
-						// local is a value this frame made and an upvalue is one
-						// it captured from an enclosing scope - so "why did this
-						// change when nothing here touched it" is a question
-						// only the second answers, and merging them loses it.
-						if (ImGui::BeginTabItem("Locals")) {
-							DrawDebugValues(frame == nullptr ? nullptr : &frame->Locals, "no locals");
-							ImGui::EndTabItem();
-						}
-						if (ImGui::BeginTabItem("Upvalues")) {
-							DrawDebugValues(
-								frame == nullptr ? nullptr : &frame->Upvalues,
-								"nothing captured - a chunk's own frame closes over nothing in Luau"
-							);
-							ImGui::EndTabItem();
-						}
-
-						ImGui::EndTabBar();
-					}
-				}
+				else
+					DrawCapture(*selected);
 				ImGui::EndChild();
 			}
 
@@ -368,6 +272,110 @@ namespace studio {
 		}
 
 		ImGui::End();
+	}
+
+	void studio::Editor::DrawCapture(const DebugHit &hit) {
+		if (hit.Instance != engine::ecs::NULL_ENTITY) {
+			// Which script was running, when the runtime knew - a path alone does
+			// not say which of two instances sharing a module was the one that
+			// got here.
+			ImGui::TextDisabled(
+				"script #%llu  thread %u  tick %llu",
+				static_cast<unsigned long long>(hit.Instance.Id),
+				hit.Thread,
+				static_cast<unsigned long long>(hit.Tick)
+			);
+		}
+
+		if (!ImGui::BeginTabBar("##capture")) return;
+		if (ImGui::BeginTabItem("Call Stack")) {
+			// Innermost first, which is the order a stack is read in and the order
+			// the capture walked it.
+			for (size_t at = 0; at < hit.Frames.size(); at++) {
+				const DebugFrame &frame = hit.Frames[at];
+
+				char row[224];
+				std::snprintf(
+					row,
+					sizeof(row),
+					"%zu  %s  %s:%d###frame%zu",
+					at,
+					frame.Function.empty() ? "(chunk)" : frame.Function.c_str(),
+					frame.Source.c_str(),
+					frame.Line,
+					at
+				);
+
+				if (ImGui::Selectable(row, SelectedFrame == at, ImGuiSelectableFlags_AllowDoubleClick)) {
+					SelectedFrame = at;
+					if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+						RevealSource(frame.Source, frame.Line);
+				}
+			}
+			if (hit.FramesDropped > 0) ImGui::TextDisabled("%u more frames", hit.FramesDropped);
+			ImGui::EndTabItem();
+		}
+
+		const DebugFrame *frame = SelectedFrame < hit.Frames.size() ? &hit.Frames[SelectedFrame] : nullptr;
+
+		// **Locals and upvalues are two tabs, not one list.** A local is a value
+		// this frame made and an upvalue is one it captured from an enclosing
+		// scope - so "why did this change when nothing here touched it" is a
+		// question only the second answers, and merging them loses it.
+		if (ImGui::BeginTabItem("Locals")) {
+			DrawDebugValues(frame == nullptr ? nullptr : &frame->Locals, "no locals");
+			ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Upvalues")) {
+			DrawDebugValues(
+				frame == nullptr ? nullptr : &frame->Upvalues,
+				"nothing captured - a chunk's own frame closes over nothing in Luau"
+			);
+			ImGui::EndTabItem();
+		}
+		ImGui::EndTabBar();
+	}
+
+	void studio::Editor::DrawBreakpointList() {
+		engine::script::BreakpointHost &host = BreakpointsHost();
+		const Breakpoint *removed = nullptr;
+		for (const Breakpoint &point : host.List().Breakpoints()) {
+			ImGui::PushID(reinterpret_cast<const void *>(static_cast<uintptr_t>(point.Id)));
+
+			bool enabled = point.Enabled;
+			if (ImGui::Checkbox("##on", &enabled))
+				host.Enable(point.Source, point.Line, enabled, point.EndLine);
+
+			ImGui::SameLine();
+			char place[320];
+			if (point.IsSpan())
+				std::snprintf(
+					place, sizeof(place), "%s:%d-%d", point.Source.c_str(), point.Line, point.EndLine
+				);
+			else
+				std::snprintf(place, sizeof(place), "%s:%d", point.Source.c_str(), point.Line);
+			ImGui::TextUnformatted(place);
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("double-click to open the line");
+			if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+				RevealSource(point.Source, point.Line);
+
+			const uint64_t hits = host.HitsOf(point);
+			ImGui::SameLine();
+			ImGui::TextDisabled(
+				"%s · %llu hit%s",
+				DescribeAction(point).c_str(),
+				static_cast<unsigned long long>(hits),
+				hits == 1 ? "" : "s"
+			);
+
+			ImGui::SameLine();
+			if (ImGui::SmallButton("history")) ShowHistoryOf(point.Source, point.Line, point.EndLine);
+			ImGui::SameLine();
+			if (ImGui::SmallButton("x")) removed = &point;
+			ImGui::PopID();
+		}
+		if (removed != nullptr) host.Remove(removed->Source, removed->Line, removed->EndLine);
+		if (host.List().Breakpoints().empty()) ImGui::TextDisabled("no breakpoints");
 	}
 
 	void studio::Editor::DrawDebugValues(const std::vector<DebugLocal> *values, const char *empty) {
@@ -419,23 +427,14 @@ void studio::Editor::DrawCallStack() {
 		return;
 	}
 
-	if (Runs.empty()) {
-		ImGui::TextDisabled("nothing is running - press Play or Run");
-		ImGui::End();
-		return;
-	}
-
 	// Find the selected hit across all runs
 	const DebugHit *selectedHit = nullptr;
-	WorldId selectedWorld = WorldId{};
-	for (WorldRun &run : Runs) {
-		if (run.Runtime == nullptr) continue;
-		if (SelectedRuntime != run.Runtime->Identity()) continue;
-		selectedHit = FindCapture(run.Runtime->Debug().Hits(), SelectedHit);
-		if (selectedHit != nullptr) {
-			selectedWorld = run.World;
-			break;
-		}
+	std::string selectedWorld;
+	for (const engine::script::DebugRun &run : BreakpointsHost().Runs()) {
+		if (SelectedRuntime != run.Identity) continue;
+		selectedHit = FindCapture(run.Debug->Latest(MAXIMUM_LISTED_HITS), SelectedHit);
+		selectedWorld = run.World;
+		break;
 	}
 
 	if (selectedHit == nullptr) {
@@ -447,8 +446,7 @@ void studio::Editor::DrawCallStack() {
 		return;
 	}
 
-	const std::string worldLabel(studio::Label(this->Universe->NameOf(selectedWorld)));
-	ImGui::TextDisabled("world: %s", worldLabel.c_str());
+	ImGui::TextDisabled("world: %s", selectedWorld.c_str());
 
 	if (ImGui::BeginTable(
 			"##callstack",
@@ -520,123 +518,6 @@ void studio::Editor::DrawBreakpointsWatch() {
 		return;
 	}
 
-	if (Breakpoints.Breakpoints().empty() && Runs.empty()) {
-		ImGui::TextDisabled("no breakpoints set and nothing running");
-		ImGui::End();
-		return;
-	}
-
-	// Master breakpoints (editor's list)
-	if (!Breakpoints.Breakpoints().empty()) {
-		if (ImGui::CollapsingHeader("Master Breakpoints", ImGuiTreeNodeFlags_DefaultOpen)) {
-			std::string removeSource;
-			int removeLine = 0;
-
-			for (const auto &point : Breakpoints.Breakpoints()) {
-				ImGui::PushID(point.Line);
-				ImGui::PushID(point.Source.c_str());
-
-				bool enabled = point.Enabled;
-				if (ImGui::Checkbox("##master_on", &enabled)) {
-					Breakpoints.Enable(point.Source, point.Line, enabled);
-					for (WorldRun &run : Runs) {
-						if (run.Runtime != nullptr) {
-							run.Runtime->Debug().Enable(point.Source, point.Line, enabled);
-						}
-					}
-				}
-
-				ImGui::SameLine();
-				ImGui::Text("%s:%d", point.Source.c_str(), point.Line);
-
-				ImGui::SameLine();
-				ImGui::TextDisabled(
-					"%s", point.Action == engine::script::BreakAction::Stop ? "stop" : "capture"
-				);
-
-				ImGui::SameLine();
-				if (ImGui::SmallButton("Remove##master")) {
-					removeSource = point.Source;
-					removeLine = point.Line;
-				}
-
-				ImGui::PopID();
-				ImGui::PopID();
-			}
-
-			if (removeLine > 0) {
-				Breakpoints.Remove(removeSource, removeLine);
-				for (WorldRun &run : Runs) {
-					if (run.Runtime != nullptr) {
-						run.Runtime->Debug().Remove(removeSource, removeLine);
-					}
-				}
-			}
-		}
-	}
-
-	// Per-world breakpoints with hit counts
-	if (!Runs.empty()) {
-		ImGui::Separator();
-		for (size_t runIdx = 0; runIdx < Runs.size(); ++runIdx) {
-			WorldRun &run = Runs[runIdx];
-			if (run.Runtime == nullptr) continue;
-
-			engine::script::Debugger &debug = run.Runtime->Debug();
-			const std::string worldLabel(studio::Label(this->Universe->NameOf(run.World)));
-
-			if (debug.Breakpoints().empty() && debug.Hits().empty()) continue;
-
-			std::string header = worldLabel + "###world_bp_" + std::to_string(run.World.Index);
-			if (ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-				if (debug.Breakpoints().empty()) {
-					ImGui::TextDisabled("no breakpoints in this world");
-				} else {
-					std::string removeSource;
-					int removeLine = 0;
-
-					for (const auto &point : debug.Breakpoints()) {
-						ImGui::PushID(point.Line);
-						ImGui::PushID(point.Source.c_str());
-
-						bool enabled = point.Enabled;
-						if (ImGui::Checkbox("##wp_on", &enabled)) {
-							debug.Enable(point.Source, point.Line, enabled);
-						}
-
-						ImGui::SameLine();
-						ImGui::Text("%s:%d", point.Source.c_str(), point.Line);
-
-						ImGui::SameLine();
-						ImGui::TextDisabled(
-							"%s · %llu hit%s",
-							point.Action == engine::script::BreakAction::Stop ? "stop" : "capture",
-							static_cast<unsigned long long>(point.Hits),
-							point.Hits == 1 ? "" : "s"
-						);
-
-						ImGui::SameLine();
-						if (ImGui::SmallButton("Remove##wp")) {
-							removeSource = point.Source;
-							removeLine = point.Line;
-						}
-
-						ImGui::PopID();
-						ImGui::PopID();
-					}
-
-					if (removeLine > 0) {
-						debug.Remove(removeSource, removeLine);
-					}
-				}
-
-				if (!debug.Hits().empty()) {
-					ImGui::Separator();
-					ImGui::TextDisabled("%zu capture(s)", debug.Hits().size());
-				}
-			}
-		}
-	}
-
+	DrawBreakpointList();
 	ImGui::End();
 }

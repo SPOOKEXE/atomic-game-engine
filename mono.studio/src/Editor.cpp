@@ -7698,6 +7698,7 @@ namespace studio {
 		}
 
 		const WorldId replica = link.ReplicaWorld();
+		KeepHistory(replica, link.ReplicaRuntime().get());
 		RetireWorldGuiInput(replica);
 		CloseClientViewports(replica);
 		StopPlaytestPlugins(replica);
@@ -7807,6 +7808,7 @@ namespace studio {
 		const auto snapshotScripts = std::move(record->SnapshotScripts);
 		const auto snapshotTabs = std::move(record->SnapshotTabs);
 		const auto snapshotHandles = std::move(record->SnapshotHandles);
+		KeepHistory(world, record->Runtime.get());
 		record->Runtime.reset();
 
 		Runs.erase(

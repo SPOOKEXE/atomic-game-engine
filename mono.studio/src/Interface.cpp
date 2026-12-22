@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v26";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v27";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -149,6 +149,7 @@ namespace studio {
 			{"Debugger", PluginDock::Bottom},
 			{"Call Stack", PluginDock::Bottom},
 			{"Breakpoints", PluginDock::Bottom},
+			{"Breakpoint History", PluginDock::Bottom},
 		};
 
 		constexpr auto SKINNABLE = [] {
@@ -670,6 +671,7 @@ namespace studio {
 			Skinned("Debugger", [&] { DrawDebugger(); });
 			Skinned("Call Stack", [&] { DrawCallStack(); });
 			Skinned("Breakpoints", [&] { DrawBreakpointsWatch(); });
+			Skinned("Breakpoint History", [&] { DrawBreakpointHistory(); });
 		}
 
 		// After every panel, so each tab rect and script window is current.
@@ -1718,6 +1720,7 @@ namespace studio {
 			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
 			{"callStack", "Call Stack", &ShowCallStack},
 			{"breakpoints", "Breakpoints", &ShowBreakpointsWatch},
+			{"breakpointHistory", "Breakpoint History", &ShowBreakpointHistory},
 			{"rojoSync", "Sync Rojo", &ShowRojoSync},
 		};
 	}

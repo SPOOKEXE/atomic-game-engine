@@ -289,6 +289,7 @@ namespace studio {
 		toggle("Windows", "Script", "Scripting", &ShowScripting);
 		toggle("Windows", "Script", "Call Stack", &ShowCallStack);
 		toggle("Windows", "Script", "Breakpoints", &ShowBreakpointsWatch);
+		toggle("Windows", "Script", "Breakpoint History", &ShowBreakpointHistory);
 		toggle("Windows", "Script", "Debugger", &ShowDebugger);
 
 		toggle("Windows", "Render", "Render Pipeline", &ShowRenderPipeline);

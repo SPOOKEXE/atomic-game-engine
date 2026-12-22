@@ -67,10 +67,10 @@ namespace engine::script {
 	// `ReturnBoundAction`, which is what a row leaving this span usually costs.
 	//
 	// **`BreakpointService` is what is left, and it is not a debt.** Its methods
-	// read the runtime's `Debugger` and arm `lua_callbacks()->debugstep`, and
+	// read the runtime's `Debugger`, whose breakpoints patch Luau code, and
 	// `Debugger::Add` refuses a JavaScript chunk outright - so there is no
 	// JavaScript half to write, which is why its catalogue row says
-	// `ServiceLanguages::Luau` and why this span is the honest place for its four
+	// `ServiceLanguages::Luau` and why this span is the honest place for its
 	// methods. See `DEFERRED.md` D00106.
 	//
 	// A row moved from this span to `Methods` is still a row JavaScript gains in
@@ -140,7 +140,7 @@ namespace engine::script {
 		// rather than of a Luau one.
 		std::span<const ServiceMethod> Methods;
 
-		// The methods only Luau has, which is `BreakpointService`'s four.
+		// The methods only Luau has, which are `BreakpointService`'s.
 		//
 		// **A second span rather than a second surface**, so a service that is
 		// part way across is one description with a visible remainder - and so

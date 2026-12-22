@@ -1,4 +1,5 @@
 #include "LuauBindings.hpp"
+#include "LuauBreakpoints.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -42,6 +43,7 @@ namespace engine::script {
 			context.ThreadSources.erase(thread);
 			context.InvocationSources.erase(thread);
 			context.Labels.Drop(thread);
+			if (context.Breaks != nullptr) context.Breaks->ThreadDropped(thread);
 		} else {
 			context.ThreadSources.insert_or_assign(thread, ExecutionSource(parent));
 		}

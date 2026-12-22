@@ -383,6 +383,7 @@ namespace studio {
 		}
 
 		auto link = std::make_unique<PlayLink>();
+		link->SetBreakpoints(&Breakpoints);
 		link->SetComputeHost([this](std::string worldName) {
 			return Renderer.ComputeForWorld(std::move(worldName));
 		});
@@ -696,6 +697,7 @@ namespace studio {
 						(void)engine::script::ResetPlayerGui(store, landed);
 					});
 					moved = std::make_unique<PlayLink>();
+					moved->SetBreakpoints(&Breakpoints);
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();
 					}

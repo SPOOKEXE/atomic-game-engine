@@ -139,6 +139,7 @@ namespace engine::net {
 }
 
 namespace engine::script {
+	class BreakpointHost;
 	class Runtime;
 }
 
@@ -1358,16 +1359,41 @@ namespace studio {
 		// @return The breakpoint, or null when there is none.
 		const engine::script::Breakpoint *BreakpointAt(engine::core::Name path, int line) const;
 
-		// Adds a breakpoint to a line, or takes the one there away.
-		//
-		// **Writes the editor's list and every live runtime's**, in that order.
-		// The editor's is the one that survives a Stop; a runtime's is a copy it
-		// was handed when the run began, so writing only those would make a
-		// breakpoint disappear the next time somebody pressed Stop.
+		// Adds a breakpoint to a line, or takes the one there away, and says so
+		// when the script cannot carry one. See `studio::ToggleBreakpoint`.
 		//
 		// @param path The script's source path.
 		// @param line The 1-based line.
 		void ToggleBreakpoint(engine::core::Name path, int line);
+
+		// The editor's breakpoints, every live run's debugger and the ended ones
+		// still kept. Every edit goes through here, so the list that survives a
+		// Stop and the copies the runs hold stay in step.
+		//
+		// @since v0.28
+		engine::script::BreakpointHost &BreakpointsHost() const;
+
+		// Keeps what a run's debugger saw, because the run is about to end.
+		void KeepHistory(WorldId world, engine::script::Runtime *runtime);
+
+		// Opens the script a chunk name belongs to at a line. Says so when no
+		// open world holds it.
+		//
+		// @param source The chunk name, without a role suffix.
+		// @since v0.28
+		void RevealSource(const std::string &source, int line);
+
+		// What a right click on a line number offers: what its breakpoint does,
+		// the ends of a span, and its history.
+		//
+		// @since v0.28
+		void DrawGutterMenu(const std::string &source, int line);
+
+		// Opens the Breakpoint History panel on one place, or on a whole script
+		// when `line` is zero.
+		//
+		// @since v0.28
+		void ShowHistoryOf(const std::string &source, int line = 0, int endLine = 0);
 		void DrawOutput();
 
 		// Whether a line is inside the output's selected span.
@@ -3562,8 +3588,20 @@ namespace studio {
 		// Call stack watch panel - shows the stack for the selected capture.
 		void DrawCallStack();
 
-		// Breakpoints watch panel - shows all breakpoints across all worlds.
+		// Breakpoints panel - the editor's list and nothing else.
 		void DrawBreakpointsWatch();
+
+		// The editor's breakpoints, one per row, with their switches.
+		void DrawBreakpointList();
+
+		// One capture's stack and values.
+		void DrawCapture(const engine::script::DebugHit &hit);
+
+		// Every iteration of a breakpoint: its values over time, what each one
+		// cost, and where that cost went. See `BreakpointHistory.cpp`.
+		//
+		// @since v0.28
+		void DrawBreakpointHistory();
 
 		// One frame's locals or upvalues, as a two-column table.
 		//
@@ -4587,6 +4625,9 @@ namespace studio {
 		// exists precisely to hold what a run needs to be undone.
 		//
 		// @since v0.7
+		// The seam between the editor's breakpoints and whoever edits them.
+		struct BreakpointRuns;
+
 		struct WorldRun {
 			// Which scene this is the run of.
 			WorldId World;
@@ -7555,10 +7596,21 @@ namespace studio {
 		//@{
 		std::string BreakSource;
 		int BreakLine = 1;
+		int BreakEndLine = 0;
 		//@}
 
-		// Whether a new breakpoint ends the script or lets it carry on.
+		// What a new breakpoint does, and which of its hits it acts on.
+		//@{
+		bool BreakCaptures = true;
+		bool BreakProfiles = false;
 		bool BreakStops = false;
+		// The line a span was started on from the gutter, and its script.
+		std::string SpanSource;
+		int SpanLine = 0;
+		int BreakSkip = 0;
+		int BreakEvery = 1;
+		int BreakLimit = 0;
+		//@}
 
 		// The breakpoints, held here rather than on a runtime.
 		//
@@ -7626,6 +7678,8 @@ namespace studio {
 		// @since v0.20
 		bool ShowCallStack = false;
 		bool ShowBreakpointsWatch = false;
+		// @since v0.28
+		bool ShowBreakpointHistory = false;
 		//@}
 
 		// Frame times, sampled every frame so the panel has history the moment

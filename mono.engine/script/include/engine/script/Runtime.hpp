@@ -244,6 +244,7 @@ namespace engine::script {
 	};
 
 	struct NodeGraphHost;
+	class BreakpointHost;
 
 	// What bounds a script, and what a host may change about it.
 	//
@@ -1148,6 +1149,22 @@ namespace engine::script {
 			return Breakpoints;
 		}
 
+		// Ends every open measurement and hands the debugger over, so what it saw
+		// can be read after this runtime is gone. The runtime keeps an empty one
+		// and never breaks again.
+		//
+		// @since v0.28
+		virtual Debugger TakeDebugger();
+
+		// Gives `BreakpointService` here an editor's list and runs to work on,
+		// beside this runtime's own. For a plugin's runtime.
+		//
+		// @param host Borrowed, and null to take it back. Must outlive its use.
+		// @since v0.28
+		void SetBreakpointHost(BreakpointHost *host) {
+			BreakHost = host;
+		}
+
 		// Returns the typed compute endpoint bound to this VM and storage incarnation.
 		const std::shared_ptr<ComputeBridge> &ComputeEndpoint() const {
 			return Compute;
@@ -1309,6 +1326,9 @@ namespace engine::script {
 
 		// Where execution should be reported from. Read through `Debug`.
 		Debugger Breakpoints;
+
+		// The editor `BreakpointService` speaks for, or null.
+		BreakpointHost *BreakHost = nullptr;
 
 		// What `MirrorSourcePrograms` remembered, for the beat to hand back.
 		//

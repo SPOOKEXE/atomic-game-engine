@@ -61,10 +61,12 @@
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/script/Debugger.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PortalTransfer.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -671,6 +673,42 @@ TEST_CASE(
 		});
 		CHECK(editor.Universe->NameOf(world) == Name("particle-stress"));
 	}
+}
+
+TEST_CASE("a play client's own scripts reach the editor's breakpoints", "[studio][playlink][debugger]") {
+	using engine::script::BreakAction;
+	Fixture fixture;
+	fixture.Worlds.Enter(fixture.Authority, [](Store &store) {
+		REQUIRE(engine::scene::InstallServices(store) != engine::ecs::NULL_ENTITY);
+		const Entity script = engine::script::MakeScript(store, "client/probe.luau", "Probe", true);
+		const Entity first =
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedFirst")));
+		REQUIRE(store.SetParent(script, first));
+		engine::script::SourceCache sources;
+		sources.Set(Name("client/probe.luau"), "local count = 41\ncount += 1\nlocal seen = count\n");
+		store.SetResource(sources);
+		engine::script::SourceMirror mirror;
+		engine::script::MirrorSourcePrograms(store, mirror);
+	});
+
+	engine::script::Debugger list;
+	REQUIRE(list.Add("client/probe.luau", 3, BreakAction::Capture | BreakAction::Profile));
+	PlayLink link;
+	link.SetBreakpoints(&list);
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	fixture.Step(link, 32);
+
+	const auto runtime = link.ReplicaRuntime();
+	REQUIRE(runtime != nullptr);
+	const auto captures = runtime->Debug().Latest();
+	REQUIRE(captures.size() == 1);
+	CHECK(captures.front()->Source == "client/probe.luau");
+	REQUIRE_FALSE(captures.front()->Frames.front().Locals.empty());
+	CHECK(captures.front()->Frames.front().Locals.front().Value == "42");
+	// The hits are the run's. The editor's list only says where to break.
+	CHECK_FALSE(list.HasCaptures());
+	link.Stop(fixture.Worlds);
 }
 
 TEST_CASE("play client panels grow and close independently", "[studio][playlink][viewport]") {

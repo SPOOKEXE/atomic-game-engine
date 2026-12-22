@@ -22,8 +22,8 @@
 // rest are instances `scene::InstallServices` makes.
 //
 // **Every surface service is now in both languages, and the one row that is not
-// is not a binding gap.** `BreakpointService` arms `lua_callbacks`' `debugstep`
-// and switches Luau into single-step mode; `Debugger::Add` refuses a `.js`,
+// is not a binding gap.** `BreakpointService` sets breakpoints, which are
+// patched into Luau code; `Debugger::Add` refuses a `.js`,
 // `.mjs`, `.cjs`, `.ts` or `.tsx` chunk outright, so the JavaScript half would
 // answer "nothing can be armed" to everything. A JavaScript debugger is a
 // feature and not a binding - see `DEFERRED.md` D00106.
@@ -185,8 +185,8 @@ namespace engine::script {
 	// service in both languages in the same commit.
 	//
 	// **`Surface` is null for a row no neutral description can express.** One
-	// row is: `BreakpointService` arms Luau's `debugstep` callback, which is not
-	// a method, a property or a signal. `Languages` says who binds it, and the
+	// row is: `BreakpointService` patches Luau code, which is not a method, a
+	// property or a signal. `Languages` says who binds it, and the
 	// Luau adapter is the only walker that acts on such a row.
 	//
 	// @since v0.19

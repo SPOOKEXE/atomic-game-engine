@@ -20,6 +20,7 @@
 // beat time to a script would be a guess with a number's confidence. The panel
 // says so rather than letting a reader assume otherwise.
 
+#include "FlameBars.hpp"
 #include "TimelineBar.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -294,60 +295,39 @@ namespace studio {
 					if (flameTotal == 0) {
 						ImGui::TextDisabled("the current filter has no timed samples");
 					} else {
-						const float rowHeight = std::max(engine::ui::Scaled(16.0f), 1.0f);
-						const float graphWidth = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
-						const ImVec2 origin = ImGui::GetCursorScreenPos();
-						ImDrawList *draw = ImGui::GetWindowDrawList();
-						const ScriptProfileNode *hovered = nullptr;
-						uint32_t rows = 1;
-
-						std::function<void(size_t, float, float, uint32_t)> drawFlame;
-						drawFlame = [&](size_t index, float left, float width, uint32_t depth) {
+						std::vector<FlameBar> bars;
+						std::function<void(size_t, float, float, uint32_t)> layFlame;
+						layFlame = [&](size_t index, float left, float width, uint32_t depth) {
 							if (visibleNanoseconds[index] == 0) {
 								return;
 							}
-							const ScriptProfileNode &node = nodes[index];
-							rows = std::max(rows, depth + 1);
-							const ImVec2 upper(left, origin.y + static_cast<float>(depth) * rowHeight);
-							const ImVec2 lower(left + width, upper.y + rowHeight);
-							draw->AddRectFilled(upper, lower, engine::ui::AccentColour());
-							if (ImGui::IsMouseHoveringRect(upper, lower)) {
-								hovered = &node;
-								draw->AddRect(upper, lower, engine::ui::BrightColour());
-							}
-							if (width > engine::ui::Scaled(42.0f)) {
-								const std::string_view label =
-									node.Function.empty() ? node.Source : std::string_view(node.Function);
-								draw->PushClipRect(upper, lower, true);
-								draw->AddText(
-									ImVec2(
-										upper.x + engine::ui::Scaled(3.0f), upper.y + engine::ui::Scaled(1.0f)
-									),
-									IM_COL32(0, 0, 0, 255),
-									label.data(),
-									label.data() + label.size()
-								);
-								draw->PopClipRect();
-							}
-
+							bars.push_back({static_cast<uint32_t>(index), depth, left, width});
 							float childLeft = left;
 							for (const size_t child : children[index]) {
 								const float childWidth = width *
 														 static_cast<float>(visibleNanoseconds[child]) /
 														 static_cast<float>(visibleNanoseconds[index]);
-								drawFlame(child, childLeft, childWidth, depth + 1);
+								layFlame(child, childLeft, childWidth, depth + 1);
 								childLeft += childWidth;
 							}
 						};
 
-						float left = origin.x;
+						float left = 0.0f;
 						for (const size_t root : roots) {
-							const float width = graphWidth * static_cast<float>(visibleNanoseconds[root]) /
-												static_cast<float>(flameTotal);
-							drawFlame(root, left, width, 0);
+							const float width =
+								static_cast<float>(visibleNanoseconds[root]) / static_cast<float>(flameTotal);
+							layFlame(root, left, width, 0);
 							left += width;
 						}
-						ImGui::Dummy(ImVec2(graphWidth, static_cast<float>(rows) * rowHeight));
+						const FlameBar *bar = DrawFlameBars(
+							bars,
+							[&](uint32_t node) {
+								return nodes[node].Function.empty() ? std::string_view(nodes[node].Source)
+																	: std::string_view(nodes[node].Function);
+							},
+							[](uint32_t) { return engine::ui::AccentColour(); }
+						);
+						const ScriptProfileNode *hovered = bar != nullptr ? &nodes[bar->Node] : nullptr;
 						if (hovered != nullptr) {
 							ImGui::BeginTooltip();
 							ImGui::TextUnformatted(hovered->Function.c_str());

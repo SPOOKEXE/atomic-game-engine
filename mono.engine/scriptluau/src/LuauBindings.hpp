@@ -72,6 +72,7 @@
 namespace engine::script {
 	class DataScriptPackageContext;
 	struct RaycastParams;
+	class LuauBreakpoints;
 
 	// Everything one Luau runtime needs, hung off the state rather than a
 	// static.
@@ -225,6 +226,15 @@ namespace engine::script {
 		// while the world runs, and a copy taken at construction would be a
 		// second answer to what is armed.
 		Debugger *Breakpoints = nullptr;
+
+		// The editor `BreakpointService` also works on, read on each call.
+		BreakpointHost *const *BreakHost = nullptr;
+
+		// The breakpoints placed in this VM's code, made with the first one.
+		std::unique_ptr<LuauBreakpoints> Breaks;
+
+		// Whether an iteration is being measured, so a binding reports its call.
+		bool Measuring = false;
 
 		// one registry value per module and execution side. a combined host must
 		// keep client factories separate from callbacks compiled for the server.
@@ -1249,9 +1259,9 @@ namespace engine::script {
 	// Installs `BreakpointService`, when this runtime is a studio's.
 	//
 	// **Absent outside a studio**, so `game:GetService("BreakpointService")`
-	// fails the way it does for any service this engine does not provide. Arming
-	// a breakpoint switches Luau's step mode on and costs the whole runtime its
-	// speed, which a shipped server has no business letting a game script do.
+	// fails the way it does for any service this engine does not provide. A
+	// capture copies every local it finds, which a shipped server has no
+	// business letting a game script do to another one.
 	//
 	// @param state The VM.
 	// @since v0.12

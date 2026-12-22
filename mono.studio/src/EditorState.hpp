@@ -48,9 +48,12 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/script/BreakHistory.hpp>
+#include <engine/script/BreakpointHost.hpp>
 
 #include <atomic>
 #include <client/Videos.hpp>
+#include <studio/BreakpointView.hpp>
 #include <studio/Editor.hpp>
 #include <unordered_map>
 #include <vector>
@@ -146,6 +149,53 @@ namespace studio {
 
 	// What the name typed in the Render Pipeline panel's dialog is for.
 	enum class RenderPipelineNaming : uint8_t { None, NewProfile, SaveAs, MakeSubsystem };
+
+	// What the Breakpoint History panel shows. The identities are the records'
+	// own, so a choice holds while the rings turn over.
+	struct BreakpointHistoryView {
+		std::string Filter;
+		// `DebugRun::Identity`, and the place chosen in it.
+		uint64_t Run = 0;
+		std::string Source;
+		int Line = 0;
+		int EndLine = 0;
+		// Captures: the one shown, and the one it is compared with.
+		uint64_t Picked = 0;
+		uint64_t Compared = 0;
+		// `ProfiledIteration::Index` of the one whose flame graph is shown. Zero
+		// is every iteration together.
+		uint64_t Iteration = 0;
+		FlameValue Value = FlameValue::Time;
+		// Set to bring the panel to the front.
+		bool Focus = false;
+
+		// The table of the chosen history, rebuilt when a capture comes or goes.
+		//@{
+		engine::script::HistoryTable Table;
+		std::vector<std::vector<float>> Series;
+		uint64_t TableFirst = 0;
+		uint64_t TableLast = 0;
+		//@}
+
+		// What a save dialog is about to write.
+		//@{
+		std::string SavePath;
+		std::string SaveText;
+		bool AskSave = false;
+		//@}
+	};
+
+	// The editor's list, the live runs and the ended ones, as one host.
+	struct Editor::BreakpointRuns final : engine::script::BreakpointHost {
+		explicit BreakpointRuns(Editor &owner) : Owner(owner) {}
+
+		using BreakpointHost::List;
+		engine::script::Debugger &List() override;
+		std::vector<engine::script::DebugRun> Runs() const override;
+
+		Editor &Owner;
+		EndedRuns Ended;
+	};
 
 	struct EditorState {
 		engine::render::Renderer Renderer;
@@ -246,6 +296,9 @@ namespace studio {
 		RenderPipelineNaming RenderPipelineNamed = RenderPipelineNaming::None;
 		// Whether the open name dialog has a refusal to show.
 		bool RenderPipelineNameRefused = false;
+		// Made on first use, because it speaks for the editor that owns this.
+		std::unique_ptr<Editor::BreakpointRuns> BreakRuns;
+		BreakpointHistoryView BreakHistory;
 		// What the Properties panel offers an effect component.
 		render_pipeline::EffectNodeCache RenderEffects;
 	};

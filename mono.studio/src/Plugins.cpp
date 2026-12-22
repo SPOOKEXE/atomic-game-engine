@@ -1791,7 +1791,10 @@ namespace studio {
 			StartPlugins(
 				runtimeSet->Scripts,
 				store,
-				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
+				[this, &store](LoadedPlugin &plugin) {
+					plugin.Vm->SetBreakpointHost(&BreakpointsHost());
+					return MakePluginSurface(*this, plugin, store);
+				},
 				target,
 				world,
 				&runtimeSet->Bindings,
@@ -1981,7 +1984,10 @@ namespace studio {
 			StartPlugins(
 				ScriptPlugins,
 				store,
-				[this, &store](LoadedPlugin &plugin) { return MakePluginSurface(*this, plugin, store); },
+				[this, &store](LoadedPlugin &plugin) {
+					plugin.Vm->SetBreakpointHost(&BreakpointsHost());
+					return MakePluginSurface(*this, plugin, store);
+				},
 				PluginRunTarget::Studio,
 				Active,
 				&StudioPluginBindings,

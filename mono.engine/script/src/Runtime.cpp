@@ -65,6 +65,10 @@ namespace engine::script {
 		  VideoEventCursor(gui::FirstVideoEvent(store)), SoundEventCursor(scene::FirstSoundEvent(store)),
 		  TagChangeCursor(scene::FirstTagChange(store)), MaskChangeCursor(scene::FirstMaskChange(store)) {}
 
+	Debugger Runtime::TakeDebugger() {
+		return std::exchange(Breakpoints, Debugger{});
+	}
+
 	Runtime::~Runtime() {
 		if (Compute) Compute->Detach();
 		if (Procedural) Procedural->Detach();
