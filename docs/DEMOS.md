@@ -28,6 +28,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `ShaderGallery` | The 35 looks the engine ships, such as `engine.Burn` and `engine.Grass`, each on a named ball in a hall you walk: name one in `Material.Shader`, then set its values with `SetMaterialParameter`. |
 | `ImageComposer` | One picture out of 773 Image Composer nodes in eight chained graphs, every node kind used: a lensed black hole, a fractal galaxy, and a ringed planet that turns in three minutes inside an asteroid belt that takes twelve. Click a graph in the list to see its nodes; `Speed` on `Workspace.ImageComposer` runs the clock faster. |
 | `SecurityCameras` | Screens that show what cameras made by a script see, each with its own shader: one at 15 pictures a second, one at two, one a photo taken by `Render()`. |
+| `SurfaceMasks` | A hill painted red as "Vegetation" by a script, with a clearing erased at the top and a marker on every place `MaskService` scatters over the paint. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
 | `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
 | `RenderGraphStation` | One subgraph shared by two effects: a tight halo and a wide, hue-turned one round five lamps, both `station.halo` with other parameters. Run it with `--render-pipeline` and `RenderGraphStation.pipeline`, which is a set. |
