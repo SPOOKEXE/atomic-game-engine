@@ -110,6 +110,15 @@ namespace engine::net {
 		// the framing it carries.
 		static constexpr size_t MAXIMUM_DATAGRAM_BYTES = Packet::HEADER_BYTES + Packet::MAXIMUM_PAYLOAD_BYTES;
 
+		// How many datagrams one poll takes off a socket before the tick goes on.
+		//
+		// **A drain that runs until the socket is empty is ended by whoever is
+		// sending.** A flood that arrives faster than it is refused would hold
+		// the tick for as long as it lasts, which turns lost packets into a
+		// stopped server. More than a receive queue holds, so an ordinary poll
+		// never reaches it.
+		static constexpr size_t MAXIMUM_DATAGRAMS_PER_POLL = 4096;
+
 		virtual ~Transport() = default;
 
 		// What a receive produced.

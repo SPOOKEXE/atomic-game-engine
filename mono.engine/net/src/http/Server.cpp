@@ -49,6 +49,12 @@ namespace engine::net::http {
 			bool CloseWhenDrained = false;
 
 			uint32_t Quiet = 0;
+
+			// How much of the inbox was already read as an unfinished request.
+			//
+			// Reading it again before more arrives gives the same answer, and a
+			// peer that stops one byte short of the end chooses how often.
+			size_t Unfinished = 0;
 		};
 
 		class TcpServer final : public Server {
@@ -252,7 +258,8 @@ namespace engine::net::http {
 				if (connection.Sent < connection.Outbox.size() || connection.Inbox.empty()) {
 					return true;
 				}
-				if (dispatched >= Limits.DispatchPerPump) {
+				if (dispatched >= Limits.DispatchPerPump ||
+					connection.Inbox.size() == connection.Unfinished) {
 					return true;
 				}
 
@@ -261,8 +268,10 @@ namespace engine::net::http {
 				const ParseResult parsed = ParseRequest(connection.Inbox, Limits.Limits, request, consumed);
 
 				if (parsed == ParseResult::Incomplete) {
+					connection.Unfinished = connection.Inbox.size();
 					return true;
 				}
+				connection.Unfinished = 0;
 				if (parsed != ParseResult::Ok) {
 					// Report the parse error, then close because framing cannot resume.
 					Response refusal;

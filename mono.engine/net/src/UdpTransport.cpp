@@ -36,7 +36,12 @@ namespace engine::net {
 		// How many datagram-level errors to step over in one Receive before
 		// giving up until the next call. Bounded rather than a `while (true)`,
 		// so a socket that fails every read cannot hold the tick.
-		constexpr int MAXIMUM_DROPS = 8;
+		//
+		// **More than a receive queue holds, because giving up reads as an empty
+		// socket.** At eight, a stranger sending eight oversized datagrams a tick
+		// ended every caller's drain there, and everybody else's traffic waited
+		// behind them.
+		constexpr int MAXIMUM_DROPS = 1024;
 
 		Endpoint FromAsio(const asio::ip::udp::endpoint &source) {
 			const asio::ip::address address = source.address();
