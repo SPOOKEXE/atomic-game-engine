@@ -55,6 +55,10 @@ TEST_CASE("a dissolve graph compiles to a surface with its declarations", "[scen
 
 TEST_CASE("a graph names the line of what is wrong with it", "[scene][material]") {
 	CHECK(ErrorOf("node a = add uv normal\n").starts_with("1: "));
+	// Noise takes flat coordinates or a place in space.
+	CHECK(ErrorOf("node a = noise uv 4\nnode b = noise position 4\n").empty());
+	CHECK_FALSE(ErrorOf("node a = noise tint 4\n").empty());
+	CHECK_FALSE(ErrorOf("node a = noise position uv\n").empty());
 	CHECK(ErrorOf("node a = add uv normal\n").find("vec3") != std::string::npos);
 	CHECK(ErrorOf("\nnode a = mul missing 2\n").starts_with("2: nothing called 'missing'"));
 	CHECK_FALSE(ErrorOf("node a = uv.xyz\n").empty());

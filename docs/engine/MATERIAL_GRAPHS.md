@@ -46,6 +46,11 @@ Types are `float`, `vec2`, `vec3` and `vec4`. A `float` fits where a vector is n
 `uv`, `meshuv`, `normal`, `position`, `view`, `time`, `tint` and `attribute0` to `attribute3`. `#`
 starts a comment. The comment `#@ x y` at the end of a statement is its place on the canvas.
 
+`noise uv 9` follows the mesh's texture coordinates. The pattern breaks where those start again: down
+one line of a ball, and at each edge of a box. `noise position 6` fills the world instead and has no
+seams, with the scale in cells for each unit. It stays in place when the object moves, so use `uv` for
+an object that travels.
+
 ## Use one graph for many materials
 
 Set `Material.Shader` to the graph's name. Each `Material` that does so is an instance of the graph:

@@ -440,8 +440,8 @@ base default
 function float Band float x float at float width    #@ 0 0
 node inner = smoothstep at (add at width) x    #@ 200 0; 200 90
 return sub 1 inner    #@ 400 0
-node grain = noise uv 9    #@ 200 0
-node fine = noise uv 34    #@ 200 110
+node grain = noise position 6    #@ 200 0
+node fine = noise position 22    #@ 200 110
 node field = mix grain fine 0.3    #@ 400 0
 node rim = call Band field amount 0.07    #@ 600 110
 output Albedo = mix base.Albedo edge rim    #@ 820 0

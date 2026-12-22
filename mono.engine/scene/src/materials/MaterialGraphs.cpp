@@ -528,11 +528,13 @@ namespace engine::scene {
 					return Value{*list(0), width};
 				}
 				case GraphRule::Noise: {
-					const auto uv = To(values[0], 2, "noise's coordinates");
-					if (!uv) return std::nullopt;
-					if (values[1].Type != 1) return Fail("noise takes vec2 coordinates and a float scale");
+					// A vec3, such as `position`, picks the noise that fills space and has no seams.
+					const auto at = To(values[0], values[0].Type == 3 ? 3 : 2, "noise's coordinates");
+					if (!at) return std::nullopt;
+					if (values[1].Type != 1)
+						return Fail("noise takes vec2 or vec3 coordinates and a float scale");
 					NoiseUsed = true;
-					return Value{"EngineGraphNoise(" + *uv + " * " + values[1].Code + ")", 1};
+					return Value{"EngineGraphNoise(" + *at + " * " + values[1].Code + ")", 1};
 				}
 				case GraphRule::NormalMap:
 					if (values[0].Type != 3) return Fail("normalmap takes a vec3 in 0 to 1");
@@ -742,6 +744,26 @@ float EngineGraphNoise(vec2 p) {
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(EngineGraphHash(cell), EngineGraphHash(cell + ivec2(1, 0)), u.x),
 			   mix(EngineGraphHash(cell + ivec2(0, 1)), EngineGraphHash(cell + ivec2(1, 1)), u.x), u.y);
+}
+float EngineGraphHash(ivec3 p) {
+	uvec3 v = uvec3(p) * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> 16u;
+	v.x += v.y * v.z;
+	return float(v.x >> 8u) / 16777215.0;
+}
+float EngineGraphNoise(vec3 p) {
+	vec3 base = floor(p), f = p - base;
+	ivec3 cell = ivec3(base);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	vec4 low = vec4(EngineGraphHash(cell), EngineGraphHash(cell + ivec3(1, 0, 0)),
+					EngineGraphHash(cell + ivec3(0, 1, 0)), EngineGraphHash(cell + ivec3(1, 1, 0)));
+	vec4 high = vec4(EngineGraphHash(cell + ivec3(0, 0, 1)), EngineGraphHash(cell + ivec3(1, 0, 1)),
+					 EngineGraphHash(cell + ivec3(0, 1, 1)), EngineGraphHash(cell + ivec3(1, 1, 1)));
+	vec4 near = mix(low, high, u.z);
+	return mix(mix(near.x, near.y, u.x), mix(near.z, near.w, u.x), u.y);
 }
 #endif
 )";
