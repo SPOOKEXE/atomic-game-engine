@@ -98,7 +98,7 @@ namespace engine::core {
 			const TagParts parts = Split(locale);
 			if (!parts.Region.empty() && parts.Language.size() + parts.Region.size() < 12) {
 				std::array<char, 12> key{};
-				char *end = std::copy(parts.Language.begin(), parts.Language.end(), key.begin());
+				char *end = std::copy(parts.Language.begin(), parts.Language.end(), key.data());
 				*end++ = '-';
 				end = std::copy(parts.Region.begin(), parts.Region.end(), end);
 				if (const FormatRow *row =

@@ -656,7 +656,8 @@ namespace engine::scene {
 				int32_t,
 				[](const Region &row) { return static_cast<int32_t>(row.Number); },
 				[](Region &row, const int32_t &value) {
-					if (value < 0 || value > static_cast<int32_t>(world::cell_limits::REGION_NUMBER))
+					// Written with only `<`: GCC 13 ends this template argument list at a `>`.
+					if (value < 0 || static_cast<int32_t>(world::cell_limits::REGION_NUMBER) < value)
 						return false;
 					row.Number = static_cast<uint32_t>(value);
 					return true;
