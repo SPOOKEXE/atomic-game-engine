@@ -1586,3 +1586,54 @@ TEST_CASE("serial chatty oracle preserves cumulative ticks across captures", "[w
 		CHECK(actual.PayloadBytes == 0);
 	}
 }
+
+TEST_CASE("a world cannot fill the stores or the topic table without end", "[world][bus]") {
+	UniverseSettings settings;
+	settings.BusBudgetPerTick = 6000;
+	Universe universe(settings);
+	const WorldId world = universe.Create(Named("filler"));
+	const std::vector<std::byte> block(48u << 20);
+
+	// Queued entries and values share the one cap. The sixth block does not fit.
+	const auto statuses = [&](auto post) {
+		universe.Enter(world, [&](Store &store) {
+			Postbox box(store);
+			post(box);
+		});
+		universe.Tick(1.0f / 60.0f);
+		std::vector<BusStatus> found;
+		for (const Delivery &delivery : Received(universe, world))
+			found.push_back(delivery.Status);
+		return found;
+	};
+	const auto ok = BusStatus::Ok, full = BusStatus::Overflow;
+	CHECK(statuses([&](Postbox &box) {
+			  box.Set(BusKind::MemoryStore, "value", block);
+			  for (int i = 0; i < 5; ++i)
+				  box.Push("queue", block);
+		  }) == std::vector{ok, ok, ok, ok, ok, full});
+	// A pop gives its room back.
+	CHECK(statuses([&](Postbox &box) {
+			  box.Pop("queue");
+			  box.Push("queue", block);
+			  box.Push("queue", block);
+		  }) == std::vector{ok, ok, full});
+	// A nameless key would make the store's image unwritable.
+	CHECK(statuses([&](Postbox &box) {
+			  box.Set(BusKind::DataStore, "", block);
+		  }) == std::vector{BusStatus::Unsupported});
+	CHECK(universe.SharedStoreEntries(BusKind::DataStore).empty());
+
+	(void)statuses([&](Postbox &box) {
+		for (int i = 0; i < 4097; ++i)
+			CHECK(box.Subscribe("topic" + std::to_string(i)));
+	});
+	CHECK(universe.SubscriberCount(Name("topic4095")) == 1);
+	CHECK(universe.SubscriberCount(Name("topic4096")) == 0);
+	(void)statuses([&](Postbox &box) {
+		box.Unsubscribe("topic0");
+		box.Subscribe("topic4096");
+	});
+	CHECK(universe.SubscriberCount(Name("topic0")) == 0);
+	CHECK(universe.SubscriberCount(Name("topic4096")) == 1);
+}

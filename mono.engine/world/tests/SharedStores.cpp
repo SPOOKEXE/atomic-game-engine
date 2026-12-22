@@ -1,5 +1,6 @@
 #include <engine/core/Name.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/SharedStoreFile.hpp>
 #include <engine/world/SharedStores.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -81,4 +82,33 @@ TEST_CASE("shared store replacement preserves versions and refuses partial input
 	invalid[1].Key = invalid[0].Key;
 	CHECK(universe.ReplaceSharedStoreEntries(BusKind::DataStore, invalid) == BusStatus::Unsupported);
 	CHECK(universe.SharedStoreEntries(BusKind::DataStore) == replacement);
+}
+
+TEST_CASE("a store is full at what its image can hold, and stays savable", "[world][shared-stores]") {
+	Universe universe;
+	const std::vector<std::byte> quarter(64u << 20);
+	for (const char *key : {"a", "b", "c"})
+		REQUIRE(universe.SetSharedStoreValue(BusKind::DataStore, Name(key), quarter) == BusStatus::Ok);
+
+	// The fourth would leave no room for the framing, so nothing of it lands.
+	CHECK(universe.SetSharedStoreValue(BusKind::DataStore, Name("d"), quarter) == BusStatus::Overflow);
+	CHECK(universe.Peek(BusKind::DataStore, Name("d"), nullptr) == BusStatus::NotFound);
+	// The other store has a cap of its own, and rewriting a value takes no room.
+	CHECK(universe.SetSharedStoreValue(BusKind::MemoryStore, Name("d"), quarter) == BusStatus::Ok);
+	CHECK(universe.SetSharedStoreValue(BusKind::DataStore, Name("a"), quarter) == BusStatus::Ok);
+
+	std::vector<std::byte> image;
+	std::string error;
+	CHECK(
+		engine::world::EncodeSharedStoreImage(
+			BusKind::DataStore, universe.SharedStoreEntries(BusKind::DataStore), image, error
+		) == engine::world::SharedStoreFileStatus::Ok
+	);
+
+	// Removing gives the room back, and a replacement is counted from new.
+	CHECK(universe.RemoveSharedStoreValue(BusKind::DataStore, Name("a")) == BusStatus::Ok);
+	CHECK(universe.SetSharedStoreValue(BusKind::DataStore, Name("d"), quarter) == BusStatus::Ok);
+	CHECK(universe.SetSharedStoreValue(BusKind::DataStore, Name("e"), quarter) == BusStatus::Overflow);
+	REQUIRE(universe.ReplaceSharedStoreEntries(BusKind::DataStore, {}) == BusStatus::Ok);
+	CHECK(universe.SetSharedStoreValue(BusKind::DataStore, Name("e"), quarter) == BusStatus::Ok);
 }
