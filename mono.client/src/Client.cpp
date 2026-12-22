@@ -1944,6 +1944,8 @@ namespace client {
 		// process hangs having already run, reported and returned 0.
 		Interface.Shutdown();
 		Interface.SetFontPackage({});
+		DoorwayPackets.clear();
+		DoorwayImages.Clear(Renderer);
 		if (PresentationLink && PortalImages) {
 			PortalImages->Clear();
 			(void)PresentationLink->PublishPresentationDirectory(Universe_->LocalPresentationDirectory());
@@ -5519,6 +5521,7 @@ namespace client {
 			});
 		}
 		PortalDrawing = nullptr;
+		PortalPresented.clear();
 		// Delegated producers answer requested cameras and own no viewer endpoints.
 		if (!namedCaptureBound && !PresentationLink &&
 			PreparePortalEye(view, presentationWorld, targetWidth, targetHeight, true, true, true)) {
@@ -5576,6 +5579,16 @@ namespace client {
 			Renderer.SetSurfaceLimit(visualSurfaceLimit);
 		}
 		if (namedCaptureBound) spatialSignature = namedCaptureCamera->Compiled.Signature();
+		// A retained frame shows the pictures it was drawn with.
+		if (!PresentationLink && !renderOnlyPending) {
+			DrawDoorways(
+				view,
+				observedEye ? Universe_->Find(view.WorldName) : presentationWorld,
+				targetWidth,
+				targetHeight
+			);
+			Renderer.SetAnimationTime(visualSeconds);
+		}
 
 		const uint64_t viewportSignature =
 			engine::render::ViewportPresentationSignature(targetWidth, targetHeight);

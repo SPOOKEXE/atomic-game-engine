@@ -32,6 +32,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/render/portal/DoorwayPictures.hpp>
 #include <engine/render/portal/PortalDraws.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
@@ -489,9 +490,24 @@ namespace client {
 	) {
 		ENGINE_PROFILE_CAT("product.portal images", engine::core::ProfileCategory::Portals);
 		std::vector<engine::scene::WormholeRoute> wormholes;
+		std::vector<WorldIdentity> worlds;
 		if (wormholeFaces != nullptr) {
+			SurveyWorlds(universe, worlds);
 			universe.Enter(world, [&](engine::ecs::Store &store) {
 				engine::scene::GatherWormholeRoutes(store, wormholes);
+				std::array<engine::scene::WormholeState, engine::scene::MAX_SCENE_WORMHOLES> pairs;
+				const size_t count = engine::scene::ResolveWormholes(store, pairs);
+				// A doorway to a world held here shows a picture drawn here.
+				std::erase_if(wormholes, [&](const engine::scene::WormholeRoute &route) {
+					const auto pair =
+						std::find_if(pairs.begin(), pairs.begin() + count, [&](const auto &found) {
+							return found.EntityA == route.StandIn.Id || found.EntityB == route.StandIn.Id;
+						});
+					if (pair == pairs.begin() + count || !engine::render::TakesDoorwayPicture(*pair))
+						return false;
+					const auto far = ResolveDestinationWorld(worlds, world, route.DestinationWorld);
+					return far.IsValid() && !universe.IsRemote(far);
+				});
 			});
 			wormholeFaces->clear();
 		}
@@ -500,8 +516,6 @@ namespace client {
 			return;
 		}
 		std::vector<engine::render::PortalImageDemand> demands;
-		std::vector<WorldIdentity> worlds;
-		SurveyWorlds(universe, worlds);
 		const auto admitted = std::find_if(worlds.begin(), worlds.end(), [&](const auto &candidate) {
 			return candidate.Id == selection.AdmittedDestination && candidate.Id != world &&
 				   candidate.IsReplica && candidate.Ready && candidate.Authored.IsValid();

@@ -126,3 +126,7 @@ needs it too. These stay out of a replica:
 `ResolveDestinationWorld` prefers a local replica of the far world (approach copy, successor, or the room just left)
 over a remote endpoint's image. Keep the retained copy while the eye's world still has a mouth back into it. Only the
 first contact, before any state or all six cube faces have landed, may be empty.
+
+A flat doorway to a world held here takes no cube faces: `ClientDoorways.cpp` draws its picture, and those of the
+doors inside it, before the displayed view. Present each copy once a frame (`PortalPresented`), or its particles step
+twice.

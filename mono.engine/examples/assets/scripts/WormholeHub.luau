@@ -237,7 +237,7 @@ local function gate(to: number)
 	-- Pillars clear the opening by 0.2 so the mouth's own frame band is free.
 	for _, side in { -1, 1 } do
 		piece(`Pillar{side}`, Vector3.new(1, 8.2, 1.2), Vector3.new(side * (DOOR.X + 0.7), 4.1, 0), PALETTE.Trim)
-		local strip = piece(`Strip{side}`, Vector3.new(0.3, 7.2, 1.3), Vector3.new(side * (DOOR.X + 0.35), 3.6, 0), destination.Tone)
+		local strip = piece(`Strip{side}`, Vector3.new(0.3, 7.2, 1.3), Vector3.new(side * (DOOR.X + 0.34), 3.6, 0), destination.Tone)
 		glow(strip, destination.Tone, 2.5)
 		strip.CanCollide = false
 	end
@@ -258,8 +258,8 @@ local function gate(to: number)
 	mouth.CFrame = frame
 	mouth.Shape = Enum.WormholeShape.Box
 	mouth.Size = DOOR
-	mouth.Depth = 0.25
-	mouth.Softness = 0.08
+	mouth.Depth = 0.001
+	mouth.Softness = 0.001
 	mouth.DestinationWorld = nameOf(to)
 	mouth.Destination = standIn
 	mouth.Parent = folder

@@ -41,6 +41,7 @@
 #include <engine/render/interface/SpatialInputQueue.hpp>
 #include <engine/render/interface/ViewportFrames.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
+#include <engine/render/portal/DoorwayPictures.hpp>
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
 #include <engine/render/presentation/RenderCameras.hpp>
@@ -491,6 +492,13 @@ namespace client {
 		// local replica of it when there is one, else its remote endpoint.
 		engine::world::WorldId PortalEyeProducer(engine::core::Name destination, double nowSeconds);
 		struct PortalWorldView;
+		// Copies a presented world's content and camera-independent layers.
+		bool CollectPortalWorld(PortalWorldView &packet, engine::world::WorldId world);
+		// Draws what the doorways of `eyeWorld` lead to from the copies held here,
+		// and gives `view`, that world's eye, their pictures.
+		void DrawDoorways(
+			engine::render::View &view, engine::world::WorldId eyeWorld, uint32_t width, uint32_t height
+		);
 		bool PreparePortalWorldView(
 			PortalWorldView &packet,
 			engine::world::WorldId world,
@@ -1093,6 +1101,12 @@ namespace client {
 		};
 		// One former body world, retained while the eye world still has a mouth into it.
 		std::unique_ptr<PortalObservation> PortalPrevious;
+		// Pictures of the worlds behind flat doorways, and the packets they are
+		// drawn from, by world index.
+		engine::render::DoorwayPictures DoorwayImages;
+		std::unordered_map<uint32_t, std::unique_ptr<PortalWorldView>> DoorwayPackets;
+		// Copies this display frame has already presented.
+		std::vector<engine::world::WorldId> PortalPresented;
 		// Borrows the selected packet for this draw; cleared when its session retires.
 		PortalWorldView *PortalDrawing = nullptr;
 

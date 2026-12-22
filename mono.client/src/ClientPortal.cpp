@@ -117,6 +117,52 @@ namespace client {
 		}
 	}
 
+	bool Client::CollectPortalWorld(PortalWorldView &packet, engine::world::WorldId world) {
+		using namespace engine;
+		if (!packet.InterfaceReady) {
+			const auto backend = Renderer.Backend();
+			if (!backend.Device) return false;
+			packet.InterfaceReady = packet.Interface.Initialise(backend.Device, backend.ColourFormat);
+			if (!packet.InterfaceReady) return false;
+			packet.Interface.SetImageSource([this, captured = &packet, world](const core::Name &name) {
+				const auto owner = Universe_->NameOf(world);
+				render::InterfaceImage image;
+				image.Texture = Renderer.TextureHandle(name, owner);
+				image.SampledSRGB = Renderer.TextureSamplesSRGB(name, owner);
+				image.Cell = Renderer.TextureCell(name, captured->Frame.Seconds, owner);
+				Renderer.TextureSize(name, image.Width, image.Height, owner);
+				return image;
+			});
+		}
+		bool editableImagesChanged = false;
+		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
+			const auto owner = Universe_->NameOf(world);
+			const auto images =
+				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
+			editableImagesChanged = images > 0;
+			const auto meshes = Settings.EnableEditableMeshes
+									? EditableMeshes.Refresh(store, Renderer, owner)
+									: EditableMeshes.RefreshLods(store, Renderer, owner);
+			const bool shaders = render::PrepareWorldShaders(
+				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
+			);
+			const bool videos = UploadVideos(world, owner);
+			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || videos || VisualResourcesChanged;
+			render::SyncSurfaceWetness(Renderer, store, owner);
+			render::CollectWorldView(store, owner, packet.Frame);
+		});
+		if (entered != world::WorldStatus::Ok) return false;
+		if (editableImagesChanged) {
+			if (PortalPrevious && PortalPrevious->World == world && PortalPrevious->Content)
+				RefreshImageGraphs(*PortalPrevious->Content, std::span(&world, 1));
+			if (PortalNext && PortalNext->World == world && PortalNext->Content)
+				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
+			if (PortalApproach && PortalApproach->World == world && PortalApproach->Content)
+				RefreshImageGraphs(*PortalApproach->Content, std::span(&world, 1));
+		}
+		return true;
+	}
+
 	bool Client::PreparePortalWorldView(
 		PortalWorldView &packet,
 		engine::world::WorldId world,
@@ -146,44 +192,14 @@ namespace client {
 				if (!applied) return false;
 			}
 		}
-		if (!packet.InterfaceReady) {
-			const auto backend = Renderer.Backend();
-			if (!backend.Device) return false;
-			packet.InterfaceReady = packet.Interface.Initialise(backend.Device, backend.ColourFormat);
-			if (!packet.InterfaceReady) return false;
-			packet.Interface.SetImageSource([this, captured = &packet, world](const core::Name &name) {
-				const auto owner = Universe_->NameOf(world);
-				render::InterfaceImage image;
-				image.Texture = Renderer.TextureHandle(name, owner);
-				image.SampledSRGB = Renderer.TextureSamplesSRGB(name, owner);
-				image.Cell = Renderer.TextureCell(name, captured->Frame.Seconds, owner);
-				Renderer.TextureSize(name, image.Width, image.Height, owner);
-				return image;
-			});
-		}
 		if (Universe_->Present(world, ParticleDeltaSeconds, Universe_->AlphaOf(world)) !=
 			world::WorldStatus::Ok)
 			return false;
+		PortalPresented.push_back(world);
+		if (!CollectPortalWorld(packet, world)) return false;
 		const core::Vector2 extent{float(width), float(height)};
 		uint64_t nativeEyeRig = 0;
-		uint64_t storeIdentity = 0;
-		bool editableImagesChanged = false;
 		const auto entered = Universe_->Enter(world, [&](ecs::Store &store) {
-			const auto owner = Universe_->NameOf(world);
-			storeIdentity = store.Identity();
-			const auto images =
-				Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
-			editableImagesChanged = images > 0;
-			const auto meshes = Settings.EnableEditableMeshes
-									? EditableMeshes.Refresh(store, Renderer, owner)
-									: EditableMeshes.RefreshLods(store, Renderer, owner);
-			const bool shaders = render::PrepareWorldShaders(
-				store, owner, Shaders, Renderer, &packet.Interface, Settings.EnablePostProcessing
-			);
-			const bool videos = UploadVideos(world, owner);
-			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || videos || VisualResourcesChanged;
-			render::SyncSurfaceWetness(Renderer, store, owner);
-			render::CollectWorldView(store, Universe_->NameOf(world), packet.Frame);
 			render::View nativeEye;
 			nativeEye.EyePlayer = view.EyePlayer;
 			render::ResolveEyeBody(store, nativeEye);
@@ -196,12 +212,6 @@ namespace client {
 			packet.SurfaceLimit = uint32_t(std::max(scene::SurfaceLimitOf(store), 0));
 		});
 		if (entered != world::WorldStatus::Ok) return false;
-		if (editableImagesChanged) {
-			if (PortalPrevious && PortalPrevious->World == world && PortalPrevious->Content)
-				RefreshImageGraphs(*PortalPrevious->Content, std::span(&world, 1));
-			if (PortalNext && PortalNext->World == world && PortalNext->Content)
-				RefreshImageGraphs(*PortalNext->Content, std::span(&world, 1));
-		}
 		auto &frame = packet.Frame;
 		view.EyeHiddenRows = {};
 		view.EyeRig = nativeEyeRig;
@@ -210,7 +220,7 @@ namespace client {
 				packet.Camera,
 				{.World = world.Index,
 				 .Name = Universe_->NameOf(world),
-				 .Identity = storeIdentity,
+				 .Identity = frame.Identity,
 				 .ContentOwner = frame.Name,
 				 .ForeignContentOwners = ContentBindings,
 				 .Pipeline = packet.Pipeline},
@@ -319,6 +329,7 @@ namespace client {
 				) == world::WorldStatus::Ok) {
 				admitted = PortalPrevious->World;
 				presentedPrevious = PortalPrevious->World;
+				PortalPresented.push_back(PortalPrevious->World);
 			}
 			const auto activeDestination = AdmittedPortalCaptureWorld(core::Clock::Seconds());
 			if (activeDestination.IsValid() && activeDestination != Rendered) admitted = activeDestination;
@@ -776,6 +787,7 @@ namespace client {
 		if (PortalPrevious && PortalPrevious->Connection) PortalPrevious->Connection->Disconnect(now);
 		DropPortalObservation();
 
+		DoorwayImages.Clear(Renderer);
 		// The content session before the connection its relay sends through.
 		ContentState = std::make_unique<ContentSession>();
 		if (Connection != nullptr) Connection->Disconnect(now);
@@ -862,6 +874,7 @@ namespace client {
 		Views.Untrack(world);
 		if (PortalImages) PortalImages->RemoveWorld(world);
 		Renderer.ForgetWorld(world.Index, Universe_->NameOf(world));
+		DoorwayPackets.erase(world.Index);
 		Shaders.DropOwner(Universe_->NameOf(world));
 		Interface.DropContentOwner(Universe_->NameOf(world));
 		Renderer.DropContentOwner(Universe_->NameOf(world));

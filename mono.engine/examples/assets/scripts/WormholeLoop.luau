@@ -85,8 +85,8 @@ local function door(name: string, arrival: boolean)
 	mouth.CFrame = mouthFrame(HERE, arrival)
 	mouth.Shape = Enum.WormholeShape.Box
 	mouth.Size = DOOR
-	mouth.Depth = 0.25
-	mouth.Softness = 0.08
+	mouth.Depth = 0.001
+	mouth.Softness = 0.001
 	mouth.DestinationWorld = if USE_CLIENT_NAMES then WORLDS[THERE].Client else WORLDS[THERE].Server
 	mouth.Destination = standIn
 	mouth.Parent = folder
