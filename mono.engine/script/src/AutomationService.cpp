@@ -433,7 +433,9 @@ namespace engine::script {
 		// `ReleaseAll()` - forgets what this script has waiting and lets go of what it holds.
 		void ReleaseAll(ScriptCall &call) {
 			RequireClient(call);
-			StopAutomation(call, call.ExecutingScript());
+			// Releases, as a player who lets go. `StopAutomation` takes the input back instead.
+			if (auto *state = call.World().ResourceMutable<AutomationState>())
+				state->Release(AutomationOwnerOf(call), call.World().Time().Tick);
 		}
 
 		// --- looking at the screen -----------------------------------------------

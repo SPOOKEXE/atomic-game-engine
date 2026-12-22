@@ -580,15 +580,18 @@ TEST_CASE(
 		CHECK(stage.Answer("Held") == "false");
 		CHECK_FALSE(EnsureAutomation(stage.World).Active());
 
-		// The runtime goes, and the next host frame finds what it left.
+		// The runtime goes, and what it held is taken back at once.
 		stage.Blocked = AutomationRefusal::None;
 		stage.Beat();
 		hold();
+		// A withdrawal, not two releases: a release would complete the actions
+		// those keys hold, as if the player had let go.
+		const uint64_t withdrawn = EnsureAutomation(stage.World).Withdrawals();
 		stage.Scripts.reset();
 		engine::script::ReapEndedRuntimes(stage.World);
-		const std::string fed = stage.Beat();
-		CHECK(fed.find("W-") != std::string::npos);
-		CHECK(fed.find("Space-") != std::string::npos);
+		CHECK(stage.Beat().empty());
+		CHECK(EnsureAutomation(stage.World).Withdrawals() == withdrawn + 1);
+		CHECK(EnsureAutomation(stage.World).Held().empty());
 		CHECK_FALSE(EnsureAutomation(stage.World).Active());
 	}
 }
