@@ -270,8 +270,9 @@ namespace engine::replication {
 			   component == "scene.EditableImage" || component == "scene.TextContent" ||
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
-			   component == "scene.GpuBodyField" || component == "scene.WeatherAcceptedDefinition" ||
-			   component == "weather.Events" || component == "weather.StatefulCheckpoint";
+			   component == "scene.SurfaceMasks" || component == "scene.GpuBodyField" ||
+			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
+			   component == "weather.StatefulCheckpoint";
 	}
 
 	bool LocalToTheClient(std::string_view component) {
@@ -601,13 +602,14 @@ namespace engine::replication {
 				// client predicts a contact with. `scene.TagTable` names the bits
 				// of every replicated `Tags` mask. `world.WorldOrigin` is what every
 				// `Transform` is relative to. `scene.FallHeight` is where a client
-				// removes the bodies it made itself.
+				// removes the bodies it made itself. `scene.SurfaceMaskTable` is the
+				// colour each painted mask is shown in.
 				const bool resource = name == "ecs.AttributeTable" || name == "scene.SurfaceBounces" ||
 									  name == "scene.SurfaceLimit" || name == "world.ServerClock" ||
 									  name == "scene.Gravity" || name == "scene.CharacterFidelitySettings" ||
 									  name == "scene.CollisionGroups" || name == "scene.SurfaceTable" ||
 									  name == "scene.TagTable" || name == "world.WorldOrigin" ||
-									  name == "scene.FallHeight";
+									  name == "scene.FallHeight" || name == "scene.SurfaceMaskTable";
 				const bool shared = resource || UnderASharedPrefix(name) || PartOfAnInstance(name) ||
 									PartOfAScript(name) || PartOfWeather(name) || PartOfAnEffect(name);
 				if (!shared || LocalToTheClient(name)) {
