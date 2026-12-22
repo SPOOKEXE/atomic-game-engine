@@ -1,0 +1,143 @@
+// Layers as instances: properties, saved bytes, stored species and clearings.
+
+#include <engine/core/Bytes.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+
+TEST_SUITE_ID("engine.vegetation.layer")
+TEST_DEPENDS("engine.vegetation.species")
+
+using namespace engine::vegetation;
+using engine::core::Name;
+using engine::core::Vector3;
+using engine::ecs::Entity;
+using engine::ecs::Store;
+
+namespace {
+	struct Garden {
+		Store World;
+		Entity Layer;
+
+		explicit Garden(const char *name) : World(name) {
+			RegisterVegetationClasses();
+			engine::scene::InstallServices(World);
+			Layer = World.CreateInstance(VegetationLayerClass(), "Meadow");
+			World.SetParent(
+				Layer, engine::scene::ServiceOf(World, engine::ecs::Classes::Find(Name("Workspace")))
+			);
+		}
+	};
+
+	template <class T> T ThroughBytes(const T &value) {
+		const engine::ecs::TypeDescriptor &info =
+			engine::ecs::Components::Describe(engine::ecs::Components::Of<T>());
+		engine::core::ByteWriter writer;
+		info.Write(writer, &value, 1);
+		engine::core::ByteReader reader(writer.Bytes());
+		T out;
+		info.Read(reader, &out, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(reader.Remaining() == 0);
+		return out;
+	}
+}
+
+TEST_CASE("a layer is saved whole and its settings are bounded", "[vegetation][layer]") {
+	Garden garden("vegetation_layer.saved");
+	VegetationLayer layer;
+	layer.Mask = Name("vegetation_layer_test.Grass");
+	layer.Biome = Name("Meadow");
+	layer.Species = "Oak, Daisy";
+	layer.Seed = -7;
+	layer.Season = 0.5f;
+	layer.Wind = 2.0f;
+	layer.ColdColour = {0.1f, 0.2f, 0.3f};
+	layer.Collide = false;
+	CHECK(ThroughBytes(layer) == layer);
+
+	VegetationClearings clearings;
+	clearings.Spheres = {{{1.0f, 2.0f, 3.0f}, 4.0f}, {{5.0f, 6.0f, 7.0f}, 8.0f}};
+	CHECK(ThroughBytes(clearings).Spheres == clearings.Spheres);
+	// Bytes from elsewhere may say anything.
+	clearings.Spheres = {
+		{{std::nanf(""), 0.0f, 0.0f}, 1.0f}, {{0.0f, 0.0f, 0.0f}, -1.0f}, {{0.0f, 0.0f, 0.0f}, 1e9f}
+	};
+	CHECK(ThroughBytes(clearings).Spheres.empty());
+
+	layer.Density = std::nanf("");
+	layer.Season = 7.75f;
+	layer.Temperature = INFINITY;
+	const PlacementSettings settings = PlacementOf(layer);
+	CHECK(settings.Density == 1.0f);
+	CHECK(settings.Season == 0.75f);
+	CHECK(std::isfinite(settings.Climate.Temperature));
+}
+
+TEST_CASE("species are looked up over the built-in ones and stored by name", "[vegetation][layer]") {
+	Garden garden("vegetation_layer.species");
+	Store &store = garden.World;
+	CHECK(SplitSpecies(" Oak ,, Daisy,Oak ,").size() == 2);
+
+	VegetationLayer layer;
+	CHECK(SpeciesOfLayer(store, layer).size() > 3);
+	layer.Species = "Oak, Nobody, Daisy";
+	REQUIRE(SpeciesOfLayer(store, layer).size() == 2);
+	CHECK(SpeciesOfLayer(store, layer)[0].Name == "Oak");
+
+	SpeciesRecipe giant = *FindBuiltInSpecies("Oak");
+	giant.Height = 30.0f;
+	const Entity held = StoreSpecies(store, giant);
+	REQUIRE(held != engine::ecs::NULL_ENTITY);
+	CHECK(StoreSpecies(store, giant) == held);
+	CHECK(SpeciesOfLayer(store, layer)[0].Height == 30.0f);
+	SpeciesRecipe fresh = giant;
+	fresh.Name = "World Tree";
+	REQUIRE(StoreSpecies(store, fresh) != engine::ecs::NULL_ENTITY);
+	SpeciesRecipe found;
+	CHECK(FindSpecies(store, "World Tree", found));
+	CHECK(SpeciesNames(store).size() == BuiltInSpecies().size() + 1);
+	fresh.Name = "no/such/name";
+	CHECK(StoreSpecies(store, fresh) == engine::ecs::NULL_ENTITY);
+
+	// A broken recipe says so and leaves the shipped one.
+	store.Set(held, VegetationSpecies{"{\"Nonsense\": 1}"});
+	std::string problem;
+	CHECK(FindSpecies(store, "Oak", found, &problem));
+	CHECK_FALSE(problem.empty());
+	CHECK(found == *FindBuiltInSpecies("Oak"));
+}
+
+TEST_CASE("clearings swallow each other and stop at their limit", "[vegetation][layer]") {
+	Garden garden("vegetation_layer.clearings");
+	Store &store = garden.World;
+	const auto count = [&] { return store.Get<VegetationClearings>(garden.Layer)->Spheres.size(); };
+	CHECK(ClearVegetation(store, garden.Layer, {0.0f, 0.0f, 0.0f}, 5.0f));
+	CHECK(ClearVegetation(store, garden.Layer, {1.0f, 0.0f, 0.0f}, 1.0f));
+	CHECK(count() == 1);
+	CHECK(ClearVegetation(store, garden.Layer, {20.0f, 0.0f, 0.0f}, 1.0f));
+	CHECK(count() == 2);
+	CHECK(ClearVegetation(store, garden.Layer, {10.0f, 0.0f, 0.0f}, 40.0f));
+	CHECK(count() == 1);
+	CHECK(IsCleared(*store.Get<VegetationClearings>(garden.Layer), {30.0f, 3.0f, 0.0f}));
+	CHECK_FALSE(IsCleared(*store.Get<VegetationClearings>(garden.Layer), {51.0f, 0.0f, 0.0f}));
+
+	CHECK_FALSE(ClearVegetation(store, garden.Layer, {std::nanf(""), 0.0f, 0.0f}, 5.0f));
+	CHECK_FALSE(ClearVegetation(store, garden.Layer, {0.0f, 0.0f, 0.0f}, 0.0f));
+	CHECK_FALSE(ClearVegetation(store, store.Create(), {0.0f, 0.0f, 0.0f}, 5.0f));
+	CHECK(RestoreVegetation(store, garden.Layer) == 1);
+	CHECK(count() == 0);
+	for (size_t index = 0; index < MAXIMUM_CLEARINGS; ++index)
+		REQUIRE(ClearVegetation(store, garden.Layer, {static_cast<float>(index) * 10.0f, 0.0f, 0.0f}, 1.0f));
+	CHECK_FALSE(ClearVegetation(store, garden.Layer, {-10.0f, 0.0f, 0.0f}, 1.0f));
+	CHECK(count() == MAXIMUM_CLEARINGS);
+}

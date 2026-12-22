@@ -1,5 +1,6 @@
-# L8 shared. Grows plants from recipes and decides where they stand. No device
-# state: how a leaf is lit is `render`'s and the authored shader's.
+# L8 shared. Grows plants from recipes, decides where they stand and streams them
+# around the viewers. No device state: how a leaf is lit is `render`'s and the
+# authored shader's.
 mono_add_library(vegetation
 	TIER shared
 	DEPS Engine::core Engine::ecs Engine::parallel Engine::scene Engine::world

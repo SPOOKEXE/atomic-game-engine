@@ -2928,6 +2928,14 @@ portal-ambient-profile samples="5":
 
 # Weather benchmarks.
 
+# Growing plants, placing a chunk, meshing it, and a settled layer's tick.
+[group('bench')]
+[doc("Measure growing, placing, meshing and streaming vegetation without graphics.")]
+vegetation-bench samples="5" build_preset="bench":
+    cmake --preset {{build_preset}} > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_vegetation
+    ./.cache/build/{{build_preset}}/bench/bench_vegetation --samples {{samples}}
+
 # Seeded samples, packing, clocks, assemblies, residency, events and solver costs.
 [group('bench-weather')]
 [doc("Measure seeded weather, packing, clocks, assemblies, sparse residency, events and the stateful solver without graphics.")]

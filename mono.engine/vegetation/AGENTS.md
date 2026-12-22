@@ -35,6 +35,21 @@ stands where.
 - All values in a vertex are finite and its shares lie in 0 to 1. `PlantBuilder`
   bounds them in one place.
 
+## Streaming
+
+- Trunks are colliders, so everything about them is published at the tick fixed when
+  the work began, `PUBLISH_TICKS` later. Ground cover and meshes are only looked at
+  and come when a worker finishes them. Keep the two queues apart, or a slow blade of
+  grass delays a trunk on one host and not on another.
+- Workers get copies: sites, recipes, clearings. Only the owner's thread touches the
+  store, and it publishes at most a `VegetationBudget` a tick.
+- What streaming makes is of a runtime-local class and carries `VegetationRow`. A
+  trunk also carries `scene.HostDerived`, which is what lets an authority collide
+  with it.
+- `Publisher.cpp` is the only file that knows how a plant reaches the renderer.
+- A paint edit dirties the chunks its tiles touch and no others. `PaintWatch.cpp`
+  finds them by comparing tiles with the copy it kept.
+
 ## Recipes
 
 - A recipe is text somebody else may have written. `ReadSpecies` refuses it whole
@@ -43,4 +58,5 @@ stands where.
 
 ## Checks
 
-Suites are `engine.vegetation.*`. `just vegetation-fuzz` covers the recipe parser.
+Suites are `engine.vegetation.*`. `just vegetation-fuzz` covers the recipe parser
+and `just vegetation-bench` the cost.
