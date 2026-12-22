@@ -307,9 +307,9 @@ namespace engine::script {
 		GestureArguments(JSContext *context, const scene::TouchEvent &event, bool processed) {
 			const auto positions = [&] {
 				JSValue list = JS_NewArray(context);
-				JS_SetPropertyUint32(context, list, 0, MakeVector2(context, event.Position));
+				DefineJsItem(context, list, 0, MakeVector2(context, event.Position));
 				if (event.Fingers > 1)
-					JS_SetPropertyUint32(context, list, 1, MakeVector2(context, event.Other));
+					DefineJsItem(context, list, 1, MakeVector2(context, event.Other));
 				return list;
 			};
 			const auto phase = [&] {

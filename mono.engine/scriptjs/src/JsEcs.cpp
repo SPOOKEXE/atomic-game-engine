@@ -280,7 +280,7 @@ namespace engine::script {
 						JS_FreeValue(context, table);
 						return value;
 					}
-					JS_SetPropertyStr(context, table, std::string(property->Spelling).c_str(), value);
+					DefineJsField(context, table, std::string(property->Spelling).c_str(), value);
 				}
 				return table;
 			}
@@ -302,7 +302,7 @@ namespace engine::script {
 					JS_FreeValue(context, table);
 					return value;
 				}
-				JS_SetPropertyStr(context, table, std::string(field.Spelling).c_str(), value);
+				DefineJsField(context, table, std::string(field.Spelling).c_str(), value);
 			}
 			return table;
 		}
@@ -389,7 +389,6 @@ namespace engine::script {
 			}
 
 			strings.clear();
-			strings.reserve(length);
 			for (uint32_t at = 0; at < length; at++) {
 				held = JS_GetPropertyUint32(context, value, at);
 				if (!JS_IsString(held)) {
@@ -443,7 +442,7 @@ namespace engine::script {
 		JSValue StringArray(JSContext *context, const std::vector<std::string> &strings) {
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < strings.size(); at++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context,
 					array,
 					static_cast<uint32_t>(at),
@@ -576,7 +575,7 @@ namespace engine::script {
 					field.Packing != FieldPacking::Native ? ecs::Describe(field.Packing)
 					: field.Type == PropertyType::Enum	  ? "Enum." + std::string(field.Enum.Text())
 														  : std::string(ecs::Describe(field.Type));
-				JS_SetPropertyStr(
+				DefineJsField(
 					context,
 					table,
 					std::string(field.Spelling).c_str(),
@@ -689,7 +688,7 @@ namespace engine::script {
 			}
 
 			JSValue metadata = JS_NewObject(context);
-			JS_SetPropertyStr(context, metadata, "Tags", StringArray(context, schema->Tags()));
+			DefineJsField(context, metadata, "Tags", StringArray(context, schema->Tags()));
 
 			JSValue fields = JS_NewObject(context);
 			for (const FieldDescriptor &field : schema->Fields()) {
@@ -697,15 +696,15 @@ namespace engine::script {
 				const std::string type = field.Type == PropertyType::Enum
 											 ? "Enum." + std::string(field.Enum.Text())
 											 : std::string(ecs::Describe(field.Type));
-				JS_SetPropertyStr(context, described, "Type", JS_NewString(context, type.c_str()));
-				JS_SetPropertyStr(
+				DefineJsField(context, described, "Type", JS_NewString(context, type.c_str()));
+				DefineJsField(
 					context, described, "Packing", JS_NewString(context, ecs::Describe(field.Packing))
 				);
-				JS_SetPropertyStr(context, described, "Tags", StringArray(context, field.Tags));
-				JS_SetPropertyStr(context, described, "Exposed", JS_NewBool(context, field.Exposed));
-				JS_SetPropertyStr(context, fields, std::string(field.Spelling).c_str(), described);
+				DefineJsField(context, described, "Tags", StringArray(context, field.Tags));
+				DefineJsField(context, described, "Exposed", JS_NewBool(context, field.Exposed));
+				DefineJsField(context, fields, std::string(field.Spelling).c_str(), described);
 			}
-			JS_SetPropertyStr(context, metadata, "Fields", fields);
+			DefineJsField(context, metadata, "Fields", fields);
 			return metadata;
 		}
 
@@ -796,7 +795,7 @@ namespace engine::script {
 
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < found.size(); at++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, array, static_cast<uint32_t>(at), MakeJsInstance(context, found[at])
 				);
 			}
@@ -829,7 +828,7 @@ namespace engine::script {
 
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < found.size(); at++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, array, static_cast<uint32_t>(at), MakeJsInstance(context, found[at])
 				);
 			}
@@ -1189,7 +1188,7 @@ namespace engine::script {
 
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < names.size(); at++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context,
 					array,
 					static_cast<uint32_t>(at),

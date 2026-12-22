@@ -471,7 +471,7 @@ namespace engine::script {
 			if (sequence == nullptr) return JS_ThrowTypeError(context, "not a sequence");
 			JSValue list = JS_NewArray(context);
 			for (uint32_t index = 0; index < sequence->Count; index++)
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, list, index, Wrap(context, keypoint, sequence->Keypoints[index])
 				);
 			return list;
@@ -846,7 +846,7 @@ namespace engine::script {
 			if (params == nullptr) return JS_ThrowTypeError(context, "not a RaycastParams");
 			JSValue array = JS_NewArray(context);
 			for (size_t at = 0; at < params->Filtered.size(); at++)
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, array, static_cast<uint32_t>(at), MakeJsInstance(context, params->Filtered[at])
 				);
 			return array;
@@ -904,21 +904,21 @@ namespace engine::script {
 			const auto arm = physics::AskWormholeArm(*JsOf(context).World, *origin, *origin + *travel);
 			if (!arm.has_value()) return JS_NULL;
 			JSValue result = JS_NewObject(context);
-			JS_SetPropertyStr(context, result, "EntryDistance", JS_NewFloat64(context, arm->EntryDistance));
-			JS_SetPropertyStr(context, result, "Exits", JS_NewBool(context, arm->Exits));
+			DefineJsField(context, result, "EntryDistance", JS_NewFloat64(context, arm->EntryDistance));
+			DefineJsField(context, result, "Exits", JS_NewBool(context, arm->Exits));
 			if (arm->Exits) {
-				JS_SetPropertyStr(context, result, "ExitPosition", MakeVector3(context, arm->ExitPosition));
-				JS_SetPropertyStr(context, result, "ExitDirection", MakeVector3(context, arm->ExitDirection));
-				JS_SetPropertyStr(context, result, "ExitLength", JS_NewFloat64(context, arm->ExitLength));
+				DefineJsField(context, result, "ExitPosition", MakeVector3(context, arm->ExitPosition));
+				DefineJsField(context, result, "ExitDirection", MakeVector3(context, arm->ExitDirection));
+				DefineJsField(context, result, "ExitLength", JS_NewFloat64(context, arm->ExitLength));
 			}
 			if (arm->ExitWorld.IsValid()) {
 				const std::string_view world = arm->ExitWorld.Text();
-				JS_SetPropertyStr(
+				DefineJsField(
 					context, result, "ExitWorld", JS_NewStringLen(context, world.data(), world.size())
 				);
 			}
 			if (arm->FarDistance)
-				JS_SetPropertyStr(context, result, "FarDistance", JS_NewFloat64(context, *arm->FarDistance));
+				DefineJsField(context, result, "FarDistance", JS_NewFloat64(context, *arm->FarDistance));
 			return result;
 		}
 

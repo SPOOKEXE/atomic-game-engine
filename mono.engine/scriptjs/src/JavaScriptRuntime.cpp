@@ -1025,8 +1025,8 @@ namespace engine::script {
 			 TakeParticleCollisions(Store, ParticleCollisionCursor)) {
 			JSValue payload = FromScriptValue(Context, ParticleCollisionPayload(collision));
 			if (Store.Alive(collision.Hit))
-				JS_SetPropertyStr(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
-			JS_SetPropertyStr(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
+				DefineJsField(Context, payload, "Instance", MakeJsInstance(Context, collision.Hit));
+			DefineJsField(Context, payload, "Field", MakeJsInstance(Context, collision.Field));
 			note(FireJsSignal(Context, SignalKind::ParticleCollision, collision.Field, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}
@@ -1051,8 +1051,8 @@ namespace engine::script {
 			}
 			if (!signals.Connected(SignalKind::PhysicsContact, ecs::NULL_ENTITY)) continue;
 			JSValue payload = FromScriptValue(Context, ContactReportPayload(report));
-			JS_SetPropertyStr(Context, payload, "Part0", MakeJsInstance(Context, report.A));
-			JS_SetPropertyStr(Context, payload, "Part1", MakeJsInstance(Context, report.B));
+			DefineJsField(Context, payload, "Part0", MakeJsInstance(Context, report.A));
+			DefineJsField(Context, payload, "Part1", MakeJsInstance(Context, report.B));
 			note(FireJsSignal(
 				Context,
 				SignalKind::PhysicsContact,
@@ -1067,7 +1067,7 @@ namespace engine::script {
 			JSValue payload = FromScriptValue(Context, news.Record);
 			for (const auto &[name, instance] : news.Instances)
 				if (name != nullptr && Store.Alive(instance))
-					JS_SetPropertyStr(Context, payload, name, MakeJsInstance(Context, instance));
+					DefineJsField(Context, payload, name, MakeJsInstance(Context, instance));
 			note(
 				FireJsSignal(Context, SignalKind::PhysicsContact, ecs::NULL_ENTITY, 1, &payload, news.Signal)
 			);
@@ -1079,9 +1079,7 @@ namespace engine::script {
 			 TakeAffordanceInteractions(Store, AffordanceInteractionCursor)) {
 			JSValue payload = FromScriptValue(Context, AffordanceInteractionPayload(interaction));
 			if (Store.Alive(interaction.Character))
-				JS_SetPropertyStr(
-					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
-				);
+				DefineJsField(Context, payload, "Character", MakeJsInstance(Context, interaction.Character));
 			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
 			JS_FreeValue(Context, payload);
 		}

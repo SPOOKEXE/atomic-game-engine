@@ -516,6 +516,8 @@ namespace engine::script {
 			}
 
 			const char *name = JS_ToCString(context, data[0]);
+			// Null at the memory cap.
+			if (name == nullptr) return JS_EXCEPTION;
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);
 			JS_FreeCString(context, name);
 			const auto &execution = JsExecutionRole(context);
@@ -573,6 +575,8 @@ namespace engine::script {
 				if (!parent || JS_IsNull(argv[0]) || JS_IsUndefined(argv[0])) return JS_UNDEFINED;
 				return JS_ThrowTypeError(context, "a destroyed instance cannot be given a Parent");
 			}
+			// Null at the memory cap.
+			if (name == nullptr) return JS_EXCEPTION;
 			const PropertyDescriptor *property = BoundProperty(*bound.World, instance, name, ordinal);
 			JS_FreeCString(context, name);
 
@@ -1358,7 +1362,7 @@ namespace engine::script {
 			const std::array<float, 12> parts = frame->GetComponents();
 			JSValue array = JS_NewArray(context);
 			for (uint32_t index = 0; index < parts.size(); index++) {
-				JS_SetPropertyUint32(context, array, index, JS_NewFloat64(context, parts[index]));
+				DefineJsItem(context, array, index, JS_NewFloat64(context, parts[index]));
 			}
 			return array;
 		}
@@ -1377,9 +1381,9 @@ namespace engine::script {
 											 ? frame->ToEulerAnglesXYZ()
 											 : frame->ToAngles();
 			JSValue array = JS_NewArray(context);
-			JS_SetPropertyUint32(context, array, 0, JS_NewFloat64(context, angles.X));
-			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, angles.Y));
-			JS_SetPropertyUint32(context, array, 2, JS_NewFloat64(context, angles.Z));
+			DefineJsItem(context, array, 0, JS_NewFloat64(context, angles.X));
+			DefineJsItem(context, array, 1, JS_NewFloat64(context, angles.Y));
+			DefineJsItem(context, array, 2, JS_NewFloat64(context, angles.Z));
 			return array;
 		}
 
@@ -1395,8 +1399,8 @@ namespace engine::script {
 			frame->ToAxisAngle(axis, angle);
 
 			JSValue array = JS_NewArray(context);
-			JS_SetPropertyUint32(context, array, 0, MakeVector3(context, axis));
-			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, angle));
+			DefineJsItem(context, array, 0, MakeVector3(context, axis));
+			DefineJsItem(context, array, 1, JS_NewFloat64(context, angle));
 			return array;
 		}
 
@@ -1845,9 +1849,9 @@ namespace engine::script {
 			float hue = 0.0f, saturation = 0.0f, value = 0.0f;
 			colour->ToHSV(hue, saturation, value);
 			JSValue array = JS_NewArray(context);
-			JS_SetPropertyUint32(context, array, 0, JS_NewFloat64(context, hue));
-			JS_SetPropertyUint32(context, array, 1, JS_NewFloat64(context, saturation));
-			JS_SetPropertyUint32(context, array, 2, JS_NewFloat64(context, value));
+			DefineJsItem(context, array, 0, JS_NewFloat64(context, hue));
+			DefineJsItem(context, array, 1, JS_NewFloat64(context, saturation));
+			DefineJsItem(context, array, 2, JS_NewFloat64(context, value));
 			return array;
 		}
 

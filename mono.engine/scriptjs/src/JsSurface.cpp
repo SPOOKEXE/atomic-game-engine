@@ -1300,7 +1300,7 @@ namespace engine::script {
 		case ValueTag::Array: {
 			JSValue array = JS_NewArray(context);
 			for (size_t index = 0; index < value.Items.size(); index++) {
-				JS_SetPropertyUint32(
+				DefineJsItem(
 					context, array, static_cast<uint32_t>(index), FromScriptValue(context, value.Items[index])
 				);
 			}

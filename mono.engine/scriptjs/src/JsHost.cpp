@@ -272,7 +272,7 @@ namespace engine::script {
 			case HostTag::Array: {
 				JSValue array = JS_NewArray(context);
 				for (size_t index = 0; index < value.Items.size(); index++) {
-					if (JS_SetPropertyUint32(
+					if (DefineJsItem(
 							context,
 							array,
 							static_cast<uint32_t>(index),
@@ -292,7 +292,9 @@ namespace engine::script {
 						JS_FreeValue(context, object);
 						return JS_EXCEPTION;
 					}
-					const int set = JS_SetProperty(context, object, atom, PushHostValue(context, item));
+					const int set = JS_DefinePropertyValue(
+						context, object, atom, PushHostValue(context, item), JS_PROP_C_W_E
+					);
 					JS_FreeAtom(context, atom);
 					if (set < 0) {
 						JS_FreeValue(context, object);
@@ -713,13 +715,17 @@ namespace engine::script {
 			values.push_back(value);
 		}
 
+		// Held here, because the callback may release its own registration while
+		// it runs.
+		const JSValue running = JS_DupValue(context, callable);
 		JSValue result = JS_Call(
 			context,
-			callable,
+			running,
 			JS_UNDEFINED,
 			static_cast<int>(values.size()),
 			values.empty() ? nullptr : values.data()
 		);
+		JS_FreeValue(context, running);
 		for (JSValue value : values) {
 			JS_FreeValue(context, value);
 		}
@@ -756,7 +762,7 @@ namespace engine::script {
 			JSValue argument =
 				resolution.Succeeded ? PushHostValue(context, resolution.Value) : JS_NewError(context);
 			if (!resolution.Succeeded && !JS_IsException(argument)) {
-				JS_SetPropertyStr(
+				DefineJsField(
 					context, argument, "message", JS_NewString(context, resolution.Failure.c_str())
 				);
 			}
