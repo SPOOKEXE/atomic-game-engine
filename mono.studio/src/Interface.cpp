@@ -140,6 +140,7 @@ namespace studio {
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
+			{"Virtual Devices", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
@@ -615,6 +616,7 @@ namespace studio {
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
+			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
@@ -712,6 +714,7 @@ namespace studio {
 			// The frame's ordered key presses have been copied into the played
 			// world; drop them so the next frame starts empty.
 			PlayedInput->Translator.ConsumePresentation();
+			PlayedInput->Scripted.ConsumePresentation();
 		}
 
 		// **Immediately after the camera moves and before the frame ends.** See
@@ -1684,6 +1687,7 @@ namespace studio {
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
+			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
@@ -1899,6 +1903,7 @@ namespace studio {
 				 Action::ShowGpuHeap,
 				 Action::ShowPreferences,
 				 Action::TakeScreenshot,
+				 Action::ToggleScriptInput,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);

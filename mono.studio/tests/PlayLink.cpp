@@ -24,6 +24,7 @@
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/physics/Characters.hpp>
 #include <engine/physics/Pipeline.hpp>
@@ -48,6 +49,7 @@
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Device.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/deform/Cloth.hpp>
@@ -849,6 +851,7 @@ namespace {
 			event.key.down = down;
 			// The frame before this one has read what it was given.
 			editor.PlayedInput->Translator.ConsumePresentation();
+			editor.PlayedInput->Scripted.ConsumePresentation();
 			editor.PlayedInput->Translator.HandleEvent(event);
 			if (Open) ImGui::EndFrame();
 			ImGui::NewFrame();
@@ -1238,6 +1241,293 @@ TEST_CASE(
 		CHECK_FALSE(editor.DrivePlayer(authority, true, false, true));
 
 		editor.Runs.clear();
+		editor.Universe.reset();
+		engine::parallel::Jobs::Stop();
+	}
+
+	SECTION("a script's input goes to the focused client panel and nowhere else") {
+		using namespace engine::scene;
+		Frame frame;
+
+		studio::Editor editor;
+		editor.Universe = std::make_unique<Universe>();
+
+		engine::parallel::Jobs::Start(1);
+		RegisterSceneComponents();
+
+		WorldSettings settings;
+		settings.Name = Name("Scene");
+		settings.TickRate = TICK_RATE;
+		const WorldId authority = editor.Universe->Create(settings);
+		editor.Universe->Enter(authority, [](Store &store, engine::ecs::Scheduler &systems) {
+			RegisterSceneClasses();
+			InstallServices(store);
+			engine::physics::PreparePhysicsWorld(store);
+			engine::physics::RegisterPhysicsSystems(systems);
+			engine::physics::RegisterCharacterSystems(systems);
+
+			PartDesc floor;
+			floor.Size = Vector3{200.0f, 4.0f, 200.0f};
+			floor.Frame = CFrame(Vector3{0.0f, -2.0f, 0.0f});
+			floor.Simulated = false;
+			const Entity ground = MakePart(store, floor);
+			store.SetInstanceName(ground, "SpawnLocation");
+			store.SetParent(ground, WorkspaceOf(store));
+		});
+
+		auto link = std::make_unique<PlayLink>();
+		std::string error;
+		REQUIRE(link->Start(*editor.Universe, authority, TICK_RATE, error, "client 1"));
+		const WorldId replica = link->ReplicaWorld();
+		studio::Editor::WorldRun run;
+		run.World = authority;
+		run.Mode = studio::RunMode::Play;
+		run.Links.push_back(std::move(link));
+		editor.Runs.push_back(std::move(run));
+		PlayLink &live = *editor.Runs.front().Links.front();
+		for (int beat = 0; beat < 8; beat++) {
+			live.Step(*editor.Universe);
+			editor.Universe->Tick(FRAME_SECONDS);
+		}
+
+		// The main panel shows the server and an extra one the client, in front.
+		editor.Active = authority;
+		const size_t panel = editor.AddExtraViewport();
+		editor.ExtraAt(panel)->World = replica;
+		editor.FocusedIsViewport = true;
+		editor.FocusedViewport = panel;
+		REQUIRE(panel < editor.Overlays.size());
+		editor.Overlays[panel].Width = 640.0f;
+		editor.Overlays[panel].Height = 480.0f;
+
+		const AutomationOwner owner{77, {}};
+		const auto refused = [&] {
+			AutomationRefusal answer{};
+			editor.Universe->Enter(replica, [&](Store &store) {
+				answer = EnsureAutomation(store).Blocked();
+			});
+			return answer;
+		};
+		const auto press = [&](KeyCode key) {
+			editor.Universe->Enter(replica, [&](Store &store) {
+				InputAutomationEvent down;
+				down.Kind = InputAutomationKind::Key;
+				down.State = InputAutomationState::Down;
+				down.Code = key;
+				InputAutomationEvent move;
+				move.Kind = InputAutomationKind::MouseMove;
+				move.X = 320.0f;
+				move.Y = 200.0f;
+				InputAutomationEvent button;
+				button.Kind = InputAutomationKind::MouseButton;
+				button.State = InputAutomationState::Down;
+				button.Button = "left";
+				const uint64_t tick = store.Time().Tick;
+				auto &automation = EnsureAutomation(store);
+				automation.Queue("key", {{0, down}}, 0, tick, owner);
+				automation.Queue("mouse", {{0, move}, {0, button}}, 0, tick, owner);
+			});
+		};
+		// Whether the person's pointer is over the played panel.
+		bool over = true;
+		// One frame of the editor's, as far as it concerns input.
+		const auto beat = [&](bool selected) {
+			frame.HoldKey(editor, SDLK_F9, false);
+			editor.DriveScriptInput();
+			(void)editor.DrivePlayer(replica, selected && over, false, selected);
+			live.Step(*editor.Universe);
+			editor.Universe->Tick(FRAME_SECONDS);
+		};
+		const auto seen = [&](auto &&read) {
+			editor.Universe->Enter(replica, [&](Store &store) { read(*store.Resource<InputState>()); });
+		};
+
+		beat(true);
+		REQUIRE(refused() == AutomationRefusal::None);
+		editor.Universe->Enter(replica, [](Store &store) {
+			CHECK(EnsureAutomation(store).Viewport().X == 640.0f);
+			CHECK(EnsureAutomation(store).Viewport().Y == 480.0f);
+		});
+
+		press(KeyCode::W);
+		for (int count = 0; count < 3; count++)
+			beat(true);
+		seen([](const InputState &input) {
+			CHECK(input.IsKeyDown(KeyCode::W));
+			CHECK(input.IsButtonDown(MouseButton::Left));
+		});
+		CHECK(editor.ScriptOwnsPointer(panel));
+		CHECK_FALSE(editor.ScriptOwnsPointer(0));
+		CHECK_FALSE(editor.PlayedInput->ScriptNotice.Text().empty());
+		// Studio's own interface heard none of it.
+		CHECK_FALSE(ImGui::GetIO().MouseDown[0]);
+		CHECK_FALSE(editor.PlayedInput->Translator.State().IsKeyDown(KeyCode::W));
+
+		// Another panel in front takes the input away, and it does not come back held.
+		editor.FocusedViewport = 0;
+		beat(false);
+		CHECK(refused() == AutomationRefusal::NotFocused);
+		CHECK_FALSE(editor.PlayedInput->Scripted.State().Down.Any());
+		editor.FocusedViewport = panel;
+		beat(true);
+		CHECK(refused() == AutomationRefusal::None);
+		seen([](const InputState &input) {
+			CHECK_FALSE(input.IsKeyDown(KeyCode::W));
+			CHECK_FALSE(input.IsButtonDown(MouseButton::Left));
+		});
+
+		// The person's key stops it until it is pressed again.
+		press(KeyCode::D);
+		for (int count = 0; count < 3; count++)
+			beat(true);
+		seen([](const InputState &input) { CHECK(input.IsKeyDown(KeyCode::D)); });
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		beat(true);
+		CHECK(refused() == AutomationRefusal::StoppedByUser);
+		seen([](const InputState &input) { CHECK_FALSE(input.IsKeyDown(KeyCode::D)); });
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		beat(true);
+
+		// A named action hears the script and the person as one player.
+		using engine::inputactions::ActionsOf;
+		uint64_t read = 0;
+		editor.Universe->Enter(replica, [&](Store &store) {
+			std::vector<engine::inputactions::MapIssue> issues;
+			auto map = engine::inputactions::ParseMap(
+				R"({"version": 1, "name": "Test", "actions": [
+					{"name": "Fire", "bindings": ["keyboard/e"]},
+					{"name": "Boost", "bindings": ["gamepad/button/west"]},
+					{"name": "Aim", "bindings": ["mouse/button/secondary"]}]})",
+				issues
+			);
+			REQUIRE(map.has_value());
+			REQUIRE(ActionsOf(store) != nullptr);
+			REQUIRE(ActionsOf(store)->SetLayer("test", 0, std::move(*map), issues));
+		});
+		const auto heard = [&] {
+			std::string text;
+			editor.Universe->Enter(replica, [&](Store &store) {
+				const auto &ring = ActionsOf(store)->Transitions();
+				for (; read < ring.Written; read++) {
+					const engine::inputactions::ActionTransition &row = ring.At(read);
+					const std::string_view name = row.Action.Text();
+					if (row.Kind == engine::inputactions::TransitionKind::Changed ||
+						(name != "Fire" && name != "Boost" && name != "Aim"))
+						continue;
+					if (!text.empty()) text += ' ';
+					text += std::string(name) + ":" + std::string(engine::inputactions::Describe(row.Kind));
+				}
+			});
+			return text;
+		};
+		const auto ask =
+			[&](InputAutomationKind kind, InputAutomationState state, KeyCode code, uint64_t by) {
+				editor.Universe->Enter(replica, [&](Store &store) {
+					InputAutomationEvent event;
+					event.Kind = kind;
+					event.State = state;
+					event.Code = code;
+					event.Button = "right";
+					EnsureAutomation(store).Queue("one", {{0, event}}, 0, store.Time().Tick, {by, {}});
+				});
+			};
+		const auto beats = [&](bool selected = true) {
+			for (int count = 0; count < 4; count++)
+				beat(selected);
+			return heard();
+		};
+		constexpr auto KEY = InputAutomationKind::Key;
+		constexpr auto DOWN = InputAutomationState::Down;
+		constexpr auto UP = InputAutomationState::Up;
+		(void)beats();
+
+		// Pressed once and let go of once, however many frames that takes.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		ask(KEY, UP, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Completed");
+
+		// Both hold the key: the first press and the last release are the action's.
+		frame.HoldKey(editor, SDLK_E, true);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "");
+		frame.HoldKey(editor, SDLK_E, false);
+		CHECK(beats() == "");
+		// The person stops the script, and what it held is cancelled once.
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "Fire:Cancelled");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "");
+
+		// While the person holds it too, a stop says nothing.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		frame.HoldKey(editor, SDLK_E, true);
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		frame.HoldKey(editor, SDLK_E, false);
+		CHECK(beats() == "Fire:Completed");
+
+		// Another panel in front cancels it once, and it does not come back.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		editor.FocusedViewport = 0;
+		CHECK(beats(false) == "Fire:Cancelled");
+		editor.FocusedViewport = panel;
+		CHECK(beats() == "");
+
+		// A script that ends lets go in the same way.
+		ask(KEY, DOWN, KeyCode::E, 77);
+		CHECK(beats() == "Fire:Started Fire:Performed");
+		editor.Universe->Enter(replica, [](Store &store) {
+			EnsureAutomation(store).ReleaseRuntime(77, store.Time().Tick);
+		});
+		CHECK(beats() == "Fire:Cancelled");
+
+		// A script's mouse is heard though the person's is over another panel, and the
+		// person's clicks over there are not.
+		over = false;
+		SDL_Event click{};
+		click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+		click.button.button = SDL_BUTTON_RIGHT;
+		click.button.down = true;
+		editor.PlayedInput->Translator.HandleEvent(click);
+		CHECK(beats() == "");
+		click.type = SDL_EVENT_MOUSE_BUTTON_UP;
+		click.button.down = false;
+		editor.PlayedInput->Translator.HandleEvent(click);
+		CHECK(beats() == "");
+		ask(InputAutomationKind::MouseButton, DOWN, KeyCode::Unknown, 77);
+		CHECK(beats() == "Aim:Started Aim:Performed");
+		ask(InputAutomationKind::MouseButton, UP, KeyCode::Unknown, 77);
+		CHECK(beats() == "Aim:Completed");
+
+		// The script's pad takes the first free place of the panel's controllers.
+		ask(InputAutomationKind::GamepadButton, DOWN, KeyCode::ButtonX, 77);
+		CHECK(beats() == "Boost:Started Boost:Performed");
+		ask(InputAutomationKind::GamepadButton, UP, KeyCode::ButtonX, 77);
+		CHECK(beats() == "Boost:Completed");
+		ask(InputAutomationKind::GamepadButton, DOWN, KeyCode::ButtonX, 77);
+		CHECK(beats() == "Boost:Started Boost:Performed");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+		CHECK(beats() == "Boost:Cancelled");
+		editor.PlayedInput->ScriptNotice.Toggle(0.0);
+
+		// Stop takes the world away while a key is held.
+		beat(true);
+		press(KeyCode::A);
+		for (int count = 0; count < 3; count++)
+			beat(true);
+		CHECK(editor.PlayedInput->Scripted.State().Down.Any());
+		editor.Runs.front().Links.front()->Stop(*editor.Universe);
+		editor.Runs.clear();
+		frame.HoldKey(editor, SDLK_F9, false);
+		editor.DriveScriptInput();
+		CHECK_FALSE(editor.PlayedInput->Scripted.State().Down.Any());
+		CHECK_FALSE(editor.PlayedInput->AutomatedWorld.IsValid());
+
 		editor.Universe.reset();
 		engine::parallel::Jobs::Stop();
 	}
@@ -1652,6 +1942,7 @@ TEST_CASE(
 				frame.Open = true;
 				editor.DriveCamera();
 				editor.PlayedInput->Translator.ConsumePresentation();
+				editor.PlayedInput->Scripted.ConsumePresentation();
 				(void)editor.Universe->Present(replica, FRAME_SECONDS * 0.5f, 1.0f);
 			}
 			link.Step(*editor.Universe);

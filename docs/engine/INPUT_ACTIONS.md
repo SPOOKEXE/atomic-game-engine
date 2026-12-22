@@ -90,7 +90,7 @@ names in `aliases`.
 | `gamepad/button/south`, `gamepad/dpad/up`, `gamepad/stick/left`, `gamepad/trigger/right` | sticks are up positive |
 | `joystick/button/0`, `joystick/axis/0`, `joystick/hat/0` | a controller without a known layout |
 | `touch/primary/contact`, `touch/primary/position`, `touch/primary/delta`, `touch/count` | |
-| `virtual/<definition>/<instance>/<field>` | published by software |
+| `virtual/<definition>/<instance>/<field>` | published by software, such as a [virtual device](VIRTUAL_DEVICES.md) |
 
 A stick, a pointer and a hat also have `/x` and `/y`.
 

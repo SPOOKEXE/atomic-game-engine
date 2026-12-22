@@ -102,6 +102,10 @@ namespace studio {
 		// `~/Documents/atomic-game-engine/screenshots`. See `client/Screenshot.hpp`.
 		TakeScreenshot,
 
+		// Stops the scripts of the played world from controlling its input, or allows
+		// them again. See `AutomationService`.
+		ToggleScriptInput,
+
 		Count,
 	};
 

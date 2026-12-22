@@ -6,6 +6,7 @@
 // worth of globbed sources cannot be driven by one.
 
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
@@ -134,6 +135,15 @@ int main(int argc, char **argv) {
 		"PORT",
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge",
+		"PORT",
+		"Let programs on this machine feed virtual devices through 127.0.0.1:PORT (conventionally " +
+			std::to_string(engine::control::DEFAULT_DEVICE_BRIDGE_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge-token", "FILE", "Where the device bridge's token is (default: a private one)"
 	);
 	arguments.Value("override-assets-directory", "DIR", "Read shaders and data from here");
 
@@ -270,6 +280,14 @@ int main(int argc, char **argv) {
 	options.ControlPort = arguments.Has("mcp-port")
 							  ? static_cast<int>(arguments.GetInteger("mcp-port", preferences.ControlPort))
 							  : -1;
+	if (arguments.Has("device-bridge")) {
+		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));
+		if (options.DeviceBridgePort < 0 || options.DeviceBridgePort > 65535) {
+			std::fprintf(stderr, "--device-bridge must be a port from 0 to 65535.\n");
+			return 2;
+		}
+	}
+	if (auto token = arguments.Get("device-bridge-token")) options.DeviceBridgeToken = *token;
 	options.SurfaceBounces = static_cast<int>(arguments.GetInteger("surface-bounces", 0));
 	options.Headless = arguments.Has("headless");
 	options.DataFactory = arguments.Has("data-factory");

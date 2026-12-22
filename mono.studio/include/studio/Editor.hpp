@@ -584,6 +584,13 @@ namespace studio {
 		// actually bound is logged and reported by `engine_info`.
 		int ControlPort = -1;
 
+		// The loopback port programs outside the engine feed virtual devices through, or -1
+		// for closed. Zero lets the system choose.
+		int DeviceBridgePort = -1;
+
+		// Where the bridge's token is. Empty takes a private folder of this user.
+		std::string DeviceBridgeToken;
+
 		// Uses an empty universe for external data-factory lifecycle calls.
 		// Normal Studio launches leave this false and retain their normal worlds.
 		bool DataFactory = false;
@@ -1087,6 +1094,7 @@ namespace studio {
 	  private:
 		friend struct ComponentPanelProbe;
 		friend struct PhysicsPanelProbe;
+		friend struct DeviceMonitorProbe;
 		friend struct EditorState;
 		friend struct UiAuthoringProbe;
 		friend struct ToolsProbe;
@@ -1531,6 +1539,8 @@ namespace studio {
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
+		// The active world's virtual devices: status, counters and the values of one.
+		void DrawVirtualDevices();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -1766,6 +1776,13 @@ namespace studio {
 		bool DrivePlayer(
 			WorldId world, bool pointer, bool active, bool selected, DeviceEmulation *device = nullptr
 		);
+
+		// Runs one frame of the input that scripts of the played world asked for. It
+		// goes to the focused panel's world and to nothing of Studio's own.
+		void DriveScriptInput();
+
+		// Whether a script holds the pointer of the world this panel plays.
+		bool ScriptOwnsPointer(size_t index);
 
 		// The device emulation and GUI preview settings of one viewport panel.
 		//
@@ -2232,6 +2249,9 @@ namespace studio {
 
 		// The logical size of the display a panel's device has.
 		engine::core::Vector2 DeviceCanvas(size_t index);
+
+		// Says over a panel that a script controls its input, and how to stop it.
+		void DrawScriptInputNotice(size_t index);
 
 		// Whether a panel emulates a device that has a touch screen, and one that
 		// has no mouse beside it.
@@ -6785,6 +6805,7 @@ namespace studio {
 		bool ShowDataStores = false;
 		bool ShowLocalization = false;
 		bool ShowWorldStreaming = false;
+		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowCdn = false;

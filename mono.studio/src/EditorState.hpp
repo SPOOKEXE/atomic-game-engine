@@ -11,6 +11,7 @@
 //
 // @tier L13 · client
 
+#include "DeviceMonitor.hpp"
 #include "LocalizationPanel.hpp"
 #include "PhysicsSettings.hpp"
 #include "PlayedSounds.hpp"
@@ -285,6 +286,7 @@ namespace studio {
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
 		StreamingPanel Streaming;
+		DeviceMonitor Devices;
 		PhysicsSettingsPanel PhysicsSettings;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.

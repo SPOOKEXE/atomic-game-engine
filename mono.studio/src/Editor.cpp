@@ -646,6 +646,7 @@ namespace studio {
 		  MaterialPreviewCompiler(State->MaterialPreviewCompiler) {
 		PlayedInput = std::make_unique<PlayedInputAdapter>();
 		PlayedInput->Translator.EnablePresentationInput();
+		PlayedInput->Scripted.EnablePresentationInput();
 		ResizeViewports(DEFAULT_EXTRA_VIEWPORTS);
 	}
 
@@ -1173,6 +1174,16 @@ namespace studio {
 		// **After the game is loaded**, so the first thing a client can ask
 		// about is a universe that has its worlds rather than an empty one.
 		if (!StartControl() && Settings.DataFactory) return false;
+		if (Settings.DeviceBridgePort >= 0) {
+			std::string failure;
+			if (PlayedInput->Devices.Start(
+					{static_cast<uint16_t>(Settings.DeviceBridgePort), Settings.DeviceBridgeToken}, failure
+				))
+				Say("devices: listening on 127.0.0.1:" + std::to_string(PlayedInput->Devices.Port()) +
+					", token in " + PlayedInput->Devices.TokenFile().string());
+			else
+				Say("devices: " + failure, LogLevel::Error);
+		}
 
 		// **After the universe exists and before the first frame**, because a
 		// plugin holds a `Store &` and there has to be one. Reloaded whenever
@@ -1232,6 +1243,7 @@ namespace studio {
 		// request the frame loop will never pump again would keep the process
 		// alive; Stop wakes it and joins.
 		ControlServer.Stop();
+		PlayedInput->Devices.Stop();
 		// Product rows capture editor and renderer services, so their guards must
 		// drain while those services still exist.
 		StudioInputControlHook.Close();
@@ -1474,6 +1486,11 @@ namespace studio {
 				}
 
 				PumpEvents(waitedEvent ? &*waitedEvent : nullptr);
+				DriveScriptInput();
+				if (Universe != nullptr)
+					PlayedInput->Devices.Serve(
+						*Universe, PlayedInput->AutomatedWorld, engine::core::Clock::Seconds()
+					);
 
 				// **Between input and simulation**, which is where a person's click
 				// would have landed. A tool that starts a world or writes a property

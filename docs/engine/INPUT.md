@@ -104,6 +104,12 @@ player is under 20 uses a second. `Tool:Activate()` and `Tool:Deactivate()` on a
 client take the same route. Called on the server they are heard on the server
 only.
 
+## Input made by a script
+
+`AutomationService` scripts queue clicks and keys in `scene::AutomationState`.
+`input::AutomationDriver` feeds them to the same `input::Translator`, so all of
+the above holds for them. [AUTOMATION.md](AUTOMATION.md) has the rules.
+
 ## Where the code is
 
 | Step | Client | Studio |
@@ -112,6 +118,7 @@ only.
 | Frame input for the GUI | `Client.cpp`, presentation step | `Editor::DrawViewportGui` (pointer), `Editor::RouteViewportGuiKeyboard` (keys, from ImGui) |
 | Routing | `client::RouteGuiFrame` | `client::RouteGuiPointerFrame`, `client::RouteGuiKeyboard` |
 | Keys to the world | `Client::WriteInput` | `Editor::DrivePlayer` |
+| Scripted input | `Client::DriveScriptInput` | `Editor::DriveScriptInput` |
 | Tool uses to the authority | `Client::SubmitToolActivations` | `PlayLink::StepMany` |
 | Script signals | `PumpInput`, `PumpGuiEvents` in the script runtime | same |
 

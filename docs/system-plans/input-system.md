@@ -10,8 +10,8 @@ XR input exist today. Raw touch exists: `input::Translator` records fingers and
 their gestures in `scene::TouchState`, `UserInputService` fires the touch
 signals, and the default `ControlModule` builds a script-owned thumbstick and
 jump button (see [player scripts](characters/player-scripts.md#touch-and-click-to-move)). General scripted devices and external tracking ingress
-are specified in the [VirtualDeviceService plan](virtual-device-service.md)
-and are also future work.
+are built: see [virtual devices](../engine/VIRTUAL_DEVICES.md) and the
+[VirtualDeviceService plan](virtual-device-service.md).
 
 The first production target is deliberately smaller than the complete device
 matrix: keyboard, mouse, and mapped gamepads feeding named and typed actions,

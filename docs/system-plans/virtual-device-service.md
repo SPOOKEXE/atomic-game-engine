@@ -2,11 +2,25 @@
 
 ## Status and scope
 
-Future work only. None of the APIs or enums below exists yet. This is a general
-device service for scripted controllers, accessibility inputs, tracking tools,
-and external producers. It does not require VR, a headset, or a particular ML
-library. It extends the [input system](input-system.md); the
+Built in v0.28: the registry, both script surfaces, the bridge with its Python
+example, action binding, profiles, diagnostics, the Studio monitor, and replay of
+committed samples. [VIRTUAL_DEVICES.md](../engine/VIRTUAL_DEVICES.md) says how to use
+them. This page keeps the reasons and the contract.
+
+This is a general device service for scripted controllers, accessibility inputs,
+tracking tools, and external producers. It does not require VR, a headset, or a
+particular ML library. It extends the [input system](input-system.md); the
 [VR adapter](vr-system.md) uses the same normalized device and action contracts.
+
+What was decided while building it:
+
+- The bridge accepts pushed lines of JSON on a loopback TCP port, not HTTP. The host
+  opens it by a flag, and a producer shows a token from a file. Rows below that speak
+  of an HTTP receiver are the choice that was not taken.
+- An action reads a committed sample on the next tick. The pump runs with the scripts
+  in the simulation phase, after actions were sampled.
+- A latest-only queue mode was not needed and does not exist.
+- A calibration of a person or a room is a profile. No profile file is kept.
 
 The first acceptance example is an external Python process running MediaPipe or
 another hand tracker. Luau receives its output through a host-approved transport,
@@ -19,11 +33,8 @@ Python tracker -> transport bridge -> Luau receiver -> device:PushData(...)
     -> atomic sample commit -> device/action state -> OnDataReceived
 ```
 
-Transport ingestion and inference are separate from device ownership. Current
-`HttpService` provides JSON helpers, GUID generation, and URL encoding only;
-`GetAsync`, `PostAsync`, and `RequestAsync` are absent. An HTTP example therefore
-also needs an asynchronous ingress bridge. Do not document it as runnable today.
-See `mono.engine/script/src/HttpService.cpp`.
+Transport ingestion and inference are separate from device ownership. `HttpService`
+has no requests, so the example goes through the bridge and not through HTTP.
 
 ## Definitions and device instances
 
@@ -31,7 +42,7 @@ A definition declares a stable name, one immutable schema, and multiplicity.
 Instances share that definition but have independent queues, state, calibration,
 callbacks, and connection status.
 
-| Proposed enum | Meaning |
+| Enum | Meaning |
 |---|---|
 | `Enum.VirtualDeviceDefinitions.Singleton` | At most one live instance per definition within a world and local-player scope |
 | `Enum.VirtualDeviceDefinitions.Multiple` | Multiple named instances of the definition within the same scope |
@@ -55,7 +66,7 @@ Each definition declares between 1 and 32 named values. Every instance and
 committed sample has that same maximum of 32 values. This is independent of the
 input plan's 32 live devices and eight compatibility gamepad slots.
 
-Reuse the input action kinds through a proposed `Enum.VirtualDeviceValueType`:
+Reuse the input action kinds through `Enum.VirtualDeviceValueType`:
 
 | Kind | Examples |
 |---|---|
@@ -95,9 +106,9 @@ Bound before copying or allocating. Define exact counting and encoded-size rules
 in the neutral schema before implementation. Quota refusal returns a stable
 reason and increments diagnostics; it never evicts another producer's device.
 
-## Proposed Luau surface
+## Luau surface
 
-Signatures are design contracts, not existing declarations:
+The signatures as planned. The generated declarations are the ones to write against:
 
 ```text
 VirtualDeviceService:DefineDevice(name, multiplicity, schema, options?) -> definition
@@ -152,7 +163,7 @@ Definition destruction requires its creator's authority too.
 
 ## Example: two hand trackers
 
-Proposed usage, after a transport has already delivered decoded data to Luau:
+Usage, after a transport has already delivered decoded data to Luau:
 
 ```luau
 local Devices = game:GetService("VirtualDeviceService")
