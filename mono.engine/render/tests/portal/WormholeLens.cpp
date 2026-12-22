@@ -243,6 +243,18 @@ TEST_CASE(
 	riders[0].Position[3] = 0.125f;
 	(void)PlaceWormholeRiders(std::span(rows).first(1), std::span(&pair, 1), riders, spheres);
 	CHECK(rows[0].Frame.Position.X == Catch::Approx(-49.75f));
+
+	// Rows on their way through a flat doorway to another world can stand on
+	// either side of it, and nothing there shrinks them.
+	pair.Shape = scene::WormholeShape::Box;
+	pair.Size = {2.5f, 3.5f, 0.05f};
+	pair.Depth = 0.001f;
+	pair.Softness = 0.001f;
+	pair.RemoteSide = 1;
+	rows[0].Frame.Position = {10.5f, 0.0f, 0.0f};
+	riders[0].Position[3] = 0.0004f;
+	CHECK(PlaceWormholeRiders(std::span(rows).first(1), std::span(&pair, 1), riders, spheres) == 0);
+	CHECK(rows[0].Frame.Position.X == 10.5f);
 }
 
 TEST_CASE("a rider whose root has no row still takes the limbs that name it", "[render][wormhole]") {

@@ -11,6 +11,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/cameras/CameraContinuation.hpp>
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -485,14 +486,23 @@ namespace engine::physics {
 		}
 
 		// The earliest capture over every mouth this world owns. A stand-in's
-		// surroundings are another world's, so nothing here enters through it.
+		// surroundings are another world's, so nothing here enters through it:
+		// only an eye already away beyond `awayBeyond` does, and through no other.
 		// The segment's start is taken against the mouth where it was at the
 		// tick's start, so a moving mouth sweeps up what it passes over.
-		Capture FirstCaptureOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
+		Capture FirstCaptureOf(
+			const std::vector<Pair> &pairs,
+			const Vector3 &from,
+			const Vector3 &to,
+			ecs::Entity awayBeyond = ecs::NULL_ENTITY
+		) {
 			Capture best;
 			for (const Pair &pair : pairs) {
 				for (const MouthSide side : {MouthSide::A, MouthSide::B}) {
-					if (Remote(pair, side)) continue;
+					const ecs::Entity mouth = side == MouthSide::A ? pair.A : pair.B;
+					const bool open =
+						awayBeyond == ecs::NULL_ENTITY ? !Remote(pair, side) : mouth == awayBeyond;
+					if (!open) continue;
 					const CFrame &previous = pair.Motion[IndexOf(side)].Previous;
 					const Double3 start =
 						Scaled(ToDouble(previous.PointToObjectSpace(from)), ChartSign(pair, side));
@@ -555,8 +565,13 @@ namespace engine::physics {
 		// is no entry: a rider started there is lost on its first step and put
 		// back where it started, so a camera spawned at a mouth's centre (a
 		// replica's starts at the origin) would stay there for every later write.
-		Capture OwnerEntryOf(const std::vector<Pair> &pairs, const Vector3 &from, const Vector3 &to) {
-			const Capture capture = FirstCaptureOf(pairs, from, to);
+		Capture OwnerEntryOf(
+			const std::vector<Pair> &pairs,
+			const Vector3 &from,
+			const Vector3 &to,
+			ecs::Entity awayBeyond = ecs::NULL_ENTITY
+		) {
+			const Capture capture = FirstCaptureOf(pairs, from, to, awayBeyond);
 			return capture.Fraction > 0.0 ? capture : Capture{};
 		}
 
@@ -748,6 +763,31 @@ namespace engine::physics {
 			return std::memcmp(&left, &right, sizeof(CFrame)) == 0;
 		}
 
+		// Records that the active camera's eye left through `side` of `pair`:
+		// away in the far world when that is a stand-in, else here.
+		void PlaceEye(ecs::Store &store, const Pair &pair, MouthSide side) {
+			if (Remote(pair, side))
+				store.SetResource(
+					scene::EyeWorld{side == MouthSide::A ? pair.A : pair.B, pair.State.RemoteWorld}
+				);
+			else
+				store.RemoveResource<scene::EyeWorld>();
+		}
+
+		// The stand-in the active camera's eye is away beyond, or null. An eye
+		// whose stand-in no longer opens anything is back here.
+		ecs::Entity EyeAwayBeyond(ecs::Store &store, const std::vector<Pair> &pairs) {
+			const auto *away = store.Resource<scene::EyeWorld>();
+			if (away == nullptr) return ecs::NULL_ENTITY;
+			for (const Pair &pair : pairs)
+				for (const MouthSide side : {MouthSide::A, MouthSide::B})
+					if (Remote(pair, side) && (side == MouthSide::A ? pair.A : pair.B) == away->StandIn &&
+						pair.State.RemoteWorld == away->World)
+						return away->StandIn;
+			store.RemoveResource<scene::EyeWorld>();
+			return ecs::NULL_ENTITY;
+		}
+
 		// Moves an owner-moved thing (a part or a free camera) by its owner's
 		// latest write, through any mouth it enters, and writes its Transform.
 		// The first call only records where it is.
@@ -763,8 +803,11 @@ namespace engine::physics {
 			const scene::Transform *placed = store.Get<scene::Transform>(entity);
 			if (placed == nullptr) return false;
 			const CFrame intended = placed->Frame;
+			const bool eye = kind == scene::WormholeRiderKind::Camera;
+			const ecs::Entity awayBeyond = eye ? EyeAwayBeyond(store, pairs) : ecs::NULL_ENTITY;
 			const auto *known = store.Get<scene::WormholeTraveller>(entity);
-			if (known == nullptr) {
+			if (known == nullptr || known->Following) {
+				if (eye) store.RemoveResource<scene::EyeWorld>();
 				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
 				return false;
 			}
@@ -773,6 +816,7 @@ namespace engine::physics {
 			if (SameFrame(intended, traveller.Written)) return store.Has<scene::WormholeRider>(entity);
 			const OwnerStep step = StepOf(traveller, intended);
 			if (step.Cut) {
+				if (eye) store.RemoveResource<scene::EyeWorld>();
 				if (const auto *stored = store.Get<scene::WormholeRider>(entity))
 					Eject(store, entity, *stored);
 				store.Set(entity, scene::WormholeTraveller{intended, intended, CFrame{}, absolute});
@@ -802,7 +846,7 @@ namespace engine::physics {
 				}
 			} else if (distance > 0.0) {
 				const Vector3 to = position + step.Move;
-				const Capture capture = OwnerEntryOf(pairs, position, to);
+				const Capture capture = OwnerEntryOf(pairs, position, to, awayBeyond);
 				const Vector3 at = capture.Into == nullptr ? to : Along(position, to, capture.Fraction);
 				if (capture.Into != nullptr) {
 					if (auto started = StartRider(capture, at, step.Move, 1.0)) {
@@ -854,6 +898,7 @@ namespace engine::physics {
 						CFrame(Vector3::Zero, glm::normalize(turn * traveller.Chart.Rotation()));
 					store.Remove<scene::WormholeRider>(entity);
 					if (stored->HadCollider) store.Set(entity, stored->Parked);
+					if (eye) PlaceEye(store, *pair, advanced.LeftSide);
 				} else {
 					store.Set(entity, *stored);
 					position = Projection(*pair, rider);
@@ -1220,13 +1265,16 @@ namespace engine::physics {
 
 	bool TraverseWormholeCameras(ecs::Store &store) {
 		const auto *active = store.Resource<scene::ActiveCamera>();
-		if (active == nullptr || !store.Alive(active->Entity)) return false;
-		const ecs::Entity camera = active->Entity;
-		const scene::Transform *placed = store.Get<scene::Transform>(camera);
-		if (placed == nullptr) return false;
+		const ecs::Entity camera = active == nullptr ? ecs::NULL_ENTITY : active->Entity;
+		const scene::Transform *placed = store.Alive(camera) ? store.Get<scene::Transform>(camera) : nullptr;
+		if (placed == nullptr) {
+			store.RemoveResource<scene::EyeWorld>();
+			return false;
+		}
 		const std::vector<Pair> pairs = ResolvePairs(store);
 		if (pairs.empty() && !store.Has<scene::WormholeRider>(camera)) {
 			store.Remove<scene::WormholeTraveller>(camera);
+			store.RemoveResource<scene::EyeWorld>();
 			return false;
 		}
 
@@ -1244,9 +1292,23 @@ namespace engine::physics {
 		// the body.
 		// A subject drawn away from its row (a predicting client's own
 		// character) is followed where it is drawn.
-		store.Remove<scene::WormholeTraveller>(camera);
-		const CFrame intended = placed->Frame;
+		// A pose this call wrote is not one to carry through again.
+		const CFrame intended = scene::OwnerPoseOf(store, camera);
 		CFrame followed = subjectPlaced->Frame;
+		// A pose nobody placed anew is still the one placed for the body as it
+		// stood then, however far the body has moved since.
+		std::optional<CFrame> placedFor;
+		if (const auto *last = store.Get<scene::WormholeTraveller>(camera);
+			last != nullptr && last->Following && SameFrame(last->Intended, intended))
+			placedFor = last->Chart;
+		const auto carry = [&](const CFrame &written) {
+			store.Set(camera, scene::Transform{written});
+			store.Set(
+				camera, scene::WormholeTraveller{written, intended, placedFor.value_or(followed), false, true}
+			);
+		};
+		// Said again below when this frame's arm leaves through a stand-in.
+		store.RemoveResource<scene::EyeWorld>();
 		if (const auto *drawn = store.Resource<scene::RenderPose>();
 			drawn != nullptr && drawn->Root == subject)
 			followed = drawn->Frame;
@@ -1294,6 +1356,8 @@ namespace engine::physics {
 		}
 		if (!rider || pair == nullptr) {
 			store.Remove<scene::WormholeRider>(camera);
+			store.Remove<scene::WormholeTraveller>(camera);
+			store.Set(camera, scene::Transform{intended});
 			return false;
 		}
 		if (store.Has<scene::WormholeRider>(subject)) rider->Speed = length;
@@ -1308,7 +1372,8 @@ namespace engine::physics {
 									 VectorFromChart(*pair, step.LeftSide, step.Velocity).Unit() *
 										 float(step.RemainingSeconds * rider->Speed);
 			store.Remove<scene::WormholeRider>(camera);
-			store.Set(camera, scene::Transform{CFrame(position, glm::normalize(turn * intended.Rotation()))});
+			PlaceEye(store, *pair, step.LeftSide);
+			carry(CFrame(position, glm::normalize(turn * intended.Rotation())));
 			return false;
 		}
 		scene::WormholeRider eye;
@@ -1319,7 +1384,7 @@ namespace engine::physics {
 		StoreShape(eye, *pair);
 		StoreRider(eye, *rider, axes);
 		store.Set(camera, eye);
-		store.Set(camera, scene::Transform{CFrame(Projection(*pair, *rider), intended.Rotation())});
+		carry(CFrame(Projection(*pair, *rider), intended.Rotation()));
 		return true;
 	}
 
@@ -1709,6 +1774,24 @@ namespace engine::physics {
 
 	void RegisterWormholeCameraSystem(ecs::Scheduler &scheduler) {
 		if (scheduler.HasSystem("wormhole.camera", ecs::Phase::PreRender)) return;
+		// A following camera's script reads the pose it wrote, not where the last
+		// frame folded it to, before it writes the next. On a client the drawn body
+		// is known first (`replica-camera`), since a carried camera hangs from it.
+		scheduler.Add(
+			"wormhole.camera.owner",
+			ecs::Phase::PreRender,
+			[](ecs::Store &store) {
+				const auto *active = store.Resource<scene::ActiveCamera>();
+				if (active == nullptr) return;
+				const ecs::Entity camera = active->Entity;
+				const auto *arm = store.Get<scene::WormholeTraveller>(camera);
+				if (arm != nullptr && arm->Following)
+					store.Set(camera, scene::Transform{scene::OwnerPoseOf(store, camera)});
+				scene::FollowCarriedCamera(store);
+			},
+			ecs::SystemOrder{{}, {}, {"script-render-stepped", "wormhole.camera"}, {"replica-camera"}}
+		);
+		scheduler.SetCategory("wormhole.camera.owner", core::ProfileCategory::Portals);
 		// After the camera scripts and the character pose (a replica's is
 		// `pose-characters`), before the frame's draw rows are collected.
 		scheduler.Add(

@@ -230,6 +230,7 @@ state until v0.19.
 | `scene.CameraBodyPose` | 88 | 8 | yes | . | . | . | yes | Local last-presented body rows, joint palette and root pose retained while a replica's source rows retire. |
 | `scene.CameraCharacterHold` | 88 | 8 | yes | yes | . | . | yes | Local character and Humanoid camera hold while the source rig retires and the successor rig is pending. |
 | `scene.CameraSubject` | 16 | 8 | yes | yes | . | . | . | The camera's follow target, chosen explicitly or automatically from the local player's Humanoid. Each camera keeps its own selection before and after becoming current. |
+| `scene.CarriedCamera` | 40 | 4 | . | . | . | . | yes | A camera carried in from another world that keeps its place behind its body until its own script moves it. |
 | `scene.CellActivities` | 96 | 8 | yes | . | . | . | . | Resource: the streaming cells that may stand still while nobody is near, whether each runs, rests or is out of the world, and the contents of those that are out. Never sent. |
 | `scene.CellCoverage` | 24 | 4 | yes | yes | . | . | . | On an authored subtree whose bounds leave its home cell: every streaming cell they touch, so the cell is loaded for a viewer who can only see the far end. |
 | `scene.CellMember` | 12 | 4 | yes | yes | . | . | . | On the root of an authored subtree: the streaming cell its pivot was authored in. Written by `AssignCells` from authored placements and not moved as the subtree moves. |
@@ -283,6 +284,7 @@ state until v0.19.
 | `scene.EditableMesh` | 376 | 8 | yes | . | . | . | . | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision. |
 | `scene.EditableMeshCollision` | 24 | 8 | yes | . | . | . | yes | Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so a mesh a script is still editing is baked once per change and not once per tick. |
 | `scene.EditableMeshFit` | 24 | 4 | yes | . | . | . | . | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine. |
+| `scene.EyeWorld` | 16 | 8 | . | . | yes | . | yes | The far world the active camera's eye is in after it left through a cross-world mouth, there only while it is away. |
 | `scene.FallHeight` | 4 | 4 | yes | yes | . | . | yes | Resource: the height below which moving bodies are removed and characters die. Set through the `workspace.FallenPartsDestroyHeight` property. |
 | `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
@@ -551,4 +553,4 @@ state until v0.19.
 
 ---
 
-462 components registered by the engine, 0 without a description.
+464 components registered by the engine, 0 without a description.

@@ -11,6 +11,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -42,7 +43,13 @@ namespace {
 			World.Set(Eye, scene::CameraSubject{.Target = Humanoid, .Automatic = false});
 			World.SetResource(scene::ActiveCamera{Eye});
 			World.SetResource(scene::InputState{});
-			World.Set(Root, scene::Transform{CFrame(Vector3{2, 3, -4})});
+			Stand(CFrame(Vector3{2, 3, -4}));
+		}
+
+		// Puts the root somewhere with nothing left to blend from.
+		void Stand(const CFrame &frame) {
+			World.Set(Root, scene::Transform{frame});
+			World.Set(Root, scene::PreviousTransform{frame});
 		}
 	};
 
@@ -77,7 +84,7 @@ TEST_CASE(
 			auto captured = scene::CaptureCameraContinuation(source.World);
 			REQUIRE(captured);
 			REQUIRE(scene::MapCameraContinuation(*captured, seam));
-			destination.World.Set(destination.Root, scene::Transform{seam.Place(CFrame(sourceRoot))});
+			destination.Stand(seam.Place(CFrame(sourceRoot)));
 			REQUIRE(
 				scene::ApplyCameraContinuation(
 					destination.World, destination.Eye, destination.Humanoid, *captured
@@ -95,6 +102,56 @@ TEST_CASE(
 			);
 		}
 	}
+}
+
+TEST_CASE(
+	"a carried camera keeps its arm behind a body that walked on, until its script takes it",
+	"[scene][camera-continuation]"
+) {
+	Viewer source, destination;
+	const Vector3 arm{1, 4, 11};
+	const Vector3 from = source.World.Get<scene::Transform>(source.Root)->Frame.Position;
+	source.World.Set(source.Eye, scene::Transform{CFrame(from + arm)});
+	const auto captured = scene::CaptureCameraContinuation(source.World);
+	REQUIRE(captured);
+	REQUIRE(captured->Arm);
+
+	const auto eye = [&] { return destination.World.Get<scene::Transform>(destination.Eye)->Frame.Position; };
+	const auto walk = [&](Vector3 to) { destination.Stand(CFrame(to)); };
+	const auto apart = [](Vector3 left, Vector3 right) { return (left - right).Magnitude(); };
+	// The body walked on while its copy was on the way, and again before any
+	// camera script ran.
+	walk({5, 3, -20});
+	REQUIRE(
+		scene::ApplyCameraContinuation(destination.World, destination.Eye, destination.Humanoid, *captured)
+	);
+	CHECK(apart(eye(), Vector3{5, 3, -20} + arm) < 1e-4f);
+	walk({5, 3, -24});
+	scene::FollowCarriedCamera(destination.World);
+	CHECK(apart(eye(), Vector3{5, 3, -24} + arm) < 1e-4f);
+
+	// An arm folded through a mouth is read straight, and handed over straight.
+	const CFrame straight = destination.World.Get<scene::Transform>(destination.Eye)->Frame;
+	const CFrame folded(Vector3{90, 0, 0});
+	destination.World.Set(destination.Eye, scene::Transform{folded});
+	destination.World.Set(
+		destination.Eye,
+		scene::WormholeTraveller{folded, straight, CFrame(straight.Position - arm), false, true}
+	);
+	CHECK(apart(scene::OwnerPoseOf(destination.World, destination.Eye).Position, straight.Position) == 0.0f);
+	// Its arm is from where the body stood when it was placed.
+	walk({5, 3, -26});
+	const auto handed = scene::CaptureCameraContinuation(destination.World);
+	REQUIRE(handed);
+	CHECK(apart(handed->Frame.Position, straight.Position) == 0.0f);
+	CHECK(apart(*handed->Arm, arm) < 1e-4f);
+
+	// A script's own pose ends it.
+	destination.World.Set(destination.Eye, scene::Transform{CFrame(Vector3{0, 50, 0})});
+	scene::FollowCarriedCamera(destination.World);
+	walk({5, 3, -30});
+	scene::FollowCarriedCamera(destination.World);
+	CHECK(apart(eye(), {0, 50, 0}) == 0.0f);
 }
 
 TEST_CASE("a replica can select a humanoid on its local camera", "[scene][camera-continuation]") {

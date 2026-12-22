@@ -19,11 +19,27 @@ namespace engine::scene {
 		// Eye pose mapped through the portal seam. The destination's camera
 		// script adopts its angles and distance from this pose.
 		core::CFrame Frame;
+		// From the drawn root of the body it follows to the eye, in world axes. The
+		// body moves on while the copy waits, and the eye goes with it.
+		std::optional<core::Vector3> Arm;
 		// Whether the destination camera resumes automatic subject following.
 		bool Automatic = true;
 		// Explicit null differs from automatic follow awaiting a subject.
 		bool SubjectCleared = false;
 	};
+
+	// On a camera put down by `ApplyCameraContinuation` until its own script moves
+	// it: it keeps its place behind its body, so the script that takes it over
+	// finds the arm the player had, however late that script starts. Local only.
+	struct CarriedCamera {
+		core::Vector3 Arm;
+		// The pose written last. Any other means that somebody took the camera.
+		core::CFrame Written;
+	};
+
+	// Moves the active camera with its body while it is a `CarriedCamera`. Before
+	// the camera scripts of a frame.
+	void FollowCarriedCamera(ecs::Store &store);
 
 	// Local presentation identities. These handles stay in their replica store.
 	struct CameraCharacterHold {

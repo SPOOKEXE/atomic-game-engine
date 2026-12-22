@@ -14,6 +14,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 #include <engine/script/DataAudioObservationBridge.hpp>
 #include <engine/script/DataSceneService.hpp>
 
@@ -200,9 +201,10 @@ namespace client {
 	// origin, which would be a scene that goes quiet for no stated reason.
 	engine::core::Vector3 ResolveListener(const engine::ecs::Store &store, engine::core::Vector3 camera) {
 		const auto *audio = store.Resource<engine::scene::AudioState>();
-		if (audio == nullptr || audio->Mode != engine::scene::ListenerMode::ObjectPosition) return camera;
-		const auto *placed = store.Get<engine::scene::Transform>(audio->Listener);
-		return placed == nullptr ? camera : placed->Frame.Position;
+		const auto *placed = audio == nullptr || audio->Mode != engine::scene::ListenerMode::ObjectPosition
+								 ? nullptr
+								 : store.Get<engine::scene::Transform>(audio->Listener);
+		return placed == nullptr ? engine::scene::EarOf(store, camera) : placed->Frame.Position;
 	}
 
 	std::optional<engine::core::Vector3>

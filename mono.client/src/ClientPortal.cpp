@@ -168,7 +168,8 @@ namespace client {
 		engine::world::WorldId world,
 		engine::render::View &view,
 		uint32_t width,
-		uint32_t height
+		uint32_t height,
+		bool presented
 	) {
 		using namespace engine;
 		if (!PortalImages || width == 0 || height == 0) return false;
@@ -192,10 +193,12 @@ namespace client {
 				if (!applied) return false;
 			}
 		}
-		if (Universe_->Present(world, ParticleDeltaSeconds, Universe_->AlphaOf(world)) !=
-			world::WorldStatus::Ok)
-			return false;
-		PortalPresented.push_back(world);
+		if (!presented) {
+			if (Universe_->Present(world, ParticleDeltaSeconds, Universe_->AlphaOf(world)) !=
+				world::WorldStatus::Ok)
+				return false;
+			PortalPresented.push_back(world);
+		}
 		if (!CollectPortalWorld(packet, world)) return false;
 		const core::Vector2 extent{float(width), float(height)};
 		uint64_t nativeEyeRig = 0;
@@ -238,12 +241,51 @@ namespace client {
 			Universe_->AlphaOf(world),
 			std::chrono::steady_clock::now(),
 			{.AdmittedDestination = Replicated,
-			 .PresentedDestination = ReportedJoin ? Replicated : world::WorldId{}}
+			 .PresentedDestination = ReportedJoin ? Replicated : world::WorldId{}},
+			&WormholeFaces
 		);
 		view.Surfaces = packet.Surfaces;
+		view.WormholeFaces = WormholeFaces;
 		packet.Interface.SetContentOwner(Universe_->NameOf(world));
 		packet.Interface.Submit(packet.Camera, extent, extent);
 		PortalDrawing = &packet;
+		return true;
+	}
+
+	bool Client::PresentedThisFrame(engine::world::WorldId world) const {
+		return world == Replicated || std::ranges::count(Simulated, world) != 0 ||
+			   std::ranges::count(PortalPresented, world) != 0;
+	}
+
+	bool Client::PrepareAwayEye(
+		engine::render::View &view, engine::world::WorldId inputWorld, uint32_t width, uint32_t height
+	) {
+		using namespace engine;
+		if (!inputWorld.IsValid() || Universe_->IsRemote(inputWorld)) return false;
+		core::Name away;
+		Universe_->Enter(inputWorld, [&](ecs::Store &store) {
+			if (const auto *eye = store.Resource<scene::EyeWorld>()) away = eye->World;
+		});
+		if (!away.IsValid()) return false;
+		static thread_local std::vector<WorldIdentity> known;
+		SurveyWorlds(*Universe_, known);
+		const auto world = ResolveDestinationWorld(known, inputWorld, away);
+		if (!world.IsValid() || Universe_->IsRemote(world)) return false;
+
+		PortalWorldView *packet = nullptr;
+		if (PortalPrevious && PortalPrevious->World == world)
+			packet = &PortalPrevious->View;
+		else {
+			if (!AwayEye || AwayEyeWorld != world) AwayEye = std::make_unique<PortalWorldView>();
+			AwayEyeWorld = world;
+			AwayEye->Pipeline = PipelineSelected;
+			packet = AwayEye.get();
+		}
+		auto eye = view;
+		eye.Slot = PORTAL_OBSERVATION_VIEW;
+		if (!PreparePortalWorldView(*packet, world, eye, width, height, PresentedThisFrame(world)))
+			return false;
+		view = std::move(eye);
 		return true;
 	}
 
@@ -934,6 +976,11 @@ namespace client {
 		if (PortalImages) PortalImages->RemoveWorld(world);
 		Renderer.ForgetWorld(world.Index, Universe_->NameOf(world));
 		DoorwayPackets.erase(world.Index);
+		if (AwayEyeWorld == world) {
+			if (PortalDrawing == AwayEye.get()) PortalDrawing = nullptr;
+			AwayEye.reset();
+			AwayEyeWorld = {};
+		}
 		Shaders.DropOwner(Universe_->NameOf(world));
 		Interface.DropContentOwner(Universe_->NameOf(world));
 		Renderer.DropContentOwner(Universe_->NameOf(world));
@@ -1250,7 +1297,8 @@ namespace client {
 				evidence.RequiredAssetRevision = scanned->second;
 				evidence.ResidentAssetRevision = evidence.AssetsResident ? scanned->second : 0;
 			}
-			if (!next.Content->Client) {
+			const bool nothingPublished = next.Content->Client && next.Content->Client->Exhausted();
+			if (!next.Content->Client || nothingPublished) {
 				// Embedded images must reach owner-scoped residency before adoption;
 				// no external origin is needed to upload their replicated pixels.
 				Universe_->Enter(next.World, [&](ecs::Store &store) {
@@ -1266,6 +1314,11 @@ namespace client {
 						CollectWantedContent(store, wanted);
 						next.UndeliverableAssetNames = static_cast<size_t>(
 							std::count_if(wanted.begin(), wanted.end(), [&](core::Name name) {
+								// Like a name the catalogue lacks, one that no source can
+								// answer is drawn as missing and holds nobody back.
+								if (nothingPublished &&
+									OriginFreePortalContent(name.Text()) == PortalOriginFreeContent::External)
+									return false;
 								return !OriginFreePortalContentResident(name, Renderer, owner);
 							})
 						);

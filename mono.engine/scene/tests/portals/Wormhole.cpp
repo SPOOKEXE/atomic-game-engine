@@ -242,6 +242,13 @@ TEST_CASE(
 	CHECK(routes[0].StandIn == standIn);
 	CHECK(routes[0].Reach == resolved[0].LensRadius);
 
+	// An eye away beyond the stand-in hears this world from the real mouth.
+	const Vector3 eye{52, 1, 2};
+	CHECK((engine::scene::EarOf(store, eye) - eye).Magnitude() == 0.0f);
+	store.SetResource(engine::scene::EyeWorld{standIn, Name("far")});
+	CHECK(engine::scene::EarOf(store, eye).Magnitude() == 0.0f);
+	store.RemoveResource<engine::scene::EyeWorld>();
+
 	// Two real mouths naming worlds is not a pair.
 	store.GetMutable<Wormhole>(standIn)->DestinationWorld = Name("other");
 	CHECK(engine::scene::ResolveWormholes(store, resolved) == 0);

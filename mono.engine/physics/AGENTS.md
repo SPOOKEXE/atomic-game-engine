@@ -208,6 +208,8 @@ indexes, solver state, budget and joint anchors (`src/RootScope.hpp`).
 - Doorway frames start `wormhole::FrameClearance` outside the opening, or a floor
   flush with it stops the body at the door.
 - A cross-world rider waits at the throat's edge. `script` transfers it.
+- `wormhole.camera.owner` gives a following camera its own pose back before the camera scripts run, and
+  `wormhole.camera` folds the new one through the mouth after them. Whatever writes a camera goes between the two.
 
 ## Parked bodies
 

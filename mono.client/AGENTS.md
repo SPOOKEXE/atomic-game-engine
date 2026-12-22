@@ -131,5 +131,9 @@ A flat doorway to a world held here takes no cube faces: `ClientDoorways.cpp` dr
 doors inside it, before the displayed view. Present each copy once a frame (`PortalPresented`), or its particles step
 twice.
 
+The eye and the body cross on their own. While `scene::EyeWorld` says the eye is away, `PrepareAwayEye` shows the far
+copy as the display and the ear stays at the near mouth. A body part way through a flat doorway has rows in far
+coordinates that no other world draws: `Guest` puts them in the far picture and maps them back into the near view.
+
 `PortalCopies` holds up to `game::MAX_PORTAL_APPROACHES` worlds, one a destination. The first thing a copy's connection
 says is its `Approach`, which makes it a viewer there; the answer says how far around its doors that server sends it.

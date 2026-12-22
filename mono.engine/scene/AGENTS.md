@@ -186,6 +186,11 @@ another world.
   would arrive with the crossing it describes, and the body would slide between
   the two places. `physics` also writes it when a rider leaves, which is right
   only while it stays local. The camera script's last seen serial is the same.
+- `EyeWorld` is there only while the active camera's eye is past a stand-in; its `Transform` is then a point in the far
+  world. A following camera's `Transform` may be its arm folded through a mouth: read the pose its owner wrote with
+  `OwnerPoseOf`.
+- A camera handed to another world hangs from its body by `CarriedCamera` until something else writes its pose. The arm
+  is measured from the body as it stood when the camera was placed (`WormholeTraveller::Chart`), not as it stands now.
 - A rollback to before a crossing can snap a second time. No test covers it.
 
 ## Streaming

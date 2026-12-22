@@ -1945,6 +1945,7 @@ namespace client {
 		Interface.Shutdown();
 		Interface.SetFontPackage({});
 		DoorwayPackets.clear();
+		AwayEye.reset();
 		DoorwayImages.Clear(Renderer);
 		if (PresentationLink && PortalImages) {
 			PortalImages->Clear();
@@ -5524,7 +5525,8 @@ namespace client {
 		PortalPresented.clear();
 		// Delegated producers answer requested cameras and own no viewer endpoints.
 		if (!namedCaptureBound && !PresentationLink &&
-			PreparePortalEye(view, presentationWorld, targetWidth, targetHeight, true, true, true)) {
+			(PreparePortalEye(view, presentationWorld, targetWidth, targetHeight, true, true, true) ||
+			 PrepareAwayEye(view, presentationWorld, targetWidth, targetHeight))) {
 			// This eye may be copied through a portal or taken from another world.
 			// The active-camera source no longer proves its temporal lineage.
 			view.CameraTemporalId.clear();

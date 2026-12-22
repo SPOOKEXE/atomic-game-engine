@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <vector>
@@ -716,6 +717,25 @@ namespace engine::scene {
 		}
 	}
 
+	core::CFrame OwnerPoseOf(const ecs::Store &store, ecs::Entity camera) {
+		const auto *placed = store.Get<Transform>(camera);
+		if (placed == nullptr) return {};
+		const auto *arm = store.Get<WormholeTraveller>(camera);
+		const bool folded = arm != nullptr && arm->Following &&
+							std::memcmp(&arm->Written, &placed->Frame, sizeof(core::CFrame)) == 0;
+		return folded ? arm->Intended : placed->Frame;
+	}
+
+	core::Vector3 EarOf(const ecs::Store &store, const core::Vector3 &eye) {
+		const auto *away = store.Resource<EyeWorld>();
+		if (away == nullptr) return eye;
+		std::vector<WormholeRoute> routes;
+		GatherWormholeRoutes(store, routes);
+		for (const WormholeRoute &route : routes)
+			if (route.StandIn == away->StandIn) return route.MouthFrame.Position;
+		return eye;
+	}
+
 	void RegisterWormholeRiderComponents() {
 		// Never saved: riders, travellers and frame boxes are the authority's
 		// own bookkeeping, rebuilt from the mouths and the bodies, and a rider
@@ -730,6 +750,7 @@ namespace engine::scene {
 		ecs::Components::Register<WormholeCrossingLog>("scene.WormholeCrossingLog");
 		// A resource of process-local world names, never saved.
 		ecs::Components::Register<WormholeFarCasts>("scene.WormholeFarCasts", nullptr, nullptr);
+		ecs::Components::Register<EyeWorld>("scene.EyeWorld", nullptr, nullptr);
 	}
 
 	void RegisterWormholeComponents() {

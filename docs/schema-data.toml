@@ -9,11 +9,11 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 452
+components = 455
 classes = 236
-properties = 4907
-enums = 133
-functions = 288
+properties = 4911
+enums = 134
+functions = 292
 
 services = 23
 service_methods = 225
@@ -707,7 +707,7 @@ described = false
 ["components"."gui.LayoutMemory"]
 name = "gui.LayoutMemory"
 kind = "Data"
-size = 160
+size = 168
 alignment = 8
 trivial = false
 serialisable = true
@@ -1487,7 +1487,7 @@ described = false
 ["components"."physics.PhysicsWorld"]
 name = "physics.PhysicsWorld"
 kind = "Data"
-size = 11056
+size = 6416
 alignment = 8
 trivial = false
 serialisable = true
@@ -1928,6 +1928,18 @@ padded = false
 wire_size = 0
 described = false
 
+["components"."scene.CarriedCamera"]
+name = "scene.CarriedCamera"
+kind = "Data"
+size = 40
+alignment = 4
+trivial = true
+serialisable = false
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
 ["components"."scene.CellActivities"]
 name = "scene.CellActivities"
 kind = "Data"
@@ -2159,7 +2171,7 @@ described = false
 ["components"."scene.ClothGroup"]
 name = "scene.ClothGroup"
 kind = "Data"
-size = 56
+size = 60
 alignment = 4
 trivial = true
 serialisable = true
@@ -2183,7 +2195,7 @@ described = false
 ["components"."scene.ClothLatticeTuning"]
 name = "scene.ClothLatticeTuning"
 kind = "Data"
-size = 32
+size = 36
 alignment = 4
 trivial = true
 serialisable = true
@@ -2531,7 +2543,7 @@ described = false
 ["components"."scene.EditableMesh"]
 name = "scene.EditableMesh"
 kind = "Data"
-size = 360
+size = 376
 alignment = 8
 trivial = false
 serialisable = true
@@ -2561,6 +2573,18 @@ trivial = true
 serialisable = true
 raw_serialisation = false
 padded = false
+wire_size = 0
+described = false
+
+["components"."scene.EyeWorld"]
+name = "scene.EyeWorld"
+kind = "Data"
+size = 16
+alignment = 8
+trivial = true
+serialisable = false
+raw_serialisation = false
+padded = true
 wire_size = 0
 described = false
 
@@ -2723,7 +2747,7 @@ described = false
 ["components"."scene.ImageGraph"]
 name = "scene.ImageGraph"
 kind = "Data"
-size = 80
+size = 88
 alignment = 8
 trivial = false
 serialisable = true
@@ -3195,6 +3219,18 @@ size = 0
 alignment = 1
 trivial = true
 serialisable = false
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.ParkedMotion"]
+name = "scene.ParkedMotion"
+kind = "Data"
+size = 64
+alignment = 8
+trivial = false
+serialisable = true
 raw_serialisation = false
 padded = false
 wire_size = 0
@@ -11610,7 +11646,7 @@ name = "ClothGroup"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.ClothGroup", "scene.DeformColliderGroup", "scene.DeformInertia"]
-property_count = 30
+property_count = 32
 
 ["classes"."ClothGroup"."properties"."Parent"]
 name = "Parent"
@@ -11710,6 +11746,18 @@ writes = ["scene.ClothGroup"]
 
 ["classes"."ClothGroup"."properties"."Damping"]
 name = "Damping"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
+["classes"."ClothGroup"."properties"."Bounciness"]
+name = "Bounciness"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -11854,6 +11902,18 @@ nullable = false
 reads = ["scene.ClothGroup"]
 writes = ["scene.ClothGroup"]
 
+["classes"."ClothGroup"."properties"."ShowStress"]
+name = "ShowStress"
+type = "Bool"
+value_size = 1
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothGroup"]
+writes = ["scene.ClothGroup"]
+
 ["classes"."ClothGroup"."properties"."ColliderGroup"]
 name = "ColliderGroup"
 type = "Name"
@@ -11980,7 +12040,7 @@ name = "ClothLattice"
 creatable = true
 inherits = "Instance"
 components = ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Transform", "scene.PreviousTransform", "scene.Bounds", "scene.Visual", "scene.SurfaceAppearance", "scene.Tags", "scene.LocalTransparency", "scene.EditableMesh", "scene.ClothLattice", "scene.ClothLatticeTuning"]
-property_count = 28
+property_count = 30
 
 ["classes"."ClothLattice"."properties"."Parent"]
 name = "Parent"
@@ -12234,6 +12294,31 @@ scriptable = true
 nullable = false
 reads = ["scene.ClothLatticeTuning"]
 writes = ["scene.ClothLatticeTuning"]
+
+["classes"."ClothLattice"."properties"."MaxStretch"]
+name = "MaxStretch"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLatticeTuning"]
+writes = ["scene.ClothLatticeTuning"]
+
+["classes"."ClothLattice"."properties"."Fabric"]
+name = "Fabric"
+type = "Enum"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.ClothLatticeTuning"]
+writes = ["scene.ClothLatticeTuning"]
+enum = "ClothFabric"
 
 ["classes"."ClothLattice"."properties"."CollideParticles"]
 name = "CollideParticles"
@@ -66914,6 +66999,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."DropPiece"]
+name = "DropPiece"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."Emit"]
 name = "Emit"
 owner = "Instance"
@@ -67411,6 +67503,13 @@ kind = "Method"
 source = "neutral"
 scriptable = true
 
+["classes"."Instance"."functions"."GetParticlePieces"]
+name = "GetParticlePieces"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
 ["classes"."Instance"."functions"."GetParticleUVs"]
 name = "GetParticleUVs"
 owner = "Instance"
@@ -67427,6 +67526,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetParticles"]
 name = "GetParticles"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetPieces"]
+name = "GetPieces"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -67532,6 +67638,13 @@ scriptable = true
 
 ["classes"."Instance"."functions"."GetStreamingStatistics"]
 name = "GetStreamingStatistics"
+owner = "Instance"
+kind = "Method"
+source = "neutral"
+scriptable = true
+
+["classes"."Instance"."functions"."GetStretch"]
+name = "GetStretch"
 owner = "Instance"
 kind = "Method"
 source = "neutral"
@@ -70345,6 +70458,10 @@ items = ["Point", "Edge"]
 ["enums"."ClothEdge"]
 name = "ClothEdge"
 items = ["Bottom", "Top", "Left", "Right"]
+
+["enums"."ClothFabric"]
+name = "ClothFabric"
+items = ["Custom", "RubberMat", "Net", "Canvas", "Silk"]
 
 ["enums"."ClothSolver"]
 name = "ClothSolver"

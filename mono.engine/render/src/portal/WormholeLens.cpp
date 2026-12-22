@@ -338,6 +338,9 @@ namespace engine::render {
 		for (const scene::WormholeRiderState &rider : riders) {
 			if (rider.Entity == 0 || rider.Pair >= pairs.size() || placed == placements.size()) continue;
 			const scene::WormholeState &pair = pairs[rider.Pair];
+			// A flat opening bends nothing, and past one to another world the rows
+			// can stand on either side of it (the host's `DrawDoorways`).
+			if (pair.RemoteSide != scene::WORMHOLE_LOCAL_PAIR && IsFlatOpening(pair)) continue;
 			const wormhole::Double4 point{
 				rider.Position[0], rider.Position[1], rider.Position[2], rider.Position[3]
 			};

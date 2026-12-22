@@ -1,7 +1,11 @@
 # Wormhole far view plan
 
-**Status: proposed, nothing built.** Branch: new. Checked against `473bf7323`
-on 2026-12-22, with other agents' uncommitted edits in the tree. Tags: [M]
+**Status: the core is built** (FV1 to FV6, on v0.27.0, 2026-12-22). A flat
+doorway to another world shows that world, drawn on the player's machine from a
+copy of the 128 studs round the far side, with the doors inside it showing
+theirs. The camera and the body cross it apart. Open: tickets (part of FV2),
+FV7, FV8, D6, and Studio, which does not draw other worlds through doors yet.
+"Built" below says how it was done where that differs from the plan. Tags: [M]
 measured here, [C] read in code, [D] deduced from code and not run, [U] the user
 said it, [G] a guess with a probe. Arithmetic is shown where it is used.
 Related: [`wormholes.md`](wormholes.md), [`portals.md`](portals.md),
@@ -15,7 +19,7 @@ frame rate of the near one. Their camera may pass the throat before, with or
 without their body. They pay for one bounded ball of the far world, never a
 second whole copy.
 
-| budget | limit | scene, size, machine, build | today |
+| budget | limit | scene, size, machine, build | before |
 |---|---|---|---|
 | far picture age | drawn in the same frame, from the same eye | WormholeLoop, 1920x1080 | cube faces of about 147 texels, no parallax (K8) |
 | far draw, GPU | at most 1.25 times the far world drawn as the main view at the same pixels | door fills the screen, RTX 4090, `release` | not measured (U1) |
@@ -28,6 +32,24 @@ second whole copy.
 Real uses [U]: a hub with several doors; two worlds joined by A, B, C, D and
 walked four times round (`WormholeLoop.luau`); a third-person camera whose arm
 is still in world 1 when the body is in world 2.
+
+## Built
+
+| part | where | how it differs from the plan |
+|---|---|---|
+| Pictures of doors | `DoorwayPictures` in `mono.engine/render/src/portal/`, `mono.client/src/ClientDoorways.cpp` | Named for pictures, not regions. Each door keeps one picture, over its own pixels |
+| Doors in doors | `PlanDoorways` | No depth limit: a door inside a picture shows its last picture, and two of them are redrawn each frame, oldest first. At most 12 doors keep one |
+| Copies of far worlds | `Client::PortalCopies` | Up to three, asked for by the near server at 64 studs, nearest first. The client does not ask |
+| Region | `mono.server/src/ViewerRegion.cpp` | In at 128 studs, out at 160, for viewers only. The same connection widens when its player comes through |
+| Edge | `View::EdgeFade` | Dissolves into the far world's sky from 96 to 128. Fading to the fog colour drew a dark band where fog and sky differ |
+| Viewer places | `--max-viewers`, 64 | As planned. No ticket yet: anyone who can dial the server may look |
+| The eye away | `scene::EyeWorld` | As planned. The ear is at the near mouth instead of in the far world |
+| The camera's arm over a hand-over | `scene.CarriedCamera` | New: the camera keeps its distance behind the body until a camera script runs in the new world |
+| A body half through | `Guest` in `ClientDoorways.cpp` | New: drawn in the far picture and, mapped back, on the near side |
+
+Not there: a far world's lamps no longer light the near floor through a door that
+shows a picture; bent mouths still use cube faces; a camera that follows nobody
+can be one door away, not two.
 
 ## Verdict on 128 x 128 with a fog barrier
 
@@ -53,10 +75,10 @@ Right idea: bound the copy. The size, shape and wall need changing.
 
 | # | question | recommended | if not |
 |---|---|---|---|
-| D1 | region size | radius 128, kept to 160, shrinking to 32 on a bad link | 64 cuts the demo islands; 256 holds up to 4 times the ground |
+| D1 | region size | radius 128, kept to 160. Built; no shrinking on a bad link | 64 cuts the demo islands; 256 holds up to 4 times the ground |
 | D2 | who may look into a world | only through a door that the far world has itself, with a ticket its server issued | anyone who can dial the address gets public rows, as today (K6) |
-| D3 | connection slots | `MaximumViewers` (new), 64, apart from the 64 players | viewers lock players out of a full server (K5) |
-| D4 | doors seen through doors | two levels, then a closed door in the far world's fog colour | three levels adds one draw for about 43 x 60 pixels in WormholeLoop |
+| D3 | connection slots | `MaximumViewers`, 64, apart from the 64 players. Built | viewers lock players out of a full server (K5) |
+| D4 | doors seen through doors | answered [U]: as deep as it looks, each inner door showing its last picture | two levels, then a closed door |
 | D5 | 3D clicks while the camera is in the other world | ignored; ScreenGui and movement keep working | needs a remote-pick protocol and authority rules |
 | D6 | the server-made cube images (`--presentation-program`) | delete in FV8 if nobody ships with them | two ways to draw one door stay alive |
 
@@ -70,17 +92,17 @@ door sees fog, not more world; far sounds are not heard through the door.
 |---|---|---|---|---|
 | K1 | A replica of the far world already exists twice over: before a crossing (approach) and after it (retained room). The approach becomes the player's connection without a second join. | `mono.client/src/ClientPortal.cpp:643`, `:69`, `:494` | sockets, content, world, adoption [C] | one of each at a time; make both the same thing |
 | K2 | `PreparePortalWorldView` draws any replica as the whole display, with its lighting, shaders and interface. | `mono.client/src/ClientPortal.cpp:120` | the camera crossing primitive [C] | today it serves one held frame |
-| K3 | **Bug.** The server sends the approach with `Through.Origin` zero; the client compares the character's distance to that origin with 16 studs. So a replica opens near the world's (0, 0, 0), not near the door. The islands of WormholeHub at Y -100 to -300 never open one. | `mono.server/src/PortalApproach.cpp:24`, `mono.client/src/ClientPortal.cpp:656` | [C]; the effect is [D] | the client measures to its own mouth |
-| K4 | A client with no player is a visitor. All visitors share one interest: every cross-world mouth of the world at the full streaming range. **With streaming off, the default, a visitor gets the whole world.** | `mono.server/src/CellInterest.hpp:76`, `mono.server/src/CellInterest.cpp:271`, `:346` | a ready place to narrow [C] | one key a mouth, also with streaming off |
-| K5 | The listener turns a connection away once 64 peers are in, whatever they are. | `mono.engine/replication/src/Listener.cpp:382`, `:557` | [C] | count viewers apart |
+| K3 | **Fixed.** The server sent the approach with `Through.Origin` zero; the client compared the character's distance to that origin with 16 studs, so a replica opened near the world's (0, 0, 0) and not near the door. | `mono.server/src/PortalApproach.cpp:24`, `mono.client/src/ClientPortal.cpp:656` | [C] | done |
+| K4 | A client with no player is a visitor. All visitors share one interest: every cross-world mouth of the world at the full streaming range. With streaming off, the default, a visitor got the whole world. **Fixed**, 128 studs. | `mono.server/src/CellInterest.hpp:76`, `mono.server/src/CellInterest.cpp:271`, `:346` | a ready place to narrow [C] | done, one shared region for all doors; a world that streams keeps its own range |
+| K5 | **Fixed.** The listener turned a connection away once 64 peers were in, whatever they were. | `mono.engine/replication/src/Listener.cpp:382`, `:557` | [C] | done |
 | K6 | A visitor cannot move or own anything and is not sent player-only or owner-only rows. Nothing checks that it was invited. | `mono.server/src/Server.cpp:2626`, `:3859` | safe input rules [C] | ticket and consent |
-| K7 | A cross-world camera already has the right pose: the arm marches out through the stand-in, which sits where the far mouth is in far coordinates. **But the near world is still the one drawn there.** A free camera can leave and cannot come back, because a stand-in captures nothing. | `mono.engine/physics/src/Wormholes.cpp:1173`, `:703`, `:443` | pose [C]; wrong picture [D] | say which world the eye is in |
+| K7 | A cross-world camera already has the right pose: the arm marches out through the stand-in, which sits where the far mouth is in far coordinates. **Fixed:** the near world was still the one drawn there, and a free camera could leave and not come back. | `mono.engine/physics/src/Wormholes.cpp:1173`, `:703`, `:443` | pose [C] | done, `scene::EyeWorld` |
 | K8 | Far pictures are six cube faces from the mouth's centre, imported without depth. Half of 512 x 512 pixels is split over all mouths: sqrt(262,144 / 2 / 6) = 147 texels a face with one mouth, 73 with four. A 90 degree face needs 2 x 771 = 1,542 at 1080p. | `mono.client/src/Scene.cpp:420`, `mono.engine/render/src/nodes/WormholeNodes.cpp:1005` | far light on the near floor [C] | keep for light only |
-| K9 | A same-world flat doorway is drawn as a hole at full view resolution, from the eye carried through, clipped at the far plane. Cross-world mouths are excluded. | `mono.engine/render/src/portal/WormholeLens.cpp:384`, `ViewThroughDoorway` | exact parallax [C] | accept a picture made by another world's draw |
+| K9 | A same-world flat doorway is drawn as a hole at full view resolution, from the eye carried through, clipped at the far plane. Cross-world mouths are excluded. | `mono.engine/render/src/portal/WormholeLens.cpp:384`, `ViewThroughDoorway` | exact parallax [C] | done |
 | K10 | A queued resident capture is drawn by `RenderViews` and adopted with no copy to the CPU. Capped at 512 x 512, six in flight. | `mono.engine/render/src/resources/ResourceImageQueue.hpp`, `mono.engine/render/src/portal/PortalImageProducerPump.cpp:694` | HDR colour with far sky, fog, shadows [C] | lift the cap for resident images only |
-| K11 | WormholeHub and WormholeLoop doors bend 0.05 + 0.25 + 0.08 = 0.38 over an opening of 2.5, 15%. Flat means at most 5%. `WormholeDoors.luau` uses depth 0.001 and softness 0.02, 2.8%. | `mono.engine/examples/assets/scripts/WormholeHub.luau:261` | [C] | the demos use the flat values |
-| K12 | A capture of a replica draws that world's own mouths, whose far faces nobody fills. | `mono.engine/render/src/nodes/WormholeNodes.cpp:1010` | black door inside a door [D] | recursion or a closed door |
-| K13 | The sound listener and the interface both use `InterfaceWorld()`, the body's world. | `mono.client/src/Client.cpp:1660`, `:2424` | [C] | the ear follows the eye |
+| K11 | WormholeWorlds doors still bend, so they use cube faces. Flat means at most 5% of the opening. WormholeHub, WormholeLoop and WormholeDoors are flat. | `mono.engine/examples/assets/scripts/` | [C] | FV7 |
+| K12 | A capture of a replica draws that world's own mouths, whose far faces nobody fills. | `mono.engine/render/src/nodes/WormholeNodes.cpp:1010` | black door inside a door [D] | done for flat doors |
+| K13 | The sound listener and the interface both use `InterfaceWorld()`, the body's world. | `mono.client/src/Client.cpp:1660`, `:2424` | [C] | done for the ear: while the eye is away it hears from the near mouth |
 | K14 | Cost figures. 100 clients over 25,600 entities: 611 B a tick with cells (704 entities), 0.008 ms a client to publish, 0.18 ms to choose cells for all. StreamedTown join: 129,374 B, of which 120,693 is script source, 1.0 s. Travel to another process: 950 ms. A link under about 64 KB/s cannot join. | [`world-streaming.md`](world-streaming.md) | [M] | none |
 | K15 | `loadtest --travel` walks virtual clients through cross-world doors. Uncommitted, another agent's. | `mono.tools/loadtest/src/Travel.cpp` | 64-client harness [C] | add viewers that only look |
 | K16 | The far world is found by the pair whose stand-in is nearest the source mouth. | `AdmitWormholeCarry`, `mono.engine/scene/src/portals/Wormhole.cpp:621` | names the far mouth with no new id [C] | reuse for views |
@@ -93,7 +115,7 @@ door sees fog, not more world; far sounds are not heard through the door.
 | U2 | What does collecting a second world cost the render thread each frame? | three regions multiply it | spans in FV1 at 26, 450 and 12,816 entities | over 1.0 ms at 450: keep rows of unchanged ticks | open |
 | U3 | What does one region cost the client in memory? | three are held | process and device bytes before and after opening in FV3 | over 64 MB beside shared assets: hold two | open |
 | U4 | What do 64 viewers cost a far server at once? Two joins a tick means at least 32 ticks, 1.07 s. A 10,000 entity join took about 113 ms [M]; 450 may take about 5 ms [G, linear]. | a stalled tick hurts players | FV8, 64 viewers through one door | over budget: one viewer join a tick, players first | open |
-| U5 | Does an established connection take thousands of entering rows without a fresh snapshot? | widening on arrival relies on it | FV2 test: widen from 450 to 12,816 entities | if it resnapshots: widen in steps of cells | open |
+| U5 | Does an established connection take thousands of entering rows without a fresh snapshot? | widening on arrival relies on it | FV2 test: widen from 450 to 12,816 entities | if it resnapshots: widen in steps of cells | yes: 40 to 4,040 parts on one connection, no second snapshot [M] |
 | U6 | Do a far world's LocalScripts run in an approach replica? | a room only looked at must not run code | FV3 test with a counting LocalScript | either way the heartbeat is stopped until adoption, as `RetainPortalObservation` does | open |
 
 ## Joins
@@ -164,7 +186,8 @@ cameras only, a stand-in then lets the eye back in.
 - The local body is drawn by its own world's prediction in both views, clipped at
   the mouth plane, so it is whole from either side.
 
-**Recursion.** A planner lists doors deepest first. From world 1 through A it
+**Recursion.** Built otherwise, see "Built": the rest of this paragraph is the depth
+limit it replaced. A planner lists doors deepest first. From world 1 through A it
 needs world 2 (the region), and through C it needs world 1, which is the copy
 already held. So A, B, C, D, A costs two copies, not five. In WormholeLoop from
 10 studs before A, door C is 50 studs away: 77 x 108 pixels, 0.4% of 1080p. Door
@@ -284,6 +307,10 @@ table are new. `just demo-profile only="WormholeLoop"` prints the report.
 
 ## Slices
 
+FV1 to FV6 are built, except the ticket and consent of FV2; they were
+checked by the suites and by frames of a walking client. The P numbers below were not
+all measured as written.
+
 One suite list for every slice: `just test-pre-commit`, plus `just test-pr` when
 the GPU is touched. Suite names are given so a failure can be found.
 
@@ -324,5 +351,4 @@ round four times, then again with the camera zoomed to its longest arm.
 | a hard fog wall | 56 pixel objects at the edge | reads as a wall, even in worlds that fit | never |
 | only fixing the approach origin | whole world, one player slot for each looker | makes a full far server refuse players | not alone; FV2 comes first |
 | sending only a view cone | the ball is about 700 rows | turning the head would show holes for a round trip | a dense world where the ball is over 5,000 rows |
-| last frame's picture in the last door | 43 x 60 pixels in the Loop | wrong eye, one frame late, small gain | the user wants an endless corridor |
 | far images streamed as video | a round trip | no parallax, server GPU | clients too weak to draw two worlds |

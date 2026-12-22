@@ -517,6 +517,81 @@ TEST_CASE("A camera first placed inside a mouth follows its owner out", "[physic
 	CHECK(eye.Position.Z < -2.5f);
 }
 
+TEST_CASE(
+	"An eye that leaves by a stand-in is away in the far world until it is back", "[physics][wormhole]"
+) {
+	const int rate = FrameRate();
+	CAPTURE(rate);
+	const Shaped door{"door", WormholeShape::Box, {2.5f, 3.5f, 0.05f}};
+	Throat throat(door, rate, 0.001f, 0.001f);
+	throat.World.GetMutable<engine::scene::Wormhole>(throat.A)->DestinationWorld = Name("far");
+	const auto away = [&] {
+		const auto *eye = throat.World.Resource<engine::scene::EyeWorld>();
+		return eye != nullptr && eye->StandIn == throat.B && eye->World == Name("far");
+	};
+	const auto here = [&] { return !throat.World.HasResource<engine::scene::EyeWorld>(); };
+
+	SECTION("a free camera flown out and back") {
+		Flight flight(throat, {0.0f, 0.0f, -2.0f});
+		const float step = 3.0f * throat.Step;
+		CHECK(here());
+		for (int frame = 0; frame < throat.TicksIn(5.0 / 3.0); ++frame)
+			(void)flight.Fly(step);
+		CHECK(away());
+		CHECK(flight.Frame().Position.X > 50.0f);
+		// Only the stand-in takes it back: this world's own mouths are not there.
+		for (int frame = 0; frame < throat.TicksIn(5.0 / 3.0); ++frame)
+			(void)flight.Fly(-step);
+		CHECK(here());
+		CHECK(flight.Frame().Position.X < 50.0f);
+		CHECK(flight.Frame().Position.Z < -1.0f);
+		// A cut is an arrival in this world, wherever the eye was.
+		for (int frame = 0; frame < throat.TicksIn(5.0 / 3.0); ++frame)
+			(void)flight.Fly(step);
+		REQUIRE(away());
+		throat.World.Set(flight.Camera, engine::scene::Transform{CFrame{Vector3{0.0f, 500.0f, 0.0f}}});
+		(void)engine::physics::TraverseWormholeCameras(throat.World);
+		CHECK(here());
+	}
+
+	SECTION("the arm behind a body") {
+		// It looks back through the door from in front of it, so its arm ends beyond.
+		const Entity body = throat.Ball({0.0f, 0.0f, -2.0f}, {});
+		const Entity camera = throat.World.Create();
+		const CFrame arm = CFrame::LookAt({0.0f, 0.0f, 4.0f}, {0.0f, 0.0f, -2.0f});
+		throat.World.Set(camera, engine::scene::Camera{});
+		throat.World.Set(camera, engine::scene::CameraSubject{.Target = body, .Automatic = false});
+		throat.World.SetResource(engine::scene::ActiveCamera{camera});
+		throat.World.Set(camera, engine::scene::Transform{arm});
+		(void)engine::physics::TraverseWormholeCameras(throat.World);
+		CHECK(away());
+		const Vector3 beyond = throat.At(camera);
+		CHECK(std::abs(beyond.X - 100.0f) < 1e-2f);
+		CHECK(std::abs(beyond.Z - 4.0f) < 0.1f);
+		// A frame in which nobody places it folds the same arm, not the fold.
+		(void)engine::physics::TraverseWormholeCameras(throat.World);
+		CHECK(away());
+		CHECK((throat.At(camera) - beyond).Magnitude() < 1e-4f);
+		CHECK((engine::scene::OwnerPoseOf(throat.World, camera).Position - arm.Position).Magnitude() < 1e-4f);
+		// The body walks on before anybody places it again: the pose is still the
+		// one placed for where the body stood, so the arm keeps its length.
+		const auto placedFor = [&] {
+			return throat.World.Get<engine::scene::WormholeTraveller>(camera)->Chart.Position.Z;
+		};
+		throat.World.Set(body, engine::scene::Transform{CFrame{Vector3{0.0f, 0.0f, -1.5f}}});
+		(void)engine::physics::TraverseWormholeCameras(throat.World);
+		CHECK(placedFor() == -2.0f);
+		throat.World.Set(camera, engine::scene::Transform{CFrame{arm.Position + Vector3{0.0f, 0.0f, 0.5f}}});
+		(void)engine::physics::TraverseWormholeCameras(throat.World);
+		CHECK(placedFor() == -1.5f);
+		// Its owner shortens it, and it is back.
+		throat.World.Set(camera, engine::scene::Transform{CFrame{Vector3{0.0f, 0.0f, -1.0f}}});
+		(void)engine::physics::TraverseWormholeCameras(throat.World);
+		CHECK(here());
+		CHECK((throat.At(camera) - Vector3{0.0f, 0.0f, -1.0f}).Magnitude() < 1e-4f);
+	}
+}
+
 TEST_CASE("A free camera that turns round at w = 0 returns to side A", "[physics][wormhole]") {
 	const int rate = FrameRate();
 	CAPTURE(rate);

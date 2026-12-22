@@ -1367,18 +1367,15 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// physics, again at the end of the tick and once before collection. Wormhole frames precede
 	// simulation, riders follow physics and the eye follows the camera; cloth,
 	// soft bodies and strands step with simulation. Scripts get RenderStepped, where
-	// the camera script places the eye. Clip timelines, root motion and terrain
-	// streaming precede simulation, and the character controller's tier, step
-	// and animate run beside the script runtime. Which streaming cells rest is
-	// settled before any of them, and the world origin follows its reference
-	// before that. Seats are settled before that
-	// step and carry who sits in them after physics, and so are ragdolls, whose
-	// bones are posed before collection. Motor joints become a rig's bones before
-	// the characters step. Who is in which streaming region is
-	// settled after physics. The physics hooks close each tick's query record last.
-	// What fell below the world is removed before simulation. Sounds are moved
-	// along their clips after the scripts.
-	REQUIRE(timings.size() == 65);
+	// the camera script reads the pose it wrote last and places the eye. Clip timelines, root motion and
+	// terrain streaming precede simulation, and the character controller's tier, step and animate run beside
+	// the script runtime. Which streaming cells rest is settled before any of them, and the world origin
+	// follows its reference before that. Seats are settled before that step and carry who sits in them after
+	// physics, and so are ragdolls, whose bones are posed before collection. Motor joints become a rig's
+	// bones before the characters step. Who is in which streaming region is settled after physics. The
+	// physics hooks close each tick's query record last. What fell below the world is removed before
+	// simulation. Sounds are moved along their clips after the scripts.
+	REQUIRE(timings.size() == 66);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1395,7 +1392,12 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("animation.root-motion"));
 	CHECK(hasTiming("scene.terrain"));
 	for (const auto name :
-		 {"wormhole.frames", "wormhole.ride", "wormhole.camera", "deform.cloth", "deform.softbody"}) {
+		 {"wormhole.frames",
+		  "wormhole.ride",
+		  "wormhole.camera",
+		  "wormhole.camera.owner",
+		  "deform.cloth",
+		  "deform.softbody"}) {
 		CAPTURE(name);
 		CHECK(hasTiming(name));
 	}

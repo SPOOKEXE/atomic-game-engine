@@ -8,9 +8,12 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/characters/LocalIntent.hpp>
+#include <engine/scene/portals/WormholeRider.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <numbers>
 
 namespace engine::scene {
@@ -20,6 +23,11 @@ namespace engine::scene {
 			return std::isfinite(frame.Position.X) && std::isfinite(frame.Position.Y) &&
 				   std::isfinite(frame.Position.Z) && std::isfinite(q.x) && std::isfinite(q.y) &&
 				   std::isfinite(q.z) && std::isfinite(q.w) && std::abs(glm::dot(q, q) - 1.0f) < 0.001f;
+		}
+
+		// Bit for bit, which only a pose nobody wrote since is.
+		bool SamePose(const core::CFrame &left, const core::CFrame &right) {
+			return std::memcmp(&left, &right, sizeof(core::CFrame)) == 0;
 		}
 
 		bool Valid(const CameraContinuation &value) {
@@ -39,7 +47,20 @@ namespace engine::scene {
 		const auto *lens = store.Get<Camera>(active->Entity);
 		const auto *subject = store.Get<CameraSubject>(active->Entity);
 		if (frame == nullptr || lens == nullptr || subject == nullptr) return std::nullopt;
-		CameraContinuation value{*lens, frame->Frame, subject->Automatic, {}};
+		// The arm behind a body part way through a mouth is folded back through it.
+		// The far side's own camera folds it again, so it is handed over straight.
+		CameraContinuation value;
+		value.Lens = *lens;
+		value.Frame = OwnerPoseOf(store, active->Entity);
+		value.Automatic = subject->Automatic;
+		const ecs::Entity root = CameraSubjectRoot(store, active->Entity);
+		if (core::CFrame drawn; lens->Type != CameraType::Scriptable && RenderFrameOf(store, root, drawn)) {
+			// The body can have moved since the frame its camera was placed in.
+			if (const auto *arm = store.Get<WormholeTraveller>(active->Entity);
+				arm != nullptr && arm->Following && SamePose(arm->Written, frame->Frame))
+				drawn = arm->Chart;
+			value.Arm = value.Frame.Position - drawn.Position;
+		}
 		value.SubjectCleared = !subject->Automatic && subject->Target == ecs::NULL_ENTITY;
 		return Valid(value) ? std::optional{value} : std::nullopt;
 	}
@@ -51,6 +72,7 @@ namespace engine::scene {
 			return false;
 		CameraContinuation mapped = camera;
 		mapped.Frame = through.Place(camera.Frame).Orthonormalize();
+		if (mapped.Arm) mapped.Arm = through.Carry(*mapped.Arm);
 		mapped.Lens.NearPlane *= through.Scale;
 		mapped.Lens.FarPlane *= through.Scale;
 		if (!Valid(mapped)) return false;
@@ -70,11 +92,36 @@ namespace engine::scene {
 		}
 		if (!continuation.SubjectCleared && !store.Has<Transform>(root)) return false;
 		store.Set(camera, continuation.Lens);
-		store.Set(camera, Transform{continuation.Frame});
+		core::CFrame frame = continuation.Frame;
+		if (core::CFrame drawn; continuation.Arm && RenderFrameOf(store, root, drawn)) {
+			frame.Position = drawn.Position + *continuation.Arm;
+			store.Set(camera, CarriedCamera{*continuation.Arm, frame});
+		} else
+			store.Remove<CarriedCamera>(camera);
+		store.Set(camera, Transform{frame});
 		store.Set(camera, CameraSubject{.Target = subject, .Automatic = continuation.Automatic});
 		store.SetResource(ActiveCamera{camera});
 		return true;
 	}
+
+	void FollowCarriedCamera(ecs::Store &store) {
+		const auto *active = store.Resource<ActiveCamera>();
+		const ecs::Entity camera = active == nullptr ? ecs::NULL_ENTITY : active->Entity;
+		const auto *carried = store.Get<CarriedCamera>(camera);
+		const auto *placed = store.Get<Transform>(camera);
+		if (carried == nullptr || placed == nullptr) return;
+		CarriedCamera next = *carried;
+		core::CFrame drawn;
+		if (!SamePose(placed->Frame, next.Written) ||
+			!RenderFrameOf(store, CameraSubjectRoot(store, camera), drawn)) {
+			store.Remove<CarriedCamera>(camera);
+			return;
+		}
+		next.Written.Position = drawn.Position + next.Arm;
+		store.Set(camera, next);
+		store.Set(camera, Transform{next.Written});
+	}
+
 	bool
 	PrepareCameraCharacterHold(ecs::Store &store, ecs::Entity player, const core::CFrame &presentedRoot) {
 		if (!store.AdoptOnly() || !FiniteFrame(presentedRoot)) return false;

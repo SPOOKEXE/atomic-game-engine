@@ -2368,6 +2368,10 @@ namespace engine::scene {
 		 "Local character and Humanoid camera hold while the source rig retires and the successor rig is "
 		 "pending.",
 		 true},
+		{"scene.CarriedCamera",
+		 "A camera carried in from another world that keeps its place behind its body until its own script "
+		 "moves it.",
+		 true},
 		{"scene.CameraBodyPose",
 		 "Local last-presented body rows, joint palette and root pose retained while a replica's source "
 		 "rows retire.",
@@ -2943,6 +2947,10 @@ namespace engine::scene {
 		{"scene.WormholeFarCasts",
 		 "Camera-arm pieces past a cross-world mouth that a world's scripts asked to be cast in the far "
 		 "world, and the host's answers from the last frame.",
+		 true},
+		{"scene.EyeWorld",
+		 "The far world the active camera's eye is in after it left through a cross-world mouth, there only "
+		 "while it is away.",
 		 true},
 		{"scene.WormholeRider",
 		 "A body or camera inside a throat: its point, direction, speed and carried axes on the 4D "
@@ -3625,6 +3633,7 @@ namespace engine::scene {
 			}
 		);
 		ecs::Components::Register<CameraCharacterHold>("scene.CameraCharacterHold");
+		ecs::Components::Register<CarriedCamera>("scene.CarriedCamera", nullptr, nullptr);
 		ecs::Components::Register<CameraBodyPose>(
 			"scene.CameraBodyPose",
 			[](core::ByteWriter &, const void *, size_t) {},

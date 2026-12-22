@@ -207,8 +207,10 @@ namespace client {
 			if (PortalDrawing) {
 				const bool successor = PortalNext && PortalDrawing == &PortalNext->View;
 				frame["observed_successor"] = successor;
-				frame["observed_world"] = successor ? PortalNext->Offer.Claim.Destination
-													: std::string(PortalPrevious->Authored.Text());
+				const bool previous = PortalPrevious && PortalDrawing == &PortalPrevious->View;
+				frame["observed_world"] = successor	 ? PortalNext->Offer.Claim.Destination
+										  : previous ? std::string(PortalPrevious->Authored.Text())
+													 : std::string(view.WorldName.Text());
 				frame["observed_tick"] = PortalDrawing->Frame.Tick;
 			}
 			// Record the accepted camera, not only the current eye, to diagnose delayed-image handoffs.

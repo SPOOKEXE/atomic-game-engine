@@ -502,13 +502,24 @@ namespace client {
 		void DrawDoorways(
 			engine::render::View &view, engine::world::WorldId eyeWorld, uint32_t width, uint32_t height
 		);
+		// @param presented Whether this display frame already presented `world`.
 		bool PreparePortalWorldView(
 			PortalWorldView &packet,
 			engine::world::WorldId world,
 			engine::render::View &view,
 			uint32_t width,
-			uint32_t height
+			uint32_t height,
+			bool presented = false
 		);
+		// Draws the frame from the copy of the world the eye is in, when it has
+		// left `inputWorld` through a wormhole ahead of its body or behind it.
+		//
+		// @return Whether `view` was bound to that world.
+		bool PrepareAwayEye(
+			engine::render::View &view, engine::world::WorldId inputWorld, uint32_t width, uint32_t height
+		);
+		// Whether this display frame has already presented a world.
+		bool PresentedThisFrame(engine::world::WorldId world) const;
 		bool WaitingForPortalViews() const;
 		bool PreparePortalEye(
 			engine::render::View &view,
@@ -1115,6 +1126,11 @@ namespace client {
 		// drawn from, by world index.
 		engine::render::DoorwayPictures DoorwayImages;
 		std::unordered_map<uint32_t, std::unique_ptr<PortalWorldView>> DoorwayPackets;
+		// The displayed world's rows while a body in them is part way through a doorway.
+		std::vector<engine::scene::DrawInstance> GuestRows;
+		// The packet of an eye away in a world no other packet draws, and that world.
+		std::unique_ptr<PortalWorldView> AwayEye;
+		engine::world::WorldId AwayEyeWorld;
 		// Copies this display frame has already presented.
 		std::vector<engine::world::WorldId> PortalPresented;
 		// Borrows the selected packet for this draw; cleared when its session retires.
