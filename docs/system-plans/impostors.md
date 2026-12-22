@@ -15,8 +15,7 @@ an author who has turned automatic LOD on has nothing more to do.
 
 | Stated | Where |
 |---|---|
-| Six pictures: front, back, left, right, top, bottom. At most three planes show at once | 6:24 to 7:02 |
-| The planes are sorted in the shader. One atlas, one draw, one texture sample | 6:00 to 7:00 |
+| Six pictures, front to bottom. The shader sorts the planes, at most three show, and it reads the atlas once | 6:00 to 7:02 |
 | Rays cast at the mesh guess each plane's depth, and an author can move a plane by hand | 9:39, 15:10, 17:50 |
 | Two more planes give correct shadows and reflections. Before that they were wrong | 10:54 to 12:00 |
 | Emission, ambient occlusion, a slice option, tiles sized to the object, many impostors joined in one mesh | 10:04 to 13:20 |
@@ -25,12 +24,11 @@ an author who has turned automatic LOD on has nothing more to do.
 
 Deduced, not stated:
 
-- The word "octahedral" is not in the captions or on the frames looked at. The atlas at 6:32 and 8:32 shows many
-  angles in a grid. Whether that grid is octahedral cannot be told from it.
-- The speaker blames the drift on orthographic capture. His own six pictures are orthographic too (20:55). The
-  real difference is that his shader meets the line of sight with planes in space, and the other one shows a
-  finished picture. An octahedral impostor that follows each pixel's own line of sight, as the draft does,
-  removes most of the drift. It cannot show a surface that no picture recorded.
+- The word "octahedral" is not in the captions or on the frames looked at. The atlas at 6:32 and 8:32 shows a grid of
+  many angles. Whether that grid is octahedral cannot be told from it.
+- The speaker blames the drift on orthographic capture, but his own six pictures are orthographic too (20:55). The real
+  difference is that his shader meets the line of sight with planes in space. An octahedral impostor that follows each
+  pixel's own line of sight, as the draft does, should remove most of the drift. It cannot show an unrecorded surface.
 - One sample cannot show a second plane through a hole in the first. Cut-out shapes need up to three.
 
 ## What octahedral impostors are
@@ -49,17 +47,10 @@ Epic uses the upper half with 12 by 12 views for the trees in Fortnite when Nani
 | Octahedral, half | 12 x 12 | 8.99 MiB | 15 to 33 | plants, houses | views from below, close up |
 | Octahedral, whole | 16 x 16 | 15.98 MiB | 15 to 33 | anything that floats or turns | memory, close up |
 
-Memory is calculated: views x 64 x 64 pixels x 12 bytes x 1.332 for five mip levels. The 12 bytes are three
-RGBA8 images. Half: 144 x 4,096 x 12 x 1.332 = 9.4 million bytes. Reads count the draft's three images: 15 is
-one depth step and 33 is four. The real talk uses larger tiles, so its cards cost more than this row.
-
-Angle from a random view to the nearest tile, calculated over 4,000 directions:
-
-| Grid | Mean | Worst |
-|---|---|---|
-| Half, 12 x 12 | 5.5 degrees | 12.1 degrees |
-| Whole, 12 x 12 | 7.3 degrees | 14.1 degrees |
-| Whole, 16 x 16 | 5.3 degrees | 10.3 degrees |
+Memory is calculated: views x 64 x 64 pixels x 12 bytes (three RGBA8 images) x 1.332 for five mip levels. Half: 144 x
+4,096 x 12 x 1.332 = 9.4 million bytes. At 128 pixel tiles the six cards are 1.50 MiB. Reads count three images: 15 is one
+depth step, 33 is four. A whole sphere needs 16 x 16 to match half at 12 x 12: the nearest tile is 5.3 degrees away on
+average and 10.3 at worst, against 5.5 and 12.1. Whole at 12 x 12 gives 7.3 and 14.1 for 8.99 MiB (all calculated).
 
 ## Recommendation
 
@@ -74,8 +65,7 @@ Angle from a random view to the nearest tile, calculated over 4,000 directions:
   or two points, and that past about 300 m one view looked as good as three. Its cost for 1,024 trees was
   5.3 ms for 12 x 12 views with a three-view blend, and 1.9 ms for a smaller 8 x 8 atlas read as one
   view. Our numbers will differ, but the order is clear: meshes near, impostors far.
-- No automatic choice by measured error is needed at run time, because there is only one mode. The error
-  measure is for tests and for the Studio view.
+- With one mode there is nothing to choose at run time. The error measure is for tests and the Studio view.
 
 ## What the draft has and lacks
 
@@ -93,8 +83,7 @@ eye for the sun, a dithered fade, and lean in the wind. The plan keeps all of th
 | D6 | A stable cache key. It holds texture pointers, so mip streaming may bake again and again (deduced) | `ImpostorLibrary::Find` |
 | D7 | A shared atlas. Each mesh has its own images, so each mesh is a draw | `ImpostorAtlas` |
 | D8 | A bake spread over frames. One mesh is 144 draws a material in one frame | `ImpostorLibrary::Bake` |
-| D9 | Mirrors, local shadows, motion vectors, real object ids, packed meshes | whole draft |
-| D10 | Files. Every start bakes again | by design |
+| D9 | Mirrors, local shadows, motion vectors, real object ids, packed meshes, files on disk | whole draft |
 
 ## Design
 
@@ -129,7 +118,8 @@ distance, so zoom and orthographic cameras are right. With no atlas yet, the coa
   meshes and authored surfaces with it. It is unproved, see U4.
 - **Box space:** the bake squeezes the mesh's box into a cube, and the draw does its search in the same space. Straight
   lines stay straight under a stretch, so any size, uneven scale or rotation shares one atlas. This solves D3 and gives
-  a tall pine a full tile. Normals go back through the inverse scale.
+  a tall pine a full tile. Normals go back through the inverse scale. A nearly flat mesh would squeeze the angles too
+  far, so the squeeze is capped, at 8 to 1 to begin with (guess, stage 3 checks it).
 - **Key:** mesh name, owner and revision, the material's names and values, the cut-off, and the atlas version. Textures
   count by content revision, not by pointer. A tint that only multiplies is applied at draw time and stays out.
 - **Invalid when** any of these changes. The old atlas stays in use until the new one is whole.
@@ -139,9 +129,10 @@ distance, so zoom and orthographic cameras are right. With no atlas yet, the coa
 
 ### Atlas
 
-Pages are 2D array textures of eight layers, one mesh a layer, all 768 x 768. The page is bound once, so a draw covers
-every impostor on it. Tiles do not vary in size, because box space already fills them and one size needs no
-packer. Mips are made in the scratch image and copied: SDL's mip call redoes every layer of an array.
+Pages are 2D array textures of four layers, one mesh a layer, 768 x 768 a layer: 36 MiB a page (calculated). A draw covers
+every impostor on its page. One tile size needs no packer, and box space already fills the tiles. Whole spheres start at
+12 x 12 too, and U2 decides if all go to 16 x 16. Meshes that glow get their own pages. Mips are made in the scratch image
+and copied, because SDL's mip call redoes every layer of an array.
 
 | Image | R | G | B | A |
 |---|---|---|---|---|
@@ -172,7 +163,7 @@ All are weighted by coverage, as in the draft. Glow adds 4 bytes a pixel, 3 MiB 
 | Sun, local lights, ambient, fog, SSAO, screen reflections | Nothing special. They read the planes and the depth | existing nodes |
 | Self shadow | The point is looked up in the sun's map like any other | `deferred-lighting` |
 | Sun shadow | Square faces the sun, flat eye. If it shadows itself, push depth back by the recorded thickness of a texel | `ShadowNodes.cpp` |
-| Local shadows | Square faces the lamp. Nearer than three radii, use the mesh | `local-shadows` |
+| Local shadows | Square faces the lamp. Nearer than three radii (first guess), use the mesh | `local-shadows` |
 | Mirrors, portals, doorway pictures | Tiles picked for that picture's own eye, lit in a forward shader with the shared surface shading | `surface-capture` |
 | Ray and path tracing | Rays meet a LOD mesh, never the square. Lane trace owns it | `RayScene.cpp` |
 | Temporal upscaler | Camera motion comes from depth, so still impostors are right. A moved part draws its point through last frame's place | `velocity`, in lane trace |
@@ -187,20 +178,18 @@ All are weighted by coverage, as in the draft. Glow adds 4 bytes a pixel, 3 MiB 
 |---|---|
 | Atlas pages, bake, budget | `mono.engine/render/src/impostor/ImpostorLibrary.cpp` (new), moved out of `foliage/` |
 | Look-up shared by all | `mono.engine/resources/shaders/impostor-common.glsl` (new), `impostor-look.glsl` (new) |
-| Parts' draw | node `impostors` (new) after `foliage` in `engine.geometry`, backend `ImpostorNodes.cpp` (new) |
+| Parts' draw | node `impostors` (new) after `foliage` in `engine.geometry`, backend `ImpostorNodes.cpp` (new). Also `PipelineLibrary.cpp`, `PipelineUpgrade.cpp`, the golden frame |
 | Plants' draw | stays in the `foliage` node, same look-up |
 | Choice for parts | `ViewRecordingPack.cpp`, with the rule as a free function beside `SelectLevel` so a test can reach it |
-| Frame documents | `PipelineLibrary.cpp`, `PipelineUpgrade.cpp`, the golden frame |
 
 The node records nothing and allocates nothing when no impostor is on screen.
 
 ### Memory
 
-Default budget 256 MiB, which holds 28 atlases of 8.99 MiB (calculated). The draft's limit of 64 would be 575 MiB at 12
-bytes. When full, the atlas unseen longest goes, never one used this frame, and its meshes return. An evicted atlas is not
-baked again for two seconds, so a full budget cannot bake every frame. Ways to fit more, in order: 8 x 8 views
-(4.0 MiB, calculated) if stage 1 allows, then block compression (3 bytes, 2.25 MiB). The texture table stores no
-block-compressed format today, so that is real work.
+Default budget 256 MiB: seven pages, 28 meshes, 252 MiB (calculated). The draft's limit of 64 would be 575 MiB at 12 bytes.
+When full, the atlas unseen longest goes, never one used this frame, and its meshes return. An evicted atlas waits two
+seconds (first guess) before it may bake again. To fit more: 8 x 8 views (4.0 MiB, calculated) if stage 1 allows, then block
+compression (3 bytes a pixel, 2.25 MiB). The texture table stores no block-compressed format today, so that is real work.
 
 ## Script and Studio
 
@@ -221,9 +210,7 @@ below, the atlas, and its bytes. The viewport gets a switch that draws all impos
 | U4 | Can the G-buffer shaders draw a tile with only a new vertex stage? | Stage 4, one normal-mapped part | Keep the draft's bake shader and add maps to it |
 | U5 | Does the square shadow itself at low sun? | Stage 2, sun at 10 degrees | Store a back depth, one more channel |
 | U6 | How many different far meshes does a real scene hold? | Count in the island demo | Compression moves up |
-| R1 | Popping | Stage 1 turn test, stage 2 walk | Later start or longer fade |
 | R2 | Texture mip streaming bakes too often | Count bakes while walking | Bake from a pinned mip |
-| R3 | A close camera, or a zoom, on an impostor | The 64 pixel limit | Mesh, always |
 
 Published trouble to expect: one open tree impostor was brighter than its mesh in sunlight, mean 76 against 57 of 255,
 because it had no canopy shadow on itself [4]. Ours reads the sun's map, so stage 2 measures brightness.
@@ -242,12 +229,11 @@ test: a leafy tree, a bare tree, a lattice tower, a ring, a crate.
 | Covered area, and mean brightness, against the mesh, all sizes | 0.95 to 1.05 | 0.90 to 1.10 |
 | Turn test, half a degree a frame: impostor's change over the mesh's change | at most 1.5 | at most 1.5 |
 
-All are targets. 0.92 and 0.06 are what one open implementation holds its solid test model to, and its shrub scored 0.72 to
-0.80 [4].
+All are targets. One open implementation holds its solid model to 0.92 and 0.06, and its shrub scored 0.72 to 0.80 [4].
 
 **Cost.** `just gpu-impostor-bench` (new): 100,000 trees at 1920 x 1080, `bench` preset, RTX 4090, quiet machine. It draws
 the field three times: coarsest mesh, impostor with three views, impostor with one. Targets: camera pass at most 1.0 ms, and
-at most half the coarsest mesh. For scale: 180,000 trees took 10.6 ms on a GTX 580 at 1024 x 768 (published, [3]).
+at most half the coarsest mesh.
 
 ## Stages
 
@@ -257,7 +243,7 @@ GPU tests run as `just render-check "[impostor]"`. Captures go to `.cache/v028-r
 |---|---|---|---|
 | 1 | The draft's look-up on five meshes, no lights. Per-view step against shared point. 8, 12 and 16 views | Picture sweep. Sheet of mesh, impostor, difference. Turn strip | One way passes the picture table at 64 and 32 px. **If none does, stop and tell the user** |
 | 2 | Plants in the lit frame: fade, lean depth, sun shadow, tight sphere | Walk from 200 m to 10 m. Sun at 10 and 60 degrees. Bench | Brightness row holds, bench targets met, no frame in the walk changes over 1.5 times the all-mesh walk |
-| 3 | Parts: the ladder rule, `impostors` node, box space, ids | A field of turned, unevenly scaled parts, with and without | Picture table holds. 10,000 parts of 20 meshes in at most 3 impostor draws. Ids equal the mesh's |
+| 3 | Parts: the ladder rule, `impostors` node, box space, ids | A field of turned, unevenly scaled parts, with and without | Picture table holds. 10,000 parts of 20 meshes in at most 5 impostor draws a view. Ids equal the mesh's |
 | 4 | Bake through the G-buffer shaders, PBR and glow | Rough metal, normal map, glowing sign, packed mesh | Lit colour error at most 0.06 for each. The draft's bake shader is deleted |
 | 5 | Pages, budget, eviction, keys, a row a frame | 60 meshes in a 256 MiB budget, camera turning | Never over budget, no holes, bake at most 1 ms GPU a frame, no bakes once still |
 | 6 | Mirrors, portals, local shadows, motion, orthographic | Tree in a mirror and through a portal, a lamp beside it, a part moving under the upscaler | Mirror picture meets the table. Motion error at most 0.5 px at the centre |
@@ -279,21 +265,16 @@ impostor when it is small enough on screen, like any other mesh.
 | 1 | Six-view cards as a second way of drawing? | No. Octahedral only, with stage 8 as the boxy test. The roadmap line then needs a small edit | About one more stage, and a second shader to keep in every pass above |
 | 2 | On by default? | Yes, but only where automatic LOD is already on. Those worlds will look slightly different far away | A separate switch, off, and most worlds never use it |
 | 3 | Bake on the player's machine, no files? | Yes. No downloads and nothing goes stale | Ship atlases, about 9 MiB each before compression |
-| 4 | 256 MiB of video memory at most? | Yes, about 28 different far meshes | 128 MiB holds 14, 512 MiB holds 56 |
+| 4 | 256 MiB of video memory at most? | Yes, 28 different far meshes | 128 MiB holds 12, 512 MiB holds 56 |
 
 ## Sources
 
-Opened 2026-12-23:
+Opened 2026-12-23. No code is copied from any of them.
 
 1. Epic, [Impostor Baker plugin](https://dev.epicgames.com/documentation/en-us/unreal-engine/impostor-baker-plugin-in-unreal-engine).
 2. [DUS Imposter Research](https://github.com/caoboyeehaw/DUS-Imposter-Research), MIT. One author's numbers, 1080p with 4x MSAA.
 3. Bruneton and Neyret, [Real-time Realistic Rendering and Lighting of Forests](https://maverick.inria.fr/Publications/2011/BN11a/article.pdf), sections 5 and 9.
 4. [Pull request 14, DarrellBest-Org/godot](https://github.com/DarrellBest-Org/godot/pull/14). One contributor's numbers, RTX 3080.
-
-Also read: [arycama](https://arycama.github.io/2024/10/05/Imposters.html) (unfinished article),
-[wojtekpil, Godot](https://github.com/wojtekpil/Godot-Octahedral-Impostors) (MIT),
-[agargaro, three.js](https://github.com/agargaro/octahedral-impostor) (MIT),
-[UNIGINE](https://developer.unigine.com/en/docs/latest/editor2/tools/impostors_creator/). No code is copied from any of them.
 
 Ryan Brucks' article at https://www.shaderbits.com/blog/octahedral-impostors opens with its title but no text, and so do
 two archived copies. It is not used as evidence. His [ImpostorBaker](https://github.com/ictusbrucks/ImpostorBaker) shows no licence,
