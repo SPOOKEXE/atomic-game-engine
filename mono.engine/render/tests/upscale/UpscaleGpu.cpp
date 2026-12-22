@@ -84,6 +84,8 @@ TEST_CASE("motion vectors say where each surface came from", "[render][gpu][upsc
 	Stage stage(WIDTH, HEIGHT);
 	stage.Add({0, 0, -8}, glm::quat(1, 0, 0, 0), {40, 30}, {0.5f, 0.5f, 0.5f});
 	stage.Add({-1, 0, -4}, glm::quat(1, 0, 0, 0), {2, 2}, {0.9f, 0.1f, 0.1f});
+	// A floor whose distance differs from line to line.
+	stage.Add({0, -2, -5}, UPWARDS, {40, 6}, {0.3f, 0.3f, 0.3f});
 	stage.Use(Frame("temporal", 0.5f));
 	for (int frame = 0; frame < 3; ++frame) {
 		const FrameResult drawn = stage.Draw();
@@ -118,6 +120,12 @@ TEST_CASE("motion vectors say where each surface came from", "[render][gpu][upsc
 	const float near = -0.25f / (2 * 4 * aspect), far = -0.25f / (2 * 8 * aspect);
 	CHECK(std::abs(panned.At(panelX, middle).x - near) < 0.02f * std::abs(near));
 	CHECK(std::abs(panned.At(4, 4).x - far) < 0.02f * std::abs(far));
+	for (const uint32_t line : {still.Height * 3 / 4, still.Height * 7 / 8, still.Height - 2}) {
+		const float distance = 2.0f / ((float(line) + 0.5f) / float(still.Height) * 2.0f - 1.0f);
+		const float expected = -0.25f / (2 * distance * aspect), found = panned.At(still.Width - 4, line).x;
+		INFO("line " << line << ": " << found << " for " << expected);
+		CHECK(std::abs(found - expected) < 0.03f * std::abs(expected));
+	}
 
 	// A cut leaves nothing to move from.
 	stage.View.CameraFrame.Position.X += 40.0f;

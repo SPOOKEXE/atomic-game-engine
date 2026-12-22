@@ -15,12 +15,13 @@ layout(set = 2, binding = 0) uniform sampler2D depthImage;
 layout(set = 3, binding = 0) uniform CameraVelocity {
 	// This frame's clip space to the last one's, neither jittered.
 	mat4 Reprojection;
-	// xy the jitter as a part of the image, zw image UV to depth UV.
+	// xy the jitter as a part of the image.
 	vec4 Jitter;
 } camera;
 
 void main() {
-	float depth = textureLod(depthImage, inUv * camera.Jitter.zw, 0.0).r;
+	// By texel: the depth target is often larger than the picture in its corner.
+	float depth = texelFetch(depthImage, ivec2(gl_FragCoord.xy), 0).r;
 	vec2 uv = inUv - camera.Jitter.xy;
 	vec4 before = camera.Reprojection * vec4(ClipCoordinates(uv), depth, 1.0);
 	if (before.w <= 1e-9) {

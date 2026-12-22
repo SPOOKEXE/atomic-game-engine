@@ -118,10 +118,7 @@ namespace engine::render {
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 		const CameraVelocityUniforms camera{
 			view.Reprojection(),
-			{view.Jitter.x / width,
-			 view.Jitter.y / height,
-			 width / static_cast<float>(depth.Width),
-			 height / static_cast<float>(depth.Height)}
+			{view.Jitter.x / width, view.Jitter.y / height, 0.0f, 0.0f}
 		};
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &camera, sizeof(camera));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
