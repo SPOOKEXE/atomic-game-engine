@@ -679,7 +679,8 @@ namespace engine::render {
 		const SDL_FColor *clearColour,
 		WorldColourTarget target,
 		bool storeDepth,
-		bool loadColour
+		bool loadColour,
+		bool loadDepth
 	) {
 
 		SDL_GPUColorTargetInfo colourInfo{};
@@ -698,7 +699,7 @@ namespace engine::render {
 		SDL_GPUDepthStencilTargetInfo depthInfo{};
 		depthInfo.texture = depth;
 		depthInfo.clear_depth = 1.0f;
-		depthInfo.load_op = SDL_GPU_LOADOP_CLEAR;
+		depthInfo.load_op = loadDepth ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR;
 		depthInfo.store_op = storeDepth ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE;
 		depthInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		depthInfo.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;

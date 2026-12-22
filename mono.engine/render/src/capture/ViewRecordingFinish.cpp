@@ -158,8 +158,7 @@ namespace engine::render {
 			Live.Activity.Highlights = GraphEnabled(core::Name("highlights")) && Prepared.HaveInstances &&
 									   !Input.Source->Highlights.empty() &&
 									   !Input.Source->HighlightSources.empty();
-			Live.Activity.Decals = GraphEnabled(core::Name("decals")) && Input.Source->Decals != nullptr &&
-								   !Input.Source->Decals->Instances.empty();
+			Live.Activity.Decals = ShowsDecals();
 			const bool worldInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
 										Input.GameInterfaceHook->AffectsScene();
 			Live.Activity.Transparent =

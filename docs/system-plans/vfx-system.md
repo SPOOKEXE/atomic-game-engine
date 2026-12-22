@@ -575,7 +575,8 @@ rule, the oldest first. Effect graphs stamp through the same call.
 It is the `decals` graph node between the g-buffer and lighting. It reads the
 scene's own depth and changes the surface before light reaches it, without
 altering mesh UVs, source textures or geometry. Mirrors and bent wormhole mouths
-are forward captures without a g-buffer, and leave projected decals out.
+are forward captures without a g-buffer: there the same boxes are lit in one pass
+over the capture's depth, after its opaque surfaces and before anything blended.
 
 ## Fields and forces
 

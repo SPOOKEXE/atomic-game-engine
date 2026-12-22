@@ -1458,7 +1458,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = DepthFormat;
-		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = CAPTURE_ATLAS_PAGE;
 		info.height = CAPTURE_ATLAS_PAGE;
 		info.layer_count_or_depth = 1;

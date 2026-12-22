@@ -177,7 +177,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 48);
+	CHECK(runner.Submitted() == 49);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

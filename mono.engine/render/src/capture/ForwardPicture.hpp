@@ -1,0 +1,36 @@
+#pragma once
+
+// Pictures the shared passes over a draw list need described: which image, which
+// part of it and through which camera.
+
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+
+#include <engine/core/types/Vector3.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <glm/mat4x4.hpp>
+
+#include <cstdint>
+
+namespace engine::render {
+
+	// The picture whose rows an `InstanceMask` marks.
+	struct MaskedPicture {
+		// The depth the rows were drawn against, the size of the whole image.
+		RendererAccess::Impl::NamedTexture Depth;
+		// The picture's part of it.
+		SDL_Rect Area{};
+		glm::mat4 ViewProjection{1.0f};
+		// `SurfaceView::TagFilter`, or zero for every row.
+		uint64_t TagFilter = 0;
+	};
+
+	// One picture the forward shaders draw besides the view itself: a mirror's, or a
+	// face of a wormhole's cube.
+	struct ForwardPicture {
+		MaskedPicture Rows;
+		RendererAccess::Impl::NamedTexture Colour;
+		core::Vector3 Eye;
+	};
+}

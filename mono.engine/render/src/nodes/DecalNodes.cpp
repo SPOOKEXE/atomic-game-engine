@@ -7,6 +7,10 @@
 // place. The normals are copied first, because a decal is cut by the angle of the
 // surface under it and an image cannot be read while it is drawn on.
 //
+// Mirrors and wormhole cubes are drawn by the forward shaders and have no surface
+// images. `PaintCaptureDecals` lights the decals itself and lays them over those
+// pictures, between their opaque surfaces and what is blended over them.
+//
 // `DecalPack.hpp` does the choosing. A view that sees no decal records nothing, and
 // a world without one never allocates.
 
@@ -49,6 +53,23 @@ namespace engine::render {
 		};
 		static_assert(sizeof(DecalPassUniforms) == 128, "std140 layout of decal.frag's block");
 
+		// `decal-capture.frag`'s.
+		struct DecalCaptureUniforms {
+			glm::mat4 ClipToEye{1.0f};
+			glm::mat4 LightViewProjection{1.0f};
+			glm::vec4 Eye{};
+			glm::vec4 Area{};
+			glm::vec4 Direction{};
+			glm::vec4 Direct{};
+			glm::vec4 Ambient{};
+			glm::vec4 OutdoorAmbient{};
+			glm::vec4 FogColour{};
+			glm::vec4 Fog{};
+			glm::vec4 Shadow{};
+			WeatherShadowLightingUniforms CloudShadow;
+		};
+		static_assert(sizeof(DecalCaptureUniforms) == 384, "std140 layout of decal-capture.frag's block");
+
 		constexpr uint32_t BOX_VERTICES = 36;
 
 		// The images a decal paints, in the order the shader writes them.
@@ -86,9 +107,13 @@ namespace engine::render {
 
 		SDL_GPUDevice *Device = nullptr;
 		std::vector<Slot> Slots;
+		// The rows of whichever capture is being drawn.
+		RowBuffer CaptureRows;
 		RowStaging Staging;
 		TargetPipeline Pipeline;
 		bool PipelineTried = false;
+		TargetPipeline CapturePipeline;
+		bool CapturePipelineTried = false;
 		// Decal pictures end at the box, so the shared sampler's repeat would bring
 		// the far side's colour round the edge.
 		SDL_GPUSampler *Sampler = nullptr;
@@ -102,6 +127,14 @@ namespace engine::render {
 		std::vector<DecalRow> Rows;
 		std::vector<Batch> Batches;
 
+		static DecalResources &Of(RendererAccess::Impl &state) {
+			if (!state.Decals) {
+				state.Decals = std::make_shared<DecalResources>();
+				state.Decals->Device = state.Device;
+			}
+			return *state.Decals;
+		}
+
 		DecalResources() = default;
 		DecalResources(const DecalResources &) = delete;
 		DecalResources &operator=(const DecalResources &) = delete;
@@ -109,6 +142,7 @@ namespace engine::render {
 			if (Device == nullptr) return;
 			for (Slot &slot : Slots)
 				slot.Rows.Release(Device);
+			CaptureRows.Release(Device);
 			Staging.Release(Device);
 			if (Normals != nullptr) gpu::ReleaseTexture(Device, Normals);
 			if (Sampler != nullptr) SDL_ReleaseGPUSampler(Device, Sampler);
@@ -119,21 +153,8 @@ namespace engine::render {
 			std::span<const SDL_GPUTextureFormat> images,
 			SDL_GPUTextureFormat depth
 		) {
-			if (PipelineTried) return Pipeline != nullptr && Sampler != nullptr;
+			if (PipelineTried) return Pipeline != nullptr && EnsureSampler();
 			PipelineTried = true;
-			SDL_GPUSamplerCreateInfo sampler{};
-			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
-			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
-			sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
-			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-			sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
-			// Floors are mostly seen at a slant.
-			sampler.enable_anisotropy = true;
-			sampler.max_anisotropy = 4.0f;
-			sampler.max_lod = 32.0f;
-			Sampler = SDL_CreateGPUSampler(Device, &sampler);
-
 			SDL_GPUShader *vertex = state.LoadShader("decal.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
 			SDL_GPUShader *fragment = state.LoadShader("decal.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 1, 1);
 			if (vertex != nullptr && fragment != nullptr) {
@@ -167,7 +188,58 @@ namespace engine::render {
 			}
 			state.Graphics.ReleaseShader(vertex);
 			state.Graphics.ReleaseShader(fragment);
-			return Pipeline != nullptr && Sampler != nullptr;
+			return Pipeline != nullptr && EnsureSampler();
+		}
+
+		// The pipeline of `PaintCaptureDecals`. A capture's depth is read by the shader,
+		// so its pass has none.
+		bool EnsureCapturePipeline(RendererAccess::Impl &state, SDL_GPUTextureFormat colour) {
+			if (CapturePipelineTried) return CapturePipeline != nullptr && EnsureSampler();
+			CapturePipelineTried = true;
+			SDL_GPUShader *vertex = state.LoadShader("decal.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
+			SDL_GPUShader *fragment =
+				state.LoadShader("decal-capture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 2, 1);
+			if (vertex != nullptr && fragment != nullptr) {
+				SDL_GPUColorTargetDescription target{};
+				target.format = colour;
+				target.blend_state = WeightedBlend(
+					SDL_GPU_COLORCOMPONENT_R | SDL_GPU_COLORCOMPONENT_G | SDL_GPU_COLORCOMPONENT_B
+				);
+				target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+				SDL_GPUGraphicsPipelineCreateInfo info{};
+				info.vertex_shader = vertex;
+				info.fragment_shader = fragment;
+				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+				// The far faces, as for a view. A capture's camera is moved, not mirrored.
+				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
+				info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+				info.rasterizer_state.enable_depth_clip = false;
+				info.target_info.color_target_descriptions = &target;
+				info.target_info.num_color_targets = 1;
+				CapturePipeline = state.Graphics.Create(info);
+				if (CapturePipeline == nullptr) ENGINE_ERROR("decal capture pipeline: {}", SDL_GetError());
+			}
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
+			return CapturePipeline != nullptr && EnsureSampler();
+		}
+
+		bool EnsureSampler() {
+			if (Sampler != nullptr) return true;
+			SDL_GPUSamplerCreateInfo sampler{};
+			sampler.min_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
+			sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+			sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+			sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+			sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+			// Floors are mostly seen at a slant.
+			sampler.enable_anisotropy = true;
+			sampler.max_anisotropy = 4.0f;
+			sampler.max_lod = 32.0f;
+			Sampler = SDL_CreateGPUSampler(Device, &sampler);
+			return Sampler != nullptr;
 		}
 
 		bool EnsureNormals(SDL_GPUTextureFormat format, uint32_t width, uint32_t height) {
@@ -251,7 +323,70 @@ namespace engine::render {
 			}
 			std::erase_if(Batches, [](const Batch &batch) { return batch.Count == 0; });
 		}
+
+		// Draws every batch's boxes into an open pass whose rows and uniforms are bound.
+		//
+		// @param images What the shader reads before the decals' own maps.
+		void Draw(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			std::span<const SDL_GPUTextureSamplerBinding> images,
+			FrameResult &result
+		) const {
+			DecalBatchUniforms uniforms{
+				glm::mat4(glm::translate(glm::dmat4(viewProjection), glm::dvec3{eye.X, eye.Y, eye.Z})),
+				{eye.X, eye.Y, eye.Z, 0.0f},
+				{}
+			};
+			std::array<SDL_GPUTextureSamplerBinding, 9> bindings{};
+			std::ranges::copy(images, bindings.begin());
+			for (const Batch &batch : Batches) {
+				uniforms.First.x = batch.First;
+				SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+				for (size_t map = 0; map < batch.Maps.size(); ++map)
+					bindings[images.size() + map] = {
+						batch.Maps[map] != nullptr ? batch.Maps[map] : state.FallbackTexture, Sampler
+					};
+				SDL_BindGPUFragmentSamplers(
+					pass, 0, bindings.data(), static_cast<uint32_t>(images.size() + batch.Maps.size())
+				);
+				SDL_DrawGPUPrimitives(pass, BOX_VERTICES, batch.Count, 0, 0);
+				result.DrawCalls++;
+				result.Triangles += uint64_t(BOX_VERTICES / 3) * batch.Count;
+			}
+		}
 	};
+
+	bool ViewRecording::ShowsDecals() const {
+		return Input.Source->Decals != nullptr && !Input.Source->Decals->Instances.empty() &&
+			   GraphEnabled(core::Name("decals"));
+	}
+
+	bool ViewRecording::MarkDecalReceivers(
+		const DecalReceiverPlan &receivers,
+		const MaskedPicture &picture,
+		uint32_t firstSlot,
+		SDL_GPUTexture *&image
+	) {
+		image = nullptr;
+		const std::span<const uint8_t> marks = receivers.Marks();
+		if (marks.empty()) return true;
+		InstanceMask *const mask = PrepareInstanceMask(picture.Depth.Width, picture.Depth.Height);
+		if (mask == nullptr || mask->Marks.size() < firstSlot + marks.size()) return false;
+		std::ranges::copy(marks, mask->Marks.begin() + firstSlot);
+		SDL_GPURenderPass *const pass = BeginInstanceMask(*mask, picture);
+		if (pass == nullptr) return false;
+		for (uint32_t mark = 1; mark <= receivers.Count(); ++mark)
+			DrawInstanceMask(pass, *mask, picture, true, static_cast<uint8_t>(mark));
+		SDL_EndGPURenderPass(pass);
+		image = mask->Image;
+		Count(RenderCounter::DecalsReceiverClasses, receivers.Count());
+		Count(RenderCounter::DecalsRefusedReceivers, receivers.Refused());
+		return true;
+	}
 
 	bool ViewRecording::RecordNodeDecals(const graph::RunContext &context) {
 		const graph::Node *const node = Prepared.Pipeline->Graph.Find(context.Node);
@@ -268,11 +403,7 @@ namespace engine::render {
 		if (!linear.IsValid() || !depth.IsValid() || !HoldsDepth(depth.Format)) return true;
 		ENGINE_PROFILE_CAT("decals", core::ProfileCategory::Render);
 
-		if (!State->Decals) {
-			State->Decals = std::make_shared<DecalResources>();
-			State->Decals->Device = State->Device;
-		}
-		DecalResources &resources = *State->Decals;
+		DecalResources &resources = DecalResources::Of(*State);
 		const effects::DecalFrame &frame = *Input.Source->Decals;
 		const core::Vector3 eye = Input.CameraFrame.Position;
 		const DecalView camera{
@@ -327,21 +458,8 @@ namespace engine::render {
 		SDL_EndGPUCopyPass(copy);
 
 		SDL_GPUTexture *mask = nullptr;
-		if (const std::span<const uint8_t> marks = resources.Receivers.Marks(); !marks.empty()) {
-			InstanceMask *const receivers = PrepareInstanceMask(depth.Width, depth.Height);
-			if (receivers == nullptr || receivers->Marks.size() < Prepared.SceneCount + marks.size())
-				return true;
-			std::copy(marks.begin(), marks.end(), receivers->Marks.begin() + Prepared.SceneCount);
-			SDL_GPURenderPass *const marking = BeginInstanceMask(*receivers, depth);
-			if (marking == nullptr) return false;
-			SDL_SetGPUScissor(marking, &Prepared.SceneScissor);
-			for (uint32_t mark = 1; mark <= resources.Receivers.Count(); ++mark)
-				DrawInstanceMask(marking, *receivers, depth.Format, true, static_cast<uint8_t>(mark));
-			SDL_EndGPURenderPass(marking);
-			mask = receivers->Image;
-			Count(RenderCounter::DecalsReceiverClasses, resources.Receivers.Count());
-			Count(RenderCounter::DecalsRefusedReceivers, resources.Receivers.Refused());
-		}
+		if (!MarkDecalReceivers(resources.Receivers, MaskedView(depth), Prepared.SceneCount, mask))
+			return true;
 
 		std::array<SDL_GPUColorTargetInfo, PAINTED.size()> targets{};
 		for (size_t image = 0; image < targets.size(); ++image) {
@@ -377,32 +495,146 @@ namespace engine::render {
 			{mask != nullptr ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}
 		};
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
-		DecalBatchUniforms batchUniforms{
-			glm::mat4(
-				glm::translate(glm::dmat4(Prepared.Matrices.ViewProjection), glm::dvec3{eye.X, eye.Y, eye.Z})
-			),
-			{eye.X, eye.Y, eye.Z, 0.0f},
-			{}
+		const std::array surfaceImages{
+			SDL_GPUTextureSamplerBinding{linear.Texture, State->Textures.PixelSampler()},
+			SDL_GPUTextureSamplerBinding{resources.Normals, State->Textures.PixelSampler()},
+			SDL_GPUTextureSamplerBinding{
+				mask != nullptr ? mask : State->FallbackTexture, State->Textures.PixelSampler()
+			}
 		};
-		SDL_GPUSampler *const texels = State->Textures.PixelSampler();
-		for (const DecalResources::Batch &batch : resources.Batches) {
-			batchUniforms.First.x = batch.First;
-			SDL_PushGPUVertexUniformData(Live.Command, 0, &batchUniforms, sizeof(batchUniforms));
-			std::array<SDL_GPUTextureSamplerBinding, 8> bindings{};
-			bindings[0] = {linear.Texture, texels};
-			bindings[1] = {resources.Normals, texels};
-			bindings[2] = {mask != nullptr ? mask : State->FallbackTexture, texels};
-			for (size_t map = 0; map < batch.Maps.size(); ++map)
-				bindings[3 + map] = {
-					batch.Maps[map] != nullptr ? batch.Maps[map] : State->FallbackTexture, resources.Sampler
-				};
-			SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
-			SDL_DrawGPUPrimitives(pass, BOX_VERTICES, batch.Count, 0, 0);
-			Result.DrawCalls++;
-			Result.Triangles += uint64_t(BOX_VERTICES / 3) * batch.Count;
-		}
+		resources.Draw(
+			*State, Live.Command, pass, Prepared.Matrices.ViewProjection, eye, surfaceImages, Result
+		);
 		SDL_EndGPURenderPass(pass);
 		Count(RenderCounter::DecalsDrawn, resources.Rows.size());
 		return true;
+	}
+
+	bool ViewRecording::PaintCaptureDecals(
+		const ForwardPicture &picture, const LightingUniforms &lighting, SDL_GPURenderPass *&pass
+	) {
+		if (!ShowsDecals()) return true;
+		const SDL_Rect &area = picture.Rows.Area;
+		DecalResources &resources = DecalResources::Of(*State);
+		const effects::DecalFrame &frame = *Input.Source->Decals;
+		const DecalArea touched = SelectDecals(
+			frame,
+			{picture.Rows.ViewProjection,
+			 picture.Eye,
+			 static_cast<uint32_t>(area.w),
+			 static_cast<uint32_t>(area.h)},
+			resources.Visible
+		);
+		if (resources.Visible.empty()) return true;
+		ENGINE_PROFILE_CAT("capture decals", core::ProfileCategory::Portals);
+		// A capture draws the scene's own slots, which start the draw list.
+		const size_t opaque = std::min<size_t>(Prepared.SceneOpaque, State->SceneOrder.size());
+		resources.Receivers.Build(
+			frame.Instances,
+			resources.Visible,
+			State->SceneInstances,
+			std::span<const uint32_t>(State->SceneOrder).first(opaque),
+			Input.Source->WorldName,
+			frame.World
+		);
+		resources.Pack(*State, frame);
+		if (resources.Rows.empty() || !resources.EnsureCapturePipeline(*State, picture.Colour.Format))
+			return true;
+
+		SDL_EndGPURenderPass(pass);
+		pass = nullptr;
+		const std::span<const std::byte> bytes = std::as_bytes(std::span<const DecalRow>(resources.Rows));
+		if (!resources.Staging.Upload(
+				State->Device, Live.Command, resources.CaptureRows, bytes, "capture decals"
+			)) {
+			ENGINE_ERROR("capture decals: upload failed: {}", SDL_GetError());
+			return false;
+		}
+		Result.UploadedBytes += bytes.size();
+		Count(RenderCounter::DecalsUploadBytes, bytes.size());
+		SDL_GPUTexture *mask = nullptr;
+		if (!MarkDecalReceivers(resources.Receivers, picture.Rows, 0, mask)) return false;
+
+		SDL_GPUColorTargetInfo target{};
+		target.texture = picture.Colour.Texture;
+		target.load_op = SDL_GPU_LOADOP_LOAD;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		SDL_GPURenderPass *const paint = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
+		if (paint == nullptr) return false;
+		const SDL_GPUViewport viewport{
+			static_cast<float>(area.x),
+			static_cast<float>(area.y),
+			static_cast<float>(area.w),
+			static_cast<float>(area.h),
+			0.0f,
+			1.0f
+		};
+		const SDL_Rect scissor{
+			area.x + static_cast<int>(touched.X),
+			area.y + static_cast<int>(touched.Y),
+			static_cast<int>(touched.Width),
+			static_cast<int>(touched.Height)
+		};
+		SDL_SetGPUViewport(paint, &viewport);
+		SDL_SetGPUScissor(paint, &scissor);
+		State->Graphics.Bind(
+			paint,
+			resources.CapturePipeline,
+			PackTargetFormats(picture.Colour.Format, SDL_GPU_TEXTUREFORMAT_INVALID)
+		);
+		SDL_BindGPUVertexStorageBuffers(paint, 0, &resources.CaptureRows.Buffer, 1);
+		SDL_BindGPUFragmentStorageBuffers(paint, 0, &resources.CaptureRows.Buffer, 1);
+
+		const core::Vector3 &eye = picture.Eye;
+		const auto weather = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
+		const WeatherShadowLightingUniforms *const clouds =
+			weather != nullptr && weather->Shadows.Texture != nullptr && lighting.CloudShadow.Receiver.w != 0
+				? weather->Shadows.LightingFor(Live.Command)
+				: nullptr;
+		const DecalCaptureUniforms uniforms{
+			.ClipToEye = ClipToEye(picture.Rows.ViewProjection, {eye.X, eye.Y, eye.Z}),
+			.LightViewProjection = Prepared.LightViewProjection,
+			.Eye = {eye.X, eye.Y, eye.Z, mask != nullptr ? 1.0f : 0.0f},
+			.Area = {viewport.x, viewport.y, viewport.w, viewport.h},
+			.Direction = lighting.Direction,
+			.Direct = lighting.Direct,
+			.Ambient = lighting.Ambient,
+			.OutdoorAmbient = lighting.OutdoorAmbient,
+			.FogColour = lighting.FogColour,
+			.Fog = lighting.Fog,
+			.Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f},
+			.CloudShadow = clouds != nullptr ? *clouds : WeatherShadowLightingUniforms{}
+		};
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
+		const ShadowBinding shadow = ShadowBindings();
+		const std::array images{
+			SDL_GPUTextureSamplerBinding{picture.Rows.Depth.Texture, State->Textures.PixelSampler()},
+			SDL_GPUTextureSamplerBinding{
+				mask != nullptr ? mask : State->FallbackTexture, State->Textures.PixelSampler()
+			},
+			SDL_GPUTextureSamplerBinding{shadow.Texture, shadow.Sampler},
+			SDL_GPUTextureSamplerBinding{
+				clouds != nullptr ? weather->Shadows.Texture : State->FallbackTexture, State->WeatherSampler
+			}
+		};
+		resources.Draw(*State, Live.Command, paint, picture.Rows.ViewProjection, eye, images, Result);
+		SDL_EndGPURenderPass(paint);
+		Count(RenderCounter::DecalsDrawn, resources.Rows.size());
+
+		pass = OpenScenePass(
+			picture.Colour.Texture,
+			picture.Rows.Depth.Texture,
+			PackTargetFormats(picture.Colour.Format, picture.Rows.Depth.Format),
+			false,
+			&viewport,
+			Prepared.SceneLights,
+			nullptr,
+			WorldColourTarget::Hdr,
+			true,
+			true,
+			true
+		);
+		return pass != nullptr;
 	}
 }

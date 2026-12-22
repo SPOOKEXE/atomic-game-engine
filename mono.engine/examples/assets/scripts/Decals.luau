@@ -13,6 +13,7 @@
 --   * `Flatness`: a puddle that is level over uneven paving
 --   * an area marker that travels over steps and does not paint the person
 --     standing in it, because `Receivers` is `Scenery`
+--   * a mirror behind the targets that shows the same marks from the other side
 --
 -- The stamps are made in `client/DemoCameras/Decals.client.luau`. A stamp belongs
 -- to the machine that made it, so a game sends the hit and each client stamps.
@@ -223,6 +224,13 @@ for row = 0, 4 do
 		)
 	end
 end
+
+local glass = Block("Glass", Vector3.new(26, 5.4, 0.2), CFrame.lookAt(Vector3.new(0, 2.9, -9), Vector3.new(0, 2.3, 0)), Color3.new(1, 1, 1))
+glass.CastShadow = false
+local reflection = Instance.new("SurfaceCamera")
+reflection.Face = Enum.NormalId.Front
+reflection.SurfaceSize = Vector3.new(1024, 212, 0)
+reflection.Parent = glass
 
 -- Two steps for the marker to climb.
 Block("LowStep", Vector3.new(5, 0.5, 5), CFrame.new(8.5, 0.25, 4), CONCRETE)

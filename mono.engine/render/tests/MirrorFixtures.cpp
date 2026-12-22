@@ -4,6 +4,7 @@
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
@@ -664,19 +665,15 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		CHECK(bounded.SurfacePasses < captures);
 	}
 
-	SECTION("HDR lighting edits invalidate retained mirrors") {
-
+	SECTION("HDR lighting edits and projected decals invalidate retained mirrors") {
 		uint64_t token = 0;
-		for (const float ambient : {2.0f, 0.25f}) {
+		render::OverlayImage overlay;
+		const auto capture = [&]() {
 			++token;
-			view.Lighting.Ambient = {ambient, ambient, ambient};
-			view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
 			REQUIRE(
 				render::RequestResourceImage(renderer, {token, pipelineName, core::Name("mirror-export"), 0})
 			);
-			render::OverlayImage overlay;
-			const auto result = renderer.Render(std::span(&view, 1), overlay, nullptr, false);
-			CHECK(result.SurfacePasses > 0);
+			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses > 0);
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 			std::optional<render::ResourceImage> image;
 			while (!image && std::chrono::steady_clock::now() < deadline) {
@@ -686,12 +683,46 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 			REQUIRE(image.has_value());
 			REQUIRE(image->Status == render::ResourceImageStatus::Ok);
 			REQUIRE(image->Pixels.size() == size_t(image->Width) * image->Height * 8);
+			return std::move(*image);
+		};
+		for (const float ambient : {2.0f, 0.25f}) {
+			view.Lighting.Ambient = {ambient, ambient, ambient};
+			view.Lighting.OutdoorAmbient = view.Lighting.Ambient;
+			const render::ResourceImage image = capture();
 			// RGBA16F preserves the declared magnitude within one half-float step.
 			// A lighting-only edit must invalidate the retained capture without changed geometry.
-			if (ambient > 1.0f) CHECK(HalfChannel(image->Pixels, 0) > 1.0f);
-			CHECK(MatchesHalfPixels(image->Pixels, {ambient, 0.0f, 0.0f, 1.0f}));
+			if (ambient > 1.0f) CHECK(HalfChannel(image.Pixels, 0) > 1.0f);
+			CHECK(MatchesHalfPixels(image.Pixels, {ambient, 0.0f, 0.0f, 1.0f}));
 			CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == 0);
 		}
+
+		// Green over the half of the wall right of the middle: the mirror shows the
+		// paint lit like the wall, on that half and nowhere else.
+		effects::DecalFrame decals;
+		effects::DecalInstance &paint = decals.Instances.emplace_back();
+		paint.Frame = core::CFrame({100, 0, 2});
+		paint.HalfExtent = {100, 100, 1};
+		paint.Colour = {0, 1, 0};
+		decals.Revision = 1;
+		view.Decals = &decals;
+		const render::ResourceImage painted = capture();
+		const auto channel = [&](uint32_t x, size_t which) {
+			return HalfChannel(painted.Pixels, (size_t(painted.Height / 2) * painted.Width + x) * 8 + which * 2);
+		};
+		const uint32_t left = painted.Width / 8, right = painted.Width - 1 - left;
+		const bool greenLeft = channel(left, 1) > channel(left, 0);
+		const uint32_t green = greenLeft ? left : right, red = greenLeft ? right : left;
+		CHECK(channel(green, 0) < 0.01f);
+		CHECK(channel(green, 1) > 0.2f);
+		CHECK(channel(green, 1) < 0.3f);
+		CHECK(channel(red, 0) > 0.2f);
+		CHECK(channel(red, 1) < 0.01f);
+
+		// Unchanged paint keeps the picture, and changed paint draws it again.
+		CHECK(renderer.Render(std::span(&view, 1), overlay, nullptr, false).SurfacePasses == 0);
+		decals.Instances.clear();
+		++decals.Revision;
+		CHECK(MatchesHalfPixels(capture().Pixels, {0.25f, 0.0f, 0.0f, 1.0f}));
 	}
 }
 

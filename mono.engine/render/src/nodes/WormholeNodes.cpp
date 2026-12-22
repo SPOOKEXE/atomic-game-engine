@@ -1151,6 +1151,26 @@ namespace engine::render {
 					}
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
+					if (!PaintCaptureDecals(
+							{.Rows =
+								 {.Depth =
+									  {cube->Depth,
+									   cube->Face * uint32_t(CUBE_FACES),
+									   cube->Face,
+									   State->DepthFormat},
+								  .Area = scissor,
+								  .ViewProjection = viewProjection},
+							 .Colour =
+								 {cube->Colour,
+								  cube->Face * uint32_t(CUBE_FACES),
+								  cube->Face,
+								  SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT},
+							 .Eye = mouthFrame.Position},
+							lighting,
+							pass
+						)) {
+						return false;
+					}
 					if (blendOrder.empty()) continue;
 					drawBlended(pass, faceFrame, lighting);
 					// The next face's opaque draws bind their own pipelines.

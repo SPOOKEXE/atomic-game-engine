@@ -16,7 +16,8 @@
 namespace engine::render {
 
 	InstanceMask::~InstanceMask() {
-		if (Device != nullptr && Image != nullptr) gpu::ReleaseTexture(Device, Image);
+		for (const Sized &sized : Images)
+			gpu::ReleaseTexture(Device, sized.Image);
 	}
 
 	bool InstanceMask::Ensure(RendererAccess::Impl &state, uint32_t width, uint32_t height) {
@@ -67,8 +68,18 @@ namespace engine::render {
 		for (size_t tested = 0; tested < Pipelines.size(); ++tested)
 			if (Pipelines[tested] == nullptr || Packed[tested] == nullptr) return false;
 
-		if (Image != nullptr && Width == width && Height == height) return true;
-		if (Image != nullptr) gpu::ReleaseTexture(Device, Image);
+		Image = nullptr;
+		for (Sized &sized : Images)
+			if (sized.Width == width && sized.Height == height) {
+				sized.Used = ++Uses;
+				Image = sized.Image;
+				return true;
+			}
+		if (Images.size() >= MAXIMUM_SIZES) {
+			const auto oldest = std::ranges::min_element(Images, {}, &Sized::Used);
+			gpu::ReleaseTexture(Device, oldest->Image);
+			Images.erase(oldest);
+		}
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = SDL_GPU_TEXTUREFORMAT_R8_UNORM;
@@ -78,10 +89,20 @@ namespace engine::render {
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		Image = gpu::CreateTexture(Device, &info);
-		Width = Image != nullptr ? width : 0;
-		Height = Image != nullptr ? height : 0;
-		if (Image == nullptr) ENGINE_ERROR("instance mask: could not allocate {}x{}", width, height);
-		return Image != nullptr;
+		if (Image == nullptr) {
+			ENGINE_ERROR("instance mask: could not allocate {}x{}", width, height);
+			return false;
+		}
+		Images.push_back({Image, width, height, ++Uses});
+		return true;
+	}
+
+	MaskedPicture ViewRecording::MaskedView(const Impl::NamedTexture &depth) const {
+		return {
+			.Depth = depth,
+			.Area = {0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)},
+			.ViewProjection = Prepared.Matrices.ViewProjection
+		};
 	}
 
 	InstanceMask *ViewRecording::PrepareInstanceMask(uint32_t width, uint32_t height) {
@@ -93,14 +114,14 @@ namespace engine::render {
 	}
 
 	SDL_GPURenderPass *
-	ViewRecording::BeginInstanceMask(const InstanceMask &mask, const Impl::NamedTexture &depth) {
+	ViewRecording::BeginInstanceMask(const InstanceMask &mask, const MaskedPicture &picture) {
 		SDL_GPUColorTargetInfo image{};
 		image.texture = mask.Image;
 		image.load_op = SDL_GPU_LOADOP_CLEAR;
 		image.store_op = SDL_GPU_STOREOP_STORE;
 		image.clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 0.0f};
 		SDL_GPUDepthStencilTargetInfo scene{};
-		scene.texture = depth.Texture;
+		scene.texture = picture.Depth.Texture;
 		scene.load_op = SDL_GPU_LOADOP_LOAD;
 		scene.store_op = SDL_GPU_STOREOP_STORE;
 		scene.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -108,25 +129,22 @@ namespace engine::render {
 		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, &image, 1, &scene);
 		if (pass == nullptr) return nullptr;
 		const SDL_GPUViewport viewport{
-			0.0f,
-			0.0f,
-			static_cast<float>(Prepared.SceneWidth),
-			static_cast<float>(Prepared.SceneHeight),
+			static_cast<float>(picture.Area.x),
+			static_cast<float>(picture.Area.y),
+			static_cast<float>(picture.Area.w),
+			static_cast<float>(picture.Area.h),
 			0.0f,
 			1.0f
 		};
-		const SDL_Rect scissor{
-			0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)
-		};
 		SDL_SetGPUViewport(pass, &viewport);
-		SDL_SetGPUScissor(pass, &scissor);
-		const ShadowCasterUniforms casters{Prepared.Matrices.ViewProjection};
+		SDL_SetGPUScissor(pass, &picture.Area);
+		const ShadowCasterUniforms casters{picture.ViewProjection};
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &casters, sizeof(casters));
 		return pass;
 	}
 
 	void ViewRecording::DrawInstanceMask(
-		SDL_GPURenderPass *pass, InstanceMask &mask, SDL_GPUTextureFormat depth, bool tested, uint8_t mark
+		SDL_GPURenderPass *pass, InstanceMask &mask, const MaskedPicture &picture, bool tested, uint8_t mark
 	) {
 		uint32_t first = 0;
 		uint32_t last = 0;
@@ -142,7 +160,7 @@ namespace engine::render {
 			pass,
 			mask.Pipelines[tested ? 1 : 0],
 			Impl::PipelineFamily::Other,
-			PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, depth)
+			PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R8_UNORM, picture.Depth.Format)
 		);
 		State->BindInstanceBuffers(pass);
 		const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
@@ -160,7 +178,7 @@ namespace engine::render {
 			nullptr,
 			nullptr,
 			nullptr,
-			0,
+			picture.TagFilter,
 			Result.Triangles,
 			nullptr,
 			Impl::SlotSelection::All,

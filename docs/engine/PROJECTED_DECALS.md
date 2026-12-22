@@ -86,7 +86,7 @@ plain square.
 | Moving parts | A decal under a part, or a stamp given a part, moves with it. Any other decal stays in the world, and a part passing through it is painted while it is inside. |
 | Skinned meshes | A stamp follows the part, not the bend of the skin. |
 | Flat portals and doorways | The world behind shows its own decals. A decal does not carry across the opening. |
-| Mirrors and bent wormhole mouths | Their pictures leave projected decals out. |
+| Mirrors, surface cameras and bent wormhole mouths | Their pictures show decals, lit like the surface under them. These pictures hold light and not material, so a decal that changes only the normal, roughness or metalness does not show there. |
 | `ViewportFrame` | Left out. |
 
 ## Render pipelines
