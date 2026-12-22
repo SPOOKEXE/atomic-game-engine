@@ -121,6 +121,11 @@ namespace engine::script {
 			call.Raise("LoadAnimation could not create an AnimationTrack in this world");
 		}
 		if (local) store.Set(track, ecs::ClientLocal{});
+		// The script that loaded it holds the only handle, so a character that
+		// walks into another world leaves it behind and the scripts there load
+		// their own. Carried, each world would add a set until the body was too
+		// large to leave the last one.
+		store.Set(track, ecs::NotArchivable{});
 		scene::AnimationTrack initial;
 		initial.Clip = animation;
 		store.Set(track, initial);

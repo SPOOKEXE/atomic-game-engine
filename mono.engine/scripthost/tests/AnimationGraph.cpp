@@ -8,6 +8,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -16,6 +18,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <memory>
 #include <string>
 
 TEST_SUITE_ID("engine.scripthost.animationgraph")
@@ -353,4 +356,54 @@ assert(again == stun, 'actions reuse their tracks')
 assert(G.Describe(runtime).Actions.Action == 'Reload', 'Cancel = false keeps the other slots playing')
 assert(trackCount() == before + 2, 'one track per slot and clip')
 )");
+}
+
+TEST_CASE("a character that visits many worlds carries one set of tracks", "[scripting][animationgraph]") {
+	engine::scene::RegisterSceneClasses();
+	engine::script::RegisterScriptComponents();
+	const auto open = [] {
+		auto store = std::make_unique<Store>("visited");
+		engine::scene::InstallServices(*store);
+		store->SetResource(engine::script::SourceCache{});
+		REQUIRE(engine::script::InstallDefaultPlayerScripts(*store) != engine::ecs::NULL_ENTITY);
+		return store;
+	};
+	auto here = open();
+	auto player = engine::scene::AddPlayer(*here, "Traveller");
+	REQUIRE(engine::scene::LoadCharacter(*here, player, {}) != engine::ecs::NULL_ENTITY);
+	// Every world animates the body it is handed, and every body is small
+	// enough to leave again. The second set of tracks was once the last a
+	// transfer had room for, and the player could never cross a third time.
+	size_t nodes = 0;
+	for (int visit = 0; visit < 6; ++visit) {
+		INFO("visit " << visit);
+		const auto runtime = engine::script::MakeRuntime(*here, Language::Luau);
+		REQUIRE(runtime != nullptr);
+		const bool ok = runtime->Run(R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+local Animate = require(PlayerModule:FindFirstChild('CharacterController'):FindFirstChild('Animate'))
+local character = game:GetService('Players'):GetPlayers()[1].Character
+Animate.Step({ Character = character, State = 'Running', Velocity = Vector3.new(0, 0, -16), DeltaTime = 1 / 60,
+	Grounded = true, CFrame = CFrame.new() })
+local tracks = 0
+for _, child in character:FindFirstChildWhichIsA('Humanoid'):FindFirstChildWhichIsA('Animator'):GetChildren() do
+	if child:IsA('AnimationTrack') then tracks += 1 end
+end
+assert(tracks == #Animate.GetRuntime(character).Tracks, `the graph's own tracks and no others: {tracks}`)
+)");
+		INFO(runtime->LastError());
+		REQUIRE(ok);
+		engine::scene::PortalBodyCopy body;
+		std::string failure;
+		const bool captured = engine::scene::CapturePortalBody(*here, player, body, failure);
+		INFO(failure);
+		REQUIRE(captured);
+		if (visit == 0) nodes = body.Nodes.size();
+		CHECK(body.Nodes.size() == nodes);
+		auto there = open();
+		engine::scene::PortalBodyArrival arrival;
+		REQUIRE(engine::scene::AdmitPortalBody(*there, body, arrival, failure));
+		player = arrival.Player;
+		here = std::move(there);
+	}
 }

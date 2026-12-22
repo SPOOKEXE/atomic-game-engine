@@ -10,6 +10,7 @@ namespace engine::script {
 	// `animator:LoadAnimation(animation)` -> AnimationTrack. Creates a new track
 	// under the animator every call; reusing one is the caller's job. From a
 	// client, or in a replica, the track is a client-local row on any animator.
+	// The track is runtime-made: a clone and a portal transfer leave it out.
 	void AnimatorLoadAnimation(ScriptCall &call);
 
 	// `track:Play(fadeTime: number?, weight: number?, speed: number?)`, with
