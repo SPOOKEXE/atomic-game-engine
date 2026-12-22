@@ -513,6 +513,12 @@ namespace studio {
 		double TickRate = 60.0;
 		bool TickRateAuthored = false;
 
+		// The network every Play client is on, from `--net-profile` and its two
+		// companions. Off hands messages straight across.
+		//
+		// @since v0.28
+		engine::net::NetworkSetup Network;
+
 		// Everything imgui draws is multiplied by this. See
 		// `ui::InterfaceSettings::Scale`.
 		float Scale = 1.0f;
@@ -1779,6 +1785,24 @@ namespace studio {
 		// @param world The world, or a replica of it.
 		// @return `true` when a client was removed.
 		bool RemovePlayer(WorldId world);
+
+		// Puts every Play client on another simulated network, those playing now
+		// and those that join later.
+		//
+		// @since v0.28
+		void SimulateNetwork(const engine::net::NetworkProfile &profile);
+
+		// Loses everything between every Play client and its authority for this
+		// long. Does nothing to a client on a direct link.
+		//
+		// @since v0.28
+		void InterruptNetwork(double seconds);
+
+		// The client a network tool reads: the one the focused panel shows, or
+		// the first there is. Null with nobody playing.
+		//
+		// @since v0.28
+		const PlayLink *InspectedLink();
 
 		// Moves a client view to whichever world its player teleported into.
 		//

@@ -12,6 +12,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -95,6 +96,7 @@ int main(int argc, char **argv) {
 	arguments.Value("height", "PX", "Window height (default 900)");
 	arguments.Value("scale", "FACTOR", "Interface scale (default 1.0)");
 	arguments.Value("tick-rate", "HZ", "Simulation ticks per second while running (default 60)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value("viewports", "N", "Open N viewport panels at startup (default 1)");
 	arguments.Value("capture", "PATH", "Write the viewport's world to a BMP and carry on");
@@ -257,6 +259,10 @@ int main(int argc, char **argv) {
 	options.ScaleAuthored = arguments.Has("scale");
 	options.TickRate = arguments.GetNumber("tick-rate", options.TickRate);
 	options.TickRateAuthored = arguments.Has("tick-rate");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error, true)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	// **`Has` then `GetInteger`, and the two-step is the opt-in.** A bare
 	// `GetInteger` with a fallback would open the port on every run, because a

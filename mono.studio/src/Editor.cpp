@@ -1916,6 +1916,10 @@ namespace studio {
 			for (const auto &link : run.Links)
 				if (link) ActivePlayLinks.push_back(link.get());
 		}
+		// A paused world still settles what was on its way, as the frame's other
+		// clocks still run.
+		for (PlayLink *link : ActivePlayLinks)
+			link->AdvanceNetwork(frameSeconds);
 		(void)PlayLink::FlushPausedMany(*Universe, ActivePlayLinks);
 		for (WorldRun &run : Runs) {
 			if (!effectivelyPaused(run)) continue;
@@ -1997,6 +2001,7 @@ namespace studio {
 				}
 				for (const std::unique_ptr<PlayLink> &link : run.Links) {
 					if (link != nullptr) {
+						link->AdvanceNetwork(frameSeconds);
 						ActivePlayLinks.push_back(link.get());
 					}
 				}

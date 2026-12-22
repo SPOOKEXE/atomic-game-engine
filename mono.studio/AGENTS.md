@@ -43,6 +43,9 @@ call `Enter` from a tree node.
 - The authority has the server role only, in Play and in Run. Play's clients are replicas with their own runtimes.
 - Each Play client is its own `PlayLink` and its own world, with its own name. Two views of one store cannot show a
   replication bug. Only the first is pinned to a viewport. The count is fixed at `BeginRun`.
+- A Play client hands messages straight to the authority until a network profile is chosen. Then they cross two real
+  sessions in `PlayWire`, on the play's own clock, until Stop. Every new message kind must take both ways: `PlayLink`
+  is the only place that knows which one is in use.
 - Undo commands hold entity handles, and Stop replaces the world's store. `BeginRun` calls `CommandLog::Forget(world)`,
   destroying a world does too, and opening another game calls `Clear`. Walk history with `Undo` and `Redo` only.
 - `HostRole::Studio` is true only for editor-hosted runtimes (runs, the command bar, plugins, control automation). It

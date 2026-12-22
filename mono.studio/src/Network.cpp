@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <client/ContentDemand.hpp>
 #include <client/DebugPanel.hpp>
+#include <client/NetworkPanel.hpp>
 #include <filesystem>
 #include <fstream>
 #include <imgui.h>
@@ -1420,16 +1421,19 @@ namespace studio {
 			ImGui::EndTabBar();
 		}
 
-		// --- replication traffic ----------------------------------------------
+		// --- play clients -----------------------------------------------------
 		//
-		// One dropdown per Play client: server-to-replica messages and the
-		// replica's acknowledgements, by message kind, over the run.
-		bool anyLink = false;
+		// The network they are all on, then one inspector for each.
+		ImGui::SeparatorText("Play network");
+		client::NetworkPanelSample shown;
+		client::DescribeNetwork(shown, Settings.Network, true);
+		const client::NetworkPanelChoice choice =
+			client::DrawNetworkConditions("play network", shown, Settings.Network.Extra);
+		if (choice.Change) SimulateNetwork(*choice.Change);
+		if (choice.InterruptSeconds > 0.0) InterruptNetwork(choice.InterruptSeconds);
 		for (const WorldRun &run : Runs) {
 			for (const std::unique_ptr<PlayLink> &link : run.Links) {
 				if (link == nullptr) continue;
-				if (!anyLink) ImGui::SeparatorText("Play traffic");
-				anyLink = true;
 				const LinkReport &report = link->Report();
 				const std::string name = Universe != nullptr
 											 ? std::string(Universe->NameOf(link->ReplicaWorld()).Text())
@@ -1438,9 +1442,7 @@ namespace studio {
 										  std::to_string(report.TotalMessages) + " messages###traffic-" +
 										  name;
 				if (ImGui::CollapsingHeader(title.c_str()))
-					client::DrawTrafficBreakdown(
-						("##traffic-" + name).c_str(), report.Downstream, report.Upstream, "down", "up"
-					);
+					client::DrawNetworkInspector(name.c_str(), client::NetworkPanelSampleOf(link->History()));
 			}
 		}
 
