@@ -225,6 +225,12 @@ namespace studio {
 			Now.Source = source;
 		}
 
+		// What to call a file of the store, or something cooked from one, to a person.
+		std::string_view Spoken(std::string_view name) const {
+			const auto known = Authored.find(name.substr(0, name.find('.')));
+			return known == Authored.end() ? name : std::string_view(known->second);
+		}
+
 		// Copies `Request.Files` in and adds them to the sources to cook.
 		bool Copy(AssetImportResult &result) {
 			if (Request.Files.empty()) return true;
@@ -316,12 +322,11 @@ namespace studio {
 					settings.Only.assign(sources.begin() + first, sources.begin() + last);
 				settings.Progress =
 					[&job, first, &sources](size_t done, size_t total, std::string_view name) {
-						const auto known = job.Authored.find(name.substr(0, name.find('.')));
 						job.Report(
 							AssetImportStage::Cooking,
 							first + done,
 							job.Request.Everything ? total : sources.size(),
-							known == job.Authored.end() ? name : std::string_view(known->second)
+							job.Spoken(name)
 						);
 						return !job.Stopped();
 					};
@@ -336,7 +341,9 @@ namespace studio {
 						row.Payload = {};
 						continue;
 					}
-					job.Report(AssetImportStage::Loading, index, report.Assets.size(), row.Output);
+					job.Report(
+						AssetImportStage::Loading, index, report.Assets.size(), job.Spoken(row.Output)
+					);
 					ReadyAsset ready;
 					const bool read =
 						job.Request.MemoryOnly
