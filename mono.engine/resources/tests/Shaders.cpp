@@ -48,3 +48,20 @@ TEST_CASE("a built-in shader resolves under the staged directory in either form"
 
 	REQUIRE(Shader("shadow.frag", ShaderForm::SpirV) == beside);
 }
+
+TEST_CASE("a shader name from a game file cannot leave the staged directory", "[resources]") {
+	using namespace std::string_view_literals;
+	for (const std::string_view name :
+		 {""sv,
+		  "../../secret"sv,
+		  "/etc/passwd"sv,
+		  "a/b.frag"sv,
+		  "..\\b.frag"sv,
+		  "\\\\host\\share\\x.frag"sv,
+		  "C:x.frag"sv,
+		  "opaque.vert\0.frag"sv}) {
+		INFO("name " << name);
+		CHECK(Shader(name, ShaderForm::SpirV).empty());
+		CHECK(Shader(name, ShaderForm::Msl).empty());
+	}
+}

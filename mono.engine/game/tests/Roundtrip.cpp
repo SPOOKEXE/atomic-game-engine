@@ -1112,6 +1112,24 @@ TEST_CASE(
 		std::filesystem::remove_all(directory);
 	}
 
+	// A NUL hides the name the file system would open from the extension check.
+	{
+		const std::filesystem::path directory = ScratchDirectory("atomic-multifile-nul");
+		const std::filesystem::path manifest = directory / "unsafe.auniverse";
+		std::ofstream(directory / "private.txt", std::ios::binary) << "private";
+		std::ofstream(manifest, std::ios::binary) << R"(<?xml version="1.0"?>
+<UniverseManifest format="1" name="Unsafe" recursive="false">
+	<WorldFile path="private.txt&#0;.aworld" />
+</UniverseManifest>
+)";
+		Universe loaded;
+		GameInfo info;
+		std::string error;
+		CHECK_FALSE(LoadGame(loaded, manifest, info, error));
+		CHECK(error.find("invalid universe-relative path") != std::string::npos);
+		std::filesystem::remove_all(directory);
+	}
+
 	// A universe DataStore path cannot escape its directory.
 	{
 		RegisterEverything();
