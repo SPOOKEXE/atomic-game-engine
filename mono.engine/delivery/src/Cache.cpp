@@ -106,9 +106,7 @@ namespace engine::delivery {
 			offset += chunk.Bytes;
 		}
 		std::error_code failure;
-		if (fs::file_size(Path, failure) == asset.TotalBytes && !failure) {
-			File.open(Path, std::ios::binary);
-		}
+		Present = fs::file_size(Path, failure) == asset.TotalBytes && !failure;
 	}
 
 	const CachedAsset::HeldChunk *CachedAsset::Load(size_t index) {
@@ -129,6 +127,7 @@ namespace engine::delivery {
 		}
 		if (assets::Hasher::Of(bytes) != wanted.Hash) {
 			File.close();
+			Present = false;
 			std::error_code ignored;
 			fs::remove(Path, ignored);
 			core::Metrics::Count("delivery.cache.corrupt", 1.0);
@@ -153,8 +152,11 @@ namespace engine::delivery {
 			return true;
 		}
 		const std::lock_guard lock(Gate);
-		if (!File.is_open()) {
+		if (!Present) {
 			return false;
+		}
+		if (!File.is_open()) {
+			File.open(Path, std::ios::binary);
 		}
 		auto index = static_cast<size_t>(
 			std::distance(Offsets.begin(), std::upper_bound(Offsets.begin(), Offsets.end(), offset)) - 1
@@ -209,6 +211,12 @@ namespace engine::delivery {
 			Failed = assets::Hasher::Of(Chunk) != expected.Hash || !File;
 			Chunk.clear();
 			++Next;
+			// A bundle holds every one of its writers until the last has
+			// verified, and how many it has is up to whoever cut it.
+			if (Next == Described.Chunks.size()) {
+				File.close();
+				Failed = Failed || !File;
+			}
 		}
 		return !Failed;
 	}
@@ -347,10 +355,6 @@ namespace engine::delivery {
 
 	bool ContentCache::Commit(std::unique_ptr<CacheWriter> writer) {
 		if (writer == nullptr || !writer->Complete()) {
-			return false;
-		}
-		writer->File.close();
-		if (!writer->File) {
 			return false;
 		}
 		const bool holding = Contains(writer->Described.Root);

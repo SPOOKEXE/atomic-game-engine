@@ -85,9 +85,9 @@ namespace engine::delivery {
 		// @private Opened by `ContentCache::OpenAsset`.
 		CachedAsset(std::filesystem::path path, const assets::AssetEntry &asset);
 
-		// @private Whether the file is there and has the asset's length.
+		// @private Whether the file was there and had the asset's length.
 		bool IsOpen() const {
-			return File.is_open();
+			return Present;
 		}
 
 	  private:
@@ -103,6 +103,9 @@ namespace engine::delivery {
 		std::filesystem::path Path;
 		assets::AssetEntry Described;
 		std::vector<uint64_t> Offsets;
+		bool Present = false;
+
+		// Opened by the first read, so an asset nobody plays holds no file handle.
 		std::ifstream File;
 		std::vector<HeldChunk> Held;
 		uint64_t Reads = 0;

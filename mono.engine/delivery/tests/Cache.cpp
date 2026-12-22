@@ -10,6 +10,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <random>
 #include <span>
 #include <string>
@@ -135,6 +137,43 @@ TEST_CASE("single and multi-chunk content round-trips through the cache", "[deli
 		REQUIRE(cache.Store(single.Entry(), single.Whole));
 		REQUIRE(cache.Store(many.Entry(), many.Whole));
 		CHECK(cache.Find(many.Entry()).has_value());
+	}
+}
+
+TEST_CASE("assets waiting to be published or played hold no file open", "[delivery][cache]") {
+	// Who cuts a bundle decides how many assets are in it.
+	Tree tree;
+	ContentCache cache = tree.Open();
+	const auto open = [] {
+		std::error_code failure;
+		const fs::directory_iterator handles("/proc/self/fd", failure);
+		// Only Linux lists them. Elsewhere this checks the round trip alone.
+		return failure ? ptrdiff_t{0} : std::distance(begin(handles), end(handles));
+	};
+	const ptrdiff_t before = open();
+
+	std::vector<Content> contents;
+	std::vector<std::unique_ptr<engine::delivery::CacheWriter>> writers;
+	for (int index = 0; index < 32; ++index) {
+		contents.emplace_back("video", std::vector<std::string>{"one-", std::to_string(index)});
+		writers.push_back(cache.Begin(contents.back().Entry()));
+		REQUIRE(writers.back() != nullptr);
+		REQUIRE(writers.back()->Append(contents.back().Whole));
+		REQUIRE(writers.back()->Complete());
+	}
+	CHECK(open() <= before);
+
+	std::vector<std::shared_ptr<engine::delivery::CachedAsset>> streams;
+	for (size_t index = 0; index < writers.size(); ++index) {
+		REQUIRE(cache.Commit(std::move(writers[index])));
+		streams.push_back(cache.OpenAsset(contents[index].Entry()));
+		REQUIRE(streams.back() != nullptr);
+	}
+	CHECK(open() <= before);
+	for (size_t index = 0; index < streams.size(); ++index) {
+		std::vector<std::byte> bytes(contents[index].Whole.size());
+		REQUIRE(streams[index]->Read(0, bytes));
+		CHECK(bytes == contents[index].Whole);
 	}
 }
 
