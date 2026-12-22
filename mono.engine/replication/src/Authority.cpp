@@ -1,3 +1,5 @@
+#include "RowHash.hpp"
+
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -52,39 +54,6 @@ namespace engine::replication {
 			core::ByteWriter writer(reserve);
 			WriteMessage(writer, message);
 			return writer.TakeBytes();
-		}
-
-		// Noncryptographic, process-local change detector using FNV-style mixing.
-		// Eight-byte steps shorten the dependent multiply chain for wide values.
-		// Collisions remain possible, including for equal-length inputs.
-		// These values never cross the wire; Audit owns the shared digest.
-		uint64_t HashBytes(const void *bytes, size_t count) {
-			constexpr uint64_t OFFSET = 1469598103934665603ull;
-			constexpr uint64_t PRIME = 1099511628211ull;
-
-			const auto *cursor = static_cast<const unsigned char *>(bytes);
-			uint64_t hash = OFFSET;
-
-			// `memcpy` rather than a cast through `uint64_t *`: a column is
-			// aligned to its component and not to eight, and an unaligned load
-			// through a pointer of the wrong type is undefined rather than
-			// merely slow. A fixed-size copy compiles to one load.
-			size_t index = 0;
-			for (; index + sizeof(uint64_t) <= count; index += sizeof(uint64_t)) {
-				uint64_t word = 0;
-				std::memcpy(&word, cursor + index, sizeof(word));
-				hash = (hash ^ word) * PRIME;
-			}
-
-			// At most seven bytes, gathered into one zero-padded word so the
-			// tail costs one more step rather than one per byte.
-			if (index < count) {
-				uint64_t word = 0;
-				std::memcpy(&word, cursor + index, count - index);
-				hash = (hash ^ word) * PRIME;
-			}
-
-			return hash;
 		}
 
 		constexpr size_t MESSAGE_OVERHEAD = 80;

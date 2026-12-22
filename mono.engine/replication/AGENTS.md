@@ -63,6 +63,8 @@ world decided it (layout results, keyboard focus, cameras).
   is in neither the list nor the exclusions.
 - A component with strings or vectors cannot be signed, because the hash would cover the pointer. Declare it in
   `CannotBeSigned`.
+- `src/RowHash.hpp` signs a row. Scramble each word before it joins the hash: a plain multiply step loses two floats that
+  flip the same top bit in one tick, and the client never hears of the change.
 - Declare a component observed only if every write marks its dirty bit. `Store::EachBatch` gives raw columns and marks
   nothing.
 - A component or tag that an entity stops carrying crosses as a removal in the delta.

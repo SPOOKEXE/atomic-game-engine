@@ -13,6 +13,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -34,6 +35,12 @@ using engine::replication::Replica;
 namespace changed_rows_test {
 	struct Level {
 		float Value = 0.0f;
+	};
+
+	// Eight floats, signed rather than observed, so a change is only what the
+	// signature says it is.
+	struct Eight {
+		std::array<float, 8> Values{};
 	};
 
 	constexpr size_t WORLD = 600;
@@ -202,4 +209,69 @@ TEST_CASE("a row is settled by any publication that carried its value", "[replic
 		CHECK(link.Tick().Offered == 1);
 	CHECK(link.Tick().Offered == 0);
 	CHECK(link.Holding(4.0f) == 1);
+}
+
+TEST_CASE("fields that flip the same bits together still cross", "[replication][signature]") {
+	engine::ecs::Components::Register<Eight>("changed_rows_test.Eight");
+	Store server("signed_rows_server");
+	Store client("signed_rows_client");
+	AuthoritySettings settings;
+	settings.Audit.Enabled = false;
+	Authority source(settings);
+	source.Replicate(Name("changed_rows_test.Eight"), engine::replication::ChangeDetection::Signature);
+	const ClientId handle = source.Admit();
+	Replica receiver;
+	uint64_t now = 0;
+
+	const auto tick = [&] {
+		source.Publish(server, ++now);
+		server.ClearChanges();
+		for (const std::vector<std::byte> &message : source.Outgoing(handle))
+			receiver.Receive(client, message);
+		if (const auto heard = receiver.Acknowledge(); !heard.empty()) source.Receive(handle, heard);
+	};
+
+	// Every value differs by row, so no one row's other fields decide the case.
+	constexpr size_t ROWS = 64;
+	const auto resting = [](size_t row) {
+		Eight value;
+		for (size_t field = 0; field < value.Values.size(); field++)
+			value.Values[field] = 0.37f * static_cast<float>(row + 1) + 1.3f * static_cast<float>(field);
+		return value;
+	};
+	std::vector<Entity> made;
+	for (size_t row = 0; row < ROWS; row++) {
+		made.push_back(server.Create());
+		server.Set<Eight>(made.back(), resting(row));
+	}
+
+	// Every set of fields that could change in one tick: negated, as a velocity
+	// turning round is, and from 0 to 2, one exponent bit, as
+	// `Humanoid::HipHeight` and `StoodHipHeight` go together.
+	for (uint32_t fields = 1; fields < 256; fields++) {
+		for (const bool negated : {true, false}) {
+			for (const bool after : {false, true}) {
+				for (size_t row = 0; row < ROWS; row++) {
+					Eight value = resting(row);
+					for (size_t field = 0; field < value.Values.size(); field++) {
+						if ((fields >> field & 1) == 0) continue;
+						if (negated)
+							value.Values[field] *= after ? -1.0f : 1.0f;
+						else
+							value.Values[field] = after ? 2.0f : 0.0f;
+					}
+					server.Set<Eight>(made[row], value);
+				}
+				for (int step = 0; step < 3; step++)
+					tick();
+			}
+			size_t held = 0;
+			for (const Entity entity : made) {
+				const Eight *value = client.Get<Eight>(entity);
+				held += value != nullptr && value->Values == server.Get<Eight>(entity)->Values ? 1 : 0;
+			}
+			INFO("fields " << fields << (negated ? " negated" : " from 0 to 2"));
+			CHECK(held == ROWS);
+		}
+	}
 }

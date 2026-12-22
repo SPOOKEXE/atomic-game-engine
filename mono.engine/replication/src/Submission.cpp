@@ -1,3 +1,5 @@
+#include "RowHash.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
@@ -7,36 +9,11 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
-#include <cstring>
 #include <unordered_set>
 #include <vector>
 
 namespace engine::replication {
 	namespace {
-		uint64_t HashBytes(const void *bytes, size_t count) {
-			constexpr uint64_t OFFSET = 1469598103934665603ull;
-			constexpr uint64_t PRIME = 1099511628211ull;
-
-			const auto *cursor = static_cast<const unsigned char *>(bytes);
-			uint64_t hash = OFFSET;
-
-			// Match authority signatures without assuming component alignment.
-			size_t index = 0;
-			for (; index + sizeof(uint64_t) <= count; index += sizeof(uint64_t)) {
-				uint64_t word = 0;
-				std::memcpy(&word, cursor + index, sizeof(word));
-				hash = (hash ^ word) * PRIME;
-			}
-
-			if (index < count) {
-				uint64_t word = 0;
-				std::memcpy(&word, cursor + index, count - index);
-				hash = (hash ^ word) * PRIME;
-			}
-
-			return hash;
-		}
-
 		// Whether two values of one component cross as the same bytes.
 		bool SameOnWire(const ecs::TypeDescriptor &descriptor, const void *left, const void *right) {
 			if (left == nullptr) return false;
