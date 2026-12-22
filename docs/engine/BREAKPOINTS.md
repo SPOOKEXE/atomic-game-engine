@@ -51,7 +51,8 @@ choose History of this line.
 - The list on the left groups the breakpoints by script.
 - The History tab has one row for each iteration and one column for each local
   of the innermost function. `^` marks an upvalue.
-- A marked cell differs from the iteration before it of the same script instance.
+- A bright value differs from the iteration before it of the same script
+  instance. A grey one does not. Point at a long value to see all of it.
 - A number has a small plot of its values over time.
 - Click a row to see its full stack. Ctrl-click a second row to compare the two.
 - `text` and `csv` copy or save the whole history.

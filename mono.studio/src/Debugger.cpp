@@ -43,6 +43,13 @@ namespace studio {
 			return found == hits.end() ? nullptr : *found;
 		}
 
+		// Where a breakpoint is: the script, and its line or lines.
+		std::string DescribePlace(const Breakpoint &point) {
+			std::string text = point.Source + ":" + std::to_string(point.Line);
+			if (point.IsSpan()) text += "-" + std::to_string(point.EndLine);
+			return text;
+		}
+
 		// What a breakpoint does, in a few words.
 		std::string DescribeAction(const Breakpoint &point) {
 			std::string text;
@@ -78,11 +85,11 @@ namespace studio {
 		TextField("##break-source", BreakSource, "script path - enemy.luau");
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(70.0f * Settings.Scale);
-		ImGui::InputInt("##break-line", &BreakLine, 0, 0);
+		ImGui::InputInt("line###break-line", &BreakLine, 0, 0);
 		ImGui::SameLine();
 
 		ImGui::SetNextItemWidth(70.0f * Settings.Scale);
-		ImGui::InputInt("##break-end", &BreakEndLine, 0, 0);
+		ImGui::InputInt("end line###break-end", &BreakEndLine, 0, 0);
 		if (ImGui::IsItemHovered())
 			ImGui::SetTooltip("End line of a measured span. Zero for a breakpoint on one line.");
 		ImGui::SameLine();
@@ -171,6 +178,11 @@ namespace studio {
 			return;
 		}
 
+		// One run has the rest of the panel. More of them share it, and scroll.
+		const auto listHeight = [&] {
+			const float least = 180.0f * Settings.Scale;
+			return runs.size() == 1 ? std::max(least, ImGui::GetContentRegionAvail().y) : least;
+		};
 		for (const DebugRun &run : runs) {
 			engine::script::Debugger &debug = *run.Debug;
 			const std::vector<const DebugHit *> hits = debug.Latest(MAXIMUM_LISTED_HITS);
@@ -223,7 +235,8 @@ namespace studio {
 				// A capture has two axes - which hit, and which frame of it - and
 				// two lists is what that is.
 				const float side = 220.0f * Settings.Scale;
-				ImGui::BeginChild("##hits", ImVec2(side, 180.0f * Settings.Scale), true);
+				const float height = listHeight();
+				ImGui::BeginChild("##hits", ImVec2(side, height), true);
 
 				// **Newest first.** The log keeps the most recent hits and drops
 				// the oldest, so somebody watching a loop is reading the end of
@@ -258,7 +271,7 @@ namespace studio {
 				ImGui::EndChild();
 
 				ImGui::SameLine();
-				ImGui::BeginChild("##frames", ImVec2(0.0f, 180.0f * Settings.Scale), true);
+				ImGui::BeginChild("##frames", ImVec2(0.0f, height), true);
 				const DebugHit *selected =
 					SelectedRuntime == run.Identity ? FindCapture(hits, SelectedHit) : nullptr;
 				if (selected == nullptr)
@@ -287,8 +300,7 @@ namespace studio {
 			);
 		}
 
-		if (!ImGui::BeginTabBar("##capture")) return;
-		if (ImGui::BeginTabItem("Call Stack")) {
+		const auto stack = [&] {
 			// Innermost first, which is the order a stack is read in and the order
 			// the capture walked it.
 			for (size_t at = 0; at < hit.Frames.size(); at++) {
@@ -313,6 +325,22 @@ namespace studio {
 				}
 			}
 			if (hit.FramesDropped > 0) ImGui::TextDisabled("%u more frames", hit.FramesDropped);
+		};
+		// Beside the values where both fit, and a tab of its own in a narrow panel.
+		const bool beside = ImGui::GetContentRegionAvail().x >= 560.0f * Settings.Scale;
+		if (beside) {
+			ImGui::BeginChild("##stack", ImVec2(280.0f * Settings.Scale, 0.0f), ImGuiChildFlags_ResizeX);
+			stack();
+			ImGui::EndChild();
+			ImGui::SameLine();
+			ImGui::BeginChild("##frame-values");
+		}
+		if (!ImGui::BeginTabBar("##capture")) {
+			if (beside) ImGui::EndChild();
+			return;
+		}
+		if (!beside && ImGui::BeginTabItem("Call Stack")) {
+			stack();
 			ImGui::EndTabItem();
 		}
 
@@ -334,11 +362,28 @@ namespace studio {
 			ImGui::EndTabItem();
 		}
 		ImGui::EndTabBar();
+		if (beside) ImGui::EndChild();
 	}
 
 	void studio::Editor::DrawBreakpointList() {
 		engine::script::BreakpointHost &host = BreakpointsHost();
 		const Breakpoint *removed = nullptr;
+
+		// The widest of each part, so that every row's parts start in one line.
+		const float gap = 12.0f * Settings.Scale;
+		float places = 0.0f;
+		float actions = 0.0f;
+		float hitsWidth = ImGui::CalcTextSize("0000 hits").x;
+		const auto hitText = [&](const Breakpoint &point) {
+			const uint64_t hits = host.HitsOf(point);
+			return std::to_string(hits) + (hits == 1 ? " hit" : " hits");
+		};
+		for (const Breakpoint &point : host.List().Breakpoints()) {
+			places = std::max(places, ImGui::CalcTextSize(DescribePlace(point).c_str()).x);
+			actions = std::max(actions, ImGui::CalcTextSize(DescribeAction(point).c_str()).x);
+			hitsWidth = std::max(hitsWidth, ImGui::CalcTextSize(hitText(point).c_str()).x);
+		}
+
 		for (const Breakpoint &point : host.List().Breakpoints()) {
 			ImGui::PushID(reinterpret_cast<const void *>(static_cast<uintptr_t>(point.Id)));
 
@@ -347,28 +392,18 @@ namespace studio {
 				host.Enable(point.Source, point.Line, enabled, point.EndLine);
 
 			ImGui::SameLine();
-			char place[320];
-			if (point.IsSpan())
-				std::snprintf(
-					place, sizeof(place), "%s:%d-%d", point.Source.c_str(), point.Line, point.EndLine
-				);
-			else
-				std::snprintf(place, sizeof(place), "%s:%d", point.Source.c_str(), point.Line);
-			ImGui::TextUnformatted(place);
+			const float action = ImGui::GetCursorPosX() + places + gap;
+			ImGui::TextUnformatted(DescribePlace(point).c_str());
 			if (ImGui::IsItemHovered()) ImGui::SetTooltip("double-click to open the line");
 			if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 				RevealSource(point.Source, point.Line);
 
-			const uint64_t hits = host.HitsOf(point);
-			ImGui::SameLine();
-			ImGui::TextDisabled(
-				"%s · %llu hit%s",
-				DescribeAction(point).c_str(),
-				static_cast<unsigned long long>(hits),
-				hits == 1 ? "" : "s"
-			);
+			ImGui::SameLine(action);
+			ImGui::TextDisabled("%s", DescribeAction(point).c_str());
+			ImGui::SameLine(action + actions + gap);
+			ImGui::TextDisabled("%s", hitText(point).c_str());
 
-			ImGui::SameLine();
+			ImGui::SameLine(action + actions + hitsWidth + gap * 2.0f);
 			if (ImGui::SmallButton("history")) ShowHistoryOf(point.Source, point.Line, point.EndLine);
 			ImGui::SameLine();
 			if (ImGui::SmallButton("x")) removed = &point;

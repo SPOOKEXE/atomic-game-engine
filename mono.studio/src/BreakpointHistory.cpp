@@ -27,6 +27,7 @@
 #include <fstream>
 #include <functional>
 #include <imgui.h>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <studio/BreakpointView.hpp>
@@ -119,15 +120,24 @@ namespace studio {
 		Say("no open world holds " + source, engine::core::LogLevel::Warning);
 	}
 
+	namespace {
+		// Turns to another place. What was picked in the last one is not in it.
+		void ChoosePlace(BreakpointHistoryView &view, const std::string &source, int line, int endLine) {
+			view.Source = source;
+			view.Line = line;
+			view.EndLine = endLine;
+			view.Iteration = 0;
+			view.Picked = 0;
+			view.Compared = 0;
+		}
+	}
+
 	void Editor::ShowHistoryOf(const std::string &source, int line, int endLine) {
 		BreakpointHistoryView &view = State->BreakHistory;
 		ShowBreakpointHistory = true;
 		view.Focus = true;
 		view.Filter = source;
-		if (line == 0) return;
-		view.Source = source;
-		view.Line = line;
-		view.EndLine = endLine;
+		if (line != 0) ChoosePlace(view, source, line, endLine);
 	}
 
 	void Editor::DrawGutterMenu(const std::string &source, int line) {
@@ -191,13 +201,31 @@ namespace studio {
 			return engine::script::FormatCost(value, engine::script::DescribeMetric(metric).Unit);
 		}
 
+		// For what matters less than the text beside it. It reads on a chosen row
+		// too, where the muted colour does not.
+		unsigned int QuietColour() {
+			return ImGui::GetColorU32(ImGuiCol_Text, 0.65f);
+		}
+
 		std::string PlaceText(const Breakpoint &point) {
 			std::string text = std::to_string(point.Line);
 			if (point.IsSpan()) text += "-" + std::to_string(point.EndLine);
 			return text;
 		}
 
-		// Chooses the history to show, and where its files are saved.
+		// Counts with what they count. The first is always there, and another only
+		// when there is one.
+		std::string CountText(std::initializer_list<std::pair<uint64_t, const char *>> counts) {
+			std::string text;
+			for (const auto &[count, name] : counts) {
+				if (count == 0 && !text.empty()) continue;
+				if (!text.empty()) text += ", ";
+				text += std::to_string(count) + " " + name;
+			}
+			return text;
+		}
+
+		// The places by script, with what each cost. A click shows its history.
 		void DrawPlaces(BreakpointHistoryView &view, const DebugRun &run) {
 			for (const BreakpointGroup &group : GroupBreakpoints(run.Debug->Breakpoints(), view.Filter)) {
 				const std::string source(group.Source);
@@ -208,22 +236,22 @@ namespace studio {
 				}
 				for (const Breakpoint *point : group.Points) {
 					const BreakHistory *history = run.Debug->HistoryOf(point->Id);
-					std::string label = PlaceText(*point) + "  " + std::to_string(point->Hits) + " hits";
-					if (history != nullptr && history->Totals.Iterations > 0) {
-						label +=
-							"  " + Cost(history->Totals.Of(CostMetric::Compute).Total, CostMetric::Compute);
-						label += "  " +
-								 Cost(history->Totals.Of(CostMetric::Allocated).Total, CostMetric::Allocated);
-					}
-					label += "###point" + std::to_string(point->Id);
+					const std::string label =
+						"line " + PlaceText(*point) + "###point" + std::to_string(point->Id);
 					const bool chosen = point->At(view.Source, view.Line, view.EndLine);
-					if (ImGui::Selectable(label.c_str(), chosen)) {
-						view.Source = source;
-						view.Line = point->Line;
-						view.EndLine = point->EndLine;
-						view.Iteration = 0;
-						view.Picked = 0;
-						view.Compared = 0;
+					if (ImGui::Selectable(label.c_str(), chosen))
+						ChoosePlace(view, source, point->Line, point->EndLine);
+					const auto beside = [](float at, const std::string &text) {
+						ImGui::SameLine(engine::ui::Scaled(at));
+						ImGui::PushStyleColor(ImGuiCol_Text, QuietColour());
+						ImGui::TextUnformatted(text.c_str());
+						ImGui::PopStyleColor();
+					};
+					beside(96.0f, std::to_string(point->Hits) + (point->Hits == 1 ? " hit" : " hits"));
+					if (history != nullptr && history->Totals.Iterations > 0) {
+						const engine::script::ProfileTotals &totals = history->Totals;
+						beside(160.0f, Cost(totals.Of(CostMetric::Compute).Total, CostMetric::Compute));
+						beside(228.0f, Cost(totals.Of(CostMetric::Allocated).Total, CostMetric::Allocated));
 					}
 				}
 				ImGui::TreePop();
@@ -239,9 +267,23 @@ namespace studio {
 			view.TableLast = last;
 			view.Table = engine::script::TabulateHistory(history);
 			view.Series.clear();
+			view.Widths.clear();
 			for (size_t column = 0; column < view.Table.Columns.size(); column++) {
+				// The newest rows are the ones in view.
+				constexpr size_t MEASURED_ROWS = 16;
+				const engine::script::HistoryColumn &named = view.Table.Columns[column];
+				float width = ImGui::CalcTextSize(("^" + named.Name).c_str()).x;
+				const size_t rows = view.Table.Rows.size();
+				for (size_t row = rows - std::min(rows, MEASURED_ROWS); row < rows; row++) {
+					const HistoryCell &cell = view.Table.At(row, column);
+					if (cell.Value != nullptr)
+						width = std::max(width, ImGui::CalcTextSize(ShortValue(*cell.Value).c_str()).x);
+				}
+				const float least = engine::ui::Scaled(named.Numeric ? 84.0f : 48.0f);
+				view.Widths.push_back(std::clamp(width, least, engine::ui::Scaled(150.0f)));
+
 				std::vector<float> &line = view.Series.emplace_back();
-				if (!view.Table.Columns[column].Numeric) continue;
+				if (!named.Numeric) continue;
 				for (const double value : engine::script::SeriesOf(view.Table, column))
 					line.push_back(static_cast<float>(value));
 			}
@@ -278,6 +320,15 @@ namespace studio {
 			}
 		}
 
+		// The whole of a value the last item may have cut short.
+		void ValueTooltip(const std::string &text) {
+			if (text.size() <= 12 || !ImGui::IsItemHovered() || !ImGui::BeginTooltip()) return;
+			ImGui::PushTextWrapPos(engine::ui::Scaled(480.0f));
+			ImGui::TextUnformatted(text.c_str());
+			ImGui::PopTextWrapPos();
+			ImGui::EndTooltip();
+		}
+
 		const DebugHit *FindHit(const BreakHistory &history, uint64_t id) {
 			const auto found = std::ranges::find(history.Captures, id, &DebugHit::CaptureId);
 			return found == history.Captures.end() || id == 0 ? nullptr : &*found;
@@ -295,17 +346,14 @@ namespace studio {
 				return;
 			}
 			ImGui::TableSetupColumn("frame", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(40.0f));
-			ImGui::TableSetupColumn("name");
-			ImGui::TableSetupColumn("before");
-			ImGui::TableSetupColumn("after");
+			ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(160.0f));
+			ImGui::TableSetupColumn("before", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("after", ImGuiTableColumnFlags_WidthStretch);
 			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableHeadersRow();
 			for (const ValueChange &change : engine::script::CompareHits(before, after)) {
-				const unsigned int colour = change.Kind == ValueChangeKind::Same ? engine::ui::MutedColour()
-											: change.Kind == ValueChangeKind::Removed
-												? engine::ui::ErrorColour()
-												: engine::ui::AccentColour();
-				ImGui::PushStyleColor(ImGuiCol_Text, colour);
+				const bool same = change.Kind == ValueChangeKind::Same;
+				ImGui::PushStyleColor(ImGuiCol_Text, same ? QuietColour() : engine::ui::BrightColour());
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
 				ImGui::Text("%zu", change.Frame);
@@ -313,15 +361,18 @@ namespace studio {
 				ImGui::Text("%s%s", change.Upvalue ? "^" : "", change.Path.c_str());
 				ImGui::TableNextColumn();
 				ImGui::TextUnformatted(change.Before.c_str());
+				ValueTooltip(change.Before);
 				ImGui::TableNextColumn();
 				ImGui::TextUnformatted(change.After.c_str());
+				ValueTooltip(change.After);
 				ImGui::PopStyleColor();
 			}
 			ImGui::EndTable();
 		}
 
 		// The captures, newest first. A click picks one and a click with Ctrl
-		// picks the one to compare it with.
+		// picks the one to compare it with. A value that changed is bright, and
+		// one that is as it was is quiet.
 		void DrawHistoryTable(BreakpointHistoryView &view, float height) {
 			const engine::script::HistoryTable &table = view.Table;
 			constexpr int FIXED = 4;
@@ -336,15 +387,22 @@ namespace studio {
 				)) {
 				return;
 			}
-			ImGui::TableSetupColumn("hit", ImGuiTableColumnFlags_NoHide);
-			ImGui::TableSetupColumn("tick");
-			ImGui::TableSetupColumn("time");
-			ImGui::TableSetupColumn("thread", ImGuiTableColumnFlags_DefaultHide);
-			for (const engine::script::HistoryColumn &column : table.Columns) {
+			// Wide enough for a run of hours, since a column keeps its first width.
+			const auto counted = [](const char *name, const char *widest, ImGuiTableColumnFlags flags) {
+				ImGui::TableSetupColumn(
+					name, ImGuiTableColumnFlags_WidthFixed | flags, ImGui::CalcTextSize(widest).x
+				);
+			};
+			counted("hit", "= 00000", ImGuiTableColumnFlags_NoHide);
+			counted("tick", "000000", ImGuiTableColumnFlags_None);
+			counted("time", "0000.000", ImGuiTableColumnFlags_None);
+			counted("thread", "0000", ImGuiTableColumnFlags_DefaultHide);
+			for (size_t at = 0; at < table.Columns.size(); at++) {
+				const engine::script::HistoryColumn &column = table.Columns[at];
 				ImGui::TableSetupColumn(
 					(column.Upvalue ? "^" + column.Name : column.Name).c_str(),
 					ImGuiTableColumnFlags_WidthFixed,
-					engine::ui::Scaled(110.0f)
+					view.Widths[at]
 				);
 			}
 			const bool plots = std::ranges::any_of(table.Columns, &engine::script::HistoryColumn::Numeric);
@@ -394,17 +452,12 @@ namespace studio {
 					for (size_t column = 0; column < table.Columns.size(); column++) {
 						if (!ImGui::TableNextColumn()) continue;
 						const HistoryCell &cell = table.At(row, column);
-						if (cell.Changed)
-							ImGui::TableSetBgColor(
-								ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImGuiCol_HeaderActive, 0.35f)
-							);
-						if (cell.Value == nullptr) {
-							ImGui::TextDisabled("-");
-							continue;
-						}
-						ImGui::TextUnformatted(cell.Value->Value.c_str());
-						if (ImGui::IsItemHovered() && cell.Value->Value.size() > 12)
-							ImGui::SetTooltip("%s", cell.Value->Value.c_str());
+						ImGui::PushStyleColor(
+							ImGuiCol_Text, cell.Changed ? engine::ui::BrightColour() : QuietColour()
+						);
+						ImGui::TextUnformatted(cell.Value == nullptr ? "-" : ShortValue(*cell.Value).c_str());
+						ImGui::PopStyleColor();
+						if (cell.Value != nullptr) ValueTooltip(cell.Value->Value);
 					}
 				}
 			}
@@ -416,8 +469,14 @@ namespace studio {
 			BreakpointHistoryView &view, const BreakHistory &history, CostMetric metric, float height
 		) {
 			const CostMetricInfo &info = engine::script::DescribeMetric(metric);
-			ImGui::TextDisabled("%s", std::string(info.Label).c_str());
-			ImGui::SameLine(engine::ui::Scaled(70.0f));
+			double most = 0.0;
+			for (const ProfiledIteration &iteration : history.Profiles)
+				most = std::max(most, CostOf(iteration.Cost, metric));
+			ImGui::BeginGroup();
+			ImGui::TextUnformatted(std::string(info.Label).c_str());
+			ImGui::TextDisabled("max %s", Cost(most, metric).c_str());
+			ImGui::EndGroup();
+			ImGui::SameLine(engine::ui::Scaled(100.0f));
 			const ImVec2 origin = ImGui::GetCursorScreenPos();
 			const float width = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
 			ImGui::PushID(static_cast<int>(metric));
@@ -426,9 +485,6 @@ namespace studio {
 			const size_t count = history.Profiles.size();
 			if (count == 0) return;
 
-			double most = 0.0;
-			for (const ProfiledIteration &iteration : history.Profiles)
-				most = std::max(most, CostOf(iteration.Cost, metric));
 			ImDrawList *draw = ImGui::GetWindowDrawList();
 			const float step = width / static_cast<float>(count);
 			for (size_t index = 0; index < count; index++) {
@@ -488,10 +544,21 @@ namespace studio {
 				"Bytes given back to the engine's own heap.",
 				"Blocks given back to the engine's own heap.",
 			};
-			if (!ImGui::BeginTable("##totals", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+			const int columns = chosen != nullptr ? 7 : 6;
+			if (!ImGui::BeginTable(
+					"##totals", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_NoHostExtendX
+				)) {
 				return;
-			for (const char *title : {"cost", "total", "mean", "min", "max", "p95", "chosen"})
-				ImGui::TableSetupColumn(title);
+			}
+			static constexpr std::array<const char *, 7> TITLES{
+				"cost", "total", "mean", "min", "max", "p95", "chosen"
+			};
+			for (int column = 0; column < columns; column++)
+				ImGui::TableSetupColumn(
+					TITLES[static_cast<size_t>(column)],
+					ImGuiTableColumnFlags_WidthFixed,
+					engine::ui::Scaled(column == 0 ? 120.0f : 80.0f)
+				);
 			ImGui::TableHeadersRow();
 			for (const ProfileRow &row : engine::script::SummariseProfile(history)) {
 				ImGui::TableNextRow();
@@ -515,9 +582,9 @@ namespace studio {
 					ImGui::TableNextColumn();
 					ImGui::TextUnformatted(Cost(value, row.Metric).c_str());
 				}
+				if (chosen == nullptr) continue;
 				ImGui::TableNextColumn();
-				if (chosen != nullptr)
-					ImGui::TextUnformatted(Cost(CostOf(chosen->Cost, row.Metric), row.Metric).c_str());
+				ImGui::TextUnformatted(Cost(CostOf(chosen->Cost, row.Metric), row.Metric).c_str());
 			}
 			ImGui::EndTable();
 		}
@@ -591,7 +658,7 @@ namespace studio {
 		);
 		ImGui::Separator();
 
-		ImGui::BeginChild("##places", ImVec2(engine::ui::Scaled(240.0f), 0.0f), ImGuiChildFlags_ResizeX);
+		ImGui::BeginChild("##places", ImVec2(engine::ui::Scaled(296.0f), 0.0f), ImGuiChildFlags_ResizeX);
 		DrawPlaces(view, run);
 		ImGui::EndChild();
 		ImGui::SameLine();
@@ -642,10 +709,13 @@ namespace studio {
 		if (ImGui::BeginTabBar("##views")) {
 			if (ImGui::BeginTabItem("History")) {
 				ImGui::TextDisabled(
-					"%zu kept, %llu dropped, %llu not captured",
-					history->Captures.size(),
-					static_cast<unsigned long long>(history->CapturesDropped),
-					static_cast<unsigned long long>(history->CapturesSkipped)
+					"%s",
+					CountText({
+								  {history->Captures.size(), "kept"},
+								  {history->CapturesDropped, "dropped"},
+								  {history->CapturesSkipped, "not captured"},
+							  })
+						.c_str()
 				);
 				if (ImGui::IsItemHovered())
 					ImGui::SetTooltip(
@@ -681,11 +751,14 @@ namespace studio {
 					ImGui::TextDisabled("nothing measured - switch this breakpoint to profile");
 				} else {
 					ImGui::TextDisabled(
-						"%llu iterations, %zu kept, %llu nested, %llu refused",
-						static_cast<unsigned long long>(totals.Iterations),
-						history->Profiles.size(),
-						static_cast<unsigned long long>(totals.Nested),
-						static_cast<unsigned long long>(totals.Refused)
+						"%s",
+						CountText({
+									  {totals.Iterations, "iterations"},
+									  {history->Profiles.size(), "kept"},
+									  {totals.Nested, "nested"},
+									  {totals.Refused, "refused"},
+								  })
+							.c_str()
 					);
 					if (ImGui::IsItemHovered())
 						ImGui::SetTooltip(
@@ -712,6 +785,7 @@ namespace studio {
 						DrawCostBars(view, *history, metric, bars);
 
 					const FlameTree &tree = iteration != nullptr ? iteration->Flame : history->Merged;
+					ImGui::AlignTextToFramePadding();
 					if (iteration != nullptr)
 						ImGui::Text(
 							"iteration %llu, hit %llu, %s",

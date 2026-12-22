@@ -26,7 +26,8 @@ namespace studio {
 			const ImVec2 upper(
 				origin.x + bar.Left * graphWidth, origin.y + static_cast<float>(bar.Depth) * rowHeight
 			);
-			const ImVec2 lower(upper.x + bar.Width * graphWidth, upper.y + rowHeight);
+			// One pixel under each row tells a caller from what it called.
+			const ImVec2 lower(upper.x + bar.Width * graphWidth, upper.y + rowHeight - 1.0f);
 			if (!ImGui::IsRectVisible(upper, lower)) continue;
 			draw->AddRectFilled(upper, lower, colour(bar.Node));
 			// One dark pixel tells two neighbours apart.

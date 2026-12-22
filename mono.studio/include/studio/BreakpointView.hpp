@@ -73,6 +73,12 @@ namespace studio {
 	std::vector<BreakpointGroup>
 	GroupBreakpoints(std::span<const engine::script::Breakpoint> points, std::string_view filter);
 
+	// A captured value as a narrow cell shows it. A long fraction is rounded to
+	// nine digits, and everything else is as it was captured.
+	//
+	// @since v0.28
+	std::string ShortValue(const engine::script::DebugLocal &value);
+
 	// Which cost a flame graph's widths stand for.
 	enum class FlameValue : uint8_t { Time, Allocated };
 

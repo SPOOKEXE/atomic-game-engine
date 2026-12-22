@@ -174,6 +174,8 @@ namespace studio {
 		//@{
 		engine::script::HistoryTable Table;
 		std::vector<std::vector<float>> Series;
+		// How wide each column starts, from what is in it.
+		std::vector<float> Widths;
 		uint64_t TableFirst = 0;
 		uint64_t TableLast = 0;
 		//@}

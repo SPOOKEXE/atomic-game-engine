@@ -264,6 +264,24 @@ TEST_CASE("breakpoints group by script, in order and by part of a path", "[studi
 	CHECK(studio::GroupBreakpoints(debugger.Breakpoints(), "spider").empty());
 }
 
+TEST_CASE("a narrow cell rounds a long fraction and nothing else", "[studio][debugger]") {
+	using engine::script::DebugValueKind;
+	const auto shown = [](DebugValueKind kind, const char *text, double number = 0.0) {
+		engine::script::DebugLocal value;
+		value.Kind = kind;
+		value.Value = text;
+		value.Number = number;
+		return studio::ShortValue(value);
+	};
+	CHECK(shown(DebugValueKind::Number, "13.599999999999998", 13.599999999999998) == "13.6");
+	CHECK(shown(DebugValueKind::Number, "8.000039173797186", 8.000039173797186) == "8.00003917");
+	CHECK(shown(DebugValueKind::Number, "0.25", 0.25) == "0.25");
+	// An identity or a time in whole numbers keeps every digit.
+	CHECK(shown(DebugValueKind::Number, "9007199254740991", 9007199254740991.0) == "9007199254740991");
+	CHECK(shown(DebugValueKind::Number, "1766470000.123456", 1766470000.123456) == "1766470000.123456");
+	CHECK(shown(DebugValueKind::String, "version 1.23456789", 0.0) == "version 1.23456789");
+}
+
 TEST_CASE("a flame graph fills its width by inclusive cost", "[studio][debugger]") {
 	using engine::script::FlameTree;
 	FlameTree tree;

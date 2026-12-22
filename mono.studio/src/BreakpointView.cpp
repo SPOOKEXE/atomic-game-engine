@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <studio/BreakpointView.hpp>
 #include <utility>
 
@@ -77,6 +78,19 @@ namespace studio {
 			groups.back().Points.push_back(point);
 		}
 		return groups;
+	}
+
+	std::string ShortValue(const engine::script::DebugLocal &value) {
+		constexpr size_t LONG = 12;
+		if (value.Kind != engine::script::DebugValueKind::Number || value.Value.size() <= LONG ||
+			value.Value.find('.') == std::string::npos) {
+			return value.Value;
+		}
+		char text[32];
+		std::snprintf(text, sizeof(text), "%.9g", value.Number);
+		// A clock time would turn into an exponent and lose its seconds.
+		const bool exponent = std::string_view(text).find('e') != std::string_view::npos;
+		return exponent ? value.Value : text;
 	}
 
 	std::vector<FlameBar> LayoutFlame(const FlameTree &tree, FlameValue value, float minimum) {

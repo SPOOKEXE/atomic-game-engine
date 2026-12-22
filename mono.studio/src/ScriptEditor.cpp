@@ -1508,8 +1508,10 @@ namespace studio {
 			lines += character == '\n' ? 1 : 0;
 		}
 
+		// The bar of a measured span has its own strip left of the marks.
+		const float strip = 2.0f * Settings.Scale;
 		const std::string widest = std::to_string(lines);
-		const float width = ImGui::CalcTextSize(widest.c_str()).x + rowHeight + 8.0f;
+		const float width = ImGui::CalcTextSize(widest.c_str()).x + rowHeight + strip + 8.0f;
 
 		ImGui::BeginChild("##gutter", ImVec2(width, area.y), false, ImGuiWindowFlags_NoScrollbar);
 
@@ -1531,7 +1533,10 @@ namespace studio {
 			scroll = code->Scroll.y;
 		}
 
-		const ImVec2 origin = ImGui::GetCursorScreenPos();
+		// The code starts below its field's padding, and so do these rows.
+		ImVec2 origin = ImGui::GetCursorScreenPos();
+		origin.y += ImGui::GetStyle().FramePadding.y;
+		const float markX = origin.x + strip + (rowHeight * 0.5f);
 		ImDrawList *draw = ImGui::GetWindowDrawList();
 
 		// Whether this script could carry one at all. Read once rather than per
@@ -1571,7 +1576,7 @@ namespace studio {
 				// Filled when it is armed and hollow when it is not, which is
 				// what every editor draws and what makes "switched off" visible
 				// rather than absent.
-				const ImVec2 centre(origin.x + (rowHeight * 0.5f), y + (rowHeight * 0.5f));
+				const ImVec2 centre(markX, y + (rowHeight * 0.5f));
 				const ImU32 colour =
 					Has(point->Action, engine::script::BreakAction::Stop)	? IM_COL32(220, 90, 90, 255)
 					: point->Action == engine::script::BreakAction::Profile ? IM_COL32(90, 170, 220, 255)
@@ -1580,14 +1585,14 @@ namespace studio {
 				if (point->Enabled) {
 					draw->AddCircleFilled(centre, rowHeight * 0.32f, colour);
 				} else {
-					draw->AddCircle(centre, rowHeight * 0.32f, colour, 0, 1.5f);
+					draw->AddCircle(centre, rowHeight * 0.3f, colour, 0, 2.0f);
 				}
 			} else if (hovered && breakable) {
 				// A hollow mark under the cursor, so the column reads as
 				// clickable before anything has been clicked - and not offered
 				// at all on a script no breakpoint could fire in, because an
 				// affordance that refuses when used is worse than none.
-				const ImVec2 centre(origin.x + (rowHeight * 0.5f), y + (rowHeight * 0.5f));
+				const ImVec2 centre(markX, y + (rowHeight * 0.5f));
 				draw->AddCircle(centre, rowHeight * 0.32f, engine::ui::MutedColour(), 0, 1.0f);
 			}
 
@@ -1598,7 +1603,7 @@ namespace studio {
 					continue;
 				draw->AddRectFilled(
 					ImVec2(origin.x, y),
-					ImVec2(origin.x + 2.0f * Settings.Scale, y + rowHeight),
+					ImVec2(origin.x + strip, y + rowHeight),
 					span.Enabled ? IM_COL32(90, 170, 220, 255) : engine::ui::MutedColour()
 				);
 			}
