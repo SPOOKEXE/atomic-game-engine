@@ -386,9 +386,21 @@ namespace client {
 		// and is snapped instead of drawn sliding there.
 		constexpr float MAX_POSITION_CORRECTION_SECONDS = .25f;
 
+		// The least a reconcile must move the body to count as a correction, in
+		// studs. Replaying the same inputs in floats lands closer than this.
+		constexpr float COUNTED_CORRECTION = .001f;
+
 		void RetainPositionCorrection(const LocalPlayerPrediction &previous, LocalPlayerPrediction &next) {
+			next.Totals = previous.Totals;
 			if (!previous.Active || previous.Player != next.Player || previous.Root != next.Root) return;
 			const auto difference = previous.Frame.Position - next.Frame.Position;
+			engine::replication::PredictionTotals &totals = next.Totals;
+			totals.Reconciles++;
+			if (const float moved = difference.Magnitude(); moved > COUNTED_CORRECTION) {
+				totals.Corrections++;
+				totals.Distance += moved;
+				totals.Furthest = std::max(totals.Furthest, moved);
+			}
 			next.PositionCorrection = difference + previous.PositionCorrection;
 			const float distance = next.PositionCorrection.Magnitude();
 			if (!std::isfinite(distance) || distance == 0) {
@@ -406,9 +418,17 @@ namespace client {
 			const float speed = std::max(.01f, next.Humanoid.WalkSpeed * .5f);
 			next.CorrectionSeconds = std::max(.1f, distance / speed);
 			if (next.CorrectionSeconds > MAX_POSITION_CORRECTION_SECONDS) {
+				totals.Snaps++;
 				next.PositionCorrection = {};
 				next.CorrectionSeconds = 0;
 			}
+		}
+
+		// Starts a prediction again, and keeps what it has counted.
+		void ForgetPrediction(LocalPlayerPrediction &prediction) {
+			const engine::replication::PredictionTotals totals = prediction.Totals;
+			prediction = {};
+			prediction.Totals = totals;
 		}
 
 		void AdvancePositionCorrection(Store &store) {
@@ -1299,14 +1319,14 @@ namespace client {
 		LocalPlayerPrediction &prediction = *store.ResourceMutable<LocalPlayerPrediction>();
 		const auto *local = store.Resource<engine::scene::LocalPlayer>();
 		if (local == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 
 		const Entity character = engine::scene::CharacterOf(store, local->Instance);
 		const auto *rig = store.Get<engine::scene::Character>(character);
 		if (rig == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 		if (const auto *held = store.Resource<engine::scene::CameraCharacterHold>();
@@ -1315,14 +1335,14 @@ namespace client {
 		const auto *frame = store.Get<Transform>(rig->Root);
 		const auto *humanoid = store.Get<engine::scene::Humanoid>(rig->Humanoid);
 		if (frame == nullptr || humanoid == nullptr) {
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 		if (Carried(store, *rig)) {
 			if (prediction.Active)
 				if (auto *buffer = store.ResourceMutable<SnapshotBuffer>())
 					buffer->Predict(engine::ecs::NULL_ENTITY);
-			prediction = {};
+			ForgetPrediction(prediction);
 			return;
 		}
 
@@ -1336,7 +1356,7 @@ namespace client {
 			prediction.Active && prediction.Player == local->Instance && prediction.Root == rig->Root
 				? prediction.PresentationOffsetSeconds
 				: 0;
-		prediction = {};
+		ForgetPrediction(prediction);
 		prediction.PresentationOffsetSeconds = presentationOffset;
 		prediction.Player = local->Instance;
 		prediction.Root = rig->Root;

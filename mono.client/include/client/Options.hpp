@@ -17,6 +17,7 @@
 //
 // @client
 
+#include <engine/net/Conditions.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
 
 #include <cstddef>
@@ -393,6 +394,12 @@ namespace client {
 		// Sources are tried in order; `dir:` selects a local store.
 		std::vector<std::string> ContentSources;
 
+		// Which copies of an asset to prefer: `auto`, `base`, `desktop`, `mobile`
+		// or `vr`. `auto` is the kind of machine this was built for.
+		//
+		// @since v0.28
+		std::string ContentProfile = "auto";
+
 		// Where verified content is kept between runs. Empty disables it.
 		std::filesystem::path ContentCache;
 
@@ -540,31 +547,8 @@ namespace client {
 		// frame graph's five-second window. Empty writes nothing.
 		std::filesystem::path FrameTimings;
 
-		// Seeded impairment applied where this client's sockets receive, for
-		// acceptance runs. The whole round trip is applied on arrival, so
-		// RoundTripSeconds models that round trip for request and reply pairs.
-		// Every decision is drawn from the arrival number and Seed.
-		struct NetworkImpairment {
-			// Added round-trip delay, in seconds.
-			double RoundTripSeconds = 0.0;
-			// Maximum seeded timing variation, in seconds.
-			double JitterSeconds = 0.0;
-			// Probability that a received packet is dropped.
-			float LossChance = 0.0f;
-			// Probability that a received packet is delivered twice.
-			float DuplicateChance = 0.0f;
-			// Probability that a received packet is delayed behind a later packet.
-			float ReorderChance = 0.0f;
-			// Seed used to make impairment decisions repeatable.
-			uint32_t Seed = 0;
-
-			// Whether any impairment setting changes packet delivery.
-			bool Active() const {
-				return RoundTripSeconds > 0.0 || JitterSeconds > 0.0 || LossChance > 0.0f ||
-					   DuplicateChance > 0.0f || ReorderChance > 0.0f;
-			}
-		};
-		// Network conditions applied by the acceptance-run receive path.
-		NetworkImpairment Impairment;
+		// The simulated network in front of every socket this client opens. The
+		// server applies none of its own, so both directions are here.
+		engine::net::NetworkSetup Network;
 	};
 }

@@ -76,6 +76,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/replication/Prediction.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Components.hpp>
@@ -135,6 +136,9 @@ namespace client {
 		// camera turns, and a move is read, when the body is drawn through.
 		engine::core::CFrame PendingTransit;
 		uint32_t PendingTransits = 0;
+		// How often authority moved this body from where it was predicted. Kept
+		// when the rest of this starts again.
+		engine::replication::PredictionTotals Totals;
 		// Whether the authority has the platform standing body asleep.
 		bool Resting = false;
 		// Whether this state is currently active.

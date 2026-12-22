@@ -36,9 +36,6 @@ namespace client {
 			return std::to_string(value);
 		}
 
-		std::string Rate(double bytesPerSecond) {
-			return FormatBytes(static_cast<uint64_t>(bytesPerSecond)) + "/s";
-		}
 	}
 
 	std::string FormatBytes(uint64_t bytes) {
@@ -173,8 +170,9 @@ namespace client {
 		Open = false;
 	}
 
-	void DebugPanel::Draw(const DebugPanelSample &sample) {
-		if (!Open || Ui == nullptr) return;
+	NetworkPanelChoice DebugPanel::Draw(const DebugPanelSample &sample) {
+		NetworkPanelChoice choice;
+		if (!Open || Ui == nullptr) return choice;
 		const uint64_t now = SDL_GetTicksNS();
 		const float frameSeconds =
 			LastDrawNanoseconds == 0 ? 1.0f / 60.0f : static_cast<float>(now - LastDrawNanoseconds) * 1e-9f;
@@ -291,29 +289,16 @@ namespace client {
 					ImGui::EndTabItem();
 				}
 				if (ImGui::BeginTabItem("Network Diagnostics")) {
+					if (ImGui::CollapsingHeader("Simulated network"))
+						choice = DrawNetworkConditions("conditions", shown.Network, shown.Profiles);
 					if (!shown.Connected) {
 						ImGui::TextUnformatted("not connected (run with --connect)");
 					} else {
 						const auto &link = shown.Link;
-						if (ImGui::CollapsingHeader("Link", ImGuiTreeNodeFlags_DefaultOpen) &&
-							ImGui::BeginTable("link", 2, ImGuiTableFlags_SizingStretchProp)) {
-							Row("joined", link.Joined ? "yes" : "no");
-							Row("down", Rate(link.ReceivedBytesPerSecond));
-							Row("up", Rate(link.SentBytesPerSecond));
-							Row("received", FormatBytes(link.ReceivedBytes));
-							Row("sent", FormatBytes(link.SentBytes));
-							char rtt[32];
-							std::snprintf(rtt, sizeof(rtt), "%.1f ms", link.RoundTripMilliseconds);
-							Row("round trip", rtt);
-							Row("packets lost", Number(link.PacketsLost));
-							Row("packets stale", Number(link.PacketsStale));
-							Row("sends over budget", Number(link.SendsOverBudget));
-							ImGui::EndTable();
-						}
-						if (ImGui::CollapsingHeader("Traffic by message", ImGuiTreeNodeFlags_DefaultOpen))
-							DrawTrafficBreakdown("traffic", shown.Received, shown.Sent, "in", "out");
+						DrawNetworkInspector("inspector", shown.Network);
 						if (ImGui::CollapsingHeader("Replica") &&
 							ImGui::BeginTable("replica", 2, ImGuiTableFlags_SizingStretchProp)) {
+							Row("joined", link.Joined ? "yes" : "no");
 							Row("applied tick", Number(link.AppliedTick));
 							char rate[32];
 							std::snprintf(rate, sizeof(rate), "%.1f Hz", link.TickRate);
@@ -464,5 +449,6 @@ namespace client {
 		ImGui::End();
 		Ui->End();
 		if (!keep) Open = false;
+		return choice;
 	}
 }

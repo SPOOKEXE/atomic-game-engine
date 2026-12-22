@@ -48,7 +48,7 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
-#include <engine/net/LossyTransport.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
@@ -2748,6 +2748,7 @@ namespace client {
 			} else {
 				ReconcileLocalPlayerPrediction(store, applied, Connection->Unconfirmed());
 			}
+			RecordLink(store, nowSeconds);
 		});
 
 		if (Settings.PresentationSession == 0 && !FreshAdmissionSent && Connection->Admitted()) {
@@ -3557,29 +3558,49 @@ namespace client {
 	}
 
 	std::unique_ptr<engine::net::Transport> Client::OpenSocket(uint32_t salt) {
-		auto socket = engine::net::MakeUdpTransport(0);
-		const Options::NetworkImpairment &impairment = Settings.Impairment;
-		if (socket == nullptr || !impairment.Active()) return socket;
-		engine::net::LossSettings loss;
-		loss.DelaySeconds = impairment.RoundTripSeconds;
-		loss.JitterSeconds = impairment.JitterSeconds;
-		loss.LossChance = impairment.LossChance;
-		loss.DuplicateChance = impairment.DuplicateChance;
-		loss.ReorderChance = impairment.ReorderChance;
-		loss.Seed = impairment.Seed ^ salt;
-		ENGINE_INFO(
-			"network impairment on socket {}: rtt {:.0f} ms, jitter {:.0f} ms, loss {:.1f}%, duplicate "
-			"{:.1f}%, "
-			"reorder {:.1f}%, seed {}",
-			salt,
-			impairment.RoundTripSeconds * 1000.0,
-			impairment.JitterSeconds * 1000.0,
-			impairment.LossChance * 100.0f,
-			impairment.DuplicateChance * 100.0f,
-			impairment.ReorderChance * 100.0f,
-			loss.Seed
+		return engine::net::Condition(
+			engine::net::MakeUdpTransport(0), Settings.Network, engine::net::LinkEnd::Client, salt
 		);
-		return std::make_unique<engine::net::LossyTransport>(std::move(socket), loss);
+	}
+
+	void Client::EachSocket(const std::function<void(engine::net::Transport *)> &visit) {
+		visit(Socket.get());
+		if (PortalNext) visit(PortalNext->Socket.get());
+		if (PortalPrevious) visit(PortalPrevious->Socket.get());
+		for (const auto &copy : PortalCopies)
+			visit(copy->Socket.get());
+	}
+
+	void Client::SimulateNetwork(const engine::net::NetworkProfile &profile) {
+		Settings.Network.Profile = profile;
+		ENGINE_INFO(
+			"simulated network '{}': up {}; down {}",
+			profile.Name,
+			engine::net::Summarise(profile.Up),
+			engine::net::Summarise(profile.Down)
+		);
+		EachSocket([&](engine::net::Transport *socket) {
+			if (auto *conditions = engine::net::ConditionsOf(socket))
+				conditions->SetProfile(profile, engine::net::LinkEnd::Client);
+		});
+	}
+
+	void Client::InterruptNetwork(double seconds) {
+		EachSocket([&](engine::net::Transport *socket) {
+			if (auto *conditions = engine::net::ConditionsOf(socket)) conditions->Interrupt(seconds);
+		});
+	}
+
+	void Client::RecordLink(const engine::ecs::Store &store, double nowSeconds) {
+		if (!LinkRecord.Due(nowSeconds)) return;
+		engine::replication::LinkSample sample = engine::replication::SampleOf(*Connection, nowSeconds);
+		if (const auto *conditions = engine::net::ConditionsOf(Socket.get())) {
+			sample.Arriving = conditions->Stats();
+			sample.Leaving = conditions->OutboundStats();
+		}
+		if (const auto *prediction = store.Resource<LocalPlayerPrediction>())
+			sample.Prediction = prediction->Totals;
+		LinkRecord.Add(sample);
 	}
 
 	void Client::RecordFrameTiming(engine::render::PresentationSchedule::TimePoint stepStarted) {
@@ -4748,7 +4769,11 @@ namespace client {
 			});
 		}
 
-		if (Debug.IsOpen()) Debug.Draw(SampleDebugPanel());
+		if (Debug.IsOpen()) {
+			const NetworkPanelChoice choice = Debug.Draw(SampleDebugPanel());
+			if (choice.Change) SimulateNetwork(*choice.Change);
+			if (choice.InterruptSeconds > 0.0) InterruptNetwork(choice.InterruptSeconds);
+		}
 
 		// **Recording follows what F9 shows, frame by frame.** The CPU graph
 		// records while its tab (or F5, or a report) reads it; the GPU graph,
@@ -6298,9 +6323,10 @@ namespace client {
 		sample.Connected = Connection != nullptr;
 		if (Connection != nullptr) {
 			sample.Link = SampleNetwork();
-			sample.Received = Connection->Stats().Received;
-			sample.Sent = Connection->Stats().Sent;
+			sample.Network = NetworkPanelSampleOf(LinkRecord);
 		}
+		DescribeNetwork(sample.Network, Settings.Network, engine::core::TEST_HOOKS_COMPILED);
+		sample.Profiles = Settings.Network.Extra;
 		sample.HeapCompiledIn = HeapProfile::IsCompiledIn();
 		sample.Heap = HeapProfile::Totals();
 		sample.Gpu = Renderer.MemoryStatistics();
@@ -6340,39 +6366,18 @@ namespace client {
 		network.ReceivedBytes = link.BytesReceived;
 		network.SentBytes = link.BytesSent;
 		network.RoundTripMilliseconds = link.RoundTripMilliseconds;
-		network.PacketsLost = link.PacketsLost;
+		network.PacketsLost = link.PacketsLost + link.SendsLost;
 		network.PacketsStale = link.PacketsStale;
 		network.SendsOverBudget = link.SendsOverBudget;
 
-		// **Rates are a derivative and `net` only keeps the integral.** Every
-		// counter above is cumulative over the connection's life, so a rate has
-		// to come from two readings and the time between them. Taken here
-		// rather than in `net` because a counter that had to be sampled on a
-		// clock would be a counter that read one, and this module's whole
-		// discipline is that it does not.
-		//
-		// The window is however long it has been since the last panel redraw -
-		// a twentieth of a second at the panel's own rate. Short enough to
-		// follow a stream that starts and stops, long enough that it is not one
-		// packet's worth of noise.
-		const double now = Clock.Now();
-		const double elapsed = now - NetworkSampledAt;
-		if (NetworkSampled && elapsed > 0.0) {
-			network.ReceivedBytesPerSecond =
-				static_cast<double>(link.BytesReceived - NetworkLastReceivedBytes) / elapsed;
-			network.SentBytesPerSecond = static_cast<double>(link.BytesSent - NetworkLastSentBytes) / elapsed;
-			network.ReceivedPacketsPerSecond =
-				static_cast<double>(link.PacketsReceived - NetworkLastReceivedPackets) / elapsed;
-			network.SentPacketsPerSecond =
-				static_cast<double>(link.PacketsSent - NetworkLastSentPackets) / elapsed;
+		const engine::replication::LinkSample recent = LinkRecord.Over(1.0);
+		if (recent.AtSeconds > 0.0) {
+			const auto rate = [&](uint64_t change) { return static_cast<double>(change) / recent.AtSeconds; };
+			network.ReceivedBytesPerSecond = rate(recent.Link.BytesReceived);
+			network.SentBytesPerSecond = rate(recent.Link.BytesSent);
+			network.ReceivedPacketsPerSecond = rate(recent.Link.PacketsReceived);
+			network.SentPacketsPerSecond = rate(recent.Link.PacketsSent);
 		}
-
-		NetworkSampled = true;
-		NetworkSampledAt = now;
-		NetworkLastReceivedBytes = link.BytesReceived;
-		NetworkLastSentBytes = link.BytesSent;
-		NetworkLastReceivedPackets = link.PacketsReceived;
-		NetworkLastSentPackets = link.PacketsSent;
 
 		const engine::replication::Replica::Statistics &replica = Connection->ReplicaStats();
 		network.Snapshots = replica.Snapshots;

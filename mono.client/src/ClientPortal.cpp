@@ -922,7 +922,7 @@ namespace client {
 		FreshAdmissionSent = false;
 		AdmissionRefused = false;
 		InitialPortalViewsReady = false;
-		NetworkSampled = false;
+		LinkRecord.Clear();
 		CapturedReadyDestinations.clear();
 		for (auto &destination : PortalEyeDestinations)
 			destination = {};
@@ -1544,7 +1544,7 @@ namespace client {
 		FreshAdmissionSent = true;
 		InputLocalEpoch = localInputEpoch;
 		InputSequenceEpoch = *inputEpoch;
-		NetworkSampled = false;
+		LinkRecord.Clear();
 		Views.Track(Replicated, Universe_->NameOf(Replicated), entities * 2);
 		ContentState = std::move(next.Content);
 		ENGINE_INFO("portal session adopted {} as player {}", next.Offer.Claim.Destination, next.Player.Id);
