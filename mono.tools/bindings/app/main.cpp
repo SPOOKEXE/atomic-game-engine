@@ -2154,6 +2154,35 @@ export type EditableMeshBufferLayout = {
 	Attribute2: EditableMeshBufferField?,
 	Attribute3: EditableMeshBufferField?,
 }
+-- `MotionDatabase:Build` options. `Looped` names the clips that repeat.
+export type MotionBuildOptions = {
+	Looped: { string }?,
+	SampleRate: number?,
+	TrajectoryPositionWeight: number?,
+	TrajectoryDirectionWeight: number?,
+	FootPositionWeight: number?,
+	FootVelocityWeight: number?,
+	HipVelocityWeight: number?,
+	ContactWeight: number?,
+	EndingWeight: number?,
+	LeftFoot: string?,
+	RightFoot: string?,
+	Hips: string?,
+	LeftContact: string?,
+	RightContact: string?,
+}
+-- What a MotionMatcher's last search did, for a readout.
+export type MotionMatchInfo = {
+	Clip: string,
+	Time: number,
+	Cost: number,
+	Searches: number,
+	Compared: number,
+	Changes: number,
+	Speed: number,
+	-- The planned velocity now, on its way to the desired one.
+	Velocity: Vector3,
+}
 export type MeshReadout = {
 	VertexCount: number,
 	IndexCount: number,
@@ -4060,6 +4089,40 @@ declare task: {
 				out << "\tfunction GetMarkerReachedSignal(self, name: string): MarkerReachedSignal\n";
 				out << "\tfunction SetMask(self, bones: { string }?, includeDescendants: boolean?): ()\n";
 				out << "\tfunction GetMask(self): { string }\n";
+				// Motion matching, retargeting, compression and faces. See
+				// `script/src/MotionMethods.hpp` for what each one is called on.
+				out << "\t-- MotionDatabase only. With no rig, the built-in walking's own.\n";
+				out << "\tfunction BuildLocomotion(self, rig: Instance?, maximumError: number?): ()\n";
+				out << "\t-- MotionDatabase only. Bakes its own Animation children.\n";
+				out << "\tfunction Build(self, rig: Instance?, options: MotionBuildOptions?): ()\n";
+				out << "\tfunction GetClips(self): { { Name: string, Duration: number, Looped: boolean, "
+					   "Frames: number } }\n";
+				out << "\tfunction GetLocomotionRig(self): { { Name: string, Parent: number, Rest: CFrame } "
+					   "}\n";
+				out << "\t-- Animator only. The answer is an AnimationTrack that picks its own clip.\n";
+				out << "\tfunction LoadMotionMatcher(self, database: Instance): Instance\n";
+				out << "\tfunction GetMatchInfo(self): MotionMatchInfo\n";
+				out << "\t-- RetargetProfile only. Answers how many bones were paired.\n";
+				out << "\tfunction MatchRigs(self, source: Instance?, target: Instance?): number\n";
+				out << "\tfunction SetBone(self, source: string, target: string?, adjust: CFrame?): ()\n";
+				out << "\tfunction GetBones(self): { { Source: string, Target: string, Adjust: CFrame } }\n";
+				out << "\tfunction Retarget(self, animation: Instance, parent: Instance?): Instance\n";
+				out << "\t-- AnimationBuffer only. Answers the greatest error measured, in metres.\n";
+				out << "\tfunction Compress(self, rig: Instance?, maximumError: number?): number\n";
+				out << "\t-- Any part with a mesh. A nil weight clears it.\n";
+				out << "\tfunction SetMorphWeight(self, target: string, weight: number?): ()\n";
+				out << "\tfunction GetMorphWeight(self, target: string): number\n";
+				out << "\tfunction GetMorphTargets(self): { string }\n";
+				out << "\t-- EditableMesh only. Positions and normals are changes from the vertex.\n";
+				out << "\tfunction SetMorphTarget(self, name: string, vertices: { number }?, positions: { "
+					   "Vector3 }?, normals: { Vector3 }?): ()\n";
+				out << "\t-- FaceController only. Nil stops talking.\n";
+				out << "\tfunction Say(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, "
+					   "duration: number?): ()\n";
+				out << "\tfunction IsSpeaking(self): boolean\n";
+				out << "\tfunction SetPose(self, name: string, weights: { [string]: number }?): ()\n";
+				out << "\tfunction GetPose(self, name: string): { [string]: number }\n";
+				out << "\tfunction GetPoses(self): { string }\n";
 				out << "\tDidLoop: AnimationTrackSignal\n";
 				out << "\tStopped: AnimationTrackSignal\n";
 
@@ -6273,6 +6336,37 @@ declare interface WeatherSample {
 	DamagePotential: number;
 }
 
+/** `MotionDatabase.Build` options. `Looped` names the clips that repeat. */
+declare interface MotionBuildOptions {
+	Looped?: string[];
+	SampleRate?: number;
+	TrajectoryPositionWeight?: number;
+	TrajectoryDirectionWeight?: number;
+	FootPositionWeight?: number;
+	FootVelocityWeight?: number;
+	HipVelocityWeight?: number;
+	ContactWeight?: number;
+	EndingWeight?: number;
+	LeftFoot?: string;
+	RightFoot?: string;
+	Hips?: string;
+	LeftContact?: string;
+	RightContact?: string;
+}
+
+/** What a MotionMatcher's last search did, for a readout. */
+declare interface MotionMatchInfo {
+	Clip: string;
+	Time: number;
+	Cost: number;
+	Searches: number;
+	Compared: number;
+	Changes: number;
+	Speed: number;
+	/** The planned velocity now, on its way to the desired one. */
+	Velocity: Vector3;
+}
+
 // One tornado's own air at a position, at its layer's presented time. Influence is the share of the
 // air the layer gives up to it there.
 declare interface WeatherVortexSample {
@@ -7700,6 +7794,39 @@ declare const task: {
 				out << "\tGetMarkerReachedSignal(name: string): MarkerReachedSignal;\n";
 				out << "\tSetMask(bones?: string[] | null, includeDescendants?: boolean): void;\n";
 				out << "\tGetMask(): string[];\n";
+				// Motion matching, retargeting, compression and faces, matching the
+				// Luau half.
+				out << "\t/** MotionDatabase only. With no rig, the built-in walking's own. */\n";
+				out << "\tBuildLocomotion(rig?: Instance | null, maximumError?: number): void;\n";
+				out << "\t/** MotionDatabase only. Bakes its own Animation children. */\n";
+				out << "\tBuild(rig?: Instance | null, options?: MotionBuildOptions): void;\n";
+				out << "\tGetClips(): { Name: string; Duration: number; Looped: boolean; Frames: number "
+					   "}[];\n";
+				out << "\tGetLocomotionRig(): { Name: string; Parent: number; Rest: CFrame }[];\n";
+				out << "\t/** Animator only. The answer is an AnimationTrack that picks its own clip. */\n";
+				out << "\tLoadMotionMatcher(database: Instance): Instance;\n";
+				out << "\tGetMatchInfo(): MotionMatchInfo;\n";
+				out << "\t/** RetargetProfile only. Answers how many bones were paired. */\n";
+				out << "\tMatchRigs(source?: Instance | null, target?: Instance | null): number;\n";
+				out << "\tSetBone(source: string, target?: string | null, adjust?: CFrame): void;\n";
+				out << "\tGetBones(): { Source: string; Target: string; Adjust: CFrame }[];\n";
+				out << "\tRetarget(animation: Instance, parent?: Instance): Instance;\n";
+				out << "\t/** AnimationBuffer only. Answers the greatest error measured, in metres. */\n";
+				out << "\tCompress(rig?: Instance | null, maximumError?: number): number;\n";
+				out << "\t/** Any part with a mesh. No weight clears it. */\n";
+				out << "\tSetMorphWeight(target: string, weight?: number): void;\n";
+				out << "\tGetMorphWeight(target: string): number;\n";
+				out << "\tGetMorphTargets(): string[];\n";
+				out << "\t/** EditableMesh only. Positions and normals are changes from the vertex. */\n";
+				out << "\tSetMorphTarget(name: string, vertices?: number[], positions?: Vector3[], normals?: "
+					   "Vector3[]): void;\n";
+				out << "\t/** FaceController only. No cues stops talking. */\n";
+				out << "\tSay(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: "
+					   "number): void;\n";
+				out << "\tIsSpeaking(): boolean;\n";
+				out << "\tSetPose(name: string, weights?: { [target: string]: number }): void;\n";
+				out << "\tGetPose(name: string): { [target: string]: number };\n";
+				out << "\tGetPoses(): string[];\n";
 				out << "\treadonly DidLoop: AnimationTrackSignal;\n";
 				out << "\treadonly Stopped: AnimationTrackSignal;\n";
 

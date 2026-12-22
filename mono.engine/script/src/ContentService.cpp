@@ -381,6 +381,18 @@ namespace engine::script {
 		source->Skeleton.reserve(mesh.Skeleton.size());
 		for (const assets::MeshJoint &joint : mesh.Skeleton)
 			source->Skeleton.push_back({joint.Name, joint.Parent, joint.Rest, joint.InverseBind});
+		source->Morphs.reserve(mesh.Morphs.size());
+		for (const assets::MorphTarget &target : mesh.Morphs) {
+			scene::MorphShape shape{core::Name(target.Name), target.DefaultWeight, {}};
+			shape.Vertices.reserve(target.Deltas.size());
+			for (const assets::MorphDelta &delta : target.Deltas)
+				shape.Vertices.push_back(
+					{delta.Vertex,
+					 {delta.Position[0], delta.Position[1], delta.Position[2]},
+					 {delta.Normal[0], delta.Normal[1], delta.Normal[2]}}
+				);
+			source->Morphs.push_back(std::move(shape));
+		}
 		return source;
 	}
 

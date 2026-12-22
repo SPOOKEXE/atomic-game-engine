@@ -59,6 +59,7 @@
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
+#include "MotionMethods.hpp"
 #include "SoundMethods.hpp"
 #include "StreamingMethods.hpp"
 #include "ToolMethods.hpp"
@@ -2949,7 +2950,7 @@ namespace engine::script {
 		// catalogue: a method table is a map from a name to a callable and no
 		// entry can be reached before another. Grouped by what they do, so a
 		// reader can see that the four attribute calls arrived together.
-		constexpr std::array<InstanceMethod, 204> SCRIPT_METHODS{{
+		constexpr std::array<InstanceMethod, 224> SCRIPT_METHODS{{
 			{"TrackSurface", TrackerTrackSurface},
 			{"Splash", WetnessSplash},
 			{"Wipe", WetnessWipe},
@@ -3074,6 +3075,27 @@ namespace engine::script {
 			{"GetMarkerReachedSignal", AnimationTrackGetMarkerReachedSignal},
 			{"SetMask", AnimationTrackSetMask},
 			{"GetMask", AnimationTrackGetMask},
+
+			{"BuildLocomotion", MotionDatabaseBuildLocomotion},
+			{"Build", MotionDatabaseBuild},
+			{"GetClips", MotionDatabaseGetClips},
+			{"GetLocomotionRig", MotionDatabaseGetLocomotionRig},
+			{"LoadMotionMatcher", AnimatorLoadMotionMatcher},
+			{"GetMatchInfo", MotionMatcherGetMatchInfo},
+			{"MatchRigs", RetargetProfileMatchRigs},
+			{"SetBone", RetargetProfileSetBone},
+			{"GetBones", RetargetProfileGetBones},
+			{"Retarget", RetargetProfileRetarget},
+			{"Compress", AnimationBufferCompress},
+			{"SetMorphWeight", MorphSetWeight},
+			{"GetMorphWeight", MorphGetWeight},
+			{"GetMorphTargets", MorphGetTargets},
+			{"SetMorphTarget", MorphSetTarget},
+			{"Say", FaceSay},
+			{"IsSpeaking", FaceIsSpeaking},
+			{"SetPose", FaceSetPose},
+			{"GetPose", FaceGetPose},
+			{"GetPoses", FaceGetPoses},
 
 			{"Resize", EditableImageResize},
 			{"ToBuffer", EditableImageToBuffer},
