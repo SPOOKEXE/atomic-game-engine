@@ -164,11 +164,21 @@ namespace client {
 
 	void
 	Client::AdoptContentDirectory(ContentSession &content, const engine::game::ContentDirectory &directory) {
-		const OfferedContent accepted = AcceptOfferedContent(directory, Settings.ContentAllowedHosts);
+		// Whose directory this is: a portal's neighbour speaks for itself.
+		const engine::net::Endpoint server =
+			engine::net::Endpoint::Parse(content.RelayName).value_or(ConnectedServer);
+		const OfferedContent accepted = AcceptOfferedContent(directory, Settings.ContentAllowedHosts, server);
 		if (accepted.RefusedByAllowList != 0) {
 			ENGINE_WARN(
 				"content: this client's allow-list refused {} origin(s) the server named",
 				accepted.RefusedByAllowList
+			);
+		}
+		if (accepted.RefusedAsPrivate != 0) {
+			ENGINE_WARN(
+				"content: the server named {} origin(s) inside this network and they were refused; name the "
+				"host in this client's allow-list if that is intended",
+				accepted.RefusedAsPrivate
 			);
 		}
 		if (accepted.UnresolvedNames != 0) {

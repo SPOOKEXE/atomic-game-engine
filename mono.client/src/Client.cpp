@@ -2079,6 +2079,12 @@ namespace client {
 					if (!row.Joinable() || !row.Dial().IsValid()) {
 						continue;
 					}
+					// Given a key, only a session that proves it holds the same
+					// one. A public advert under the same name costs a stranger
+					// one datagram and would otherwise be joined instead.
+					if (!Settings.SessionSecret.empty() && !row.Authenticated) {
+						continue;
+					}
 					if (wanted && row.Session.Session != *wanted) {
 						continue;
 					}

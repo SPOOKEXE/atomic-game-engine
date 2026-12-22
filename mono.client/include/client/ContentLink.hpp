@@ -25,6 +25,7 @@
 
 #include <engine/delivery/Relay.hpp>
 #include <engine/game/Content.hpp>
+#include <engine/net/Endpoint.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -54,7 +55,12 @@ namespace client {
 		// fetch failures says the same thing far less usefully.
 		size_t UnresolvedNames = 0;
 
-		// How many named a kind this build has no row for.
+		// How many a server on the internet pointed at this side of it: a
+		// loopback, a router, a neighbour or a cloud metadata address.
+		size_t RefusedAsPrivate = 0;
+
+		// How many named a kind this build has no row for, or a directory on
+		// this machine, which no server is entitled to name.
 		size_t UnknownKinds = 0;
 	};
 
@@ -67,13 +73,24 @@ namespace client {
 	// address rather than a name, and anything that fails either is dropped and
 	// counted rather than fetched from and reported later.
 	//
+	// **A server may not send this client anywhere the server could not have
+	// reached itself.** One on the internet naming an address inside this
+	// network is asking to borrow this client's position in it, so that needs
+	// the allow-list to say yes. A server that is itself inside may name its
+	// neighbours, which is every LAN game. And no server may name a directory:
+	// the path would be opened here, and on Windows a path can be another
+	// machine's share.
+	//
 	// @param directory What the server said.
 	// @param allowedHosts The hosts this client permits, or empty for no
 	//        restriction.
+	// @param server The game server that said it.
 	// @return What survived, and how much did not.
 	// @since v0.16
 	OfferedContent AcceptOfferedContent(
-		const engine::game::ContentDirectory &directory, const std::vector<std::string> &allowedHosts
+		const engine::game::ContentDirectory &directory,
+		const std::vector<std::string> &allowedHosts,
+		const engine::net::Endpoint &server
 	);
 
 	// Assembles the ordered list a client fetches through.

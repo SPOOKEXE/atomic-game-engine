@@ -4,12 +4,15 @@
 
 #include <algorithm>
 #include <client/ContentLink.hpp>
+#include <optional>
 #include <utility>
 
 namespace client {
 
 	OfferedContent AcceptOfferedContent(
-		const engine::game::ContentDirectory &directory, const std::vector<std::string> &allowedHosts
+		const engine::game::ContentDirectory &directory,
+		const std::vector<std::string> &allowedHosts,
+		const engine::net::Endpoint &server
 	) {
 		OfferedContent accepted;
 		for (const engine::game::ContentEndpoint &endpoint : directory.Endpoints) {
@@ -27,9 +30,7 @@ namespace client {
 			// `SourceRole::Write` is invisible to a fetch anyway.
 			source.Role = engine::delivery::SourceRole::Read;
 
-			if (endpoint.Kind == "dir") {
-				source.Kind = engine::delivery::SourceKind::Directory;
-			} else if (endpoint.Kind == "http") {
+			if (endpoint.Kind == "http") {
 				source.Kind = engine::delivery::SourceKind::Http;
 				if (!engine::delivery::HostPermitted(source.Location, allowedHosts)) {
 					// **The check lives with the list rather than at the fetch**,
@@ -38,12 +39,19 @@ namespace client {
 					++accepted.RefusedByAllowList;
 					continue;
 				}
-				if (!engine::net::Endpoint::Parse(source.Location)) {
+				const std::optional<engine::net::Endpoint> address =
+					engine::net::Endpoint::Parse(source.Location);
+				if (!address) {
 					++accepted.UnresolvedNames;
 					continue;
 				}
+				if (allowedHosts.empty() && server.IsPublic() && !address->IsPublic()) {
+					++accepted.RefusedAsPrivate;
+					continue;
+				}
 			} else {
-				// A kind this build has no row for. Skipped rather than refused, so
+				// A kind this build has no row for, or `dir`, which only the
+				// person running this client may name. Skipped rather than refused, so
 				// a server of a later build naming one more kind does not cost this
 				// client the endpoints it can use.
 				++accepted.UnknownKinds;
