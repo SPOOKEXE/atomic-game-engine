@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <client/RenderObservation.hpp>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,10 @@ namespace client {
 	using nlohmann::json;
 
 	namespace {
+		// Whether a record says where it came from. Asked of the type, because MSVC
+		// answers no when a `requires` in a generic lambda names a local of it.
+		template <class Record> concept HasSource = requires(const Record &record) { record.Source; };
+
 		json Either(bool measured, json value) {
 			return measured ? std::move(value) : json(nullptr);
 		}
@@ -131,7 +136,7 @@ namespace client {
 				uint64_t sequence = 0;
 				std::string_view hook = Describe(RenderBoundary::ImageRelease);
 				std::string_view world;
-				if constexpr (requires { record.Source; }) {
+				if constexpr (HasSource<std::remove_cvref_t<decltype(record)>>) {
 					sequence = record.Source.Sequence;
 					hook = Describe(record.Boundary);
 					world = record.Source.WorldName.Text();

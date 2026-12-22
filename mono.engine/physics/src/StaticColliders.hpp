@@ -24,7 +24,7 @@
 #include <cstddef>
 
 namespace engine::scene {
-	class CollisionShapes;
+	struct CollisionShapes;
 }
 
 namespace engine::physics {
