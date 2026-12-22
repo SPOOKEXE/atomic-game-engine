@@ -1231,6 +1231,11 @@ list(REMOVE_ITEM qjs_sources quickjs.c)
 list(APPEND qjs_sources "${MONO_QUICKJS_FRAMES}/QuickJsFrames.c")
 set_property(TARGET qjs PROPERTY SOURCES "${qjs_sources}")
 target_include_directories(qjs PUBLIC "${MONO_QUICKJS_FRAMES}")
+# That unit includes the patched `quickjs.c`: its native loops count against a
+# script's budget. First on the path, or it would find upstream's.
+include("${CMAKE_SOURCE_DIR}/mono.build/PreparePatchedQuickJs.cmake")
+mono_prepare_patched_quickjs(MONO_QUICKJS_PATCHED)
+target_include_directories(qjs BEFORE PRIVATE "${MONO_QUICKJS_PATCHED}")
 
 # Same reason as Crypto++, BLAKE3, Zstd and Luau.
 mono_vendor_system(qjs)

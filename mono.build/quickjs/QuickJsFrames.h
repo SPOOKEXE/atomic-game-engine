@@ -1,10 +1,14 @@
-// Reads the call frames of a running QuickJS context, for `debug.traceback` and
-// `debug.addlabel`. The public interface only offers the finished text of
-// `Error.stack`, cut at 64 frames, and cannot tell two calls apart.
+// What the engine needs of QuickJS and its public interface does not offer.
+//
+// The call frames of a running context, for `debug.traceback` and
+// `debug.addlabel`: the public interface only has the finished text of
+// `Error.stack`, cut at 64 frames, and cannot tell two calls apart. And the two
+// counts a script's budget is made of, safepoints and large allocations.
 #pragma once
 
 #include <quickjs.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -39,6 +43,23 @@ MonoJsFrameInfo mono_js_frame_info(JSContext *context, const MonoJsFrame *frame)
 // build, where a value has no room for one.
 uint32_t mono_js_frame_mark(const MonoJsFrame *frame);
 void mono_js_set_frame_mark(MonoJsFrame *frame, uint32_t mark);
+
+// How many safepoints pass between two calls of the interrupt handler.
+int mono_js_safepoints_per_poll(void);
+
+// Makes the next safepoint call the interrupt handler.
+void mono_js_poll_soon(JSContext *context);
+
+// Told of each block asked for, or resized to, at least `Least` bytes. It may not
+// allocate from the runtime, which is in the middle of doing so.
+typedef struct MonoJsGrowth {
+	size_t Least;
+	void (*Grew)(struct MonoJsGrowth *self, size_t bytes);
+} MonoJsGrowth;
+
+// `JS_NewRuntime`, with `growth` told of its allocations. `growth` outlives the
+// runtime.
+JSRuntime *mono_js_new_runtime(MonoJsGrowth *growth);
 
 #ifdef __cplusplus
 }

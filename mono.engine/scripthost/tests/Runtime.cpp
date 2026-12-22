@@ -407,12 +407,8 @@ namespace {
 TEST_CASE("an endless microtask queue is cut off in a call and in a beat", "[script][js]") {
 	RegisterClasses();
 
-	// The step budget cannot see this and no smaller one would: QuickJS polls
-	// the interrupt handler once per ten thousand safepoints, and each of these
-	// jobs is a handful of them. Measured against the vendored VM, the drain
-	// reached 52 million jobs and 31,201 polls in two minutes - so the default
-	// step budget of 200 million polls would be spent some time in the next
-	// twenty years, and the queue is not draining in the meantime.
+	// The step budget sees each job as a handful of safepoints, so it alone
+	// would let the queue run for minutes.
 	//
 	// **The default job bound as well as a small one**: a default large enough to
 	// be indistinguishable from no bound would leave every real program in the
@@ -498,15 +494,14 @@ TEST_CASE(
 	CHECK_FALSE(ran);
 	CHECK(caught->LastError().find("step budget") != std::string::npos);
 
-	// A far smaller number, because one QuickJS step is ten thousand safepoints
-	// and a hundred thousand of them is a spin measured in seconds. The claim is
-	// that the figure exists and moves, not that it matches Luau's.
-	RuntimeLimits jsLimits;
-	jsLimits.StepBudget = 200;
-	const auto javascript = MakeRuntime(store, Language::JavaScript, jsLimits);
+	// The same unit: QuickJS polls once in ten thousand safepoints, and a budget
+	// counted in polls let this loop run for hours on the default.
+	const auto javascript = MakeRuntime(store, Language::JavaScript, luauLimits);
 	const uint64_t before = javascript->StepsTaken();
 	CHECK_FALSE(javascript->Run("while (true) {}"));
-	CHECK(javascript->StepsTaken() >= before + jsLimits.StepBudget);
+	const uint64_t taken = javascript->StepsTaken() - before;
+	CHECK(taken >= luauLimits.StepBudget);
+	CHECK(taken < luauLimits.StepBudget * 2);
 }
 
 TEST_CASE("the language is chosen by extension", "[script][js]") {

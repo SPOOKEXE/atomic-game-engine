@@ -275,7 +275,9 @@ namespace engine::script {
 
 		// How many interpreter safepoints one call may pass before it is cut
 		// off. Loop back-edges and calls are safepoints, so this bounds
-		// `while true do end` without bounding ordinary work.
+		// `while true do end` without bounding ordinary work. A library call that
+		// works through a whole array or string, and a large allocation, count
+		// as the safepoints their work stands for.
 		//
 		// Zero disables the check, which is for a host that has some other way
 		// to bound a script and knows it.
@@ -288,11 +290,10 @@ namespace engine::script {
 
 		// How many queued jobs one call may drain before the drain is refused.
 		//
-		// **JavaScript's microtask queue is the one thing `StepBudget` cannot
-		// bound.** A reaction that queues another reaction never empties the
-		// queue, and QuickJS polls the interrupt handler on a divider - one
-		// call per ten thousand safepoints - so a storm of tiny jobs can run
-		// essentially forever without the step counter noticing. That is a tick
+		// **JavaScript's microtask queue is what `StepBudget` bounds badly.** A
+		// reaction that queues another reaction never empties the queue, and a
+		// tiny job is a safepoint or two however much the VM does around it, so
+		// a storm of them runs for minutes on one step budget. That is a tick
 		// that never ends, which is the boundary rule 5 rests on.
 		//
 		// Counted rather than timed, for `StepBudget`'s reason exactly: a
@@ -1060,10 +1061,10 @@ namespace engine::script {
 		// per chunk, or on a budget trip - reported nothing for whichever
 		// script had just spent the most.
 		//
-		// **Not comparable between languages.** Luau counts one safepoint per
-		// step and QuickJS counts one interrupt poll, which the VM raises once
-		// per ten thousand safepoints. Both are stable on every machine, which
-		// is the property this is for, and nothing puts the two in one table.
+		// **Only roughly comparable between languages.** Both count safepoints,
+		// but the two compile one loop to different ones, and QuickJS reports
+		// them ten thousand at a time. Both are stable on every machine, which
+		// is the property this is for.
 		//
 		// Zero from a VM with no equivalent counter, which is honest rather than
 		// approximate - a fabricated number here would be compared against a

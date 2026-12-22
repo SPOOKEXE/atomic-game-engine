@@ -19,6 +19,8 @@ under `patches/` are the only files that are not submodules. A fix goes upstream
 - SDL and ImGui have their own steps: `mono.build/MonoSdlQueues.cmake` and `mono.build/PreparePatchedImgui.cmake`. Both
   name their patches one by one, and `MonoVendor.cmake` lists them again as configure inputs. A new file in those
   folders does nothing until you add it there.
+- QuickJS patches one file, `quickjs.c`, into the build tree through `mono.build/PreparePatchedQuickJs.cmake`, which
+  applies every patch in the folder. A script's step budget depends on them.
 - `just typecheck-editor` fails if the luau-lsp patch stops working. `just patched-imgui-check` covers ImGui.
 
 ## Who may link what is a tier question
