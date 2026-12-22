@@ -3018,7 +3018,7 @@ export type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFr
 -- stands for a pose with both valid.
 export type VirtualDevicePose = { CFrame: CFrame, PositionValid: boolean?, OrientationValid: boolean? }
 
--- One field of a schema. Min and Max clamp a scalar. A required field with no
+-- One field of a schema. A scalar outside Min and Max is refused. A field with no
 -- value in a sample refuses that sample.
 export type VirtualDeviceFieldSchema = {
 	Type: Enum_VirtualDeviceValueType,
@@ -7679,7 +7679,7 @@ interface VirtualDevicePose { CFrame: CFrame; PositionValid?: boolean; Orientati
 // What one field of a virtual device may hold.
 type VirtualDeviceFieldValue = boolean | number | Vector2 | Vector3 | CFrame | VirtualDevicePose;
 
-// One field of a schema. Min and Max clamp a scalar. A required field with no
+// One field of a schema. A scalar outside Min and Max is refused. A field with no
 // value in a sample refuses that sample.
 interface VirtualDeviceFieldSchema {
 	Type: Enum.VirtualDeviceValueType;

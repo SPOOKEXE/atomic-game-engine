@@ -25,6 +25,9 @@ decides what a key means.
 - `PlaceOf` is the only map from a scancode to a key.
 - A pad that gains a mapping is a new device, because its controls have new names.
 - A press held by a person and by automation is one press.
+- `AutomationDriver` and the control tools build emulated events with
+  `BuildAutomationEvent`, so an emulated key is one key whoever asked. The events go
+  to a translator and never to the operating system.
 - Nothing here logs or keeps a device path, and a serial number only as a hash
   salted for this run.
 
@@ -65,4 +68,4 @@ decides what a key means.
 - `ReleaseAll` and `CancelSyntheticInput` end fingers with `Ended`, or a held
   thumbstick sticks.
 
-`engine.input.translate` and `engine.input.devices` cover all of this without a window.
+`engine.input.translate`, `engine.input.devices` and `engine.input.automation` cover all of this without a window.
