@@ -28,6 +28,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <span>
 #include <unordered_set>
 #include <utility>
@@ -59,6 +60,10 @@ namespace engine::replication {
 		constexpr size_t MESSAGE_OVERHEAD = 80;
 
 		constexpr size_t ENTRY_OVERHEAD = 100;
+
+		// Inputs, and submissions, one client may have waiting between two ticks.
+		// A client sends one of each a frame, so an honest one never gets near it.
+		constexpr size_t MAXIMUM_WAITING = 1024;
 
 		// Pose-lane sends kept for one client while it has not acknowledged them.
 		constexpr size_t MAXIMUM_POSES_SENT = 1u << 20;
@@ -3987,7 +3992,14 @@ namespace engine::replication {
 
 		core::ByteReader reader(message);
 		Message read;
-		if (!ReadMessage(reader, read)) {
+		// **What only an authority says is refused on its kind, unread.** Parsing
+		// it first would spend this machine's time, and its name table, on a
+		// message that is refused whatever it holds.
+		const std::optional<MessageKind> kind = PeekMessageKind(message);
+		const bool authorityOnly = kind == MessageKind::Schemas || kind == MessageKind::SnapshotChunk ||
+								   kind == MessageKind::Structure || kind == MessageKind::GroupSignatures;
+		if (authorityOnly) read.Kind = *kind;
+		if (!authorityOnly && !ReadMessage(reader, read, WireNames::KnownOnly)) {
 			Stats_.Refused++;
 			if (Observations != nullptr)
 				Observations->Record({
@@ -4055,6 +4067,10 @@ namespace engine::replication {
 
 		switch (read.Kind) {
 		case MessageKind::Input:
+			if (found->Pending.size() >= MAXIMUM_WAITING) {
+				Stats_.Refused++;
+				return finish(false);
+			}
 			found->Pending.push_back(std::move(read.Input));
 			return finish(true);
 
@@ -4199,6 +4215,13 @@ namespace engine::replication {
 			return false;
 		}
 
+		// A host whose physics is over budget keeps submissions for a later
+		// tick, so without this a client could fill its memory in the meantime.
+		if (into.Submitted.size() >= MAXIMUM_WAITING) {
+			Stats_.Refused++;
+			return false;
+		}
+
 		into.SubmittedTick = delta.Tick;
 		into.Submitted.push_back(std::move(delta));
 		return true;
@@ -4213,24 +4236,36 @@ namespace engine::replication {
 		// Refuses everything when nothing has been told who owns what. `Submit`
 		// gates on this too; this is the half that holds if a host clears the
 		// predicate between receiving and applying.
-		const auto allow = [this, client, &store](core::Name component, ecs::Entity entity) {
-			// **The component check is not the ownership check.** A client may
-			// only write something the server was already sending it: a
-			// component this authority does not replicate is one the client has
-			// no business knowing about, let alone setting, and owning an entity
-			// does not grant a name.
-			if (!Replicated(component)) {
-				return false;
-			}
-			if (Submittable &&
-				std::find(Submittable->begin(), Submittable->end(), component) == Submittable->end()) {
-				return false;
-			}
+		const auto allow = [this, client, &store](core::Name, ecs::Entity entity) {
 			return Ownership && Ownership(client, entity, store);
+		};
+		// **The component check is not the ownership check.** A client may
+		// only write something the server was already sending it: a
+		// component this authority does not replicate is one the client has
+		// no business knowing about, let alone setting, and owning an entity
+		// does not grant a name.
+		const auto writable = [this](core::Name component) {
+			return Replicated(component) &&
+				   (!Submittable ||
+					std::find(Submittable->begin(), Submittable->end(), component) != Submittable->end());
 		};
 
 		ApplyStatus worst = ApplyStatus::Ok;
-		for (const Delta &delta : found->Submitted) {
+		for (Delta &delta : found->Submitted) {
+			// **Dropped before a byte of a value is read.** Refusing row by row
+			// inside `WriteComponents` would first run the reader of every
+			// component this build has on bytes a client chose. A removal goes
+			// with them: `BuildSubmission` never sends one, and a body whose
+			// transform its owner took away is broken for everybody else.
+			size_t dropped = 0;
+			std::erase_if(delta.Components, [&](ComponentDelta &component) {
+				dropped += component.Removed.size();
+				component.Removed.clear();
+				if (writable(component.Component)) return false;
+				dropped += component.Entities.size();
+				return true;
+			});
+			Stats_.Unowned += dropped;
 			uint32_t values = 0;
 			for (const ComponentDelta &component : delta.Components)
 				values += static_cast<uint32_t>(component.Entities.size());
@@ -4266,7 +4301,7 @@ namespace engine::replication {
 							outcome.Status,
 							0,
 							values,
-							static_cast<uint32_t>(outcome.Refused),
+							static_cast<uint32_t>(outcome.Refused + dropped),
 						},
 					});
 				else

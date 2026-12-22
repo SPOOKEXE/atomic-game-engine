@@ -573,13 +573,25 @@ namespace engine::replication {
 		//@}
 	};
 
+	// Whether reading a message may intern the names in it.
+	//
+	// An interned name is never freed, so a client that could intern text of its
+	// own choosing would grow the server for as long as it stayed connected.
+	enum class WireNames : uint8_t {
+		// From the authority, whose components this process may not have met yet.
+		Intern,
+		// From a client. A name nothing here has interned names nothing here.
+		KnownOnly,
+	};
+
 	// Reads a message, refusing anything that is not one.
 	//
 	// @param reader  The bytes to parse.
 	// @param message Filled in on success; untouched otherwise.
+	// @param names   What to do with a component name this process has not met.
 	// @return `false` on anything malformed. Drop it and count it.
 	// @since v0.3
-	bool ReadMessage(core::ByteReader &reader, Message &message);
+	bool ReadMessage(core::ByteReader &reader, Message &message, WireNames names = WireNames::Intern);
 
 	// What kind a message is, without parsing the rest of it.
 	//

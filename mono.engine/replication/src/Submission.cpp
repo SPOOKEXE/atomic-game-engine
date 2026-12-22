@@ -53,6 +53,17 @@ namespace engine::replication {
 				outcome.Status = ApplyStatus::UnknownComponent;
 				return outcome;
 			}
+			// A component with no reader is one no honest sender names. A hostile
+			// one does, and the descriptor below would be called through null.
+			const ecs::TypeDescriptor &descriptor = ecs::Components::Describe(id);
+			if (descriptor.Size > 0 && !descriptor.Serialisable) {
+				ENGINE_ERROR(
+					"replication: a delta names component '{}', which never crosses the wire.",
+					component.Component.Text()
+				);
+				outcome.Status = ApplyStatus::UnknownComponent;
+				return outcome;
+			}
 			resolved.push_back(id);
 		}
 

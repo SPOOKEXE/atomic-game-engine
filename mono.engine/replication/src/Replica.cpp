@@ -13,9 +13,24 @@
 
 #include <algorithm>
 #include <array>
+#include <string_view>
 #include <unordered_set>
 
 namespace engine::replication {
+
+	namespace {
+		// What this process says about its own mirror, which no authority sends.
+		//
+		// `world.Replica` is why a script here may not post to a bus, and an
+		// outbox is what this process posts on a world's behalf. A server that
+		// could write either would speak to the client's other worlds as the
+		// client.
+		bool BelongsToTheReceiver(core::Name resource) {
+			const std::string_view name = resource.Text();
+			return name == "world.Replica" || name == "world.Outbox" || name == "world.Inbox" ||
+				   name == "world.BusBudget";
+		}
+	}
 
 	const char *Describe(ApplyStatus status) {
 		switch (status) {
@@ -210,7 +225,9 @@ namespace engine::replication {
 							 ecs::ApplyClock::PreserveLocal,
 							 [&](ecs::ComponentId id) {
 								 const core::Name component = ecs::Components::Describe(id).Name;
-								 if (ResourceTick(component) > SnapshotRevision) return false;
+								 if (BelongsToTheReceiver(component) ||
+									 ResourceTick(component) > SnapshotRevision)
+									 return false;
 								 resources.push_back(component);
 								 return true;
 							 }
@@ -373,7 +390,7 @@ namespace engine::replication {
 
 		std::vector<core::Name> resources;
 		const WriteOutcome outcome = WriteComponents(store, delta, {}, [&](core::Name component) {
-			if (ResourceTick(component) > revision) return false;
+			if (BelongsToTheReceiver(component) || ResourceTick(component) > revision) return false;
 			resources.push_back(component);
 			return true;
 		});
@@ -596,6 +613,9 @@ namespace engine::replication {
 				}))
 				return ApplyStatus::Malformed;
 		}
+
+		// Before anything is destroyed for a message that is refused whole.
+		if (!store.CanCreateAt(structure.Created)) return ApplyStatus::Malformed;
 
 		// A replacement can reuse the index of a destroyed child in this message.
 		// Unlink the old generation before adopting the new directory entry.
