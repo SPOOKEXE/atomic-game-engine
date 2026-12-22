@@ -3,6 +3,7 @@
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/Capabilities.hpp>
 #include <engine/testing/Suite.hpp>
@@ -79,6 +80,52 @@ TEST_CASE("a command-line pipeline selects a parsed demo profile", "[client][pip
 	CHECK(
 		client::InstallRenderingProfiles(profiles, renderer, 2, selected) ==
 		Name("Command Line Render Pipeline#2")
+	);
+}
+
+TEST_CASE(
+	"a command-line set brings a frame and the subgraph two of its effects share", "[client][pipeline]"
+) {
+	const std::filesystem::path path =
+		engine::core::Paths::Base().parent_path() / "assets/examples/pipelines/RenderGraphStation.pipeline";
+	const Name frame(client::COMMAND_LINE_RENDER_PIPELINE);
+	const Name halo("station.halo");
+	PipelineSet profiles;
+	REQUIRE(profiles.Set(Name("before"), engine::graph::DefaultPbrDocument()));
+	Name selected;
+	std::string error;
+
+	REQUIRE(client::LoadRenderPipelineFile(path, profiles, selected, error));
+	CHECK(selected == frame);
+	CHECK(profiles.Count() == 3);
+	CHECK(profiles.Find(Name("before")) != nullptr);
+	CHECK(profiles.Find(Name("main")) == nullptr);
+	REQUIRE(profiles.Find(frame) != nullptr);
+	REQUIRE(profiles.Find(halo) != nullptr);
+
+	std::vector<Name> halos;
+	for (const engine::graph::SubgraphInstance &instance :
+		 engine::graph::InstancesIn(profiles, frame, *profiles.Find(frame)))
+		if (instance.Graph == halo) halos.push_back(instance.Path);
+	CHECK(halos == std::vector<Name>{Name("near-halo"), Name("far-halo")});
+	Renderer renderer;
+	CHECK(client::InstallRenderingProfiles(profiles, renderer, 2, selected).IsValid());
+
+	// A refused set leaves what the caller had.
+	const auto refuses = [&](std::string_view text, std::string_view reason) {
+		const TemporaryPipelineFile file(text);
+		selected = Name("previous");
+		CHECK_FALSE(client::LoadRenderPipelineFile(file.Path, profiles, selected, error));
+		INFO(error);
+		CHECK(error.find(reason) != std::string::npos);
+		CHECK(selected == Name("previous"));
+		CHECK(profiles.Count() == 3);
+	};
+	refuses("renderpipelines 4\n", "no frame");
+	refuses("renderpipelines 4\npipeline \"a\"\npipeline \"b\"\n", "several frames");
+	refuses(
+		"renderpipelines 4\npipeline \"main\"\nnode \"x\" \"composite\" view\nset \"graph\" \"gone\"\n",
+		"gone"
 	);
 }
 
