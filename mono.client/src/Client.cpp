@@ -1753,12 +1753,14 @@ namespace client {
 			decoded = std::make_shared<const engine::audio::SampleBuffer>(*samples);
 		}
 
-		// Opened whether or not a sound was asked for: a world's own scripts
-		// will want one, and a device that is only opened when a flag is passed
-		// is a device nothing exercises.
-		Sound = Settings.DataFactory
-					? std::unique_ptr<engine::audio::Device>(engine::audio::OpenNullDevice({}))
-					: engine::audio::OpenDevice({});
+		// A window opens one whether or not a sound was asked for: a world's own
+		// scripts will want it. Nobody listens to a headless run, and SDL waits
+		// without a limit for a sound server that does not answer, so only
+		// `--sound` opens one there.
+		if (Settings.DataFactory)
+			Sound = engine::audio::OpenNullDevice({});
+		else if (!Settings.Headless || decoded)
+			Sound = engine::audio::OpenDevice({});
 		if (Sound == nullptr) {
 			// Not a failure. A CI container has no sound server and a laptop
 			// may have its output disabled; a game that refused to start
