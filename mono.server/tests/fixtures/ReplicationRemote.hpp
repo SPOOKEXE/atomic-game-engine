@@ -179,6 +179,23 @@ namespace server_replication_test {
 		bool AutomaticFreshAdmission = true;
 		bool FreshAdmissionSent = false;
 
+		// Waits until the child holds its port, so nothing dials a server that is
+		// still building its world. A connector gives QUIC three seconds and is
+		// then refused the datagram wire for good, so a dial sent early on a
+		// busy machine loses the join.
+		//
+		// @param port The port the child was told to listen on.
+		// @return False when the child exited or never listened.
+		bool WaitForListener(uint16_t port) {
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+			while (Child.Poll().Alive() && std::chrono::steady_clock::now() < deadline) {
+				// A port that can no longer be bound here is one the child has.
+				if (MakeUdpTransport(port) == nullptr) return Child.Poll().Alive();
+				std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			}
+			return false;
+		}
+
 		// @param entities How many Parts the default scene builds.
 		// @param game     A scene to host instead, or empty for the default Luau scene.
 		// @param extra    Further arguments for the child, for a case that is
@@ -218,11 +235,9 @@ namespace server_replication_test {
 					continue;
 				}
 
-				// The child may still exit immediately - the port went to
-				// somebody else between the probe and the bind - so give it a
-				// moment and check before committing to it.
-				std::this_thread::sleep_for(std::chrono::milliseconds(200));
-				if (!Child.Poll().Alive()) {
+				// The child may still exit - the port went to somebody else
+				// between the probe and the bind - so another port is tried.
+				if (!WaitForListener(port)) {
 					Child = Process{};
 					continue;
 				}
