@@ -4,12 +4,15 @@
 //
 // A chunk is placed in two parts. Its woody plants decide where trunks stand,
 // which bodies collide with, so they are published at a tick fixed when the work
-// was started. Its ground cover, the merged tiles of it and the meshes of grown
-// trees are only looked at, and come when a worker has finished them.
+// was started. Its ground cover and the meshes of grown individuals are only
+// looked at, and come when a worker has finished them.
+//
+// What is drawn of `REGION_CHUNKS` by `REGION_CHUNKS` chunks is one foliage field.
+// That bounds what a field holds, and a chunk that changes replaces its own
+// region's batches and no others.
 
-#include "ChunkMesh.hpp"
 #include "PaintWatch.hpp"
-#include "PlantCache.hpp"
+#include "PlantGeometry.hpp"
 #include "Publisher.hpp"
 #include "Sites.hpp"
 
@@ -35,32 +38,39 @@ namespace engine::vegetation {
 		auto operator<=>(const ChunkKey &) const = default;
 	};
 
+	// Chunks on a side of a region. Small enough that every individual of a full
+	// layer has room for a batch in each chunk: `MAXIMUM_LAYER_SPECIES` times
+	// `PLANT_VARIANTS` times four is under `scene::MAX_FOLIAGE_BATCHES`.
+	inline constexpr int64_t REGION_CHUNKS = 2;
+	static_assert(
+		MAXIMUM_LAYER_SPECIES * PLANT_VARIANTS * REGION_CHUNKS * REGION_CHUNKS < scene::MAX_FOLIAGE_BATCHES
+	);
+
 	// Everything that decides where a layer's plants stand. A layer edited while
 	// chunks are in work gets a new one; the old lives until its plants go.
 	struct Generation {
 		uint64_t Signature = 0;
 		PlacementSettings Settings;
-		std::shared_ptr<const PlantCache> Cache;
+		std::vector<SpeciesRecipe> Species;
 		// The sites the woody strata need, and those that all three do.
 		std::array<StratumDemand, STRATUM_COUNT> WoodyDemands;
 		std::array<StratumDemand, STRATUM_COUNT> Demands;
 		// The generated ground, when the layer names no mask.
 		std::optional<scene::Terrain> Ground;
-		// Names the individual of each tree and shrub by what it is grown from:
+		// Names each individual by what it is grown from, at
 		// `species * PLANT_VARIANTS + variant`. Two generations share those that
 		// did not change.
 		std::vector<uint64_t> Individuals;
-
-		uint64_t IndividualOf(const PlantInstance &plant) const {
-			return Individuals[size_t{plant.Species} * PLANT_VARIANTS + plant.Variant];
-		}
 	};
 
-	// The plants of one part of a chunk.
-	using Plants = std::shared_ptr<const std::vector<PlantInstance>>;
-
 	struct PlacedPlants {
-		std::vector<PlantInstance> Plants;
+		// The woody plants, whose trunks are read from it. Cover is only counted.
+		std::vector<PlantInstance> Woody;
+		size_t Count = 0;
+		// What is drawn. Empty on a server.
+		std::vector<PackedPlants> Packed;
+		// Mean height of the roots.
+		float Height = 0.0f;
 		uint64_t Sites = 0;
 		double Milliseconds = 0.0;
 	};
@@ -70,21 +80,17 @@ namespace engine::vegetation {
 		bool Cover = false;
 		parallel::Arrival<PlacedPlants> Result;
 	};
-	struct MeshedTile {
-		FittedMesh Mesh;
+	struct GrownIndividual {
+		FoliageMeshes Meshes;
 		double Milliseconds = 0.0;
-	};
-	struct TileJob {
-		ChunkKey Key;
-		size_t Tile = 0;
-		uint8_t Level = 0;
-		// What it was merged from. A chunk placed again since drops it.
-		Plants From;
-		parallel::Arrival<MeshedTile> Result;
 	};
 	struct IndividualJob {
 		uint64_t Key = 0;
-		parallel::Arrival<std::array<FittedMesh, PLANT_LEVELS>> Result;
+		// What its distances are worked out from.
+		uint8_t Variant = 0;
+		Stratum Layer = Stratum::Ground;
+		float Largest = 1.0f;
+		parallel::Arrival<GrownIndividual> Result;
 	};
 
 	// What one tick started. Its scope is last, so it ends its tasks before
@@ -92,14 +98,13 @@ namespace engine::vegetation {
 	struct Batch {
 		uint64_t Due = 0;
 		std::vector<PlaceJob> Places;
-		std::vector<TileJob> Tiles;
 		std::vector<IndividualJob> Individuals;
 		parallel::TaskScope Scope{
 			"vegetation", parallel::TaskLane::Background, core::ProfileCategory::Terrain
 		};
 
 		bool Empty() const {
-			return Places.empty() && Tiles.empty() && Individuals.empty();
+			return Places.empty() && Individuals.empty();
 		}
 	};
 	using Batches = std::vector<std::unique_ptr<Batch>>;
@@ -118,7 +123,7 @@ namespace engine::vegetation {
 		// @param species Counts edits of any species in the world.
 		void Step(
 			ecs::Store &store,
-			MeshPool &pool,
+			FieldPool &pool,
 			VegetationRole role,
 			const VegetationBudget &budget,
 			std::span<const core::Vector3> viewers,
@@ -127,7 +132,7 @@ namespace engine::vegetation {
 		);
 
 		// Takes down everything that stands. The caller drops the stream after.
-		void Clear(ecs::Store &store, MeshPool &pool);
+		void Clear(ecs::Store &store, FieldPool &pool);
 
 		// Batches still running after `Clear` or `Shift`. Destroying one waits for
 		// its tasks, so the streamer keeps them until they end.
@@ -142,8 +147,6 @@ namespace engine::vegetation {
 		VegetationStats Stats() const;
 
 	  private:
-		static constexpr uint8_t NO_LEVEL = 255;
-
 		// A mean that needs no history.
 		struct Meter {
 			double Last = 0.0;
@@ -162,49 +165,42 @@ namespace engine::vegetation {
 
 		struct Individual {
 			IndividualMesh Mesh;
-			// How many plants draw it.
+			DrawDistances Distances;
+			uint8_t Variant = 0;
+			Stratum Layer = Stratum::Ground;
+			float Largest = 1.0f;
+			// How many standing batches name it.
 			size_t Uses = 0;
-			bool Ready = false;
 		};
-		struct StandingTree {
-			ecs::Entity Part;
+		struct StandingBatch {
 			uint64_t Individual = 0;
-		};
-		struct Tile {
-			ecs::Entity Mesh;
-			ecs::Entity Part;
-			uint8_t Level = NO_LEVEL;
-			bool Stale = false;
-			bool Working = false;
-			size_t Triangles = 0;
-			size_t Bytes = 0;
+			scene::FoliageBatch Plants;
 		};
 
 		// The woody plants or the ground cover of a chunk.
 		struct Planting {
 			// What was placed last, and by which rules.
-			Plants Placed;
 			std::shared_ptr<const Generation> From;
+			std::vector<PlantInstance> Woody;
+			std::vector<PackedPlants> Packed;
+			size_t Count = 0;
 			uint64_t Sites = 0;
+			bool Placed = false;
 			// The paint may have changed since.
 			bool Recheck = false;
 			bool Working = false;
-
-			size_t Count() const {
-				return Placed == nullptr ? 0 : Placed->size();
-			}
+			// Whether `Standing` is `Packed` less what was cleared.
+			bool Dressed = true;
+			// What its region's field holds of it.
+			std::vector<StandingBatch> Standing;
 		};
 		struct Chunk {
 			Planting Woody;
 			Planting Cover;
-			// Whether the parts stand for the woody plants less what was cleared:
-			// the trees to look at, and the trunks to run into.
-			bool Dressed = true;
+			// Whether the trunks are those of the woody plants less what was cleared.
 			bool Rooted = true;
-			std::map<uint64_t, StandingTree> Trees;
 			std::vector<ecs::Entity> Trunks;
 			bool Solid = false;
-			std::array<Tile, CHUNK_TILES> Tiles;
 			// Mean height of what stands on it.
 			float Height = 0.0f;
 			bool HasHeight = false;
@@ -214,6 +210,16 @@ namespace engine::vegetation {
 			float Across = 0.0f;
 			float Distance = 0.0f;
 		};
+		struct Region {
+			ecs::Entity Field;
+			// Whether the field holds what its chunks stand.
+			bool Stale = false;
+			// Plants a limit kept out of the picture.
+			size_t Undrawn = 0;
+			size_t Batches = 0;
+			// Whether the world had no field left for it.
+			bool Refused = false;
+		};
 
 		float Reach(VegetationRole role) const;
 		void Refit(ecs::Store &store, VegetationRole role, const VegetationLayer &wanted, uint64_t species);
@@ -221,41 +227,38 @@ namespace engine::vegetation {
 		void WatchPaint(ecs::Store &store);
 		void WatchClearings(ecs::Store &store);
 		void MarkCleared(const VegetationClearing &clearing);
-		void Survey(
-			ecs::Store &store, MeshPool &pool, VegetationRole role, std::span<const core::Vector3> viewers
-		);
+		void Survey(ecs::Store &store, VegetationRole role, std::span<const core::Vector3> viewers);
 
 		bool CoverWanted(const Chunk &chunk, VegetationRole role) const;
 		bool SolidWanted(const Chunk &chunk) const;
 		bool AnySolid(const Batch &batch) const;
 
-		void Work(ecs::Store &store, MeshPool &pool, VegetationRole role, const VegetationBudget &budget);
-		void StartPlacing(ecs::Store &store, ChunkKey key, Chunk &chunk, Batch *woody, Batch *cover);
-		bool Dress(ecs::Store &store, Batch &batch, Chunk &chunk, size_t &individuals);
+		void Work(ecs::Store &store, FieldPool &pool, VegetationRole role, const VegetationBudget &budget);
+		void StartPlacing(
+			ecs::Store &store, ChunkKey key, Chunk &chunk, VegetationRole role, Batch *woody, Batch *cover
+		);
+		bool Dress(Batch &batch, ChunkKey key, Planting &planting, size_t &individuals);
 		void Root(ecs::Store &store, Chunk &chunk, bool solid);
-		bool WorkTiles(Batch &batch, ChunkKey key, Chunk &chunk, size_t &budget);
+		void FillRegions(ecs::Store &store, FieldPool &pool, size_t room);
+		void FillRegion(ecs::Store &store, FieldPool &pool, size_t room, ChunkKey key, Region &region);
 
-		void Publish(ecs::Store &store, MeshPool &pool);
-		void PublishBatch(ecs::Store &store, MeshPool &pool, Batch &batch);
+		void Publish(ecs::Store &store, FieldPool &pool);
+		void PublishBatch(ecs::Store &store, FieldPool &pool, Batch &batch);
 		void PublishPlaced(PlaceJob &job);
-		void PublishMeshed(ecs::Store &store, MeshPool &pool, TileJob &job);
+		void PublishGrown(ecs::Store &store, FieldPool &pool, IndividualJob &job);
 
-		void FellTrees(ecs::Store &store, Chunk &chunk);
-		void DropTile(ecs::Store &store, MeshPool &pool, Tile &tile);
-		void DropCover(ecs::Store &store, MeshPool &pool, Chunk &chunk);
-		void Undress(ecs::Store &store, MeshPool &pool, Chunk &chunk);
-		void DropUnused(ecs::Store &store, MeshPool &pool);
+		void Fell(ChunkKey key, Planting &planting);
+		void Uproot(ecs::Store &store, Chunk &chunk);
+		void DropUnused(ecs::Store &store, FieldPool &pool);
 
 		ecs::Entity Layer;
 		VegetationLayer Settings;
 		VegetationClearings Clearings;
 		uint64_t Species = 0;
 		uint64_t GroundSignature = 0;
-		uint64_t Grown = 0;
 		std::shared_ptr<const Generation> Now;
 		// The generation individuals were last pruned for.
 		std::shared_ptr<const Generation> Pruned;
-		ecs::Entity Material;
 		PaintWatch Paint;
 
 		std::map<ChunkKey, Chunk> Chunks;
@@ -264,6 +267,11 @@ namespace engine::vegetation {
 		std::vector<core::Vector3> Seen;
 		std::map<uint64_t, Individual> Individuals;
 		std::set<uint64_t> Growing;
+		// By `RegionOf` a chunk.
+		std::map<ChunkKey, Region> Regions;
+		bool RegionsStale = false;
+		// Whether some region found no field left.
+		bool Short = false;
 		// Woody placements, by the tick they are due, and everything else.
 		Batches Timed;
 		Batches Loose;
@@ -280,6 +288,6 @@ namespace engine::vegetation {
 		// Whether nothing waited after the last pass.
 		bool Settled = false;
 		Meter Placing;
-		Meter Meshing;
+		Meter Raising;
 	};
 }

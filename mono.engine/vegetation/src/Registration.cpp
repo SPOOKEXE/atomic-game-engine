@@ -10,8 +10,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
-#include <engine/scene/lod/LevelOfDetail.hpp>
-#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/vegetation/Layer.hpp>
 #include <engine/vegetation/Streaming.hpp>
 #include <engine/world/WorldOrigin.hpp>
@@ -244,7 +243,8 @@ namespace engine::vegetation {
 			{"LapseRate", "Degrees Celsius lost for each 100 metres climbed."},
 			{"WaterLevel", "Height of the water, which wets the ground just above it, in metres."},
 			{"Season", "Time of year: 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter."},
-			{"Wind", "How hard the wind moves the plants; 1 is a breeze and 0 is still."},
+			{"Wind",
+			 "How far the world's wind moves the plants; 1 is what a species is made for and 0 is still."},
 			{"LushColor", "Ground cover colour where it is mild and wet."},
 			{"DryColor", "Ground cover colour where it is hot or dry."},
 			{"MossColor", "Ground cover colour in damp shade."},
@@ -298,7 +298,7 @@ namespace engine::vegetation {
 			Classes::ClampedProperty<&VegetationLayer::LapseRate, 0.0f, 100.0f>(layer, "LapseRate");
 			Classes::ClampedProperty<&VegetationLayer::WaterLevel, -10000.0f, 10000.0f>(layer, "WaterLevel");
 			Classes::ClampedProperty<&VegetationLayer::Season, 0.0f, 1.0f>(layer, "Season");
-			Classes::ClampedProperty<&VegetationLayer::Wind, 0.0f, 10.0f>(layer, "Wind");
+			Classes::ClampedProperty<&VegetationLayer::Wind, 0.0f, 4.0f>(layer, "Wind");
 			Classes::Property<&VegetationLayer::LushColour>(layer, "LushColor");
 			Classes::Property<&VegetationLayer::DryColour>(layer, "DryColor");
 			Classes::Property<&VegetationLayer::MossColour>(layer, "MossColor");
@@ -342,26 +342,10 @@ namespace engine::vegetation {
 					Classes::SetStudioVisible(made, false);
 					Classes::SetRuntimeLocal(made, true);
 				};
-			const ClassId meshPart = Classes::Find(core::Name("MeshPart"));
 			const ecs::ComponentId row = Components::Of<VegetationRow>();
-			local(
-				"VegetationMesh",
-				instance,
-				std::array{
-					Components::Of<scene::EditableMesh>(), Components::Of<scene::EditableMeshFit>(), row
-				}
-			);
-			local("VegetationMaterial", instance, std::array{Components::Of<scene::MaterialRef>(), row});
-			local(
-				"VegetationPlant",
-				meshPart,
-				std::array{
-					Components::Of<scene::LODCustom>(),
-					Components::Of<scene::LODHider>(),
-					Components::Of<scene::MaterialBinding>(),
-					row
-				}
-			);
+			local("VegetationMesh", instance, std::array{Components::Of<scene::EditableMesh>(), row});
+			local("VegetationKind", scene::FoliageSpeciesClass(), std::array{row});
+			local("VegetationField", scene::FoliageFieldClass(), std::array{row});
 			local(
 				"VegetationTrunk",
 				Classes::Find(core::Name("Part")),

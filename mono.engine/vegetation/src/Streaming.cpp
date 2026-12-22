@@ -138,7 +138,7 @@ namespace engine::vegetation {
 			layer.TakeBatches(Ending);
 		}
 
-		MeshPool Pool;
+		FieldPool Pool;
 		std::vector<Vector3> Viewers;
 		std::map<ecs::Entity, std::unique_ptr<LayerStream>, ByIdentity> Layers;
 		// Cancelled work that has not stopped yet.

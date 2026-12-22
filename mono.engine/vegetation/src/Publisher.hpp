@@ -3,20 +3,24 @@
 // How grown plants reach the renderer. Everything that knows it is in
 // `Publisher.cpp`; streaming only says what should stand where.
 //
-// An individual is four `VegetationMesh` instances. A plant is one
-// `VegetationPlant` part that names the first and carries the other three as its
-// authored levels, so the renderer chooses between them for each view and draws
-// every plant of an individual in one batch. A tile of ground cover is one part
-// with one mesh.
+// A region of chunks is one `FoliageField` with a batch for each individual that
+// grows there, and an individual is one `FoliageSpecies` naming its four meshes.
+// Both are made here and belong to this machine: what replicates is the layer's
+// recipe, so nothing in a field is ever saved or sent. The fields hold batches
+// rather than naming a generator, because a generator runs on the owner's thread
+// and placing plants does not.
 
-#include "ChunkMesh.hpp"
+#include "PlantGeometry.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
-#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/vegetation/Layer.hpp>
 
 #include <array>
+#include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -29,73 +33,82 @@ namespace engine::vegetation {
 	// A registered class by its name.
 	ecs::ClassId ClassOf(std::string_view name);
 
-	// Mesh instances nothing draws. The renderer keeps a mesh for as long as its
-	// world, whether or not its instance is alive, so they are emptied and used
-	// again rather than destroyed.
-	struct MeshPool {
-		std::vector<ecs::Entity> Free;
+	// What one world's layers share.
+	struct FieldPool {
+		// Mesh and species instances nothing uses. The renderer keeps a mesh for as
+		// long as its world, whether or not its instance is alive, and a name is
+		// never forgotten, so both are used again rather than destroyed.
+		std::vector<ecs::Entity> Meshes;
+		std::vector<ecs::Entity> Kinds;
+		// Species ever made here, which names the next one.
+		uint64_t Named = 0;
+		// Fields standing now.
+		size_t Fields = 0;
 	};
 
 	// One grown individual in the world.
 	struct IndividualMesh {
 		std::array<ecs::Entity, PLANT_LEVELS> Meshes{};
-		std::array<core::Name, PLANT_LEVELS> Names;
-		std::array<float, PLANT_LEVELS> Triangles{};
-		// The box every level is fitted by.
-		core::Vector3 Centre;
-		core::Vector3 HalfExtent;
+		ecs::Entity Kind;
+		// What a batch calls it.
+		core::Name Name;
+		std::array<uint32_t, PLANT_LEVELS> Triangles{};
 		size_t Bytes = 0;
+		float Size = 0.0f;
 	};
 
-	// Puts geometry into a pooled mesh instance.
-	//
-	// @return Null when the world made no instance or refused the geometry.
-	ecs::Entity TakeMesh(ecs::Store &store, MeshPool &pool, ecs::Entity layer, FittedMesh mesh);
-	// Replaces the geometry of a mesh `TakeMesh` returned.
-	bool RefillMesh(ecs::Store &store, ecs::Entity holder, FittedMesh mesh);
-	void ReleaseMesh(ecs::Store &store, MeshPool &pool, ecs::Entity &holder);
-
+	// @return False, leaving nothing behind, when the world made no instance or
+	//         refused the geometry.
 	bool PublishIndividual(
-		ecs::Store &store,
-		MeshPool &pool,
-		ecs::Entity layer,
-		std::array<FittedMesh, PLANT_LEVELS> meshes,
-		IndividualMesh &out
+		ecs::Store &store, FieldPool &pool, ecs::Entity layer, FoliageMeshes meshes, IndividualMesh &out
 	);
-	void ReleaseIndividual(ecs::Store &store, MeshPool &pool, IndividualMesh &individual);
+	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual);
 
-	// What a `Material` holds to draw plants in a wind, and the part colour that
-	// leaves them as they were grown.
-	scene::MaterialRef LookOfPlants(float wind);
-	core::Color3 NeutralTint();
+	// Metres at which levels one to three take over and where a plant ends, for
+	// one of scale one.
+	struct DrawDistances {
+		std::array<float, PLANT_LEVELS - 1> Levels{};
+		float End = 0.0f;
+	};
+	// @param largest The scale of the largest plant there can be of it.
+	DrawDistances
+	DistancesOf(const VegetationLayer &layer, Stratum stratum, uint8_t variant, float size, float largest);
+	void
+	PublishDistances(ecs::Store &store, const IndividualMesh &individual, const DrawDistances &distances);
 
-	// The material every plant of a layer shares, made when `material` is null.
-	void PublishMaterial(ecs::Store &store, ecs::Entity layer, float wind, ecs::Entity &material);
-
-	// Stands a tree or shrub, or changes the one `part` already is.
+	// Appends one individual's plants, cut where a batch is full. Those within one
+	// of `cleared`, in the field's frame, are left out.
 	//
-	// @param distance Past it the plant is not drawn.
-	void PublishPlant(
-		ecs::Store &store,
-		ecs::Entity layer,
-		ecs::Entity material,
-		const PlantInstance &plant,
-		const IndividualMesh &individual,
-		float distance,
-		ecs::Entity &part
+	// @param wind A layer's `Wind`.
+	void AppendBatches(
+		core::Name individual,
+		std::span<const scene::FoliageInstance> plants,
+		std::span<const VegetationClearing> cleared,
+		float wind,
+		std::vector<scene::FoliageBatch> &out
 	);
 
-	// Draws a merged tile, or changes the one `part` already is.
-	void PublishTile(
+	// Drops batches off the end until a field may hold the rest.
+	//
+	// @return How many plants went.
+	size_t FitField(std::vector<scene::FoliageBatch> &batches);
+
+	// Stands a region's field, changes the one `field` is, or takes it down when
+	// `batches` is empty.
+	//
+	// @param frame Where it stands, unturned.
+	// @param room  The most fields the world's layers may have between them.
+	// @return False when there was no room for it.
+	bool PublishField(
 		ecs::Store &store,
+		FieldPool &pool,
 		ecs::Entity layer,
-		ecs::Entity material,
-		ecs::Entity mesh,
-		const core::Vector3 &centre,
-		const core::Vector3 &halfExtent,
-		float distance,
-		ecs::Entity &part
+		const core::Vector3 &frame,
+		std::vector<scene::FoliageBatch> batches,
+		size_t room,
+		ecs::Entity &field
 	);
+	void ReleaseField(ecs::Store &store, FieldPool &pool, ecs::Entity &field);
 
 	// Stands the collider of a plant's stem.
 	ecs::Entity

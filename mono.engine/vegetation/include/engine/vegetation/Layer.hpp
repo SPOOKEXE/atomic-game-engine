@@ -65,7 +65,7 @@ namespace engine::vegetation {
 
 		// 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter.
 		float Season = 0.25f;
-		// How hard the wind moves it. 1 is a breeze.
+		// How far the world's wind moves it. 1 is what a species is made for.
 		float Wind = 1.0f;
 
 		// The ground cover's colours at the corners of the climate.

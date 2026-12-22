@@ -7,7 +7,8 @@ stands where.
 
 - It may link `core`, `ecs`, `parallel`, `scene` and `world`. Not `render`,
   `script`, `replication` or `physics`. How a leaf is lit and which level is drawn
-  belong to the renderer and the authored `engine.Vegetation` shader.
+  belong to the renderer and, for a plant made with `MakePlant`, the authored
+  `engine.Vegetation` shader.
 - A saved or replicated world holds recipes and never plants. Each machine grows
   its own from them.
 
@@ -46,6 +47,11 @@ stands where.
 - What streaming makes is of a runtime-local class and carries `VegetationRow`. A
   trunk also carries `scene.HostDerived`, which is what lets an authority collide
   with it.
+- What is drawn is `scene::FoliageField`s that hold batches and name no generator,
+  because a generator runs on the owner's thread. A field belongs to one machine:
+  never put a plant in a field that saves or replicates.
+- A region's field stays inside every limit of `FoliageField.hpp`, and a plant left
+  out is counted in `VegetationStats::Undrawn`.
 - `Publisher.cpp` is the only file that knows how a plant reaches the renderer.
 - A paint edit dirties the chunks its tiles touch and no others. `PaintWatch.cpp`
   finds them by comparing tiles with the copy it kept.

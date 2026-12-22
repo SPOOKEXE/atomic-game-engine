@@ -1,4 +1,4 @@
-#include "ChunkMesh.hpp"
+#include "PlantGeometry.hpp"
 #include "Publisher.hpp"
 #include "Seeds.hpp"
 
@@ -17,6 +17,17 @@
 namespace engine::vegetation {
 
 	namespace {
+		// What a `Material` holds to draw plants in a wind, and the part colour that
+		// leaves them as they were grown.
+		scene::MaterialRef LookOfPlants(float wind) {
+			scene::MaterialRef look;
+			look.Shader = core::Name(PLANT_SHADER);
+			look.Parameters[0] = wind;
+			look.ParameterMask = 1;
+			return look;
+		}
+		constexpr core::Color3 NEUTRAL_TINT{PLANT_TINT, PLANT_TINT, PLANT_TINT};
+
 		GrowthRequest RequestOf(const SpeciesRecipe &recipe, const PlantOptions &options) {
 			return {
 				.Seed = options.Seed,
@@ -96,7 +107,7 @@ namespace engine::vegetation {
 				levels.Ratios[level - 1] = share;
 			} else if (scene::Visual *visual = store.GetMutable<scene::Visual>(part)) {
 				visual->Mesh = content;
-				visual->Tint = NeutralTint();
+				visual->Tint = NEUTRAL_TINT;
 			}
 		}
 		store.Set(part, levels);

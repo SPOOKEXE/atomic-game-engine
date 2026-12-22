@@ -1,0 +1,181 @@
+#include "PlantGeometry.hpp"
+
+#include "PlantBuilder.hpp"
+#include "Seeds.hpp"
+
+#include <engine/core/Profiling.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+namespace engine::vegetation {
+
+	namespace {
+		using core::Color3;
+		using core::Vector3;
+
+		// A box thinner than this on an axis breaks a mesh fit.
+		constexpr float THINNEST = 0.01f;
+		// Metres the tip of a fully flexible plant moves for each metre of height,
+		// in the wind its shader calls one.
+		constexpr float SWAY = 0.075f;
+		constexpr float FLUTTER = 0.022f;
+		// Grass bends further than a crown for its height, and shakes less.
+		constexpr float GROUND_SWAY = 2.2f;
+		constexpr float GROUND_FLUTTER = 0.5f;
+		// How much wider coarser ground cover is. Some individuals of a species are
+		// not drawn that far out, and the rest cover for them.
+		constexpr std::array<float, PLANT_LEVELS> GROUND_WIDEN{1.0f, 1.0f, 1.2f, 1.5f};
+
+		// How the wind moves one individual, and how its geometry is changed on the
+		// way.
+		struct Styling {
+			float Sway = 0.0f;
+			float Flutter = 0.0f;
+			float Banding = 0.0f;
+			float LeafGain = 1.0f;
+			float Widen = 1.0f;
+		};
+
+		Styling StyleOf(const SpeciesRecipe &recipe) {
+			return {
+				.Sway = recipe.Flexibility * recipe.Height * SWAY,
+				.Flutter = std::min(recipe.LeafLength, 0.6f) * FLUTTER * 4.0f,
+				.Banding = recipe.BarkBanding,
+			};
+		}
+
+		struct Box {
+			Vector3 Low{1e9f, 1e9f, 1e9f};
+			Vector3 High{-1e9f, -1e9f, -1e9f};
+		};
+
+		scene::EditableMeshGeometry GeometryOf(const PlantMesh &mesh, const Styling &style, Box &box) {
+			scene::EditableMeshGeometry out;
+			const size_t vertices = mesh.Vertices.size();
+			out.Positions.reserve(vertices);
+			out.Normals.reserve(vertices);
+			out.UVs.reserve(vertices);
+			out.Attributes[0].reserve(vertices);
+			out.Attributes[1].reserve(vertices);
+			for (const PlantVertex &vertex : mesh.Vertices) {
+				const Vector3 at{
+					vertex.Position.X * style.Widen, vertex.Position.Y, vertex.Position.Z * style.Widen
+				};
+				const bool wood = vertex.Tissue == PlantTissue::Wood;
+				const float gain = vertex.Tissue == PlantTissue::Leaf ? style.LeafGain : 1.0f;
+				out.Positions.push_back(at);
+				out.Normals.push_back(vertex.Normal);
+				out.UVs.push_back(vertex.UV);
+				out.Attributes[0].push_back(
+					{vertex.Colour.R * gain, vertex.Colour.G * gain, vertex.Colour.B * gain, vertex.Occlusion}
+				);
+				out.Attributes[1].push_back(
+					{vertex.Sway * style.Sway,
+					 vertex.Flutter * style.Flutter,
+					 vertex.Phase,
+					 wood ? style.Banding * 0.9f : static_cast<float>(vertex.Tissue)}
+				);
+				box.Low = box.Low.Min(at);
+				box.High = box.High.Max(at);
+			}
+			out.Indices = mesh.Indices;
+			out.Colours.assign(vertices, Color3{1.0f, 1.0f, 1.0f});
+			out.Alphas.assign(vertices, 0.0f);
+			return out;
+		}
+	}
+
+	core::CFrame FrameOf(const PlantInstance &plant) {
+		const Vector3 up = plant.Up;
+		// A direction square to `up`, turned about it.
+		const Vector3 level = (Vector3{1.0f, 0.0f, 0.0f} - up * up.X).Unit();
+		const Vector3 right = Turn(level, up, plant.Turn * 2.0f * PI);
+		return core::CFrame::FromMatrix(plant.Position, right, up);
+	}
+
+	std::array<FittedMesh, PLANT_LEVELS> MeshesOfPlant(const SpeciesRecipe &recipe, const Plant &plant) {
+		ENGINE_PROFILE("vegetation.mesh-plant");
+		const Styling style = StyleOf(recipe);
+		std::array<scene::EditableMeshGeometry, PLANT_LEVELS> geometry;
+		Box box;
+		for (size_t level = 0; level < PLANT_LEVELS; ++level)
+			geometry[level] = GeometryOf(plant.Levels[level], style, box);
+		std::array<FittedMesh, PLANT_LEVELS> out;
+		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+			if (!geometry[level].Positions.empty()) {
+				out[level].Centre = (box.Low + box.High) * 0.5f;
+				out[level].HalfExtent = ((box.High - box.Low) * 0.5f).Max({THINNEST, THINNEST, THINNEST});
+				for (Vector3 &position : geometry[level].Positions)
+					position = position - out[level].Centre;
+			}
+			out[level].Prepared = scene::PrepareEditableMesh(std::move(geometry[level]));
+		}
+		return out;
+	}
+
+	FoliageMeshes FoliageMeshesOf(const SpeciesRecipe &recipe, const Plant &plant) {
+		ENGINE_PROFILE("vegetation.mesh-foliage");
+		const bool ground = recipe.Layer == Stratum::Ground;
+		Styling style = StyleOf(recipe);
+		style.LeafGain = TINT_ROOM;
+		if (ground) {
+			style.Sway *= GROUND_SWAY;
+			style.Flutter = FLUTTER * recipe.Flexibility * GROUND_FLUTTER;
+		}
+		style.Sway *= WIND_ROOM;
+		style.Flutter *= WIND_ROOM;
+		FoliageMeshes out;
+		out.Lean = style.Sway;
+		out.Shake = style.Flutter;
+		out.Ground = ground;
+		Box box;
+		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+			style.Widen = ground ? GROUND_WIDEN[level] : 1.0f;
+			scene::EditableMeshGeometry geometry = GeometryOf(plant.Levels[level], style, box);
+			out.Triangles[level] = static_cast<uint32_t>(geometry.Indices.size() / 3);
+			out.Bytes += BytesOf(geometry);
+			out.Levels[level] = scene::PrepareEditableMesh(std::move(geometry));
+		}
+		const Vector3 side = box.High - box.Low;
+		out.Size = std::max({side.X, side.Y, side.Z, 0.0f});
+		return out;
+	}
+
+	std::vector<PackedPlants> PackPlants(std::span<const PlantInstance> plants, const Vector3 &frame) {
+		ENGINE_PROFILE("vegetation.pack");
+		std::map<uint16_t, std::vector<scene::FoliageInstance>> groups;
+		for (const PlantInstance &plant : plants) {
+			core::CFrame stands = FrameOf(plant);
+			stands.Position = stands.Position - frame;
+			const Color3 tint{plant.Tint.R / TINT_ROOM, plant.Tint.G / TINT_ROOM, plant.Tint.B / TINT_ROOM};
+			groups[static_cast<uint16_t>(plant.Species * PLANT_VARIANTS + plant.Variant)].push_back(
+				scene::MakeFoliageInstance(
+					stands,
+					plant.Scale,
+					tint,
+					1.0f / WIND_ROOM,
+					UnitFloat(core::math::noise::Mix(plant.Key ^ 1))
+				)
+			);
+		}
+		std::vector<PackedPlants> out;
+		out.reserve(groups.size());
+		for (auto &[slot, packed] : groups) {
+			packed.shrink_to_fit();
+			out.push_back({slot, std::move(packed)});
+		}
+		return out;
+	}
+
+	size_t BytesOf(const scene::EditableMeshGeometry &geometry) {
+		size_t bytes =
+			geometry.Positions.capacity() * sizeof(Vector3) + geometry.Normals.capacity() * sizeof(Vector3) +
+			geometry.UVs.capacity() * sizeof(core::Vector2) + geometry.Colours.capacity() * sizeof(Color3) +
+			geometry.Alphas.capacity() * sizeof(float) + geometry.Indices.capacity() * sizeof(uint32_t);
+		for (const auto &channel : geometry.Attributes)
+			bytes += channel.capacity() * sizeof(scene::EditableAttribute);
+		return bytes;
+	}
+}

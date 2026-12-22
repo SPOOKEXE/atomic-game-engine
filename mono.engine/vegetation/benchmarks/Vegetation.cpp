@@ -1,7 +1,7 @@
-// What a plant, a chunk and a tile cost, without graphics.
+// What a plant and a chunk cost, without graphics.
 
-#include "../src/ChunkMesh.hpp"
-#include "../src/PlantCache.hpp"
+#include "../src/PlantGeometry.hpp"
+#include "../src/Publisher.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -99,18 +99,21 @@ BENCH("place one chunk of meadow", 8) {
 		engine::testing::Consume(Meadow().Place());
 }
 
-BENCH("merge a full-detail tile of meadow, plants already grown", 4) {
-	static const PlantCache cache(Meadow().Species, 1, 0.25f);
+BENCH("pack one chunk of meadow into batches", 8) {
 	static const std::vector<PlantInstance> plants = Meadow().Place();
-	for (size_t iteration = 0; iteration < 4; ++iteration)
-		engine::testing::Consume(MeshOfGround(cache, plants, {}, {0.0f, 0.0f}, 0, 0));
+	for (size_t iteration = 0; iteration < 8; ++iteration) {
+		std::vector<engine::scene::FoliageBatch> batches;
+		for (const PackedPlants &packed : PackPlants(plants, {}))
+			AppendBatches(engine::core::Name("bench"), packed.Plants, {}, 1.0f, batches);
+		engine::testing::Consume(batches);
+	}
 }
 
-BENCH("pack an oak's four levels for the renderer", 4) {
+BENCH("mesh an oak's four levels for the renderer", 4) {
 	static const SpeciesRecipe &oak = *FindBuiltInSpecies("Oak");
 	static const Plant plant = GrowPlant(oak, {.Seed = 1});
 	for (size_t iteration = 0; iteration < 4; ++iteration)
-		engine::testing::Consume(MeshesOfPlant(oak, plant));
+		engine::testing::Consume(FoliageMeshesOf(oak, plant));
 }
 
 // What a tick costs the owner's thread once everything stands.
@@ -138,7 +141,9 @@ BENCH("a tick of a settled layer on generated hills", 256) {
 		);
 		for (int tick = 0; tick < 20000; ++tick) {
 			store->AdvanceTick(1.0f / 60.0f);
-			StreamVegetation(*store, VegetationRole::Presented, {400, 800, 64});
+			StreamVegetation(
+				*store, VegetationRole::Presented, {.Chunks = 400, .Individuals = 64, .Plants = 1u << 24}
+			);
 			if (tick > 12 && StatsOf(*store, layer).Waiting == 0) break;
 		}
 		return store;

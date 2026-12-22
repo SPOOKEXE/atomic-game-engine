@@ -4830,10 +4830,10 @@ end
 declare extern type VegetationMesh extends Instance with
 end
 
-declare extern type VegetationMaterial extends Instance with
+declare extern type VegetationKind extends FoliageSpecies with
 end
 
-declare extern type VegetationPlant extends MeshPart with
+declare extern type VegetationField extends FoliageField with
 end
 
 declare extern type VegetationTrunk extends Part with

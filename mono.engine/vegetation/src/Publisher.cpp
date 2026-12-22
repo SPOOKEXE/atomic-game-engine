@@ -1,25 +1,34 @@
 #include "Publisher.hpp"
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
-#include <engine/scene/lod/LevelOfDetail.hpp>
-#include <engine/scene/materials/MaterialRef.hpp>
-#include <engine/vegetation/Authoring.hpp>
 #include <engine/vegetation/Streaming.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <string>
+#include <utility>
 
 namespace engine::vegetation {
 
 	namespace {
 		using core::Vector3;
 
+		// Where coarser levels take over: in sizes of a tree, and in metres for
+		// ground cover, whose blades are what one sees whatever its height.
+		constexpr std::array<float, PLANT_LEVELS - 1> WOODY_LEVELS{1.4f, 3.5f, 9.0f};
+		constexpr std::array<float, PLANT_LEVELS - 1> GROUND_LEVELS{8.0f, 20.0f, 38.0f};
+		// Ground cover thins with distance: a third of the individuals of a species
+		// end at each of these shares of `GroundDistance`, the largest last.
+		constexpr std::array<float, 3> GROUND_ENDS{0.45f, 0.72f, 1.0f};
+
 		// One triangle too small to see: what a pooled mesh holds, because the
 		// renderer draws a stand-in for a mesh with none.
-		FittedMesh Nothing() {
+		scene::PreparedEditableMesh Nothing() {
 			scene::EditableMeshGeometry geometry;
 			geometry.Positions = {{0.0f, 0.0f, 0.0f}, {1e-4f, 0.0f, 0.0f}, {0.0f, 0.0f, 1e-4f}};
 			geometry.Normals.assign(3, {0.0f, 1.0f, 0.0f});
@@ -27,27 +36,45 @@ namespace engine::vegetation {
 			geometry.Colours.assign(3, {1.0f, 1.0f, 1.0f});
 			geometry.Alphas.assign(3, 0.0f);
 			geometry.Indices = {0, 2, 1};
-			return {scene::PrepareEditableMesh(std::move(geometry)), {}, {0.01f, 0.01f, 0.01f}};
+			return scene::PrepareEditableMesh(std::move(geometry));
 		}
 
-		// A drawn part with no collider.
-		ecs::Entity MakeDrawn(ecs::Store &store, ecs::Entity layer, uint64_t key, bool shadow) {
-			scene::PartDesc desc;
-			desc.Class = ClassOf("VegetationPlant");
-			desc.Shape = scene::ShapeKind::Mesh;
-			const ecs::Entity part = scene::MakePart(store, desc);
-			if (part == ecs::NULL_ENTITY) return part;
-			// Trunks are colliders of their own; leaves stop nothing.
-			store.Remove<scene::Collider>(part);
-			store.Set(part, VegetationRow{layer, key});
-			if (scene::Visual *visual = store.GetMutable<scene::Visual>(part)) visual->CastShadow = shadow;
-			return part;
+		bool RefillMesh(ecs::Store &store, ecs::Entity holder, scene::PreparedEditableMesh mesh) {
+			const auto *held = store.Get<scene::EditableMesh>(holder);
+			if (held == nullptr) return false;
+			const scene::EditableMeshCommit done =
+				scene::CommitEditableMesh(store, holder, std::move(mesh), held->Revision);
+			return done == scene::EditableMeshCommit::Applied || done == scene::EditableMeshCommit::Unchanged;
 		}
 
-		void
-		Stand(ecs::Store &store, ecs::Entity part, const core::CFrame &frame, const Vector3 &halfExtent) {
-			store.Set(part, scene::Transform{frame});
-			store.Set(part, scene::Bounds{halfExtent});
+		// An instance from `free` that is still alive, or null.
+		ecs::Entity TakeFree(const ecs::Store &store, std::vector<ecs::Entity> &free) {
+			while (!free.empty()) {
+				const ecs::Entity taken = free.back();
+				free.pop_back();
+				if (store.Alive(taken)) return taken;
+			}
+			return ecs::NULL_ENTITY;
+		}
+
+		void ReleaseMesh(ecs::Store &store, FieldPool &pool, ecs::Entity &holder) {
+			if (holder == ecs::NULL_ENTITY) return;
+			if (store.Alive(holder)) {
+				RefillMesh(store, holder, Nothing());
+				pool.Meshes.push_back(holder);
+			}
+			holder = ecs::NULL_ENTITY;
+		}
+
+		// Puts geometry into a pooled mesh instance. Null when that failed.
+		ecs::Entity
+		TakeMesh(ecs::Store &store, FieldPool &pool, ecs::Entity layer, scene::PreparedEditableMesh mesh) {
+			ecs::Entity holder = TakeFree(store, pool.Meshes);
+			if (holder == ecs::NULL_ENTITY) holder = store.CreateInstance(ClassOf("VegetationMesh"));
+			if (holder == ecs::NULL_ENTITY) return holder;
+			store.Set(holder, VegetationRow{layer, 0});
+			if (!RefillMesh(store, holder, std::move(mesh))) ReleaseMesh(store, pool, holder);
+			return holder;
 		}
 	}
 
@@ -55,145 +82,162 @@ namespace engine::vegetation {
 		return ecs::Classes::Find(core::Name(name));
 	}
 
-	bool RefillMesh(ecs::Store &store, ecs::Entity holder, FittedMesh mesh) {
-		const auto *held = store.Get<scene::EditableMesh>(holder);
-		if (held == nullptr) return false;
-		// First, because the renderer reads it when the revision moves.
-		store.Set(holder, scene::EditableMeshFit{mesh.HalfExtent * -1.0f, mesh.HalfExtent});
-		const scene::EditableMeshCommit done =
-			scene::CommitEditableMesh(store, holder, std::move(mesh.Prepared), held->Revision);
-		return done == scene::EditableMeshCommit::Applied || done == scene::EditableMeshCommit::Unchanged;
-	}
-
-	ecs::Entity TakeMesh(ecs::Store &store, MeshPool &pool, ecs::Entity layer, FittedMesh mesh) {
-		ecs::Entity holder = ecs::NULL_ENTITY;
-		while (holder == ecs::NULL_ENTITY && !pool.Free.empty()) {
-			holder = pool.Free.back();
-			pool.Free.pop_back();
-			if (!store.Alive(holder)) holder = ecs::NULL_ENTITY;
-		}
-		if (holder == ecs::NULL_ENTITY) holder = store.CreateInstance(ClassOf("VegetationMesh"));
-		if (holder == ecs::NULL_ENTITY) return holder;
-		store.Set(holder, VegetationRow{layer, 0});
-		if (!RefillMesh(store, holder, std::move(mesh))) ReleaseMesh(store, pool, holder);
-		return holder;
-	}
-
-	void ReleaseMesh(ecs::Store &store, MeshPool &pool, ecs::Entity &holder) {
-		if (holder == ecs::NULL_ENTITY) return;
-		if (store.Alive(holder)) {
-			RefillMesh(store, holder, Nothing());
-			pool.Free.push_back(holder);
-		}
-		holder = ecs::NULL_ENTITY;
-	}
-
 	bool PublishIndividual(
-		ecs::Store &store,
-		MeshPool &pool,
-		ecs::Entity layer,
-		std::array<FittedMesh, PLANT_LEVELS> meshes,
-		IndividualMesh &out
+		ecs::Store &store, FieldPool &pool, ecs::Entity layer, FoliageMeshes meshes, IndividualMesh &out
 	) {
 		out = {};
-		out.Centre = meshes[0].Centre;
-		out.HalfExtent = meshes[0].HalfExtent;
+		out.Triangles = meshes.Triangles;
+		out.Bytes = meshes.Bytes;
+		out.Size = meshes.Size;
+		scene::FoliageSpecies look;
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
-			out.Bytes += BytesOf(meshes[level].Prepared.Geometry);
-			out.Triangles[level] = static_cast<float>(meshes[level].Prepared.Geometry.Indices.size() / 3);
-			out.Meshes[level] = TakeMesh(store, pool, layer, std::move(meshes[level]));
+			// An empty level would end the ladder; the finer one is drawn in its place.
+			if (meshes.Triangles[level] == 0) break;
+			out.Meshes[level] = TakeMesh(store, pool, layer, std::move(meshes.Levels[level]));
 			if (out.Meshes[level] == ecs::NULL_ENTITY) {
 				ReleaseIndividual(store, pool, out);
 				return false;
 			}
-			out.Names[level] = scene::EditableMeshContentName(store, out.Meshes[level]);
+			look.Meshes[level] = scene::EditableMeshContentName(store, out.Meshes[level]);
 		}
+		look.WindStrength = meshes.Lean;
+		look.WindFlutter = meshes.Shake;
+		look.Translucency = 0.45f;
+		look.Roughness = 0.68f;
+		// Shadows of grass cost a second pass over every blade and shade only grass;
+		// occlusion baked into the vertices stands in for them.
+		look.CastShadow = !meshes.Ground;
+		out.Kind = TakeFree(store, pool.Kinds);
+		if (out.Kind == ecs::NULL_ENTITY)
+			out.Kind =
+				store.CreateInstance(ClassOf("VegetationKind"), "Vegetation." + std::to_string(++pool.Named));
+		if (out.Kind == ecs::NULL_ENTITY) {
+			ReleaseIndividual(store, pool, out);
+			return false;
+		}
+		store.Set(out.Kind, VegetationRow{layer, 0});
+		store.Set(out.Kind, look);
+		out.Name = store.InstanceNameOf(out.Kind);
 		return true;
 	}
 
-	void ReleaseIndividual(ecs::Store &store, MeshPool &pool, IndividualMesh &individual) {
+	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual) {
 		for (ecs::Entity &mesh : individual.Meshes)
 			ReleaseMesh(store, pool, mesh);
-	}
-
-	scene::MaterialRef LookOfPlants(float wind) {
-		scene::MaterialRef look;
-		look.Shader = core::Name(PLANT_SHADER);
-		look.Parameters[0] = wind;
-		look.ParameterMask = 1;
-		return look;
-	}
-
-	core::Color3 NeutralTint() {
-		return {PLANT_TINT, PLANT_TINT, PLANT_TINT};
-	}
-
-	void PublishMaterial(ecs::Store &store, ecs::Entity layer, float wind, ecs::Entity &material) {
-		if (material != ecs::NULL_ENTITY && !store.Alive(material)) material = ecs::NULL_ENTITY;
-		if (material == ecs::NULL_ENTITY) {
-			material = store.CreateInstance(ClassOf("VegetationMaterial"));
-			if (material == ecs::NULL_ENTITY) return;
-			store.Set(material, VegetationRow{layer, 0});
-			store.SetParent(material, layer);
+		if (individual.Kind != ecs::NULL_ENTITY && store.Alive(individual.Kind)) {
+			store.Set(individual.Kind, scene::FoliageSpecies{});
+			pool.Kinds.push_back(individual.Kind);
 		}
-		store.Set(material, LookOfPlants(wind));
+		individual = {};
 	}
 
-	void PublishPlant(
-		ecs::Store &store,
-		ecs::Entity layer,
-		ecs::Entity material,
-		const PlantInstance &plant,
-		const IndividualMesh &individual,
-		float distance,
-		ecs::Entity &part
+	DrawDistances
+	DistancesOf(const VegetationLayer &layer, Stratum stratum, uint8_t variant, float size, float largest) {
+		const bool ground = stratum == Stratum::Ground;
+		const float detail = std::clamp(layer.DetailScale, 0.1f, 8.0f);
+		DrawDistances out;
+		for (size_t level = 0; level < out.Levels.size(); ++level)
+			out.Levels[level] =
+				std::max(ground ? GROUND_LEVELS[level] : WOODY_LEVELS[level] * size, 0.01f) * detail;
+		const float reach =
+			ground ? layer.GroundDistance * GROUND_ENDS[size_t{variant} * GROUND_ENDS.size() / PLANT_VARIANTS]
+				   : layer.ViewDistance;
+		// The renderer scales the distance with the plant. The largest one still
+		// ends where the chunks do.
+		out.End = std::max(reach, 0.01f) / std::max(largest, 0.01f);
+		return out;
+	}
+
+	void
+	PublishDistances(ecs::Store &store, const IndividualMesh &individual, const DrawDistances &distances) {
+		const auto *held = store.Get<scene::FoliageSpecies>(individual.Kind);
+		if (held == nullptr) return;
+		scene::FoliageSpecies look = *held;
+		look.LodDistances = distances.Levels;
+		look.CullDistance = distances.End;
+		store.Set(individual.Kind, look);
+	}
+
+	void AppendBatches(
+		core::Name individual,
+		std::span<const scene::FoliageInstance> plants,
+		std::span<const VegetationClearing> cleared,
+		float wind,
+		std::vector<scene::FoliageBatch> &out
 	) {
-		const bool fresh = part == ecs::NULL_ENTITY || !store.Alive(part);
-		if (fresh) part = MakeDrawn(store, layer, plant.Key, true);
-		if (part == ecs::NULL_ENTITY) return;
-		core::CFrame frame = FrameOf(plant);
-		frame.Position = frame.PointToWorldSpace(individual.Centre * plant.Scale);
-		Stand(store, part, frame, individual.HalfExtent * plant.Scale);
-		if (scene::Visual *visual = store.GetMutable<scene::Visual>(part)) {
-			visual->Mesh = individual.Names[0];
-			const auto stored = [](float value) { return std::clamp(value * PLANT_TINT, 0.0f, 1.0f); };
-			visual->Tint = {stored(plant.Tint.R), stored(plant.Tint.G), stored(plant.Tint.B)};
+		const auto weight = static_cast<uint16_t>(std::clamp(wind / WIND_ROOM, 0.0f, 1.0f) * 65535.0f + 0.5f);
+		std::vector<scene::FoliageInstance> batch;
+		batch.reserve(std::min(plants.size(), scene::MAX_FOLIAGE_BATCH_INSTANCES));
+		const auto finish = [&] {
+			if (batch.empty()) return;
+			scene::FoliageBatch made = scene::MakeFoliageBatch(individual, std::exchange(batch, {}));
+			if (made.Count() > 0) out.push_back(std::move(made));
+		};
+		for (const scene::FoliageInstance &plant : plants) {
+			if (std::ranges::any_of(cleared, [&](const VegetationClearing &clearing) {
+					return (plant.Position - clearing.Centre).MagnitudeSquared() <=
+						   clearing.Radius * clearing.Radius;
+				}))
+				continue;
+			batch.push_back(plant);
+			batch.back().WindWeight = weight;
+			if (batch.size() == scene::MAX_FOLIAGE_BATCH_INSTANCES) finish();
 		}
-		scene::LODCustom levels;
-		for (size_t level = 1; level < PLANT_LEVELS; ++level) {
-			levels.Meshes[level - 1] = individual.Names[level];
-			levels.Ratios[level - 1] = individual.Triangles[level] / std::max(individual.Triangles[0], 1.0f);
+		finish();
+	}
+
+	size_t FitField(std::vector<scene::FoliageBatch> &batches) {
+		size_t held = 0;
+		size_t kept = 0;
+		while (kept < batches.size() && kept < scene::MAX_FOLIAGE_BATCHES &&
+			   held + batches[kept].Count() <= scene::MAX_FOLIAGE_INSTANCES)
+			held += batches[kept++].Count();
+		size_t dropped = 0;
+		for (size_t index = kept; index < batches.size(); ++index)
+			dropped += batches[index].Count();
+		batches.resize(kept);
+		return dropped;
+	}
+
+	void ReleaseField(ecs::Store &store, FieldPool &pool, ecs::Entity &field) {
+		if (field == ecs::NULL_ENTITY) return;
+		--pool.Fields;
+		if (store.Alive(field)) store.DestroyInstance(field);
+		field = ecs::NULL_ENTITY;
+	}
+
+	bool PublishField(
+		ecs::Store &store,
+		FieldPool &pool,
+		ecs::Entity layer,
+		const Vector3 &frame,
+		std::vector<scene::FoliageBatch> batches,
+		size_t room,
+		ecs::Entity &field
+	) {
+		if (batches.empty() || !store.Alive(field)) ReleaseField(store, pool, field);
+		if (batches.empty()) return true;
+		const bool fresh = field == ecs::NULL_ENTITY;
+		if (fresh) {
+			if (pool.Fields >= room) {
+				static std::atomic<bool> warned{false};
+				if (!warned.exchange(true))
+					ENGINE_WARN(
+						"vegetation: a world's layers fill {} fields; the plants past them are not drawn",
+						room
+					);
+				return false;
+			}
+			field = store.CreateInstance(ClassOf("VegetationField"));
+			if (field == ecs::NULL_ENTITY) return false;
+			++pool.Fields;
+			store.Set(field, VegetationRow{layer, 0});
+			store.Set(field, scene::Transform{core::CFrame(frame)});
 		}
-		store.Set(part, levels);
-		store.Set(part, scene::LODHider{distance});
-		store.Set(part, scene::MaterialBinding{material});
+		const bool held = scene::SetFoliageBatches(store, field, std::move(batches));
 		// Last, so nothing is ever in the world half described.
-		if (fresh) store.SetParent(part, layer);
-	}
-
-	void PublishTile(
-		ecs::Store &store,
-		ecs::Entity layer,
-		ecs::Entity material,
-		ecs::Entity mesh,
-		const Vector3 &centre,
-		const Vector3 &halfExtent,
-		float distance,
-		ecs::Entity &part
-	) {
-		const bool fresh = part == ecs::NULL_ENTITY || !store.Alive(part);
-		// Grass shadows cost a second pass over every blade and shade only grass;
-		// occlusion baked into the vertices stands in for them.
-		if (fresh) part = MakeDrawn(store, layer, 0, false);
-		if (part == ecs::NULL_ENTITY) return;
-		Stand(store, part, core::CFrame(centre), halfExtent);
-		if (scene::Visual *visual = store.GetMutable<scene::Visual>(part)) {
-			visual->Mesh = scene::EditableMeshContentName(store, mesh);
-			visual->Tint = NeutralTint();
-		}
-		store.Set(part, scene::LODHider{distance});
-		store.Set(part, scene::MaterialBinding{material});
-		if (fresh) store.SetParent(part, layer);
+		if (fresh) store.SetParent(field, layer);
+		return held;
 	}
 
 	ecs::Entity

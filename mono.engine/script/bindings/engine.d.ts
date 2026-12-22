@@ -4490,10 +4490,10 @@ declare interface VegetationSpecies extends Instance {
 declare interface VegetationMesh extends Instance {
 }
 
-declare interface VegetationMaterial extends Instance {
+declare interface VegetationKind extends FoliageSpecies {
 }
 
-declare interface VegetationPlant extends MeshPart {
+declare interface VegetationField extends FoliageField {
 }
 
 declare interface VegetationTrunk extends Part {

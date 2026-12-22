@@ -41,6 +41,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
@@ -686,6 +687,16 @@ TEST_CASE(
 	// What the authority streams for itself must stay there.
 	const Entity trunk = link.World.Create();
 	link.World.Set(trunk, VegetationRow{layer, 77});
+	const Entity field = link.World.CreateInstance(engine::ecs::Classes::Find(Name("VegetationField")));
+	REQUIRE(field != NULL_ENTITY);
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.1"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	REQUIRE(link.World.SetParent(field, layer));
 
 	REQUIRE(link.Join());
 	link.Settle();
@@ -694,12 +705,26 @@ TEST_CASE(
 	SpeciesRecipe held;
 	REQUIRE(FindSpecies(link.Replica, "Garden Birch", held));
 	CHECK(held.Height == 7.5f);
-	CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
+	const auto nothing = [&] {
+		CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
+		CHECK(link.Replica.Query<const engine::scene::FoliageField>().Count() == 0);
+		CHECK_FALSE(link.Replica.Alive(field));
+	};
+	nothing();
 
 	const engine::core::Vector3 taken{4.0f, 1.0f, -3.0f};
 	REQUIRE(ClearVegetation(link.World, layer, taken, 5.0f));
 	link.World.GetMutable<VegetationLayer>(layer)->Season = 0.5f;
+	// A field that changes while somebody watches is no more theirs than before.
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.2"), {engine::scene::FoliageInstance{}})
+		)
+	);
 	link.Settle();
+	nothing();
 	REQUIRE(link.Replica.Get<VegetationClearings>(layer) != nullptr);
 	CHECK(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
 	CHECK(link.Replica.Get<VegetationLayer>(layer)->Season == 0.5f);

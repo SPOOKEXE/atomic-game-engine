@@ -7,10 +7,10 @@
 // after a tick does not depend on how many workers there are. A chunk is placed
 // again only when its layer, its species or the paint under it changes.
 //
-// Trees and shrubs are ordinary mesh parts that share one mesh ladder for each
-// grown individual, and the renderer picks the level for each view. Ground cover
-// is merged into tiles whose level follows the distance to the nearest viewer.
-// A server grows neither: it keeps the trunks near its characters as colliders.
+// What is seen of a layer is `scene::FoliageField`s of batched instances, one
+// batch for each individual grown, and the renderer picks the level of each plant
+// for each view. A server grows none of it: it keeps the trunks near its
+// characters as colliders.
 //
 // Everything made here is runtime-local: never saved, never replicated.
 //
@@ -34,9 +34,8 @@ namespace engine::ecs {
 
 namespace engine::vegetation {
 
-	// Side of a chunk, and of a tile of ground cover, in metres.
+	// Side of a chunk, in metres.
 	inline constexpr float CHUNK_EXTENT = 16.0f;
-	inline constexpr float TILE_EXTENT = 8.0f;
 
 	// The most chunks one layer keeps, nearest first.
 	inline constexpr size_t MAXIMUM_LAYER_CHUNKS = 2048;
@@ -60,10 +59,13 @@ namespace engine::vegetation {
 	struct VegetationBudget {
 		// Chunks whose sites are read from the world, on the owner's thread.
 		size_t Chunks = 3;
-		// Tiles of ground cover meshed.
-		size_t Tiles = 4;
-		// Individuals grown and uploaded, at every level.
-		size_t Individuals = 2;
+		// Individuals growing at once, each at every level.
+		size_t Individuals = 4;
+		// Placed plants copied into batches. One chunk is always finished.
+		size_t Plants = 16384;
+		// The most foliage fields all layers of the world stand. Under what the
+		// renderer draws, which leaves room for authored ones.
+		size_t Fields = 3072;
 	};
 
 	// Which plant a runtime part stands for. On every instance streaming makes.
@@ -78,24 +80,29 @@ namespace engine::vegetation {
 		size_t Chunks = 0;
 		// Chunks not yet as they should be: unplaced, stale or in work.
 		size_t Waiting = 0;
-		// Trees, shrubs and logs standing as parts.
+		// Trees, shrubs and logs standing, and ground cover.
 		size_t Trees = 0;
-		// Ground plants placed in the streamed chunks.
 		size_t GroundPlants = 0;
 		size_t Trunks = 0;
-		// Merged ground cover in view.
-		size_t Tiles = 0;
-		size_t GroundTriangles = 0;
-		// Host memory of merged and shared meshes.
-		size_t MeshBytes = 0;
 		// Different individuals grown.
 		size_t Individuals = 0;
-		// Worker milliseconds of the last chunk placed, and the mean.
+		// Foliage fields and the batches in them.
+		size_t Fields = 0;
+		size_t Batches = 0;
+		// Plants a limit of `FoliageField` or of the budget kept from being drawn.
+		size_t Undrawn = 0;
+		// Triangles of every plant at the level its chunk's distance asks for,
+		// before a view leaves any out.
+		size_t Triangles = 0;
+		// Host memory of the individuals' meshes, and of placed plants.
+		size_t MeshBytes = 0;
+		size_t PlantBytes = 0;
+		// Worker milliseconds of the last part of a chunk placed, and the mean.
 		double LastPlaceMilliseconds = 0.0;
 		double MeanPlaceMilliseconds = 0.0;
-		// Worker milliseconds of the last tile meshed, and the mean.
-		double LastMeshMilliseconds = 0.0;
-		double MeanMeshMilliseconds = 0.0;
+		// Worker milliseconds of the last individual grown, and the mean.
+		double LastGrowMilliseconds = 0.0;
+		double MeanGrowMilliseconds = 0.0;
 	};
 
 	// Runs one tick of every layer. The systems call it; a test may.

@@ -32,6 +32,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -48,6 +49,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <new>
@@ -55,6 +57,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.roundtrip")
@@ -456,18 +459,22 @@ TEST_CASE(
 	settings.Name = Name("Garden");
 	const WorldId source = worlds.Create(settings);
 	const auto rows = [](Store &store) { return store.Query<const VegetationRow>().Count(); };
-	const auto grow = [](Store &store) {
+	// As an editor grows it: the trunks, and the fields that are drawn.
+	const auto grow = [](Store &store, Entity layer) {
 		const Entity eye = store.Create();
 		store.Set(eye, engine::scene::Transform{});
 		store.SetResource(engine::scene::ActiveCamera{eye});
-		for (int tick = 0; tick < 400; tick++) {
+		for (int tick = 0; tick < 4000; tick++) {
 			store.AdvanceTick(1.0f / 60.0f);
 			(void)engine::scene::StreamTerrain(store, 1000);
-			StreamVegetation(store, VegetationRole::Colliders);
+			StreamVegetation(store, VegetationRole::Presented);
+			if (tick > 12 && StatsOf(store, layer).Waiting == 0) break;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
 		}
+		return StatsOf(store, layer);
 	};
 	const Vector3 taken{4.0f, 0.0f, -3.0f};
-	size_t grown = 0;
+	VegetationStats grown;
 	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
 	birch.Name = "Garden Birch";
 	birch.Height = 7.5f;
@@ -483,16 +490,20 @@ TEST_CASE(
 		recipe.Species = "Garden Birch";
 		recipe.Seed = 9;
 		recipe.Density = 3.0f;
+		recipe.ViewDistance = 48.0f;
 		REQUIRE(ClearVegetation(store, layer, taken, 5.0f));
-		grow(store);
-		grown = rows(store);
+		grown = grow(store, layer);
+		CHECK(store.Query<const engine::scene::FoliageField>().Count() == grown.Fields);
 	});
-	REQUIRE(grown > 0);
+	REQUIRE(grown.Trunks > 0);
+	REQUIRE(grown.Fields > 0);
 
 	std::string error;
 	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
 	REQUIRE_FALSE(document.empty());
-	CHECK(document.find("VegetationTrunk") == std::string::npos);
+	for (const char *grew :
+		 {"VegetationTrunk", "VegetationField", "VegetationKind", "VegetationMesh", "FoliageField", "Plants"})
+		CHECK(document.find(grew) == std::string::npos);
 	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
 	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
 	INFO(error);
@@ -508,8 +519,10 @@ TEST_CASE(
 		SpeciesRecipe held;
 		REQUIRE(FindSpecies(store, "Garden Birch", held));
 		CHECK(held.Height == 7.5f);
-		grow(store);
-		CHECK(rows(store) == grown);
+		const VegetationStats again = grow(store, layer);
+		CHECK(again.Trunks == grown.Trunks);
+		CHECK(again.Trees == grown.Trees);
+		CHECK(again.Fields == grown.Fields);
 	});
 }
 
