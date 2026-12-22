@@ -94,6 +94,8 @@ namespace engine::render {
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
+	struct WaterResources;
+	struct WaterSet;
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
@@ -1835,6 +1837,9 @@ namespace engine::render {
 		// The rain of the world being drawn, set by the `rain-exposure` node;
 		// `DrawSlots` hands its map and uniforms to every draw.
 		RainWorld *ActiveRain = nullptr;
+		// Each world's water and the pipelines that draw it, owned by
+		// `water/WaterGpu.hpp`.
+		std::shared_ptr<WaterResources> Water;
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
@@ -2716,6 +2721,8 @@ namespace engine::render {
 			std::unique_ptr<SpatialDepthFrames> SpatialDepth;
 			static constexpr size_t RETAINED_FRAMES = 3;
 			uint64_t ContentSignature = 0;
+			// `WaterSet::Revision` of the water this slot shows, zero for none.
+			uint64_t WaterRevision = 0;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;

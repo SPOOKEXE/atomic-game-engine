@@ -103,6 +103,12 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("authored-passes"), &ViewRecording::RecordNodeAuthoredPasses);
 
+		frameNodes.Set(core::Name("water-simulate"), &ViewRecording::RecordNodeWaterSimulate);
+
+		frameNodes.Set(core::Name("water-surface"), &ViewRecording::RecordNodeWaterSurface);
+
+		frameNodes.Set(core::Name("water-underwater"), &ViewRecording::RecordNodeWaterUnderwater);
+
 		frameNodes.Set(core::Name("weather-residency"), &ViewRecording::RecordNodeWeatherResidency);
 
 		frameNodes.Set(core::Name("weather-field"), &ViewRecording::RecordNodeWeatherField);

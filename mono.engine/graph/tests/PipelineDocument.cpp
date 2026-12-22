@@ -1099,6 +1099,7 @@ TEST_CASE(
 		Name("mirror-overlay"),
 		Name("transparent"),
 		Name("highlights"),
+		Name("water-underwater"),
 		Name("authored-passes"),
 		Name("wormholes"),
 		Name("shader-lenses"),

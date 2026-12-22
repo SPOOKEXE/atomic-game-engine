@@ -102,6 +102,22 @@ namespace {
 		return set;
 	}
 
+	// The frame without the water passes, which no saved document drew in secret.
+	PipelineDocument WithoutWater(const PipelineDocument &document) {
+		PipelineDocumentError error;
+		PipelineExpansion expansion;
+		REQUIRE(ExpandDocument(document, nullptr, expansion, error) == Status::Ok);
+		PipelineDocument kept;
+		bool dropping = false;
+		for (const Edit &edit : expansion.Flat.Edits()) {
+			if (edit.Kind == EditKind::AddNode) dropping = edit.NodeKind.Text().starts_with("water-");
+			const bool ofNode = edit.Kind == EditKind::AddNode || edit.Kind == EditKind::Reads ||
+								edit.Kind == EditKind::Writes || edit.Kind == EditKind::Set;
+			if (!dropping || !ofNode) kept.Record(edit);
+		}
+		return kept;
+	}
+
 	struct Refusal {
 		Status Why;
 		std::string Offender;
@@ -176,8 +192,8 @@ TEST_CASE(
 	"a saved version 3 frame opens with every pass its nodes used to run inside", "[graph][composite]"
 ) {
 	const PipelineSet saved = GoldenFrames("DefaultFramesVersion3.pipelines");
-	CHECK(Frame(DefaultPbrDocument()) == Frame(*saved.Find(Name("default"))));
-	CHECK(Frame(DefaultPbrDataCaptureDocument()) == Frame(*saved.Find(Name("capture"))));
+	CHECK(Frame(WithoutWater(DefaultPbrDocument())) == Frame(*saved.Find(Name("default"))));
+	CHECK(Frame(WithoutWater(DefaultPbrDataCaptureDocument())) == Frame(*saved.Find(Name("capture"))));
 }
 
 TEST_CASE("a pass taken out of an older node is named, wired and switched like it", "[graph][composite]") {

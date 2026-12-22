@@ -1,0 +1,151 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The water surface: a grid that is fine by the eye and coarse far off for a sea
+// or a lake, the cross-sections of a river, or the cells of a shallow-water
+// region. There is no vertex buffer: a corner knows its place from its index.
+
+#include "water-common.glsl"
+
+layout(std430, set = 0, binding = 0) readonly buffer Sections {
+	WaterSection Row[];
+} sections;
+layout(std430, set = 0, binding = 1) readonly buffer Cells {
+	// x the bed over the body's place, y metres of water, below zero where another
+	// body of water draws it, zw its motion over X and Z.
+	vec4 Row[];
+} cells;
+
+layout(set = 1, binding = 0) uniform View {
+	WaterView view;
+};
+layout(set = 1, binding = 1) uniform Body {
+	WaterBodyRow body;
+};
+layout(set = 1, binding = 2) uniform Waves {
+	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
+} waves;
+
+#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
+#include "engine-water.glsl"
+
+// The place itself, and where its point rests.
+layout(location = 0) out vec3 outWorld;
+layout(location = 1) out vec2 outRest;
+// The current over X, Y and Z, and white water.
+layout(location = 2) out vec4 outFlow;
+// x the wave share, y metres to the bed at rest, z the surface at rest.
+layout(location = 3) out vec3 outWater;
+layout(location = 4) out vec3 outNormal;
+
+// Quads along a river between two cross-sections, and across it.
+const int RIVER_ALONG = 4;
+const int RIVER_ACROSS = 16;
+
+float Stretched(float unit, vec2 stretch) {
+	// Even when the exponent is nothing.
+	if (stretch.y < 1e-3) return unit * stretch.x;
+	return sign(unit) * stretch.x * (exp(abs(unit) * stretch.y) - 1.0);
+}
+
+vec2 CornerOf(int corner) {
+	return vec2(corner == 1 || corner == 2 || corner == 4 ? 1.0 : 0.0,
+		corner == 2 || corner == 4 || corner == 5 ? 1.0 : 0.0);
+}
+
+vec4 CellAt(ivec2 at) {
+	ivec2 size = ivec2(body.Rows.xy);
+	at = clamp(at, ivec2(0), size - 1);
+	return cells.Row[int(body.Rows.w) + at.y * size.x + at.x];
+}
+
+void main() {
+	int kind = int(body.Extent.w);
+	vec2 rest;
+	float surface = body.Place.y, depth = body.Place.w, fade = 1.0, spacing = 0.0, white = 0.0;
+	vec3 flow = body.Flow.xyz;
+	outNormal = vec3(0.0, 1.0, 0.0);
+	if (kind == WATER_RIVER) {
+		int quad = gl_VertexIndex / 6;
+		vec2 corner = CornerOf(gl_VertexIndex % 6);
+		int across = quad % RIVER_ACROSS;
+		int along = quad / RIVER_ACROSS;
+		float share = (float(along % RIVER_ALONG) + corner.y) / float(RIVER_ALONG);
+		int first = int(body.Rows.w) + along / RIVER_ALONG;
+		WaterSection a = sections.Row[first], b = sections.Row[first + 1];
+		float side = (float(across) + corner.x) / float(RIVER_ACROSS) * 2.0 - 1.0;
+		vec4 centre = mix(a.Centre, b.Centre, share);
+		vec2 right = normalize(mix(a.Right.xy, b.Right.xy, share));
+		rest = centre.xz + right * side * centre.w;
+		surface = centre.y;
+		depth = mix(a.Right.z, b.Right.z, share) * (1.0 - side * side);
+		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Extent.z, centre.w));
+		vec3 along3 = normalize(mix(a.Along.xyz, b.Along.xyz, share));
+		outNormal = normalize(cross(vec3(right.x, 0.0, right.y), along3));
+		flow += along3 *
+				(mix(a.Right.w, b.Right.w, share) * (1.0 - 0.7 * side * side));
+		white = mix(a.Along.w, b.Along.w, share);
+	} else if (kind == WATER_CELLS) {
+		ivec2 size = ivec2(body.Rows.xy);
+		int quad = gl_VertexIndex / 6;
+		ivec2 at = ivec2(quad % (size.x - 1), quad / (size.x - 1)) + ivec2(CornerOf(gl_VertexIndex % 6));
+		rest = WaterToWorld(body, (vec2(at) + 0.5) * body.Rows.z - body.Extent.xy);
+		vec4 cell = CellAt(at);
+		if (cell.y < 0.0) {
+			// Just under the lake that has it, so the two surfaces meet with no gap.
+			surface = cell.x - cell.y - 0.01;
+		} else if (cell.y < 1e-3) {
+			// A dry corner takes the height of the wet ones beside it, so the edge
+			// runs into the bank and not up it.
+			float total = 0.0, count = 0.0;
+			for (int index = 0; index < 8; index++) {
+				ivec2 step = index == 4 ? ivec2(1, 1) : ivec2(index % 3 - 1, index / 3 - 1);
+				vec4 beside = CellAt(at + step);
+				if (beside.y >= 1e-3) {
+					total += beside.x + beside.y;
+					count += 1.0;
+				}
+			}
+			surface = count > 0.0 ? min(total / count, cell.x) : cell.x - 0.05;
+		} else {
+			surface = cell.x + cell.y;
+		}
+		surface += body.Place.y;
+		depth = abs(cell.y);
+		vec4 east = CellAt(at + ivec2(1, 0)), west = CellAt(at - ivec2(1, 0));
+		vec4 south = CellAt(at + ivec2(0, 1)), north = CellAt(at - ivec2(0, 1));
+		if (min(min(east.y, west.y), min(south.y, north.y)) > 1e-3) {
+			vec2 slope = vec2(east.x + east.y - west.x - west.y, south.x + south.y - north.x - north.y) /
+						 (2.0 * body.Rows.z);
+			vec2 world = body.Axes.xy * slope.x + body.Axes.zw * slope.y;
+			outNormal = normalize(vec3(-world.x, 1.0, -world.y));
+		}
+		vec2 motion = body.Axes.xy * cell.z + body.Axes.zw * cell.w;
+		flow += vec3(motion.x, 0.0, motion.y);
+		// Water that outruns its own waves is white.
+		white = smoothstep(0.8, 2.0, length(motion) / sqrt(9.81 * max(depth, 0.05)));
+		// No waves here. All the way to one is a piece another body draws.
+		fade = cell.y < 0.0 ? 1.0 : 0.0;
+	} else {
+		int side = int(body.Grid.z) + 1;
+		vec2 unit = vec2(gl_VertexIndex % side, gl_VertexIndex / side) / body.Grid.z * 2.0 - 1.0;
+		vec2 next = unit + 2.0 / body.Grid.z * mix(vec2(-1.0), vec2(1.0), lessThan(unit, vec2(0.0)));
+		vec2 local = body.Grid.xy + vec2(Stretched(unit.x, body.Stretch.xy), Stretched(unit.y, body.Stretch.zw));
+		vec2 near = body.Grid.xy + vec2(Stretched(next.x, body.Stretch.xy), Stretched(next.y, body.Stretch.zw));
+		spacing = max(abs(local.x - near.x), abs(local.y - near.y));
+		if (kind != WATER_OCEAN) local = clamp(local, -body.Extent.xy, body.Extent.xy);
+		if (kind == WATER_ELLIPSE) {
+			// Pull the corners in, so the last vertices lie on the shore.
+			float out_ = length(local / body.Extent.xy);
+			if (out_ > 1.0) local /= out_;
+		}
+		rest = WaterToWorld(body, local);
+		fade = kind == WATER_OCEAN ? 1.0 : WaterShoreFade(max(WaterEdge(body, local), 0.0), body.Extent.z);
+	}
+	WaterSurface wave = WaterWaves(rest, int(body.Flow.w), fade, spacing);
+	outWorld = vec3(rest.x, surface, rest.y) + wave.Offset;
+	outRest = rest;
+	outFlow = vec4(flow, white);
+	outWater = vec3(fade, depth, surface);
+	gl_Position = view.ViewProjection * vec4(outWorld, 1.0);
+}

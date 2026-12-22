@@ -63,6 +63,7 @@
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/replication/Submission.hpp>
 #include <engine/scene/Localization.hpp>
@@ -4880,6 +4881,7 @@ namespace client {
 				const bool videos = UploadVideos(world, owner);
 				VisualResourcesChanged = meshes > 0 || images > 0 || videos || VisualResourcesChanged;
 				engine::render::SyncSurfaceWetness(Renderer, store, owner);
+				engine::render::SyncWater(Renderer, store, owner);
 			});
 		};
 		{
@@ -5656,10 +5658,11 @@ namespace client {
 		damage.Objects = damage.Objects || VisualResourcesChanged;
 		const bool portalUploadsPending = PortalImages && PortalImages->HasPendingUploads();
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
-		damage.Environment = damage.Environment || weatherWorkPending;
+		const bool waterMoving = engine::render::WaterMoving(Renderer, view.WorldName);
+		damage.Environment = damage.Environment || weatherWorkPending || waterMoving;
 		damage.Portals = damage.Portals || portalUploadsPending;
 		damage.Scene = damage.Scene || damage.Objects || portalUploadsPending || weatherWorkPending ||
-					   diagnosticFrame || PresentedImages < 2;
+					   waterMoving || diagnosticFrame || PresentedImages < 2;
 		damage.GameInterface =
 			damage.GameInterface || diagnosticFrame || interfaceContinuous || PresentedImages < 2;
 		damage.Overlay = Overlay.IsDirty();

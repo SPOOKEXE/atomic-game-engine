@@ -5,6 +5,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/game/ViewerLocale.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -148,6 +149,7 @@ namespace client {
 			const bool videos = UploadVideos(world, owner);
 			VisualResourcesChanged = images > 0 || meshes > 0 || shaders || videos || VisualResourcesChanged;
 			render::SyncSurfaceWetness(Renderer, store, owner);
+			render::SyncWater(Renderer, store, owner);
 			render::CollectWorldView(store, owner, packet.Frame);
 		});
 		if (entered != world::WorldStatus::Ok) return false;

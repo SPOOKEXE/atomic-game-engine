@@ -8,22 +8,24 @@
 #ifndef WATER_MICRO_NORMAL_GLSL
 #define WATER_MICRO_NORMAL_GLSL
 
+#include "rain-common.glsl"
+
 // The surface normal with ripples too small to be waves.
 //
 // place      World position of the pixel.
 // normal     Unit normal of the waves there.
 // flow       Metres a second the water carries its surface, over X and Z.
 // wind       Metres a second at 10 m, over X and Z.
+// rain       Rain landing here, over 10 mm/h.
 // seconds    The water clock, wrapped at 1024.
 // footprint  Metres one pixel covers. Ripples it cannot show are left out.
 // strength   `WaterAppearance::Ripples`, 0 to 2.
 vec3 WaterMicroNormal(
-	vec3 place, vec3 normal, vec2 flow, vec2 wind, float seconds, float footprint, float strength
+	vec3 place, vec3 normal, vec2 flow, vec2 wind, float rain, float seconds, float footprint, float strength
 ) {
 	float speed = length(wind);
 	// Still air leaves a mirror; a breeze is already as rough as this gets.
 	float height = strength * clamp(0.15 + speed * 0.12, 0.0, 1.0);
-	if (height <= 0.0) return normal;
 	float heading = speed > 0.01 ? atan(wind.y, wind.x) : 0.0;
 	vec2 slope = vec2(0.0);
 	float metres = 1.7;
@@ -44,7 +46,14 @@ vec3 WaterMicroNormal(
 		}
 		metres *= 0.62;
 	}
-	return normalize(normal + vec3(-slope.x, 0.0, -slope.y) * height);
+	slope *= height;
+	// Rings are a hand wide, so they are gone a few metres off.
+	float rings = strength * clamp(0.06 / max(footprint, 1e-4) - 1.0, 0.0, 1.0);
+	if (rain > 0.0 && rings > 0.0) {
+		vec3 ripples = RainRipples(place.xz, min(rain, 1.0), seconds);
+		slope -= ripples.xy / max(ripples.z, 0.1) * min(rings, 1.0);
+	}
+	return normalize(normal + vec3(-slope.x, 0.0, -slope.y));
 }
 
 #endif
