@@ -65,6 +65,10 @@ namespace engine::script {
 		// acknowledges it, so this bounds how long a handoff may last before input
 		// is refused: about four seconds at 240 Hz, past a 300 ms round trip.
 		constexpr size_t MAXIMUM_FORWARDED_INPUTS = 1024;
+		// The longest frozen window walked through at once: the handoff above. A
+		// row's step is the client's own word, so without this one row claiming an
+		// hour walks its body anywhere it likes on arrival.
+		constexpr double MAXIMUM_CATCH_UP_SECONDS = 4;
 		// Rows in one Move message. New rows go out as they come; the destination
 		// takes rows only in order, so a resend starts at the oldest unacknowledged.
 		constexpr size_t MAXIMUM_MOVE_SEGMENT = 64;
@@ -1030,7 +1034,8 @@ namespace engine::script {
 		// newest step's worth are moved through at once: the client's prediction
 		// model (walk speed along each direction for its step), resolved against this
 		// world with sliding contacts. Returns false and leaves the rows when the
-		// body or the collision index cannot support it; they then replay in time.
+		// body or the collision index cannot support it, or when they claim more
+		// time than a handoff may take; they then replay in time.
 		//
 		// The source holds its consumed input at H while frozen
 		// (`FrozenPortalPlayerInput`), so the client predicted every one of these
@@ -1044,7 +1049,7 @@ namespace engine::script {
 				backlog += move.StepSeconds;
 			}
 			// Up to two steps is ordinary arrival jitter, not a frozen window.
-			if (backlog <= 2 * step + 1e-6) return false;
+			if (backlog <= 2 * step + 1e-6 || backlog > MAXIMUM_CATCH_UP_SECONDS) return false;
 			size_t overdue = 0;
 			for (double left = backlog; overdue < record.PendingMoves.size() &&
 										left - record.PendingMoves[overdue].StepSeconds >= step - 1e-6;
