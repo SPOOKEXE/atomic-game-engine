@@ -78,6 +78,7 @@ RENDER (docs/hooks.toml, planned cleanup):
 - [x] Review and polish the render graph. Should be super easy to edit and setup. I want far more configuration like changing the precision of each node (int8, int16, float8, float16, etc), further granularity of nodes that can share with each other, etc.
 - [x] Check lights emit onto clouds and cast shadows or brighten.
 - [x] Check clouds emit sunlight shadows to the ground when sunlight.
+- [x] Doorways between worlds show the world beyond: a flat `Wormhole` to another world or server draws the 128 studs round its far side with fog past that, doorways inside that picture show their last picture, and the camera goes through on its own, before or after its player ([plan and limits](docs/system-plans/wormhole-far-view.md)). `just portal-crowd` walks 64 clients through four worlds and 16 round a loop of two.
 - [x] Cameras a script makes and draws: `RenderCamera` renders the world into a texture at a set FPS or on `Render()`, with its own shader passes over the picture ([guide](docs/engine/RENDER_CAMERAS.md)).
 
 ENGINE:

@@ -7,7 +7,7 @@ demo-bench label="current":
 
 # Build and recollect both revisions on the same machine, then enforce ceilings.
 [group('bench')]
-demo-impact baseline="origin/v0.26.1" document="docs/VERSION_IMPACT.md":
+demo-impact baseline="origin/v0.26.2" document="docs/VERSION_IMPACT.md":
     bash scripts/demos/compare-version-impact.sh "{{baseline}}" "{{document}}"
 
 # Required before a pull request: the document must hold a run of this VERSION.
@@ -30,4 +30,4 @@ demo-impact-check:
 
 # Full correctness checks followed by measured performance regression checks.
 [group('check')]
-regression-check baseline="origin/v0.26.1": check (demo-impact baseline)
+regression-check baseline="origin/v0.26.2": check (demo-impact baseline)
