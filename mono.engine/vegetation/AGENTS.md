@@ -1,7 +1,8 @@
 # vegetation - module invariants
 
 L8, `shared` tier. Species recipes, the plants grown from them, and which plant
-stands where.
+stands where. [`docs/engine/VEGETATION.md`](../../docs/engine/VEGETATION.md) is the
+guide for someone using it.
 
 ## Ownership
 

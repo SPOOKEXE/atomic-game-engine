@@ -88,7 +88,7 @@ namespace engine::script {
 			// A package opens only the same safe libraries and scene mutation surface
 			// as its runtime, so services, script identity, and module loading leave
 			// the static scope before its package-specific values are installed.
-			constexpr std::array<std::string_view, 26> UNAVAILABLE_GLOBALS{
+			constexpr std::array<std::string_view, 27> UNAVAILABLE_GLOBALS{
 				"MessagingService",
 				"TeleportService",
 				"CrossWorldService",
@@ -100,6 +100,7 @@ namespace engine::script {
 				"ContentService",
 				"CollectionService",
 				"MaskService",
+				"VegetationService",
 				"HttpService",
 				"SoundService",
 				"TweenService",

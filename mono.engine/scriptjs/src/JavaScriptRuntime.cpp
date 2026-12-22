@@ -22,6 +22,7 @@
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/VegetationService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 
 #include <cstdint>
@@ -1105,6 +1106,23 @@ namespace engine::script {
 					Context, payload, "Character", MakeJsInstance(Context, interaction.Character)
 				);
 			note(FireJsSignal(Context, SignalKind::AffordanceInteracted, interaction.Part, 1, &payload));
+			JS_FreeValue(Context, payload);
+		}
+
+		// Plants cleared, put back and grown, beside the interactions.
+		for (const vegetation::VegetationEvent &event :
+			 vegetation::TakeVegetationEvents(Store, VegetationEventCursor)) {
+			if (!Store.Alive(event.Layer)) continue;
+			JSValue payload = FromScriptValue(Context, VegetationEventPayload(event));
+			JS_SetPropertyStr(Context, payload, "Layer", MakeJsInstance(Context, event.Layer));
+			note(FireJsSignal(
+				Context,
+				SignalKind::Vegetation,
+				ecs::NULL_ENTITY,
+				1,
+				&payload,
+				VegetationSignalName(event.What)
+			));
 			JS_FreeValue(Context, payload);
 		}
 

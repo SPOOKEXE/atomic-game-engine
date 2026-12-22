@@ -263,6 +263,7 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -538,6 +539,7 @@
         "script",
         "spatial",
         "ui",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -690,6 +692,7 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -759,6 +762,7 @@
         "procedural",
         "scene",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -820,6 +824,7 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -855,6 +860,7 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -1021,6 +1027,7 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -1188,6 +1195,7 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
         "weather",
         "world",
         "wormhole"
@@ -1274,6 +1282,7 @@
         "script",
         "spatial",
         "ui",
+        "vegetation",
         "weather",
         "world",
         "wormhole"

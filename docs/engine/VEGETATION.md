@@ -1,0 +1,166 @@
+# Vegetation
+
+Plants grown from recipes: trees, shrubs, ferns, grass, flowers, moss, cacti and
+mushrooms, placed where the climate suits them.
+
+## The parts
+
+| Part | Where |
+|---|---|
+| What a species is | a recipe: numbers in JSON, built in or in a `VegetationSpecies` |
+| Where plants may grow | a painted surface mask, or `Workspace.Terrain` |
+| What grows there | a `VegetationLayer` instance: a biome or species, a seed, a climate |
+| The plants themselves | made by each machine near its viewers, never saved or sent |
+
+A saved world holds the recipe and the layer, a few hundred bytes. Every machine
+that has them grows the same plants in the same places.
+
+## Growing a layer
+
+```lua
+local masks = game:GetService("MaskService")
+masks:Fill(workspace.Hill, "Meadow", 1)
+
+local layer = Instance.new("VegetationLayer")
+layer.Mask = "Meadow"
+layer.Biome = "Meadow"
+layer.Temperature = 15
+layer.Moisture = 0.5
+layer.Parent = workspace
+```
+
+`Biome` names a built-in set: Boreal Forest, Desert, Meadow, Savanna, Temperate
+Forest, Tropical Shore or Wetland. `Species` lists names separated by commas and
+is used in place of the biome. A layer grows at most 48 species. With `Mask`
+empty the layer grows on the generated terrain.
+
+Painting or erasing the mask grows only the ground under the brush again. So does
+changing a species: only the layers that use it grow again. After a script moves
+the painted ground itself, call `VegetationService:Refresh(layer)`.
+
+## Climate
+
+Three smooth noise maps give every place a temperature, a moisture and a
+fertility. The layer sets their middle, how far they vary and how wide the regions
+are (`ClimateScale`). Then the ground changes them:
+
+- It is colder higher up, by `LapseRate` degrees for each 100 metres.
+- A slope that faces +Z, which is south, is warmer and drier. One that faces away
+  is cooler and damper.
+- Steep ground loses soil and water.
+- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it.
+
+Each species has a niche for temperature, moisture, fertility, slope, light and
+distance from water. A niche is four numbers: nothing grows outside the first and
+the last, and it grows best between the middle two. The place picks a species by
+how well it suits each one, how abundant each is, and a patch map that makes a
+species gather in groups.
+
+Trees are placed first, then shrubs, then ground cover. A plant too close to one
+placed before it gives way, and a crown shades what is under it, so ferns and moss
+stand in a wood and grass in its clearings.
+
+`VegetationService:SampleClimate(layer, position, normal)` tells what a place is
+like, and `GetGroundColor` gives the colour its ground cover has. Use the second
+to tint the ground, so the grass does not end at its roots.
+
+## Recipes
+
+A recipe is JSON. Fields left out come from the built-in species of the same name,
+or from the defaults.
+
+```json
+{
+  "Name": "Blue Spruce",
+  "Form": "Tree",
+  "Stratum": "Canopy",
+  "Crown": "Cone",
+  "Leaf": "Needle",
+  "Size": { "Height": 16, "Spread": 2.8 },
+  "Leaves": { "LeafColor": "#5f7f78", "Evergreen": 1 },
+  "Niche": { "Temperature": [-15, -6, 12, 19] }
+}
+```
+
+| Field | Values |
+|---|---|
+| `Form` | `Tree`, `Palm`, `Shrub`, `Fern`, `Grass`, `Flower`, `Moss`, `Cactus`, `Mushroom`, `Log` |
+| `Stratum` | `Canopy`, `Understory`, `Ground` |
+| `Crown` | `Round`, `Cone`, `Umbrella`, `Column`, `Weeping` |
+| `Leaf` | `None`, `Ovate`, `Lobed`, `Needle` |
+
+The numbers are in groups. Studio's species editor shows each with its range and
+what it does, and `VegetationService:GetRecipe(name)` returns all of them for any
+species. Lengths are metres, angles are degrees, colours are `#rrggbb`.
+
+A recipe may come from a stranger. It is read whole or refused with a reason: at
+most 64 KiB, no unknown fields, and numbers outside a range are brought into it.
+
+```lua
+local vegetation = game:GetService("VegetationService")
+vegetation:SetRecipe("Blue Spruce", { Form = "Tree", Crown = "Cone", Leaf = "Needle" })
+vegetation:SetRecipe("Oak", { Size = { Height = 20 } }) -- every layer with oaks changes
+```
+
+`SetRecipe` stores the recipe as a `VegetationSpecies` in `ReplicatedStorage`. It
+is saved with the world and sent to clients.
+
+## One plant
+
+`CreatePlant(species, options)` makes a `Model` with four levels of detail and a
+trunk that is solid. `CreatePlantMesh` makes one level as an `EditableMesh`, to
+change or to export. `Seed` picks the individual, `Age` runs from 0, a seedling, to
+1, full grown, and `Season` from 0, spring, over 0.25, summer, and 0.5, autumn, to
+0.75, winter.
+
+## Harvesting
+
+```lua
+local picked = vegetation:Harvest(position, 2, layer, { Species = "Poppy", MaxPlants = 1 })
+vegetation:Clear(blast, 12)
+vegetation:Restore(layer)
+```
+
+`GetPlantsNear` works plants out from the layer and the paint, so a server that
+draws nothing gives the same answer as a client. What was taken is remembered on
+the layer, up to 1024 places, and is saved and replicated. Recipes and clearings
+can only be changed on the server.
+
+`PlantsCleared` and `PlantsRestored` fire with `{ Layer, Position, Radius }`.
+`LayerGrown` fires with `{ Layer }` when everything near the viewers stands.
+
+## In Studio
+
+Windows, Engine, Vegetation lists the world's layers with their plants, triangles,
+memory and the time a chunk and a plant take to make. New layer grows on the mask
+named beside it, and Grow again makes a layer afresh. Choosing a layer selects it,
+so the Properties panel edits its climate and colours.
+
+Below are the species the layer grows and an editor for one of them, with a picture
+of the plant that follows each slider. A change reaches the world when the slider
+is let go, as one undo step. Copy makes a species of its own, and Reset goes back
+to the built-in one. Climate maps draws temperature, moisture, fertility and the
+ground's colour around the camera.
+
+## Servers and clients
+
+A server grows no leaves. It keeps an invisible cylinder for each trunk near a
+character, in the same place as the tree each client draws. `Collide = false` on a
+layer leaves trunks out. Every trunk a character can reach is there: trunks are
+kept to 56 metres from a viewer.
+
+## Cost
+
+- A plant has at most 36000, 10000, 2600 and 640 triangles at its four levels.
+- A plant is 32 bytes: every species has six individuals, and each plant is one of
+  them, turned, scaled and tinted. The graphics device picks the plants in view and
+  the level of each.
+- `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
+  this is the number to lower first. `DetailScale` moves the distances at which
+  coarser levels take over.
+- Work runs on the job workers and is published a few chunks at a time, nearest
+  first.
+
+`GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its
+`Undrawn` is above zero when a layer asks for more plants than can be drawn.
+`just vegetation-bench` measures growing and placing.

@@ -29,6 +29,7 @@
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/VegetationService.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 
 #include <Luau/CodeGen.h>
@@ -1865,6 +1866,20 @@ namespace engine::script {
 					lua_setfield(State, -2, "Character");
 				}
 				note(FireSignal(State, SignalKind::AffordanceInteracted, interaction.Part, 1));
+			}
+		}
+		{
+			// Plants cleared, put back and grown since the last barrier.
+			ENGINE_PROFILE_CAT("script vegetation events", core::ProfileCategory::Script);
+			for (const vegetation::VegetationEvent &event :
+				 vegetation::TakeVegetationEvents(Store, VegetationEventCursor)) {
+				if (!Store.Alive(event.Layer)) continue;
+				PushScriptValue(State, VegetationEventPayload(event));
+				PushInstanceValue(State, event.Layer);
+				lua_setfield(State, -2, "Layer");
+				note(FireSignal(
+					State, SignalKind::Vegetation, ecs::NULL_ENTITY, 1, VegetationSignalName(event.What)
+				));
 			}
 		}
 		{

@@ -10,6 +10,8 @@
 //
 // @tier L9 · shared
 
+#include "OptionTable.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/ecs/PropertyType.hpp>
 #include <engine/ecs/Store.hpp>
@@ -22,7 +24,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string>
@@ -35,13 +36,6 @@ namespace engine::script {
 		constexpr size_t MAXIMUM_POSITIONS = 65536;
 		// The most points one call answers.
 		constexpr size_t MAXIMUM_POINTS = 1u << 20;
-		// Structure and text an options table may hold.
-		constexpr size_t MAXIMUM_OPTIONS_BYTES = 16384;
-
-		[[noreturn]] void RefuseMaskCall(ScriptCall &call, const std::string &message) {
-			call.Raise(message.c_str());
-			std::abort();
-		}
 
 		// Raises on a client, whose paint the server would overwrite.
 		void RequirePainter(ScriptCall &call) {
@@ -78,76 +72,6 @@ namespace engine::script {
 			return positions;
 		}
 
-		// An options table, read by name. A name nothing asked for is an error,
-		// because a misspelt option is silent otherwise.
-		class Options {
-		  public:
-			Options(ScriptCall &call, size_t index) : Call(call) {
-				if (call.IsNil(index)) return;
-				CodecStatus why = CodecStatus::Ok;
-				if (!call.ReadBoundedValue(index, Table, why, MAXIMUM_OPTIONS_BYTES))
-					RefuseMaskCall(call, "the options " + call.Refused(why, "cannot be an option"));
-				if (Table.Tag != ValueTag::Map && !(Table.Tag == ValueTag::Array && Table.Items.empty()))
-					call.Raise("the options must be a table of named values");
-			}
-
-			float Number(std::string_view name, float otherwise) {
-				const ScriptValue *value = Find(name);
-				if (value == nullptr) return otherwise;
-				if (value->Tag != ValueTag::Number || !std::isfinite(value->Number)) Wrong(name, "a number");
-				return static_cast<float>(value->Number);
-			}
-			// A whole number that fits what a double holds exactly.
-			uint64_t Whole(std::string_view name, uint64_t otherwise) {
-				const ScriptValue *value = Find(name);
-				if (value == nullptr) return otherwise;
-				if (value->Tag != ValueTag::Number || !(value->Number >= 0.0) || value->Number > 0x1p53 ||
-					value->Number != std::floor(value->Number))
-					Wrong(name, "a whole number from 0");
-				return static_cast<uint64_t>(value->Number);
-			}
-			bool Flag(std::string_view name) {
-				const ScriptValue *value = Find(name);
-				if (value == nullptr) return false;
-				if (value->Tag != ValueTag::True && value->Tag != ValueTag::False) Wrong(name, "a boolean");
-				return value->Tag == ValueTag::True;
-			}
-			std::optional<core::Vector3> Vector(std::string_view name) {
-				const ScriptValue *value = Find(name);
-				if (value == nullptr) return std::nullopt;
-				if (value->Tag != ValueTag::Vector3) Wrong(name, "a Vector3");
-				return value->Vector;
-			}
-			std::optional<core::CFrame> Frame(std::string_view name) {
-				const ScriptValue *value = Find(name);
-				if (value == nullptr) return std::nullopt;
-				if (value->Tag != ValueTag::CFrame) Wrong(name, "a CFrame");
-				return value->Frame;
-			}
-			// Raises for a name no reader above asked for.
-			void Finish() {
-				for (const auto &[name, value] : Table.Entries)
-					if (std::ranges::find(Asked, name) == Asked.end())
-						RefuseMaskCall(Call, "there is no option named '" + name + "'");
-			}
-
-		  private:
-			const ScriptValue *Find(std::string_view name) {
-				Asked.emplace_back(name);
-				const auto entry =
-					std::ranges::find_if(Table.Entries, [&](const auto &held) { return held.first == name; });
-				return entry == Table.Entries.end() || entry->second.Tag == ValueTag::Nil ? nullptr
-																						  : &entry->second;
-			}
-			[[noreturn]] void Wrong(std::string_view name, std::string_view kind) {
-				RefuseMaskCall(Call, "the option '" + std::string(name) + "' must be " + std::string(kind));
-			}
-
-			ScriptCall &Call;
-			ScriptValue Table{ValueTag::Map};
-			std::vector<std::string> Asked;
-		};
-
 		// Presses a brush and answers how many instances changed.
 		void Press(ScriptCall &call, scene::MaskBrushMode mode, const std::vector<core::Vector3> &positions) {
 			RequirePainter(call);
@@ -157,7 +81,7 @@ namespace engine::script {
 			brush.Radius = static_cast<float>(call.AsNumber(2));
 			brush.Strength = static_cast<float>(call.AsNumber(3));
 			brush.Mask = MaskAt(call, 4);
-			Options options(call, 5);
+			OptionTable options(call, 5);
 			brush.Hardness = options.Number("Hardness", brush.Hardness);
 			brush.AllSides = options.Flag("AllSides");
 			const core::Vector3 normal = options.Vector("Normal").value_or(core::Vector3{});
@@ -275,7 +199,7 @@ namespace engine::script {
 
 		std::vector<scene::SurfacePoint> PointsFor(ScriptCall &call) {
 			const core::Name mask = MaskAt(call, 0);
-			Options options(call, 1);
+			OptionTable options(call, 1);
 			scene::ScatterRequest request;
 			request.Spacing = options.Number("Spacing", request.Spacing);
 			request.Seed = options.Whole("Seed", request.Seed);

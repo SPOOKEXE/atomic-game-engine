@@ -708,7 +708,7 @@ TEST_CASE(
 	const auto nothing = [&] {
 		CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
 		CHECK(link.Replica.Query<const engine::scene::FoliageField>().Count() == 0);
-		CHECK_FALSE(link.Replica.Alive(field));
+		CHECK(Mirrored(link.Replica, layer, "VegetationField") == NULL_ENTITY);
 	};
 	nothing();
 

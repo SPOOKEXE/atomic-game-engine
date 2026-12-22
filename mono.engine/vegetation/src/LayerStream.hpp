@@ -252,7 +252,11 @@ namespace engine::vegetation {
 		void DropUnused(ecs::Store &store, FieldPool &pool);
 
 		ecs::Entity Layer;
+		// arch-waiver ecs-copy: what the standing chunks were grown from. Comparing it
+		// with the row tells which of them a change reaches.
 		VegetationLayer Settings;
+		// arch-waiver ecs-copy: the clearings standing chunks already obey, compared
+		// the same way.
 		VegetationClearings Clearings;
 		uint64_t Species = 0;
 		uint64_t GroundSignature = 0;

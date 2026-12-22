@@ -406,6 +406,13 @@ namespace engine::script {
 		// @since v0.26
 		AffordanceInteracted,
 
+		// `VegetationService.PlantsCleared` and its two siblings. No subject; the
+		// connection carries the signal's name. Called with one table
+		// (`VegetationService.hpp`).
+		//
+		// @since v0.28
+		Vegetation,
+
 		// `ChatService.MessageReceived` - a chat message this world logged:
 		// delivered, accepted, or a refusal of this host's own send. Fired on
 		// the `ChatService` instance with the `TextChatService.hpp` message table.

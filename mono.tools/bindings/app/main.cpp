@@ -2256,6 +2256,22 @@ export type NpcCoverPoint = { id: string, position: Vector3, distance: number, s
 export type AffordancePoint = { id: string, position: Vector3, distance: number }
 export type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range"
 
+-- What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+-- a recipe's fields.
+export type VegetationRecipe = { [string]: any }
+export type VegetationPlantOptions = { Seed: number?, Age: number?, Season: number?, CFrame: CFrame?,
+	Collide: boolean? }
+export type VegetationMeshOptions = { Seed: number?, Age: number?, Season: number?, Level: number? }
+export type VegetationQueryOptions = { Ground: boolean?, Species: string?, MaxPlants: number? }
+export type VegetationPlant = { Layer: Instance, Species: string, Position: Vector3, Up: Vector3, Height: number,
+	Distance: number }
+export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
+	WaterDistance: number }
+export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
+export type VegetationStats = { Chunks: number, Waiting: number, Trees: number, GroundPlants: number,
+	Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
+	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
+
 -- Node graphs a script builds, runs and draws. The service works on handles;
 -- the NodeGraph global wraps them in objects. See NodeGraphService.hpp.
 export type NodeGraphHandle = number
@@ -2524,6 +2540,62 @@ declare extern type AffordanceService with
 	function GetNearestInteractable(self, character: Instance): AffordancePoint?
 	function Interact(self, character: Instance, id: string): AffordanceInteractionResult
 	function GetClimbing(self, character: Instance): string?
+end
+
+-- Plants grown from recipes. A `VegetationLayer` instance under `Workspace` grows
+-- species on a surface mask or on the terrain; this service holds the species,
+-- makes single plants, and answers and clears what a layer grew.
+--
+-- Recipes and clearings belong to the server, and changing them on a client
+-- raises. Every option is optional, and an unknown one raises.
+declare extern type VegetationService with
+	-- Every species name this world knows, built in and stored.
+	function GetSpecies(self): { string }
+	-- The species of each built-in biome, by the biome's name.
+	function GetBiomes(self): { [string]: { string } }
+	function GetRecipe(self, species: string): VegetationRecipe
+	-- Fields left out keep what the species has now. A new name makes a species.
+	function SetRecipe(self, species: string, recipe: VegetationRecipe): Instance
+
+	-- One plant as a `Model` with four levels of detail.
+	function CreatePlant(self, species: string, options: VegetationPlantOptions?): Model
+	-- One plant's mesh at one level of detail, 0 the finest and 3 the coarsest.
+	function CreatePlantMesh(self, species: string, options: VegetationMeshOptions?): EditableMesh
+
+	-- The plants whose roots are within `radius`, nearest first. Works out what
+	-- a layer grows there, so it answers for ground no viewer is near.
+	function GetPlantsNear(
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationQueryOptions?
+	): { VegetationPlant }
+	-- Takes what `GetPlantsNear` would find, and returns it. The plants stay
+	-- gone until `Restore`.
+	function Harvest(
+		self, position: Vector3, radius: number, layer: Instance?, options: VegetationQueryOptions?
+	): { VegetationPlant }
+	-- Clears a circle. False when a layer remembers no more clearings.
+	function Clear(self, position: Vector3, radius: number, layer: Instance?): boolean
+	-- Lets everything grow back, and returns how many clearings it forgot.
+	function Restore(self, layer: Instance?): number
+
+	function SampleClimate(self, layer: Instance, position: Vector3, normal: Vector3?): VegetationClimate
+	-- The colour the ground cover has there, for tinting the ground below it.
+	function GetGroundColor(self, layer: Instance, position: Vector3, normal: Vector3?): Color3
+	-- Grows a layer again, after a script moved its ground.
+	function Refresh(self, layer: Instance?): ()
+	function GetStats(self, layer: Instance): VegetationStats
+
+	PlantsCleared: VegetationAreaSignal
+	PlantsRestored: VegetationAreaSignal
+	-- A layer has grown everything near its viewers.
+	LayerGrown: VegetationLayerSignal
+end
+declare extern type VegetationAreaSignal with
+	function Connect(self, handler: (area: VegetationArea) -> ()): RBXScriptConnection
+	function Once(self, handler: (area: VegetationArea) -> ()): RBXScriptConnection
+end
+declare extern type VegetationLayerSignal with
+	function Connect(self, handler: (grown: { Layer: Instance }) -> ()): RBXScriptConnection
+	function Once(self, handler: (grown: { Layer: Instance }) -> ()): RBXScriptConnection
 end
 
 -- One row of a LocalizationTable. Key or Source names it; Values holds a
@@ -3338,6 +3410,7 @@ declare UpdateCadenceService: UpdateCadenceService
 declare AffordanceService: AffordanceService
 declare VirtualDeviceService: VirtualDeviceService
 declare AutomationService: AutomationService
+declare VegetationService: VegetationService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -5223,6 +5296,7 @@ declare task: {
 		out << "\tAffordanceService: AffordanceService,\n";
 		out << "\tVirtualDeviceService: VirtualDeviceService,\n";
 		out << "\tAutomationService: AutomationService,\n";
+		out << "\tVegetationService: VegetationService,\n";
 		out << "\tNodeGraphService: NodeGraphService,\n";
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
@@ -6939,6 +7013,23 @@ interface AffordancePoint { id: string; position: Vector3; distance: number; }
 type AffordanceInteractionResult = "interacted" | "unknown_affordance" | "no_character" | "out_of_range";
 )TS"
 		R"TS(
+// What `VegetationService` takes and answers. `docs/engine/VEGETATION.md` lists
+// a recipe's fields.
+type VegetationRecipe = Record<string, unknown>;
+interface VegetationPlantOptions { Seed?: number; Age?: number; Season?: number; CFrame?: CFrame;
+	Collide?: boolean; }
+interface VegetationMeshOptions { Seed?: number; Age?: number; Season?: number; Level?: number; }
+interface VegetationQueryOptions { Ground?: boolean; Species?: string; MaxPlants?: number; }
+interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3; Up: Vector3; Height: number;
+	Distance: number; }
+interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
+	WaterDistance: number; }
+interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
+interface VegetationStats { Chunks: number; Waiting: number; Trees: number; GroundPlants: number;
+	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
+	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
+)TS"
+		R"TS(
 // Node graphs a script builds, runs and draws. See NodeGraphService.hpp.
 type NodeGraphHandle = number;
 interface NodeGraphNodeReport { Status: string; Note: string; Milliseconds: number; Bytes: number; }
@@ -7197,7 +7288,44 @@ declare interface AffordanceService {
 }
 
 )TS"
-		R"TS(// One row of a LocalizationTable. Key or Source names it; Values holds a
+		R"TS(// Plants grown from recipes. See the Luau half for what each method promises.
+declare interface VegetationService {
+	GetSpecies(): string[];
+	GetBiomes(): Record<string, string[]>;
+	GetRecipe(species: string): VegetationRecipe;
+	SetRecipe(species: string, recipe: VegetationRecipe): Instance;
+
+	CreatePlant(species: string, options?: VegetationPlantOptions): Model;
+	CreatePlantMesh(species: string, options?: VegetationMeshOptions): EditableMesh;
+
+	GetPlantsNear(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Harvest(
+		position: Vector3, radius: number, layer?: Instance | null, options?: VegetationQueryOptions
+	): VegetationPlant[];
+	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
+	Restore(layer?: Instance | null): number;
+
+	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
+	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
+	Refresh(layer?: Instance | null): void;
+	GetStats(layer: Instance): VegetationStats;
+
+	readonly PlantsCleared: VegetationAreaSignal;
+	readonly PlantsRestored: VegetationAreaSignal;
+	readonly LayerGrown: VegetationLayerSignal;
+}
+declare interface VegetationAreaSignal {
+	Connect(handler: (area: VegetationArea) => void): RBXScriptConnection;
+	Once(handler: (area: VegetationArea) => void): RBXScriptConnection;
+}
+declare interface VegetationLayerSignal {
+	Connect(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+	Once(handler: (grown: { Layer: Instance }) => void): RBXScriptConnection;
+}
+
+// One row of a LocalizationTable. Key or Source names it; Values holds a
 // text for each locale.
 interface LocalizationEntry {
 	Key?: string;
@@ -8043,6 +8171,7 @@ declare const UpdateCadenceService: UpdateCadenceService;
 declare const AffordanceService: AffordanceService;
 declare const VirtualDeviceService: VirtualDeviceService;
 declare const AutomationService: AutomationService;
+declare const VegetationService: VegetationService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -9273,6 +9402,7 @@ declare const task: {
 		out << "\t\t(service: \"AffordanceService\"): AffordanceService;\n";
 		out << "\t\t(service: \"VirtualDeviceService\"): VirtualDeviceService;\n";
 		out << "\t\t(service: \"AutomationService\"): AutomationService;\n";
+		out << "\t\t(service: \"VegetationService\"): VegetationService;\n";
 		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";

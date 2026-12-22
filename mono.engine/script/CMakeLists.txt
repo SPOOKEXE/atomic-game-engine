@@ -45,6 +45,9 @@ mono_add_library(script
 		# L8. WeatherCompute:Sample reads the same accepted model as native consumers.
 		Engine::weather
 
+		# L8. VegetationService registers species and asks and clears layers.
+		Engine::vegetation
+
 		# L9, lateral. `ClothLattice` methods read and nudge the particles
 		# `deform` simulates; nothing in `deform` knows a script exists.
 		Engine::deform
