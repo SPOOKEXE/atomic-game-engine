@@ -1053,11 +1053,23 @@ namespace engine::script {
 		delete bounds;
 	}
 
+	template <class Work> bool LuauRuntime::Guarded(Work &&work) {
+		bool ok = false;
+		std::string failure = GuardLuauHost(State, [&] { ok = work(); });
+		if (failure.empty()) return ok;
+		Error = std::move(failure);
+		return false;
+	}
+
 	bool LuauRuntime::NativeCode() const {
 		return ContextOf(State).NativeCode;
 	}
 
 	bool LuauRuntime::Run(std::string_view source, std::string_view name) {
+		return Guarded([&] { return RunChunk(source, name); });
+	}
+
+	bool LuauRuntime::RunChunk(std::string_view source, std::string_view name) {
 		MarkWorldSwapUsed();
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
@@ -1579,7 +1591,9 @@ namespace engine::script {
 				BoundsOf(thread).ProfileThread = nullptr;
 				context.Profiler->Begin(thread, core::Clock::Nanoseconds(), state);
 			}
-			const int status = lua_resume(thread, nullptr, 1);
+			// From `state`, so a chain of modules spends one C stack and Luau
+			// refuses it at its own depth limit.
+			const int status = lua_resume(thread, state, 1);
 			context.Loading.pop_back();
 
 			if (status == LUA_YIELD) {
@@ -1697,6 +1711,13 @@ namespace engine::script {
 	}
 
 	void LuauRuntime::FireOriginMoved(const core::Vector3 &shift) {
+		(void)Guarded([&] {
+			OriginMoved(shift);
+			return true;
+		});
+	}
+
+	void LuauRuntime::OriginMoved(const core::Vector3 &shift) {
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
 		const ecs::Entity service = scene::WorldStreamingServiceOf(Store);
@@ -1708,6 +1729,10 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::Heartbeat(float delta) {
+		return Guarded([&] { return Beat(delta); });
+	}
+
+	bool LuauRuntime::Beat(float delta) {
 		DeliverOriginMove();
 		ReapLuauSources(State);
 		Runtime::StackGuard guard(*this);
@@ -2202,6 +2227,10 @@ namespace engine::script {
 	}
 
 	bool LuauRuntime::RenderStepped(float delta) {
+		return Guarded([&] { return RenderBeat(delta); });
+	}
+
+	bool LuauRuntime::RenderBeat(float delta) {
 		DeliverOriginMove();
 		Runtime::StackGuard guard(*this);
 		const BindingRecordFlush flushBindings{ContextOf(State)};
@@ -2257,7 +2286,7 @@ namespace engine::script {
 		// make, and for the same reason: the mark moves, the counter does not.
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 		// Without a result the handler runs as its own coroutine and may wait.
-		return CallHostCallback(State, callback, arguments, result);
+		return Guarded([&] { return CallHostCallback(State, callback, arguments, result); });
 	}
 
 	bool LuauRuntime::FireHostEvent(ecs::Entity subject, std::string_view event, HostArguments arguments) {
@@ -2268,8 +2297,10 @@ namespace engine::script {
 			return false;
 		}
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
-		Error = engine::script::FireHostEvent(State, subject, event, arguments);
-		return Error.empty();
+		return Guarded([&] {
+			Error = engine::script::FireHostEvent(State, subject, event, arguments);
+			return Error.empty();
+		});
 	}
 
 	bool LuauRuntime::ResolveHostCall(uint64_t token, bool succeeded, HostValue value, std::string failure) {

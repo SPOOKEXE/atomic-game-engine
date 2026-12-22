@@ -50,6 +50,10 @@ reads. A second name there needs its own argument.
   `SetHost` is the exception and unfreezes them for one assignment.
 - A C function is guaranteed only `LUA_MINSTACK` slots. Grow the stack before a
   recursive table walk, or a nested table ends in an illegal instruction.
+- **A host entry pushes values outside any protected call**, and a push throws when
+  a script has filled the heap. A new entry runs its body under `Guarded`.
+- **A script holds every thread it queued.** It can close or resume one first, so
+  measure `lua_gettop` before a resume that counts on arguments left there.
 - `LuauTraceback.cpp` alone includes the VM's private headers. It keeps a frame's
   mark in the high bits of `CallInfo::flags`, so check them when you bump Luau.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
