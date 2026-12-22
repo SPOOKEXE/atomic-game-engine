@@ -61,6 +61,7 @@
 //
 // @tier L11 · shared
 
+#include <engine/net/Cookie.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/quic/Tls.hpp>
@@ -69,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -89,6 +91,15 @@ namespace engine::net::quic {
 	// engine has an argument for. The cap exists because a channel byte from the
 	// wire indexes an array and a peer chooses it.
 	inline constexpr uint8_t MAXIMUM_CHANNELS = 16;
+
+	// How many reliable bytes one connection holds for a peer that has not
+	// acknowledged them.
+	//
+	// **The peer decides when the queue drains, so it may not decide how long
+	// the queue gets.** A client that keeps its connection alive and never opens
+	// its flow control window would otherwise hold every byte sent to it. Twice
+	// the window this engine's own ends offer.
+	inline constexpr uint64_t MAXIMUM_BACKLOG_BYTES = 8 * 1024 * 1024;
 
 	// What a connection is doing.
 	//
@@ -173,6 +184,18 @@ namespace engine::net::quic {
 		std::vector<std::byte> Bytes;
 	};
 
+	// What a client's second Initial proved about its first.
+	//
+	// The connection id the client opened with, which a Retry replaced. It has to
+	// travel in the server's transport parameters, and the server kept nothing,
+	// so the token carries it.
+	//
+	// @since v0.28
+	struct RetryAnswer {
+		std::array<std::byte, 20> Original{};
+		size_t OriginalBytes = 0;
+	};
+
 	// One end of a QUIC connection.
 	//
 	// Not copyable and not movable: ngtcp2 holds a pointer back to this object
@@ -211,6 +234,8 @@ namespace engine::net::quic {
 		// @param datagram   The client's first datagram, whole.
 		// @param nowSeconds The current time.
 		// @param settings   How to configure it. Needs an identity seed.
+		// @param retried    What `AnswersRetry` said about this datagram, when
+		//        the client was sent a Retry first.
 		// @return The connection, or nothing when the datagram is not an
 		//         acceptable Initial packet.
 		static std::unique_ptr<Connection> Accept(
@@ -218,7 +243,8 @@ namespace engine::net::quic {
 			const Endpoint &peer,
 			std::span<const std::byte> datagram,
 			double nowSeconds,
-			ConnectionSettings settings
+			ConnectionSettings settings,
+			const std::optional<RetryAnswer> &retried = std::nullopt
 		);
 
 		~Connection();
@@ -252,7 +278,8 @@ namespace engine::net::quic {
 		// @param message    The encoded message.
 		// @param nowSeconds The current time.
 		// @return `false` when the channel is out of range, the message is over
-		//         `MaximumMessageBytes`, or the connection is not established.
+		//         `MaximumMessageBytes`, the connection is not established, or
+		//         `MAXIMUM_BACKLOG_BYTES` are already waiting for the peer.
 		// @since v0.19
 		bool Send(uint8_t channel, std::span<const std::byte> message, double nowSeconds);
 
@@ -517,4 +544,45 @@ namespace engine::net::quic {
 	//         packet this can answer or `out` is too small.
 	// @since v0.19
 	size_t WriteVersionNegotiation(std::span<const std::byte> initial, std::span<std::byte> out);
+
+	// The largest Retry packet `WriteRetry` produces: a long header with two
+	// connection ids, a token holding the client's first id beside a cookie, and
+	// the integrity tag.
+	inline constexpr size_t RETRY_BYTES =
+		1 + 4 + 1 + 20 + 1 + CONNECTION_ID_BYTES + 1 + 20 + Cookie::COOKIE_BYTES + 16;
+
+	// Asks a client to prove it can hear its own address before it costs
+	// anything, RFC 9000 §8.1.2.
+	//
+	// The same bargain the datagram wire's challenge makes: nothing is
+	// remembered, and the reply is a tenth of the question. An Initial is one
+	// spoofable datagram, and standing a connection up from it costs a signature
+	// and a slot, so a listener short of slots sends this instead.
+	//
+	// @param initial    The client's datagram, whole.
+	// @param from       Where it came from.
+	// @param nowSeconds The current time.
+	// @param cookie     The listener's own secret.
+	// @param out        Where the packet goes, `RETRY_BYTES` or more.
+	// @return How many bytes were written, or zero when nothing should be sent.
+	// @since v0.28
+	size_t WriteRetry(
+		std::span<const std::byte> initial,
+		const Endpoint &from,
+		double nowSeconds,
+		Cookie &cookie,
+		std::span<std::byte> out
+	);
+
+	// Whether an Initial carries the token this listener put in a Retry to that
+	// same address.
+	//
+	// @param initial    The client's datagram, whole.
+	// @param from       Where it came from.
+	// @param nowSeconds The current time.
+	// @param cookie     The listener's own secret.
+	// @return What to hand `Connection::Accept`, or nothing.
+	// @since v0.28
+	std::optional<RetryAnswer>
+	AnswersRetry(std::span<const std::byte> initial, const Endpoint &from, double nowSeconds, Cookie &cookie);
 }

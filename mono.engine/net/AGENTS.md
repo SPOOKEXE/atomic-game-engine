@@ -46,6 +46,10 @@ L11, `shared` tier. Connection lifecycle, framing, channels, encryption, congest
 
 - Until a peer has answered a challenge it costs this end zero bytes, however many are outstanding. `Cookie` derives its
   answer again and never looks it up. A table of pending challenges is the target the challenge exists to remove.
+- The same bargain on QUIC is a Retry (`quic::WriteRetry`, `quic::AnswersRetry`). An Initial is one spoofable datagram
+  that takes a slot and a signature, so a listener holds a few unproven handshakes and asks everybody after that.
+- A peer never decides how much this end holds or does. `Transport::MAXIMUM_DATAGRAMS_PER_POLL` bounds a poll and
+  `quic::MAXIMUM_BACKLOG_BYTES` bounds what waits for a peer that takes nothing.
 - A reply to a stranger is never larger than the question, or this end is a reflector.
 - A returned cookie proves that the address received a datagram. Who may connect is decided above, in
   `replication::Listener::SetAdmission`.
@@ -59,8 +63,8 @@ L11, `shared` tier. Connection lifecycle, framing, channels, encryption, congest
 - The counter crosses whole in the header. Deriving it from the 16-bit sequence would repeat nonces.
 - The packet header is the associated data. `ReliableSender` holds plaintext and a resend is sealed again, so it carries
   a current acknowledgement.
-- `Opener` refuses forgeries and not replays. The sequence window and `ReliableReceiver` handle replays, because they can
-  tell one from a resend.
+- `Opener` opens each counter once. The 16-bit packet sequence wraps within a session, so it cannot refuse a captured
+  packet on its own. A resend is sealed again under a new counter, so it is never mistaken for a replay.
 - No field says whether a packet is sealed, so a peer has no downgrade to ask for.
 - `quic::Seal` takes its nonce from the caller. That is safe only because QUIC packet numbers do not repeat within a key
   phase. Nothing but the transport may call it.

@@ -19,6 +19,7 @@
 #include <engine/net/Packet.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
+#include <engine/net/quic/Connection.hpp>
 #include <engine/net/quic/Tls.hpp>
 #include <engine/replication/Admission.hpp>
 #include <engine/replication/Connector.hpp>
@@ -767,4 +768,47 @@ TEST_CASE(
 		field.Tick(tick++);
 	}
 	CHECK(receipts == 34);
+}
+
+TEST_CASE("invented addresses cannot fill a quic server", "[replication][negotiation][quic]") {
+	// Every end but the first is somebody who sends one Initial and never
+	// listens for the answer, which is what a spoofed source looks like.
+	constexpr size_t STRANGERS = 96;
+	RegisterTypes();
+	auto ends = MakeLoopbackTransport(STRANGERS + 2);
+	REQUIRE(ends.size() == STRANGERS + 2);
+
+	ListenerSettings serving;
+	serving.Wire = WireMode::Quic;
+	serving.Quic.Connection.Tls.Seed = Seed();
+	serving.Quic.Connection.Tls.HasSeed = true;
+	Listener server(*ends[0], serving);
+	const engine::net::Endpoint home = ends[0]->Local();
+
+	double now = 0.0;
+	for (size_t index = 0; index < STRANGERS; ++index) {
+		const auto spoofed = engine::net::quic::Connection::Connect(*ends[index + 2], home, now, {});
+		REQUIRE(spoofed != nullptr);
+		spoofed->Flush(now);
+		server.Poll(now);
+	}
+	CHECK(server.Count() == 16);
+	CHECK(server.Stats().Challenged == STRANGERS - 16);
+
+	// Somebody real arrives in the middle of it, is asked to prove its address,
+	// and does.
+	engine::ecs::Store world{"server"};
+	engine::ecs::Store replica{"client"};
+	Connector client(*ends[1], home, now, {});
+	for (uint64_t tick = 1; tick <= 60 && !client.Admitted(); ++tick) {
+		now += 1.0 / 60.0;
+		client.Poll(replica, now);
+		server.Poll(now);
+		server.Publish(world, tick, now);
+		server.Advance(now);
+		client.Poll(replica, now);
+		client.Advance(now);
+	}
+	CHECK(client.Admitted());
+	CHECK(server.Stats().Turned == 0);
 }

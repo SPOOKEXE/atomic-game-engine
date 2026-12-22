@@ -25,6 +25,16 @@ namespace engine::replication {
 
 			into.assign(datagram.Bytes().begin(), datagram.Bytes().end());
 		}
+
+		// The most QUIC handshakes that may be unfinished before a stranger has
+		// to answer a Retry first.
+		//
+		// **Below the slots by a wide margin, because an Initial is one spoofable
+		// datagram.** Each one accepted holds a slot for the handshake timeout, so
+		// without this a few packets a second from invented addresses keep a
+		// server full. A quarter of a small server's slots, so there is always
+		// room for somebody who answers.
+		constexpr size_t MAXIMUM_UNPROVEN_HANDSHAKES = 16;
 	}
 
 	Listener::Listener(net::Transport &transport, const ListenerSettings &settings)
@@ -551,20 +561,42 @@ namespace engine::replication {
 	void Listener::Arrive(const net::Endpoint &from, std::span<const std::byte> datagram, double nowSeconds) {
 		// Somebody opening a connection. `Route` has already had this datagram
 		// and did not claim it, and `net::WireOf` said it is an Initial packet -
-		// so what is left is standing a connection up, **without remembering
-		// anything about a sender that never finishes**, which is
-		// `net/AGENTS.md`'s rule surviving the change of transport.
+		// so what is left is standing a connection up. That is state for a sender
+		// who has proved nothing, so only a few are allowed at once; past that
+		// the answer is a Retry, which costs this end zero bytes.
 		if (Peers.size() >= Settings.MaximumClients) {
 			Stats_.Turned++;
 			return;
 		}
+
+		std::optional<net::quic::RetryAnswer> retried;
+		if (Cookie_.has_value()) {
+			retried = net::quic::AnswersRetry(datagram, from, nowSeconds, *Cookie_);
+		}
+		const auto unproven = std::ranges::count_if(Peers, [](const Peer &peer) {
+			return peer.Quic != nullptr && !peer.Announced;
+		});
+		if (!retried.has_value() && static_cast<size_t>(unproven) >=
+										std::min(MAXIMUM_UNPROVEN_HANDSHAKES, Settings.MaximumClients / 4)) {
+			std::array<std::byte, net::quic::RETRY_BYTES> packet{};
+			const size_t written =
+				Cookie_.has_value() ? net::quic::WriteRetry(datagram, from, nowSeconds, *Cookie_, packet) : 0;
+			if (written == 0) {
+				Stats_.Refused++;
+				return;
+			}
+			Transport_->Send(from, std::span<const std::byte>(packet).first(written));
+			Stats_.Challenged++;
+			return;
+		}
+
 		if (Policy && !Policy(Applicant{from, Peers.size(), nowSeconds})) {
 			Stats_.Rejected++;
 			return;
 		}
 
 		std::unique_ptr<QuicSession> session =
-			QuicSession::Accept(*Transport_, from, datagram, nowSeconds, Settings.Quic);
+			QuicSession::Accept(*Transport_, from, datagram, nowSeconds, Settings.Quic, retried);
 		if (session == nullptr) {
 			Stats_.Refused++;
 			return;
@@ -584,7 +616,7 @@ namespace engine::replication {
 	void Listener::Poll(double nowSeconds) {
 		ENGINE_PROFILE_CAT("Listener::Poll", core::ProfileCategory::Network);
 
-		for (;;) {
+		for (size_t taken = 0; taken < net::Transport::MAXIMUM_DATAGRAMS_PER_POLL; ++taken) {
 			const net::Transport::Inbound inbound = Transport_->Receive(Datagram);
 			if (inbound.Status != net::TransportStatus::Ok) {
 				break;

@@ -1,3 +1,4 @@
+#include <engine/net/Cookie.hpp>
 #include <engine/net/LossyTransport.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/quic/Connection.hpp>
@@ -5,9 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -588,4 +591,115 @@ TEST_CASE("a bulk channel takes turns with unreliable messages", "[net][quic][co
 
 	// A large reliable message on a bulk channel cannot hold the unreliable queue still.
 	CHECK(fixture.Server->Stats().Datagrams > 0);
+}
+
+// --- a peer that proves nothing, or takes nothing ---------------------------
+
+TEST_CASE("a client that answers a Retry is let in, and only that client", "[net][quic][connection][retry]") {
+	using engine::net::Cookie;
+	using engine::net::quic::AnswersRetry;
+	using engine::net::quic::RetryAnswer;
+	using engine::net::quic::WriteRetry;
+
+	Fixture fixture;
+	std::optional<Cookie> made = Cookie::Begin();
+	REQUIRE(made.has_value());
+	Cookie &cookie = *made;
+	std::vector<std::byte> initial;
+	fixture.Client->Flush(fixture.Now);
+	const Transport::Inbound first = fixture.ServerWire->Receive(initial);
+	REQUIRE(first.Status == TransportStatus::Ok);
+	REQUIRE(Accepts(initial));
+
+	// Nothing proved yet, so there is no answer in it to accept.
+	CHECK_FALSE(AnswersRetry(initial, first.From, fixture.Now, cookie).has_value());
+
+	std::array<std::byte, engine::net::quic::RETRY_BYTES> packet{};
+	const size_t written = WriteRetry(initial, first.From, fixture.Now, cookie, packet);
+	REQUIRE(written > 0);
+	// What it sends an address that never asked is far under what it was sent.
+	CHECK(written * 8 < initial.size());
+
+	// One bit of the tag, and the client ignores the packet. An on-path writer
+	// cannot forge it, though an on-path reader can.
+	std::array<std::byte, engine::net::quic::RETRY_BYTES> damaged = packet;
+	damaged[written - 1] ^= std::byte{1};
+	fixture.Client->Receive(std::span<const std::byte>(damaged).first(written), fixture.Now);
+	CHECK(fixture.Client->State() == ConnectionState::Handshaking);
+
+	fixture.ServerWire->Send(first.From, std::span<const std::byte>(packet).first(written));
+	fixture.PumpClient();
+	fixture.Now += Fixture::TICK;
+	fixture.Client->Flush(fixture.Now);
+
+	std::vector<std::byte> second;
+	const Transport::Inbound again = fixture.ServerWire->Receive(second);
+	REQUIRE(again.Status == TransportStatus::Ok);
+
+	// The token is for this address, from this listener, for a short while.
+	const std::optional<Endpoint> elsewhere = Endpoint::Parse("203.0.113.9:4433");
+	REQUIRE(elsewhere.has_value());
+	std::optional<Cookie> other = Cookie::Begin();
+	REQUIRE(other.has_value());
+	Cookie &stranger = *other;
+	CHECK_FALSE(AnswersRetry(second, *elsewhere, fixture.Now, cookie).has_value());
+	CHECK_FALSE(AnswersRetry(second, again.From, fixture.Now, stranger).has_value());
+	// Asked again with a token in hand, a listener stays quiet.
+	CHECK(WriteRetry(second, again.From, fixture.Now, cookie, packet) == 0);
+
+	const std::optional<RetryAnswer> answer = AnswersRetry(second, again.From, fixture.Now, cookie);
+	REQUIRE(answer.has_value());
+	fixture.Server =
+		Connection::Accept(*fixture.ServerWire, again.From, second, fixture.Now, fixture.ServerSide, answer);
+	REQUIRE(fixture.Server != nullptr);
+	CHECK(fixture.Settle());
+
+	// Last, because a secret only rotates forwards.
+	CHECK_FALSE(AnswersRetry(second, again.From, fixture.Now + 3600.0, cookie).has_value());
+}
+
+TEST_CASE("a repeated Initial names the connection it already opened", "[net][quic][connection][retry]") {
+	// The client repeats its Initial until the server's id reaches it. A
+	// listener that could not route the repeat would open a second connection.
+	Fixture fixture;
+	std::vector<std::byte> initial;
+	fixture.Client->Flush(fixture.Now);
+	const Transport::Inbound first = fixture.ServerWire->Receive(initial);
+	REQUIRE(first.Status == TransportStatus::Ok);
+	fixture.Server =
+		Connection::Accept(*fixture.ServerWire, first.From, initial, fixture.Now, fixture.ServerSide);
+	REQUIRE(fixture.Server != nullptr);
+
+	std::array<std::byte, engine::net::quic::CONNECTION_ID_BYTES> named{};
+	REQUIRE(engine::net::quic::RouteOf(initial, named));
+	bool routed = false;
+	for (const auto &id : fixture.Server->LocalIds()) {
+		routed = routed || std::ranges::equal(id, named);
+	}
+	CHECK(routed);
+}
+
+TEST_CASE("a peer that takes nothing cannot grow the queue for it", "[net][quic][connection]") {
+	Fixture fixture;
+	REQUIRE(fixture.Settle());
+
+	// The client goes silent. Everything sent to it from here waits.
+	const std::vector<std::byte> message(256 * 1024, std::byte{3});
+	uint64_t held = 0;
+	while (held <= 2 * engine::net::quic::MAXIMUM_BACKLOG_BYTES &&
+		   fixture.Server->Send(1, message, fixture.Now)) {
+		held += message.size();
+	}
+	CHECK(held > engine::net::quic::MAXIMUM_BACKLOG_BYTES / 2);
+	CHECK(held <= engine::net::quic::MAXIMUM_BACKLOG_BYTES);
+	CHECK(fixture.Server->State() == ConnectionState::Established);
+
+	// And the room comes back with the acknowledgements.
+	bool taken = false;
+	for (int tick = 0; tick < 600 && !taken; tick++) {
+		fixture.Step();
+		fixture.Client->ClearInbound();
+		taken = fixture.Server->Send(1, message, fixture.Now);
+	}
+	CHECK(taken);
 }
