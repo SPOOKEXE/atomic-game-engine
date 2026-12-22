@@ -403,5 +403,6 @@ point and running tests against it.
   video reader ran under one.
 - Not measured: any limit under a real network flood.
 - Not reviewed: the inside of the vendored libraries, including `ngtcp2`,
-  `glslang`, `minimp3` and `roblox-files`. Windows and macOS paths were read and
+  `glslang`, `minimp3` and `roblox-files`. The WebSocket code was read only as far
+  as its interface and its address check. Windows and macOS paths were read and
   not run.
