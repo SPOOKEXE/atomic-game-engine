@@ -52,14 +52,6 @@ namespace engine::render {
 	// The text of a world's module, or nothing when the world holds none.
 	using ShaderModuleResolver = std::function<std::optional<std::string>(std::string_view name)>;
 
-	// The pass an assembled surface is drawn in.
-	enum class SurfacePass : uint8_t {
-		// One lit colour: transparent, mirrored and portal draws.
-		Forward,
-		// The eight G-buffer targets of the main opaque pass.
-		GBuffer,
-	};
-
 	// The engine programs a `Content` hook is compiled into, in
 	// `ShaderAssembly::ContentPrograms` order.
 	enum class ContentProgram : uint8_t {

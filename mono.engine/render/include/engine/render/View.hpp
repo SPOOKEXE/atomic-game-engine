@@ -418,10 +418,6 @@ namespace engine::render {
 		bool CaptureSpatialDepth = false;
 		// Whether the following requirements came from the exact staged GUI frame.
 		bool SnapshotLayersKnown = false;
-		// Whether that frame can consume screen-space GUI input.
-		bool SnapshotScreenExpected = false;
-		// Whether that frame contains a visible spatial GUI collector.
-		bool SnapshotSpatialExpected = false;
 		// Whether the frozen frame contains screen-space drawing commands.
 		bool SnapshotScreenCommands = false;
 		// Whether the frozen frame contains world-space drawing commands.

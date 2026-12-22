@@ -183,10 +183,6 @@ namespace engine::render {
 		// `CompileError`, so it is part of the surface rather than a log line.
 		std::string Error;
 
-		// Warnings on a successful compile. Not an error, and not silently
-		// dropped either.
-		uint32_t Warnings = 0;
-
 		// Reflected from `SpirV` after every enabled optimization pass.
 		ShaderCapabilities Capabilities;
 

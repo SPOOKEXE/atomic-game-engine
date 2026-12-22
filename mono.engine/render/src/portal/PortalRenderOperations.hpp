@@ -85,15 +85,6 @@ namespace engine::render {
 		template <typename... Args> decltype(auto) FindPortalCaptureTree(Args &&...args) const {
 			return render::FindPortalCaptureTree(Render, std::forward<Args>(args)...);
 		}
-		template <typename... Args> decltype(auto) AcquirePortalCaptureTreeLease(Args &&...args) {
-			return render::AcquirePortalCaptureTreeLease(Render, std::forward<Args>(args)...);
-		}
-		template <typename... Args> decltype(auto) ReleasePortalCaptureTreeLease(Args &&...args) {
-			return render::ReleasePortalCaptureTreeLease(Render, std::forward<Args>(args)...);
-		}
-		template <typename... Args> decltype(auto) ReleasePortalCaptureTree(Args &&...args) {
-			return render::ReleasePortalCaptureTree(Render, std::forward<Args>(args)...);
-		}
 		template <typename... Args> decltype(auto) DropPortalCaptureTree(Args &&...args) {
 			return render::DropPortalCaptureTree(Render, std::forward<Args>(args)...);
 		}
@@ -124,9 +115,6 @@ namespace engine::render {
 		template <typename... Args> decltype(auto) ForgetWorld(Args &&...args) {
 			return Render.ForgetWorld(std::forward<Args>(args)...);
 		}
-		template <typename... Args> decltype(auto) MeshExtentOf(Args &&...args) const {
-			return Render.MeshExtentOf(std::forward<Args>(args)...);
-		}
 		template <typename... Args> decltype(auto) TextureHandle(Args &&...args) const {
 			return Render.TextureHandle(std::forward<Args>(args)...);
 		}
@@ -150,21 +138,6 @@ namespace engine::render {
 		}
 		template <typename... Args> decltype(auto) RenderViews(Args &&...args) {
 			return Render.Render(std::forward<Args>(args)...);
-		}
-		template <typename... Args> decltype(auto) SunDirection(Args &&...args) const {
-			return Render.SunDirection(std::forward<Args>(args)...);
-		}
-		template <typename... Args> decltype(auto) SunAmbient(Args &&...args) const {
-			return Render.SunAmbient(std::forward<Args>(args)...);
-		}
-		template <typename... Args> decltype(auto) SunColor(Args &&...args) const {
-			return Render.SunColor(std::forward<Args>(args)...);
-		}
-		template <typename... Args> decltype(auto) SetSun(Args &&...args) {
-			return Render.SetSun(std::forward<Args>(args)...);
-		}
-		const ImportedPortalCaptureTree *FindCaptureTree(uint64_t token) const {
-			return render::FindPortalCaptureTree(Render, token);
 		}
 		void ReleaseImage(uint64_t image) {
 			render::DropPortalImage(Render, image);

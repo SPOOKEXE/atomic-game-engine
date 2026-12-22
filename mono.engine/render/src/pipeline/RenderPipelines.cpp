@@ -2367,7 +2367,4 @@ namespace engine::render {
 	DataFactoryHookBind &Renderer::Hooks() {
 		return *HookBind;
 	}
-	const DataFactoryHookBind &Renderer::Hooks() const {
-		return *HookBind;
-	}
 }

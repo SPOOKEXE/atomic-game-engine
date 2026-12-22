@@ -381,10 +381,6 @@ namespace engine::render {
 		}
 	}
 
-	bool Renderer::Untextured() const {
-		return State != nullptr && State->UntexturedMode;
-	}
-
 	void Renderer::SetMeshLodDefaults(std::array<float, 3> minimumDistances, bool cullOffscreen) {
 		if (State == nullptr) return;
 		Impl::LodState &lod = State->Lod;
@@ -401,7 +397,7 @@ namespace engine::render {
 			return;
 		}
 
-		// **Normalised by the caller and checked here.** `scene::SunOf` already
+		// **Normalised by the caller and checked here.** `scene::LightingOf` already
 		// does it, and a direction of zero arriving from anywhere else would
 		// shade every surface by `dot(n, 0)` - a world that goes flat grey with
 		// nothing in the log to say why.
@@ -501,18 +497,6 @@ namespace engine::render {
 		lighting.Passes = State->Passes;
 		lighting.PassCount = State->PassCount;
 		return lighting;
-	}
-
-	core::Vector3 Renderer::SunDirection() const {
-		return core::Vector3{State->Sun.x, State->Sun.y, State->Sun.z};
-	}
-
-	core::Color3 Renderer::SunAmbient() const {
-		return core::Color3{State->Ambient.x, State->Ambient.y, State->Ambient.z};
-	}
-
-	core::Color3 Renderer::SunColor() const {
-		return core::Color3{State->Direct.x, State->Direct.y, State->Direct.z};
 	}
 
 	FlipbookCell Renderer::TextureCell(const core::Name &name, double seconds, core::Name owner) const {
@@ -1168,11 +1152,6 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::HasContentShader(const core::Name &name, core::Name owner) const {
-		return State != nullptr && name.IsValid() &&
-			   State->ContentVariants.contains(Impl::ShaderVariantKey(name, owner));
-	}
-
 	bool Renderer::DropLensShader(const core::Name &name, core::Name owner) {
 		if (State == nullptr || State->Device == nullptr) {
 			return false;
@@ -1329,10 +1308,6 @@ namespace engine::render {
 		Graphics.Release(variant.Composite);
 		if (variant.Compute != nullptr) SDL_ReleaseGPUComputePipeline(Device, variant.Compute);
 		variant = {};
-	}
-
-	bool Renderer::HasPassShader(const core::Name &name, core::Name owner) const {
-		return State != nullptr && State->PassPipelines.contains(Impl::ShaderVariantKey(name, owner));
 	}
 
 	bool Renderer::AddPassShader(

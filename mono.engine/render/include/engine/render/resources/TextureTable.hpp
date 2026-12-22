@@ -195,10 +195,6 @@ namespace engine::render {
 		size_t ResidentBytes() const {
 			return UploadedBytes;
 		}
-		// Bytes uploaded by the last `UpdateStreaming`.
-		size_t StreamedLastFrame() const {
-			return StreamUploaded;
-		}
 
 		// Uploads a texture under a name, replacing one already there.
 		//

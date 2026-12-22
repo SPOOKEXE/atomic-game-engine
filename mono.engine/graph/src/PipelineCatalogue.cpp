@@ -156,16 +156,6 @@ namespace engine::graph {
 		return nullptr;
 	}
 
-	const char *Describe(PortDirection direction) {
-		switch (direction) {
-		case PortDirection::Input:
-			return "input";
-		case PortDirection::Output:
-			return "output";
-		}
-		return "?";
-	}
-
 	const char *Describe(NodeCategory category) {
 		switch (category) {
 		case NodeCategory::Draw:

@@ -42,8 +42,8 @@ The shared module also emits authoritative lightning and hail events
   returns one tornado's own air.
 - GPU: `mono.engine/resources/shaders/weather-field.glsl` holds the page lookup
   and channel decode (`WeatherChannelCode`, 0 to 7: density, temperature,
-  vapour, pressure, wind X, Y, Z, ice). Consumers name their arrays with
-  `WEATHER_FIELD_CELLS` and `WEATHER_FIELD_PAGES`.
+  vapour, pressure, wind X, Y, Z, ice). Consumers name their page
+  key array with `WEATHER_FIELD_PAGES`.
   `RendererState::WeatherFieldOf(world, pipeline)` finds a world's resident field.
 - Precipitation is also on the GPU. `weather-precipitation.glsl` gives liquid,
   snow and hail rates, hail diameter and wind for a column and height, from the

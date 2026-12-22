@@ -424,7 +424,6 @@ namespace engine::render {
 		ReplacePortalImage,
 		ReleasePortalImport,
 		DropCaptureTree,
-		ReleaseCaptureTreeLease,
 	};
 
 	// A release's stable name in tools.

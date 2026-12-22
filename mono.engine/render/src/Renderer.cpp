@@ -80,12 +80,8 @@ namespace engine::render {
 	namespace {
 		// @param sceneDepth The renderer's chosen depth format, which the graph's
 		// `D24S8` allocates in. See `DeviceFormat`.
-		DeviceCaps ProbeCapabilities(
-			SDL_GPUDevice *device,
-			const ShaderBinary &binary,
-			bool hasTimestamps,
-			SDL_GPUTextureFormat sceneDepth
-		) {
+		DeviceCaps
+		ProbeCapabilities(SDL_GPUDevice *device, bool hasTimestamps, SDL_GPUTextureFormat sceneDepth) {
 			DeviceCaps caps;
 			if (device == nullptr) {
 				return caps;
@@ -98,8 +94,6 @@ namespace engine::render {
 			caps.HasIndirectDraws = true;
 			caps.HasTimestamps = hasTimestamps;
 			caps.UnifiedQueue = true;
-			caps.PrefersMSL = binary.Form == resources::ShaderForm::Msl;
-			caps.MaxSamplersPerDraw = 10;
 			// SDL exposes no portable maximum-colour-target query. The renderer
 			// fills this only after its real eight-target G-buffer pipeline builds.
 			// A format query alone does not prove simultaneous attachment support.
@@ -764,7 +758,7 @@ namespace engine::render {
 				SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
 			);
 		});
-		State->Caps = ProbeCapabilities(State->Device, State->Binary, hasTimestamps, State->DepthFormat);
+		State->Caps = ProbeCapabilities(State->Device, hasTimestamps, State->DepthFormat);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
 			const char *mode = std::getenv("MONO_GPU_QUEUES");

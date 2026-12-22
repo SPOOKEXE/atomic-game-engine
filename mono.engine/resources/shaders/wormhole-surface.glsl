@@ -377,12 +377,6 @@ bool Step(WormholeSurface surface, SurfaceState state, float stepLength, out Sur
 	return true;
 }
 
-bool HasLeftLens(WormholeSurface surface, SurfaceState state) {
-	vec3 position = state.Position.xyz;
-	return dot(position, position) >= surface.LensRadius * surface.LensRadius &&
-		dot(position, state.Direction.xyz) >= 0.0 && OnFlatSheet(surface, state.Position);
-}
-
 // Where a ray left the lens: -1 side A, +1 side B, 0 lost. A lost ray still
 // reports where it was heading (LastSide, LastDirection: the side its w is on
 // and its XYZ direction), so a pixel the step cap ran out on shows the world

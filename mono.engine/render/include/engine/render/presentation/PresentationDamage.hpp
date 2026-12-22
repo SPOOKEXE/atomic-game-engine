@@ -356,11 +356,6 @@ namespace engine::render {
 			Valid = false;
 		}
 
-		// Whether any presentation has completed since construction or reset.
-		bool HasPresentation() const {
-			return Valid;
-		}
-
 		// Mutable cache diagnostics for the owning viewport.
 		PresentationCacheProfile &CacheProfile() {
 			return Cache;

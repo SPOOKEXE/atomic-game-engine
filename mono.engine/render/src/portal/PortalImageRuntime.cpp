@@ -286,10 +286,6 @@ namespace engine::render {
 				existing->LensPrograms = 0;
 				preview.ImageDeadline = existing->ImageDeadline;
 				preview.AcceptedAt = existing->AcceptedAt;
-				preview.CapturePinDeadline = existing->CapturePinDeadline;
-				preview.CapturePinned = existing->CapturePinned;
-				preview.CaptureLease = existing->CaptureLease;
-				existing->CaptureLease = 0;
 				preview.ImageVersion = existing->ImageVersion;
 				preview.CapturedBinding = std::move(existing->CapturedBinding);
 				preview.CapturedCamera = existing->CapturedCamera;
@@ -415,11 +411,10 @@ namespace engine::render {
 	}
 	bool PortalImageSource::RenameIdle() const {
 		const auto usage = State->Inbox.Usage();
-		if (usage.PendingCount != 0 || usage.HeldCount != 0 || !State->PinnedCaptures.empty()) return false;
+		if (usage.PendingCount != 0 || usage.HeldCount != 0) return false;
 		for (const auto &preview : State->Previews) {
-			if (preview.Pending != 0 || preview.Deferred || preview.PayloadReady || preview.CapturePinned ||
-				preview.CaptureLease != 0 || preview.UploadTree != 0 || preview.UploadVersion ||
-				preview.UploadLensPrograms != 0 ||
+			if (preview.Pending != 0 || preview.Deferred || preview.PayloadReady || preview.UploadTree != 0 ||
+				preview.UploadVersion || preview.UploadLensPrograms != 0 ||
 				std::any_of(preview.UploadImages.begin(), preview.UploadImages.end(), [](uint64_t id) {
 					return id != 0;
 				}))
@@ -487,10 +482,6 @@ namespace engine::render {
 				 preview.PendingRequest.Entrance->SourceWorld == world))
 				return true;
 		}
-		for (const auto &capture : State->PinnedCaptures)
-			if (!capture.WorldProvenanceKnown || capture.Producer.World == world ||
-				capture.EntranceWorld == world || references(capture.Producers))
-				return true;
 		return false;
 	}
 	std::optional<PortalImageCapture> PortalImageSource::Capture(std::string_view portal) const {
@@ -516,57 +507,6 @@ namespace engine::render {
 		}
 		return {};
 	}
-	std::optional<PortalImageSource::Time> PortalImageSource::PinCapture(
-		std::string_view portal,
-		uint64_t exactTree,
-		const PortalExchangeKey &exactEye,
-		Time now,
-		Time requestedDeadline
-	) {
-		auto &state = *State;
-		if (exactTree == 0 || requestedDeadline <= now || now > Time::max() - SHADOW_TRANSFER_TIMEOUT ||
-			requestedDeadline > now + SHADOW_TRANSFER_TIMEOUT ||
-			state.Delivery != PortalImageSourceDelivery::ImportedImages ||
-			!Clock(state.LastTime, now, state.Limits.Timeout))
-			return {};
-		if (!Local(state.Universe, state.World, state.Replies) ||
-			state.Universe.LookupPresentation(state.World, state.Replies.Channel) != state.Replies) {
-			Clear();
-			return {};
-		}
-		state.Expire(now);
-		for (auto &preview : state.Previews) {
-			if (preview.Binding.Portal.Text() != portal || preview.Tree != exactTree || preview.Handle == 0 ||
-				!preview.ImageVersion || preview.ImageVersion->Key != exactEye ||
-				preview.CapturedBinding.Expected != exactEye)
-				continue;
-			const auto *tree = state.Render.FindPortalCaptureTree(exactTree);
-			if (tree == nullptr || tree->Nodes.empty() || tree->Nodes[0].Images[0] != preview.Handle ||
-				tree->Nodes[0].Binding.Expected != exactEye)
-				return {};
-			if (preview.CapturePinDeadline && now >= *preview.CapturePinDeadline) return {};
-			if (preview.CaptureLease == 0) {
-				preview.CaptureLease = state.Render.AcquirePortalCaptureTreeLease(exactTree);
-				if (preview.CaptureLease == 0) return {};
-			}
-			if (!preview.CapturePinDeadline) preview.CapturePinDeadline = requestedDeadline;
-			if (now >= *preview.CapturePinDeadline) return {};
-			preview.CapturePinned = true;
-			return preview.CapturePinDeadline;
-		}
-		return {};
-	}
-	void PortalImageSource::UnpinCapture(uint64_t exactTree) {
-		if (exactTree == 0) return;
-		for (auto &preview : State->Previews)
-			if (preview.Tree == exactTree) State->ReleaseCaptureLease(preview);
-		std::erase_if(State->PinnedCaptures, [&](Impl::PinnedCapture &capture) {
-			if (capture.Tree != exactTree) return false;
-			State->Render.ReleasePortalCaptureTreeLease(capture.Lease);
-			return true;
-		});
-		if (State->LastTime) State->Expire(*State->LastTime);
-	}
 	void PortalImageSource::InvalidateEndpoint(const world::PresentationAddress &endpoint) {
 		State->Inbox.InvalidateEndpoint(Borrow(endpoint));
 		const auto published = PublishedEndpoint(State->EndpointBindings, Borrow(endpoint));
@@ -584,14 +524,6 @@ namespace engine::render {
 			};
 			return address == Borrow(endpoint) || (invalidatePublished && address == published);
 		};
-		std::erase_if(State->PinnedCaptures, [&](Impl::PinnedCapture &capture) {
-			const auto dependent = capture.Producer == endpoint ||
-								   std::any_of(capture.Producers.begin(), capture.Producers.end(), matches);
-			if (!dependent) return false;
-			State->Render.DropPortalCaptureTree(capture.Tree);
-			State->Render.ReleasePortalCaptureTreeLease(capture.Lease);
-			return true;
-		});
 		std::erase_if(State->Previews, [&](Impl::Preview &preview) {
 			const auto dependent = [&](const auto &producers) {
 				return std::any_of(producers.begin(), producers.end(), matches);
@@ -620,12 +552,6 @@ namespace engine::render {
 
 	void PortalImageSource::InvalidatePortal(std::string_view portal) {
 		State->Inbox.InvalidatePortal(Borrow(State->Replies), portal);
-		std::erase_if(State->PinnedCaptures, [&](Impl::PinnedCapture &capture) {
-			if (capture.Portal.Text() != portal) return false;
-			State->Render.DropPortalCaptureTree(capture.Tree);
-			State->Render.ReleasePortalCaptureTreeLease(capture.Lease);
-			return true;
-		});
 		std::erase_if(State->Previews, [&](Impl::Preview &preview) {
 			if (preview.Binding.Portal.Text() != portal) {
 				return false;
@@ -639,11 +565,6 @@ namespace engine::render {
 			State->Drop(preview);
 		}
 		State->Previews.clear();
-		for (const auto &capture : State->PinnedCaptures) {
-			State->Render.DropPortalCaptureTree(capture.Tree);
-			State->Render.ReleasePortalCaptureTreeLease(capture.Lease);
-		}
-		State->PinnedCaptures.clear();
 		State->Inbox.Clear();
 	}
 }

@@ -455,8 +455,6 @@ namespace engine::render {
 		// Render-owned hook state. Script and world adapters use it through their
 		// implementation files; no hook type crosses those public boundaries.
 		DataFactoryHookBind &Hooks();
-		// Borrows render-owned hook state for inspection.
-		const DataFactoryHookBind &Hooks() const;
 
 		// Whether this backend can produce GPU timestamps.
 		bool Timed() const;
@@ -592,13 +590,6 @@ namespace engine::render {
 		// @since v0.19
 		void SetUntextured(bool enabled);
 
-		// Whether untextured drawing was asked for.
-		//
-		// @return The last value passed to `SetUntextured`, or `false` before
-		//         the renderer has a device.
-		// @since v0.19
-		bool Untextured() const;
-
 		// Default mesh LOD distance floors and offscreen cluster culling for
 		// every view this renderer draws, including surface, portal and
 		// viewport-frame captures.
@@ -661,14 +652,6 @@ namespace engine::render {
 			const core::Color3 &ambient,
 			const core::Color3 &direct = core::Color3{1.0f, 1.0f, 1.0f}
 		);
-
-		// The current directional-light settings, for a temporary nested view
-		// that must restore the enclosing world's lighting.
-		//@{
-		core::Vector3 SunDirection() const;
-		core::Color3 SunAmbient() const;
-		core::Color3 SunColor() const;
-		//@}
 
 		// The backend handle for a registered texture, for an interface pass to
 		// sample.
@@ -787,9 +770,6 @@ namespace engine::render {
 			bool compute = false
 		);
 
-		// Whether a pass of that name is ready.
-		bool HasPassShader(const core::Name &name, core::Name owner = {}) const;
-
 		// Registers a fragment shader under a name a draw instance can select.
 		//
 		// **The words are already SPIR-V.** Where they came from is the caller's
@@ -906,9 +886,6 @@ namespace engine::render {
 
 		// Removes a `Content` hook shader. @return `false` when none was held.
 		bool DropContentShader(const core::Name &name, core::Name owner = {});
-
-		// Whether a `Content` hook shader is held under this name.
-		bool HasContentShader(const core::Name &name, core::Name owner = {}) const;
 
 		// Registers one `LensShader` fragment module. Lens programs have exactly
 		// two sampler slots, HDR scene colour then linear depth, and one pushed
