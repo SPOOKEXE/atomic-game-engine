@@ -133,6 +133,7 @@ TEST_CASE("the default document builds the engine frame and survives text", "[gr
 		 Name("surface-capture"),
 		 Name("gbuffer"),
 		 Name("depth-linearise"),
+		 Name("decals"),
 		 Name("ssao"),
 		 Name("deferred-lighting"),
 		 Name("sky"),

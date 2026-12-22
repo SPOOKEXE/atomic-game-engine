@@ -198,9 +198,9 @@ namespace engine::render {
 				return EnsureDeferredPipeline(PackedMeshShadowPipeline, ActiveFormats);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
-			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
-				if (native != nullptr && native == HighlightMaskPipelines[mode])
-					return PackedHighlightMaskPipelines[mode];
+			for (size_t mode = 0; mode < InstanceMaskPipelines.size(); ++mode)
+				if (native != nullptr && native == InstanceMaskPipelines[mode])
+					return PackedInstanceMaskPipelines[mode];
 			return TargetPipeline{};
 		};
 		struct PackedDescriptor {

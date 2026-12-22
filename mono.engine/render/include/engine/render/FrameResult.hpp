@@ -42,6 +42,8 @@ namespace engine::render {
 		bool Ribbons = false;
 		// Whether the recorded view had highlights covering drawn rows.
 		bool Highlights = false;
+		// Whether the recorded view had projected decals.
+		bool Decals = false;
 	};
 
 	// What one `Render` call submitted, and whether it reached the display.

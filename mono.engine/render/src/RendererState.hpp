@@ -98,6 +98,8 @@ namespace engine::render {
 	struct RainWorld;
 	struct ReflectionResources;
 	struct HighlightResources;
+	struct InstanceMask;
+	struct DecalResources;
 	struct AdornmentResources;
 	// Which half of the two-pass transparent-layer capture a draw records.
 	enum class TransparentLayerPhase : uint8_t { None, Nearest, Colour };
@@ -1858,14 +1860,19 @@ namespace engine::render {
 		// The screen-space reflection pyramid, trace and composite, owned by
 		// `nodes/ReflectionNodes.cpp`.
 		std::shared_ptr<ReflectionResources> Reflections;
-		// The highlight mask, its pipelines and the composite, owned by
-		// `nodes/HighlightNodes.cpp`.
+		// The highlights' composite, owned by `nodes/HighlightNodes.cpp`.
 		std::shared_ptr<HighlightResources> Highlights;
-		// The highlight mask pipelines by `gui::HighlightDepthMode`, and their
-		// packed-mesh twins, which `DrawSlots` swaps a packed mesh onto. Owned
-		// by `Highlights`; null until the first highlight draws.
-		std::array<TargetPipeline, 2> HighlightMaskPipelines{};
-		std::array<TargetPipeline, 2> PackedHighlightMaskPipelines{};
+		// The projected decals' pipeline and per-view rows, owned by
+		// `nodes/DecalNodes.cpp`.
+		std::shared_ptr<DecalResources> Decals;
+		// Which rows cover a pixel, for highlights and decals. See
+		// `nodes/InstanceMask.hpp`.
+		std::shared_ptr<InstanceMask> RowMask;
+		// Its pipelines without and with the depth test, and their packed-mesh
+		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
+		// mask is drawn.
+		std::array<TargetPipeline, 2> InstanceMaskPipelines{};
+		std::array<TargetPipeline, 2> PackedInstanceMaskPipelines{};
 		// The `adornments` node's pipelines and per-view rows, owned by
 		// `nodes/AdornmentNodes.cpp`.
 		std::shared_ptr<AdornmentResources> Adornments;

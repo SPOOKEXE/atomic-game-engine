@@ -1,0 +1,182 @@
+#pragma once
+
+// What the `decals` node works out before it draws: which decals a view sees, how
+// they group into draws, which instances each may paint, and the rows the shaders
+// read. No device work, so every rule here is tested without one.
+//
+// **A receiver rule is a small number a pixel carries.** Rows of the draw list are
+// sorted into at most 127 classes the visible decals tell apart, `InstanceMask`
+// draws each class's number, and a decal carries one bit per class. Plain scenery
+// is class zero and is never drawn, so a view whose decals only skip characters
+// draws the characters near them and nothing else.
+
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/scene/DrawInstance.hpp>
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec4.hpp>
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace engine::render {
+
+	// One decal as `decal.glsl` declares it.
+	struct DecalRow {
+		// xyz: the box's local axes in the world. w: its half extent on each.
+		std::array<glm::vec4, 3> Axes{};
+		// xyz: its centre in the world. w: opacity.
+		glm::vec4 Centre{};
+		// w: `ColourWeight`.
+		glm::vec4 Colour{};
+		// w: `SurfaceWeight`.
+		glm::vec4 Emission{};
+		// Roughness, metalness, the normal's weight and `Flatness`.
+		glm::vec4 Surface{};
+		// Depth fade, edge fade, and the cosines where the angle fade starts and ends.
+		glm::vec4 Fades{};
+		// x: flipbook cell scale. yz: its offset. w: 1 for an ellipse.
+		glm::vec4 Cell{};
+		// One bit per receiver class it paints.
+		glm::uvec4 Classes{};
+		// x: which maps are bound, by `DecalMap`.
+		glm::uvec4 Maps{};
+	};
+	static_assert(sizeof(DecalRow) == 176);
+
+	// The bits of `DecalRow::Maps`, in the order the maps are bound.
+	enum DecalMap : uint32_t {
+		DecalColourMap = 1,
+		DecalNormalMap = 2,
+		DecalRoughnessMap = 4,
+		DecalMetalnessMap = 8,
+		DecalEmissiveMap = 16,
+	};
+
+	// The names of a decal's maps in `DecalMap` order.
+	std::array<core::Name, 5> DecalMaps(const effects::DecalInstance &decal);
+
+	// The camera a view's decals are picked for.
+	struct DecalView {
+		glm::mat4 ViewProjection{1.0f};
+		core::Vector3 Eye;
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+	};
+
+	struct VisibleDecal {
+		// Into `DecalFrame::Instances`.
+		uint32_t Index = 0;
+		// With the fade by distance.
+		float Opacity = 0.0f;
+		core::AABB Bounds;
+	};
+
+	// The pixels a view's decals may touch, empty when it sees none.
+	struct DecalArea {
+		uint32_t X = 0;
+		uint32_t Y = 0;
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+	};
+
+	// Picks the decals a view sees, in drawing order. Leaves out one that is outside
+	// the view, past its fade distance, or smaller than about a pixel.
+	//
+	// @return The pixels they lie in.
+	DecalArea
+	SelectDecals(const effects::DecalFrame &frame, const DecalView &view, std::vector<VisibleDecal> &visible);
+
+	// The straight line through each pixel: a surface point relative to the eye is
+	// `Origin(pixel) + depth * Direction(pixel)`, where each is
+	// `[0] + x * [1] + y * [2]` and `depth` is the linear depth image's value.
+	//
+	// Worked out in double precision, so a point keeps its place far from the
+	// world's origin. Holds for any projection whose depth does not depend on the
+	// pixel, orthographic and off-centre ones included.
+	struct PixelRays {
+		std::array<glm::vec4, 3> Origin{};
+		std::array<glm::vec4, 3> Direction{};
+	};
+	// @param cameraDepth `PbrUniforms::CameraDepth`.
+	PixelRays RaysOf(const DecalView &view, const glm::vec4 &cameraDepth);
+
+	// Which rows of a draw list each visible decal may paint.
+	class DecalReceiverPlan {
+	  public:
+		// The most classes besides plain scenery.
+		static constexpr uint32_t MAXIMUM = 127;
+
+		// @param decals     The frame's decals.
+		// @param visible    The ones drawn.
+		// @param rows       The view's instances.
+		// @param order      Which of them are drawn, and in which slot order.
+		// @param viewWorld  The world of a row that names none.
+		// @param decalWorld `DecalFrame::World`.
+		void Build(
+			std::span<const effects::DecalInstance> decals,
+			std::span<const VisibleDecal> visible,
+			std::span<const scene::DrawInstance> rows,
+			std::span<const uint32_t> order,
+			core::Name viewWorld,
+			core::Name decalWorld
+		);
+
+		// The class of each entry of `order`; empty when every row is plain scenery.
+		std::span<const uint8_t> Marks() const {
+			return Classes.size() > 1 ? std::span<const uint8_t>(MarkOf) : std::span<const uint8_t>{};
+		}
+
+		// The highest class in use.
+		uint32_t Count() const {
+			return static_cast<uint32_t>(Classes.size()) - 1;
+		}
+
+		// The classes one decal paints, a bit each.
+		glm::uvec4 ClassesOf(const effects::DecalInstance &decal) const;
+
+		// Rows that needed a class when all were taken. Nothing is painted on them.
+		uint32_t Refused() const {
+			return RefusedRows;
+		}
+
+	  private:
+		// The parts one mark stands for. Parts that own a `ParentOnly` decal share a
+		// class when no decal of one reaches the other, so hundreds of marked parts
+		// need a handful of classes.
+		struct Class {
+			uint64_t Tags = 0;
+			bool Character = false;
+			bool Owners = false;
+			std::vector<uint32_t> Members;
+		};
+		struct Owner {
+			// Where its decals are, and where it is.
+			core::AABB Painted;
+			core::AABB Bounds;
+			uint64_t Tags = 0;
+			bool Character = false;
+			bool Seen = false;
+			uint32_t Class = 0;
+		};
+
+		uint32_t ClassFor(uint64_t tags, bool character);
+		void PlaceOwners();
+
+		std::vector<Class> Classes{1};
+		std::vector<uint8_t> MarkOf;
+		std::vector<Owner> Owners;
+		std::unordered_map<uint64_t, uint32_t> OwnerOf;
+		// Per entry of `order`, its owner plus one.
+		std::vector<uint32_t> OwnerAt;
+		uint32_t RefusedRows = 0;
+	};
+
+	// Fills everything of a row but `Cell`'s place in a sheet, `Classes` and `Maps`.
+	DecalRow PackDecal(const effects::DecalInstance &decal, float opacity);
+}

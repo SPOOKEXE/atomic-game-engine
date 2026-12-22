@@ -159,6 +159,19 @@ enable "depth-peel" no
 node "depth-linearise" view
 reads "depth" "depth"
 writes "linear-depth" "linear"
+node "decals" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "linear-depth"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
 )"},
 
 			{"engine.lighting", R"(renderpipeline 4

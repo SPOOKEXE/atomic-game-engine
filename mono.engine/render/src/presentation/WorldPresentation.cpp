@@ -934,6 +934,7 @@ namespace engine::render {
 				objects = FoldPresentation(objects, source.Highlight);
 			}
 			objects = FoldPresentation(objects, adorned ? view.Adornments->Revision() : 0);
+			objects = FoldPresentation(objects, view.Decals != nullptr ? view.Decals->Revision : 0);
 			objects = FoldPresentation(objects, state.Animation);
 			objects = FoldPresentation(objects, state.Resources);
 			objects = FoldPresentation(objects, state.PostProcess.Id());

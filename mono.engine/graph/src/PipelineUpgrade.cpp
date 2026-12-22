@@ -302,6 +302,41 @@ namespace engine::graph {
 			}
 		}
 
+		// Projected decals came after version 3. They go where a deferred frame has its
+		// surfaces and their linear depth and has not lit them yet.
+		void AddDecals(Upgrade &upgrade) {
+			const std::vector<SavedNode> surfaces = upgrade.NodesOf("gbuffer");
+			const std::vector<SavedNode> linear = upgrade.NodesOf("depth-linearise");
+			const std::vector<SavedNode> lighting = upgrade.NodesOf("deferred-lighting");
+			if (surfaces.size() != 1 || linear.empty() || lighting.empty()) return;
+			const SavedNode &filled = surfaces.front();
+			const Edit *hardware = upgrade.Port(filled, EditKind::Writes, "depth");
+			if (hardware == nullptr) return;
+			for (const SavedNode &node : linear) {
+				const Edit *from = upgrade.Port(node, EditKind::Reads, "depth");
+				const Edit *into = upgrade.Port(node, EditKind::Writes, "linear");
+				if (from == nullptr || into == nullptr || from->Target != hardware->Target ||
+					node.First < filled.First || node.First > lighting.front().First)
+					continue;
+				std::vector<Edit> lines;
+				std::vector<Edit> painted;
+				for (const char *port : {"albedo", "normal", "material", "emissive"}) {
+					const Edit *surface = upgrade.Port(filled, EditKind::Writes, port);
+					if (surface == nullptr) return;
+					lines.push_back(Reads(surface->Target, port));
+					painted.push_back(Writes(surface->Target, port));
+				}
+				lines.push_back(Reads(into->Target, "linear-depth"));
+				lines.push_back(Reads(hardware->Target, "depth"));
+				for (const char *port : {"entities", "instances"})
+					if (const Edit *draws = upgrade.Port(filled, EditKind::Reads, port))
+						lines.push_back(Reads(draws->Target, port));
+				lines.insert(lines.end(), painted.begin(), painted.end());
+				upgrade.Insert(node.End, filled, "decals", "decals", std::move(lines));
+				return;
+			}
+		}
+
 		// `ssao` traced at half the resolution and widened the result itself.
 		void SplitOcclusion(Upgrade &upgrade) {
 			for (const SavedNode &ssao : upgrade.NodesOf("ssao")) {
@@ -331,6 +366,7 @@ namespace engine::graph {
 		Upgrade upgrade(document);
 		SplitLocalShadows(upgrade);
 		AddFoliage(upgrade);
+		AddDecals(upgrade);
 		SplitOcclusion(upgrade);
 		SplitReflections(upgrade);
 		SplitHighlights(upgrade);

@@ -206,6 +206,7 @@ namespace engine::render {
 			static constexpr std::array blends{
 				std::string_view("adornments"),
 				std::string_view("authored-passes"),
+				std::string_view("decals"),
 				std::string_view("deferred-lighting"),
 				std::string_view("forward"),
 				std::string_view("highlights"),
@@ -386,8 +387,8 @@ namespace engine::render {
 					const bool consumesInstanceUploads =
 						node->Kind == core::Name("select-lod") || node->Kind == core::Name("local-shadows") ||
 						node->Kind == core::Name("surface-capture") || node->Kind == core::Name("gbuffer") ||
-						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("forward") ||
-						node->Kind == core::Name("mirror-overlay") ||
+						node->Kind == core::Name("depth-peel") || node->Kind == core::Name("decals") ||
+						node->Kind == core::Name("forward") || node->Kind == core::Name("mirror-overlay") ||
 						node->Kind == core::Name("transparent") || node->Kind == core::Name("highlights") ||
 						node->Kind == core::Name("transparent-layer");
 					if (consumesInstanceUploads &&
@@ -702,6 +703,7 @@ namespace engine::render {
 				std::string_view("gbuffer"),
 				std::string_view("foliage"),
 				std::string_view("depth-peel"),
+				std::string_view("decals"),
 				std::string_view("transparent-layer"),
 				std::string_view("transparent"),
 				std::string_view("highlights")

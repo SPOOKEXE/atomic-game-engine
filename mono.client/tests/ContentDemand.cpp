@@ -18,6 +18,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
@@ -106,6 +107,15 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	sign.Image = Name("sign.atex");
 	store.Set(decal, sign);
 
+	const Entity scorch = store.Create();
+	engine::effects::ProjectedDecal burn;
+	burn.ColourMap = Name("burn.atex");
+	burn.NormalMap = Name("burn-normal.atex");
+	burn.RoughnessMap = Name("burn-roughness.atex");
+	burn.MetalnessMap = Name("burn-metalness.atex");
+	burn.EmissiveMap = Name("burn-emissive.atex");
+	store.Set(scorch, burn);
+
 	const Entity texture = store.Create();
 	engine::effects::Texture tiles;
 	tiles.Image = Name("tiles.atex");
@@ -148,6 +158,11 @@ TEST_CASE("every place content can be named is collected", "[client][contentdema
 	CHECK(Holds(wanted, "swoosh.atex"));
 	CHECK(Holds(wanted, "sign.atex"));
 	CHECK(Holds(wanted, "tiles.atex"));
+	CHECK(Holds(wanted, "burn.atex"));
+	CHECK(Holds(wanted, "burn-normal.atex"));
+	CHECK(Holds(wanted, "burn-roughness.atex"));
+	CHECK(Holds(wanted, "burn-metalness.atex"));
+	CHECK(Holds(wanted, "burn-emissive.atex"));
 
 	CHECK(Holds(wanted, "model.amesh"));
 	CHECK(Holds(wanted, "oak.amat"));

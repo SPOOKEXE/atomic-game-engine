@@ -1002,14 +1002,16 @@ namespace engine::render {
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, reflections, highlights and adornments, the
-		// same way and for the same reason.
+		// Rain maps, wetness states, reflections, masks, highlights, decals and
+		// adornments, the same way and for the same reason.
 		State->Rain.reset();
 		State->Reflections.reset();
 		State->Highlights.reset();
+		State->Decals.reset();
+		State->RowMask.reset();
 		State->Adornments.reset();
-		State->HighlightMaskPipelines = {};
-		State->PackedHighlightMaskPipelines = {};
+		State->InstanceMaskPipelines = {};
+		State->PackedInstanceMaskPipelines = {};
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}

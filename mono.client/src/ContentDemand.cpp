@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
@@ -101,6 +102,7 @@ namespace client {
 		ObserveRevision<engine::effects::Beam>(store, revision);
 		ObserveRevision<engine::effects::Trail>(store, revision);
 		ObserveRevision<engine::effects::Decal>(store, revision);
+		ObserveRevision<engine::effects::ProjectedDecal>(store, revision);
 		ObserveRevision<engine::effects::Texture>(store, revision);
 		ObserveRevision<engine::scene::SkyboxTextures>(store, revision);
 		ObserveRevision<engine::scene::AnimationClip>(store, revision);
@@ -292,6 +294,16 @@ namespace client {
 		store.Each<const engine::effects::Decal>([&out, &seen](
 													 engine::ecs::Entity, const engine::effects::Decal &decal
 												 ) { Want(out, seen, decal.Image); });
+
+		store.Each<const engine::effects::ProjectedDecal>(
+			[&out, &seen](engine::ecs::Entity, const engine::effects::ProjectedDecal &decal) {
+				Want(out, seen, decal.ColourMap);
+				Want(out, seen, decal.NormalMap);
+				Want(out, seen, decal.RoughnessMap);
+				Want(out, seen, decal.MetalnessMap);
+				Want(out, seen, decal.EmissiveMap);
+			}
+		);
 
 		store.Each<const engine::effects::Texture>(
 			[&out, &seen](engine::ecs::Entity, const engine::effects::Texture &texture) {

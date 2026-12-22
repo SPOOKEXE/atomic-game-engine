@@ -50,6 +50,7 @@ namespace engine::render {
 			"gbuffer",
 			"foliage",
 			"depth-peel",
+			"decals",
 			"depth-linearise",
 			"depth-validity",
 			"camera-motion",

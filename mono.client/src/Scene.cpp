@@ -16,6 +16,7 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/Scene.hpp>
@@ -677,6 +678,10 @@ namespace client {
 				SystemOrder{{}, {"step-particles"}}
 			);
 			scheduler.SetCategory("record-trails", engine::core::ProfileCategory::Particles);
+			scheduler.Add("step-decals", Phase::Simulation, [](Store &world) {
+				(void)engine::effects::StepDecals(world, static_cast<float>(world.Time().Delta));
+			});
+			scheduler.SetCategory("step-decals", engine::core::ProfileCategory::Particles);
 			// The `PreRender` half of the pair above. `build-ribbons` depends on
 			// it, so everything the host reads after `Present` -
 			// `render::CollectLights`, `CollectParticleBatches` - see a frame

@@ -356,8 +356,8 @@ namespace studio {
 	// The keys are what land in `studio.json` and they never change. A row may
 	// be renamed for the interface freely; renaming its key silently unticks it
 	// for everybody who had it on.
-	const std::array<Editor::DefaultWorldEntry, 21> &DefaultWorldCatalogue() {
-		static const std::array<Editor::DefaultWorldEntry, 21> catalogue{{
+	const std::array<Editor::DefaultWorldEntry, 22> &DefaultWorldCatalogue() {
+		static const std::array<Editor::DefaultWorldEntry, 22> catalogue{{
 			{"rings",
 			 "Rings",
 			 "Rings.luau",
@@ -476,6 +476,13 @@ namespace studio {
 			 "A night fair: four flipbook fox bays, effect stalls, a beam and a trail "
 			 "in front of a firefly emitter grid. Off by default: the grid is not "
 			 "cheap.",
+			 false},
+			{"decals",
+			 "Decals",
+			 "Decals.luau",
+			 "",
+			 "A firing range of projected decals: bullet holes on curved and swinging "
+			 "targets, scorches, footprints, a puddle and an area marker.",
 			 false},
 			{"magic",
 			 "Magic",
@@ -3149,6 +3156,8 @@ namespace studio {
 			engine::scene::CollectMeshDeformers(store, deformRows);
 			deformWorld = Universe->NameOf(world);
 			deformSeconds = store.Time().Elapsed;
+			engine::effects::CollectDecals(store, State->Decals);
+			State->Decals.World = deformWorld;
 			wetnessPresent = false;
 			store.Each<const engine::scene::SurfaceWetness>([&](Entity, const auto &wetness) {
 				wetnessPresent = wetnessPresent || wetness.Enabled;
@@ -3168,6 +3177,7 @@ namespace studio {
 		bool editableImagesChanged = false;
 		RibbonVertices.clear();
 		RibbonRuns.clear();
+		State->Decals = {};
 		Lights.clear();
 
 		engine::scene::WorldLighting visualLighting;
@@ -3710,6 +3720,7 @@ namespace studio {
 			}
 			view.Highlights = State->Highlights.Styles;
 			view.HighlightSources = State->Highlights.Sources;
+			view.Decals = &State->Decals;
 			if (IsReplicaWorld(shown)) {
 				Universe->Enter(shown, [&](const Store &store) {
 					engine::render::SelectFirstPersonBody(store, view);

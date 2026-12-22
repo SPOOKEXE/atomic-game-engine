@@ -1232,7 +1232,8 @@ namespace engine::render {
 		static const core::Name HIGHLIGHTS("highlights");
 		static const core::Name REFLECTIONS("screen-space-reflections");
 		static const core::Name PASSES("authored-passes");
-		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES;
+		static const core::Name DECALS("decals");
+		return kind == HIGHLIGHTS || kind == REFLECTIONS || kind == PASSES || kind == DECALS;
 	}
 
 	scene::PassStage ViewRecording::StageOf(const graph::Node &node) {
@@ -1247,6 +1248,7 @@ namespace engine::render {
 		static const core::Name FOLIAGE("foliage");
 		if (node.Kind == FOLIAGE)
 			return State->Foliage == nullptr || !State->Foliage->Draws(FoliageEye::Camera);
+		static const core::Name DECALS("decals");
 		if (!DrawsOverInput(node.Kind)) return false;
 		if (node.Kind == PASSES) {
 			const scene::PassStage stage = StageOf(node);
@@ -1262,11 +1264,15 @@ namespace engine::render {
 		if (node.Kind == REFLECTIONS)
 			return State->ScreenSpaceReflections == scene::ScreenSpaceReflectionsQuality::Off ||
 				   !State->Caps.HasCompute || OverEmptyScene(node);
+		if (node.Kind == DECALS) return !Live.Activity.Decals || OverEmptyScene(node);
 		return !Live.Activity.Highlights;
 	}
 
 	bool ViewRecording::OverEmptyScene(const graph::Node &node) {
-		const auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
+		// `decals` takes the hardware depth as well, and names the linear one apart.
+		auto depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("linear-depth"));
+		if (depth == node.ReadPorts.end())
+			depth = std::find(node.ReadPorts.begin(), node.ReadPorts.end(), core::Name("depth"));
 		return Live.FarLinearDepth != nullptr && depth != node.ReadPorts.end() &&
 			   ResourceTexture(node.Reads[depth - node.ReadPorts.begin()], Input.TargetSlot, false).Texture ==
 				   Live.FarLinearDepth;

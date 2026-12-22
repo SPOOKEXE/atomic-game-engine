@@ -8,6 +8,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Highlights.hpp>
 #include <engine/render/GroundGrid.hpp>
@@ -527,6 +528,8 @@ namespace engine::render {
 
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
+		// Borrowed: the world's projected decals, or none.
+		const effects::DecalFrame *Decals = nullptr;
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// Borrowed: the world's fields of device bodies, stepped by
 		// `ParticleDelta` on the same terms.

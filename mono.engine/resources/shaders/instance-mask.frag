@@ -1,12 +1,12 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
-// Writes one highlight's index into the highlight mask.
+// Marks the pixels a group of instances covers in the instance mask.
 //
 // Paired with `shadow.vert` or `packed-shadow.vert`, so it takes their outputs
 // and keeps `shadow.frag`'s cutoff: a clipped surface marks only what it shows.
-// `nodes/HighlightNodes.cpp` draws every covered row once per highlight and
-// `highlight.frag` reads the mask back.
+// `nodes/InstanceMask.cpp` draws each marked row once. `highlight.frag` and
+// `decal.frag` read the mask back.
 
 layout(location = 0) in vec3 inWorldPosition;
 layout(location = 1) in vec2 inTexCoord;
@@ -25,10 +25,10 @@ layout(set = 3, binding = 0) uniform Shadow {
 	vec4 Flipbook;
 } shadow;
 
-layout(set = 3, binding = 1) uniform Highlight {
-	// x: the highlight's index plus one, over 255.
-	vec4 Mask;
-} highlight;
+layout(set = 3, binding = 1) uniform Group {
+	// x: the group's mark over 255.
+	vec4 Mark;
+} group;
 
 layout(location = 0) out vec4 outMask;
 
@@ -44,5 +44,5 @@ void main() {
 			discard;
 		}
 	}
-	outMask = vec4(highlight.Mask.x, 0.0, 0.0, 0.0);
+	outMask = vec4(group.Mark.x, 0.0, 0.0, 0.0);
 }

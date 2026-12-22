@@ -68,6 +68,7 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("transparent"), &ViewRecording::RecordNodeTransparent);
 		frameNodes.Set(core::Name("highlights"), &ViewRecording::RecordNodeHighlights);
+		frameNodes.Set(core::Name("decals"), &ViewRecording::RecordNodeDecals);
 	}
 
 	bool ViewRecording::RecordNodeTessellate(const graph::RunContext &context) {

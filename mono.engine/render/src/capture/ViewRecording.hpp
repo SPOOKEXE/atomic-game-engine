@@ -340,6 +340,23 @@ namespace engine::render {
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		// The plants of the sun's far map, over the parts already in it.
 		bool RecordFarFoliageShadow(const AtlasQuadrant &region);
+		// The view's projected decals, painted on the surface images. See
+		// `nodes/DecalNodes.cpp`.
+		bool RecordNodeDecals(const graph::RunContext &context);
+
+		// Readies the instance mask at a size, with every slot unmarked.
+		//
+		// @return The mask to fill `Marks` of, or null when the device refused.
+		InstanceMask *PrepareInstanceMask(uint32_t width, uint32_t height);
+		// Clears the mask and opens its pass over the scene depth. The caller ends it.
+		SDL_GPURenderPass *BeginInstanceMask(const InstanceMask &mask, const Impl::NamedTexture &depth);
+		// Draws the slots that carry one mark.
+		//
+		// @param depth  The scene depth's format.
+		// @param tested Whether the scene hides them.
+		void DrawInstanceMask(
+			SDL_GPURenderPass *pass, InstanceMask &mask, SDL_GPUTextureFormat depth, bool tested, uint8_t mark
+		);
 
 		// What a port of the running node reads, or nothing when it is not wired.
 		Impl::NamedTexture ReadPort(const graph::RunContext &context, core::Name port);

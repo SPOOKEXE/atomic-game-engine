@@ -601,6 +601,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"foliage",
 		"depth-peel",
 		"depth-linearise",
+		"decals",
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
@@ -669,6 +670,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"gbuffer",
 		"foliage",
 		"depth-linearise",
+		"decals",
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
@@ -721,6 +723,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"gbuffer",
 		"foliage",
 		"depth-linearise",
+		"decals",
 		"ssao",
 		"ssao-upsample",
 		"deferred-lighting",
@@ -876,6 +879,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"serial:surface-capture@graphics:gbuffer@graphics",
 		"serial:foliage@graphics",
 		"serial:depth-linearise@graphics",
+		"serial:decals@graphics",
 		"serial:ssao@graphics",
 		"serial:ssao-upsample@graphics",
 		"serial:deferred-lighting@graphics",
@@ -909,7 +913,7 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-16:local-shadows:surface-capture:gbuffer:foliage:depth-linearise:ssao:ssao-upsample:"
+		"graphics:7-16:local-shadows:surface-capture:gbuffer:foliage:depth-linearise:decals:ssao:ssao-upsample:"
 		"deferred-lighting:screen-space-reflections:lighting-passes:sky",
 		"compute:17-18:weather-integrate:weather-reconstruct",
 		"graphics:19-32:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"

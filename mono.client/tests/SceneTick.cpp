@@ -1374,8 +1374,9 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	// physics, and so are ragdolls, whose bones are posed before collection. Motor joints become a rig's
 	// bones before the characters step. Who is in which streaming region is settled after physics. The
 	// physics hooks close each tick's query record last. What fell below the world is removed before
-	// simulation. Sounds are moved along their clips after the scripts.
-	REQUIRE(timings.size() == 66);
+	// simulation. Sounds are moved along their clips after the scripts. Projected
+	// decals age with simulation.
+	REQUIRE(timings.size() == 67);
 	const auto hasTiming = [&timings](const std::string_view name) {
 		return std::ranges::any_of(timings, [name](const auto &timing) { return timing.Name == name; });
 	};
@@ -1391,6 +1392,7 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 	CHECK(hasTiming("animation.clip-timelines"));
 	CHECK(hasTiming("animation.root-motion"));
 	CHECK(hasTiming("scene.terrain"));
+	CHECK(hasTiming("step-decals"));
 	for (const auto name :
 		 {"wormhole.frames",
 		  "wormhole.ride",
