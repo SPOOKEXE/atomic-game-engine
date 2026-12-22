@@ -913,7 +913,8 @@ TEST_CASE("the default PBR install matches its fixed graph baseline", "[render][
 		"compute:2-2:weather-summary:weather-shadow-map",
 		"graphics:2-6:surface-wetness:last-frame:weather-history:delta-upload",
 		"compute:7-7:select-lod",
-		"graphics:7-17:local-shadows:surface-capture:gbuffer:foliage:depth-linearise:decals:ssao:ssao-upsample:"
+		"graphics:7-17:local-shadows:surface-capture:gbuffer:foliage:depth-linearise:decals:ssao:ssao-"
+		"upsample:"
 		"deferred-lighting:screen-space-reflections:lighting-passes:sky",
 		"compute:18-19:weather-integrate:weather-reconstruct",
 		"graphics:20-33:fog:mirror-overlay:transparent:highlights:transparent-passes:wormholes:shader-lenses:"

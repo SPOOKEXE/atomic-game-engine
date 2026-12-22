@@ -117,8 +117,7 @@ namespace engine::render {
 		const SDL_GPUTextureSamplerBinding binding{depth.Texture, State->Textures.PixelSampler()};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 		const CameraVelocityUniforms camera{
-			view.Reprojection(),
-			{view.Jitter.x / width, view.Jitter.y / height, 0.0f, 0.0f}
+			view.Reprojection(), {view.Jitter.x / width, view.Jitter.y / height, 0.0f, 0.0f}
 		};
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &camera, sizeof(camera));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);

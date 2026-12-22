@@ -103,7 +103,7 @@ namespace engine::scene {
 
 		// Why a material graph's present document does not compile, or empty. Code is
 		// then the last one that did, so what is drawn stays drawn.
-		std::string Error;
+		std::string Error{};
 
 		// The asset its source was baked into (`BakedShader`), or invalid.
 		core::Name Baked = {};

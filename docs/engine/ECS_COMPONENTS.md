@@ -560,4 +560,4 @@ state until v0.19.
 
 ---
 
-470 components registered by the engine, 0 without a description.
+471 components registered by the engine, 0 without a description.

@@ -707,7 +707,9 @@ TEST_CASE("mirror capture preserves declared HDR radiance", "[render][gpu][mirro
 		view.Decals = &decals;
 		const render::ResourceImage painted = capture();
 		const auto channel = [&](uint32_t x, size_t which) {
-			return HalfChannel(painted.Pixels, (size_t(painted.Height / 2) * painted.Width + x) * 8 + which * 2);
+			return HalfChannel(
+				painted.Pixels, (size_t(painted.Height / 2) * painted.Width + x) * 8 + which * 2
+			);
 		};
 		const uint32_t left = painted.Width / 8, right = painted.Width - 1 - left;
 		const bool greenLeft = channel(left, 1) > channel(left, 0);

@@ -127,9 +127,11 @@ namespace {
 			painted = static_cast<uint32_t>(work[render::RenderCounter::DecalsDrawn]);
 		}
 		if (std::getenv("MONO_DECAL_REPORT") != nullptr)
-			std::cout << "decal-report marks=" << marks << " drawn=" << painted / FRAMES << " tracked=" << tracked << " parts=" << PARTS
+			std::cout << "decal-report marks=" << marks << " drawn=" << painted / FRAMES
+					  << " tracked=" << tracked << " parts=" << PARTS
 					  << " extent=1280x720 cpu_us=" << cpu * 1000 / FRAMES
-					  << " gpu_us=" << (reads == 0 ? 0 : gpu * 1000 / reads) << " gpu_reads=" << reads << '\n';
+					  << " gpu_us=" << (reads == 0 ? 0 : gpu * 1000 / reads) << " gpu_reads=" << reads
+					  << '\n';
 		testing::Consume(marks);
 		renderer.Shutdown();
 	}
