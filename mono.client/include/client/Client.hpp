@@ -779,7 +779,8 @@ namespace client {
 		engine::input::AutomationDriver Automation;
 		engine::world::WorldId AutomatedWorld;
 		ScriptInputNotice ScriptInput;
-		std::string_view ScriptInputDrawn;
+		// The line on the overlay now. A copy, since the notice rewrites its own.
+		std::string ScriptInputDrawn;
 		// Programs outside the engine that feed the played world's virtual devices.
 		engine::control::DeviceBridge Devices;
 		//@}
