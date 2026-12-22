@@ -446,7 +446,13 @@ namespace engine::imagecodec {
 		for (uint32_t row = 0; row < height; row++) {
 			const uint8_t *source = raw.data() + row * (rowBytes + 1) + 1;
 			std::byte *destination = decoded.Pixels.data() + static_cast<size_t>(row) * width * 4;
-			if (ExpandPlainRow(source, width, depth, haveTransparency ? PALETTE : colourType, destination)) {
+			if (ExpandPlainRow(
+					source,
+					width,
+					depth,
+					haveTransparency ? static_cast<uint8_t>(PALETTE) : colourType,
+					destination
+				)) {
 				continue;
 			}
 

@@ -239,10 +239,10 @@ namespace engine::deform::detail {
 		// this step: read without it, the still times start at 0 and nothing
 		// sleeps in the step, as nothing did when it was captured.
 		const bool slept = !system.Asleep.empty() ||
-						   system.SleepAfter > 0.0f &&
-							   std::any_of(system.StillFor.begin(), system.StillFor.end(), [&](float still) {
-								   return still + dt >= system.SleepAfter;
-							   });
+						   (system.SleepAfter > 0.0f &&
+							std::any_of(system.StillFor.begin(), system.StillFor.end(), [&](float still) {
+								return still + dt >= system.SleepAfter;
+							}));
 		const bool capped = slept || !system.LinkCaps.empty(), dropped = capped || !system.Dropped.empty();
 		if (dropped || !system.LinkDampings.empty()) write(system.LinkDampings);
 		if (dropped) write(system.Dropped);
