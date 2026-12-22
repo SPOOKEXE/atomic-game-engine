@@ -18,6 +18,9 @@ mono_add_library(loadtest
 		Engine::core
 		Engine::ecs
 
+		# The key each travelling client proves to the servers it is handed to.
+		Engine::assets
+
 		# The wire and what it means. The whole point is that these are the real
 		# ones - a stubbed handshake would measure a server nobody runs.
 		Engine::net
@@ -31,6 +34,7 @@ mono_add_library(loadtest
 		Engine::gui
 		Engine::script
 		Engine::game
+		Engine::world
 )
 
 add_executable(loadtest app/main.cpp app/CdnTraffic.cpp)

@@ -546,6 +546,7 @@ Profile and soak outputs are retained under `.cache/`, including
 | `crowd-stress [frames]` | Run the 300 character crowd with simulation and animation LOD. Default: `600`. |
 | `crowd-tick-cost` | Measure the 300 character crowd tick with and without simulation LOD. |
 | `integrated-stress [seconds] [port]` | Run eight remote worlds, 200 moving clients and a signed CDN cohort. Use the release preset. Defaults: `45`, `45100`. |
+| `portal-crowd [clients] [crossings] [seconds]` | Walk clients through the doors between four worlds, then four times round a loop of two, and check that every body arrives once, by the right door. Defaults: `64`, `6`, `300`. |
 | `joint-chain-stress [frames]` | Run the joint and weld chains past the 4,096 joint cap. Default: `600`. |
 | `mcp-capture-hook-soak [cycles]` | Soak the capture tool provider and report live-byte slope and ownership. Default: `128`. |
 

@@ -1792,6 +1792,14 @@ stress-random-motion label="random-motion" clients="200" seconds="45" port="4530
 integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (build "loadtest")
     ./scripts/integrated-stress-test.sh ./{{build}} {{seconds}} {{port}}
 
+# Clients walking through the doorways between worlds, each world a server
+# process of its own: the four of WormholeHub, then the endless loop of
+# WormholeLoop four times round. Reports land in .cache/portal-crowd/.
+[group('stress')]
+[doc("Walk clients through the doors between four worlds, then four times round a loop of two.")]
+portal-crowd clients="64" crossings="6" seconds="300": (build "server") (build "loadtest")
+    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}}
+
 # Loads the authored high-count point, spot, fog and environment course, then
 # proves its sixteen-volume GPU budget. The light collector's receiver-aware
 # sixteen-light cap is exercised by the world-view release test. Each measured
