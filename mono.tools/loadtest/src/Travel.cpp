@@ -43,8 +43,11 @@ namespace loadtest {
 		// Stuck this often and it tries a different door.
 		constexpr uint32_t DETOURS_A_DOOR = 4;
 
-		// How far a body walks out of the last door before it stops.
+		// How far a body walks out of the last door before it stops. Spread by
+		// ordinal, or the first to stop make a wall in front of the door.
 		constexpr float WALK_ON = 6.0f;
+		constexpr float WALK_ON_SPREAD = 2.0f;
+		constexpr uint32_t WALK_ON_ROWS = 5;
 
 		// A body is first seen on the far side some ticks after it came through,
 		// at 16 studs a second. Further than this and it came out elsewhere.
@@ -471,6 +474,7 @@ namespace loadtest {
 		ProgressFrom = position;
 		ProgressAt = nowSeconds;
 		DetourUntil = 0.0;
+		HaltedDetours = 0;
 		Visits[Next->Name]++;
 		LastProgress = nowSeconds;
 		Result.Crossings.push_back(std::move(crossing));
@@ -543,7 +547,8 @@ namespace loadtest {
 
 		if (Halted) {
 			// Clear of the door it came by, or never in one.
-			if (!ArrivedAt || (at - *ArrivedAt).Magnitude() >= WALK_ON) {
+			const float on = WALK_ON + WALK_ON_SPREAD * float(Ordinal % WALK_ON_ROWS);
+			if (!ArrivedAt || (at - *ArrivedAt).Magnitude() >= on || HaltedDetours >= DETOURS_A_DOOR) {
 				Result.Finished = true;
 				return Here->Submit({}, nowSeconds);
 			}
@@ -573,6 +578,7 @@ namespace loadtest {
 			if ((at - ProgressFrom).Magnitude() < STUCK_STUDS) {
 				DetourUntil = nowSeconds + DETOUR_SECONDS;
 				Detours++;
+				if (Halted) HaltedDetours++;
 				if (Detours % DETOURS_A_DOOR == 0 && !Result.Finished) Visits[Toward]++;
 			}
 			ProgressFrom = at;
@@ -582,7 +588,9 @@ namespace loadtest {
 		if (nowSeconds < DetourUntil) {
 			// To one side, then the other, then further back each time round.
 			const float side = (Detours + Ordinal) % 2 == 0 ? 1.0f : -1.0f;
-			const float back = 0.3f + 0.4f * float(Detours / 2 % 4);
+			// One that is only looking for room to stand never backs into the
+			// door it came by, which would take it through again.
+			const float back = Halted ? 0.0f : 0.3f + 0.4f * float(Detours / 2 % 4);
 			going = Level(core::Vector3{-Heading.Z, 0.0f, Heading.X} * side - Heading * back);
 		}
 		Here->Submit(going, nowSeconds);

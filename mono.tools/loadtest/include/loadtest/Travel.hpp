@@ -215,6 +215,8 @@ namespace loadtest {
 		double ProgressAt = 0.0;
 		double DetourUntil = 0.0;
 		uint32_t Detours = 0;
+		// Of those, since it was last told to stop and came out of a door.
+		uint32_t HaltedDetours = 0;
 		// The world its chosen door leads to.
 		std::string Toward;
 		std::optional<engine::core::Vector3> ArrivedAt;
