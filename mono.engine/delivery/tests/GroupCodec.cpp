@@ -21,6 +21,7 @@ using engine::core::FrameGraph;
 using engine::core::Metrics;
 using engine::delivery::Dictionary;
 using engine::delivery::GroupCodec;
+using engine::delivery::GroupExpander;
 
 namespace {
 	std::vector<std::byte> Bytes(std::string_view text) {
@@ -161,6 +162,36 @@ TEST_CASE("a frame is refused unless it is exactly the manifest's payload", "[cd
 
 		auto garbage = Bytes("this is not a zstd frame at all, not even slightly");
 		CHECK_FALSE(GroupCodec::Decompress(garbage, payload.size()).has_value());
+	}
+
+	// Fed in pieces, the same frame passes and fails for the same reasons.
+	{
+		const auto payload = Payload(400);
+		const auto frame = GroupCodec::Compress(payload);
+		REQUIRE(frame.has_value());
+		const auto expand = [&](std::span<const std::byte> bytes, uint64_t expected, size_t piece) {
+			std::vector<std::byte> out;
+			GroupExpander expander(nullptr, expected, [&out](std::span<const std::byte> more) {
+				out.insert(out.end(), more.begin(), more.end());
+				return true;
+			});
+			bool fed = true;
+			for (size_t at = 0; fed && at < bytes.size(); at += piece) {
+				fed = expander.Append(bytes.subspan(at, std::min(piece, bytes.size() - at)));
+			}
+			// Never more than was signed for, whatever the frame does.
+			CHECK(out.size() <= expected);
+			return fed && expander.Finished() && out == payload;
+		};
+		CHECK(expand(*frame, payload.size(), 1));
+		CHECK(expand(*frame, payload.size(), frame->size()));
+		CHECK_FALSE(expand(*frame, payload.size() - 1, 64));
+		CHECK_FALSE(expand(*frame, payload.size() + 1, 64));
+		CHECK_FALSE(expand(std::span(*frame).first(frame->size() / 2), payload.size(), 64));
+		CHECK_FALSE(expand(*frame, GroupCodec::MAXIMUM_PAYLOAD_BYTES + 1, 64));
+		auto longer = *frame;
+		longer.push_back(std::byte{0});
+		CHECK_FALSE(expand(longer, payload.size(), 64));
 	}
 
 	// An absurd expected size is refused before it is allocated.

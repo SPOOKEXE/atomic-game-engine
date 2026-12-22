@@ -72,6 +72,7 @@ null publish is refused.
   groups are counted.
 - Affinity zero means "belongs with nothing", so each such asset is its own cluster.
 - `GroupCandidate::Alone` keeps streaming cells out of the packing, or the first cell somebody nears brings the world.
+  A video is alone too, because a client asks for one only when something plays it.
 - The result must be deterministic, with an ordered map and the asset root as the last tiebreak. Origins that group
   differently stop sharing and nothing reports it.
 

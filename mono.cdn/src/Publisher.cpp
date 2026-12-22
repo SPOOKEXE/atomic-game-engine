@@ -187,17 +187,23 @@ namespace cdn {
 				chunks.push_back(ChunkEntry{.Hash = hash, .Bytes = span.Bytes});
 			}
 
-			const ContentHash root = manifest.AddAsset(name, engine::assets::KindOfName(name), chunks);
+			const engine::assets::AssetKind kind = engine::assets::KindOfName(name);
+			const ContentHash root = manifest.AddAsset(name, kind, chunks);
 
 			const std::string block = form == engine::assets::ContentForm::ACell
 										  ? engine::assets::CellBundleBlock(name)
 										  : std::string{};
+			// A video travels by itself. A client asks for one when something
+			// plays it, and grouped with its directory that request would carry
+			// every other video there along.
+			const bool video = kind == engine::assets::AssetKind::Video;
+			const std::string together = video ? name + "/" : block.empty() ? name : block + "/";
 			candidates.push_back(
 				GroupCandidate{
 					.Root = root,
 					.Bytes = static_cast<uint64_t>(bytes->size()),
-					.Affinity = AffinityOf(block.empty() ? name : block + "/"),
-					.Alone = !block.empty(),
+					.Affinity = AffinityOf(together),
+					.Alone = video || !block.empty(),
 					.Priority = 0,
 				}
 			);

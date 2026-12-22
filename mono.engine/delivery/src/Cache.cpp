@@ -5,8 +5,10 @@
 #include <engine/delivery/Cache.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <fstream>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -37,6 +39,23 @@ namespace engine::delivery {
 			return bytes;
 		}
 
+		// A staging name no other writer has, in this process or another. Two
+		// writers sharing one interleave their bytes and publish neither asset.
+		fs::path StagingFor(const fs::path &path) {
+			static const uint32_t process = std::random_device{}();
+			static std::atomic<uint64_t> serial{0};
+			return path.string() + "." + std::to_string(process) + "-" + std::to_string(++serial) +
+				   ".partial";
+		}
+
+		// Whether an asset can be read and written a chunk at a time.
+		bool IsStreamable(const assets::AssetEntry &asset) {
+			return !asset.Chunks.empty() && assets::VerifyAssetShape(asset) &&
+				   std::all_of(asset.Chunks.begin(), asset.Chunks.end(), [](const assets::ChunkEntry &chunk) {
+					   return chunk.Bytes != 0 && chunk.Bytes <= MAXIMUM_STREAMED_CHUNK_BYTES;
+				   });
+		}
+
 		// Written to a temporary and renamed into place.
 		//
 		// A cache entry is addressed by the hash of its contents, so a
@@ -49,7 +68,7 @@ namespace engine::delivery {
 			std::error_code failure;
 			fs::create_directories(path.parent_path(), failure);
 
-			const fs::path staging = path.string() + ".partial";
+			const fs::path staging = StagingFor(path);
 			{
 				std::ofstream file(staging, std::ios::binary | std::ios::trunc);
 				if (!file) {
@@ -61,7 +80,9 @@ namespace engine::delivery {
 						static_cast<std::streamsize>(bytes.size())
 					);
 				}
+				file.close();
 				if (!file) {
+					fs::remove(staging, failure);
 					return false;
 				}
 			}
@@ -74,6 +95,122 @@ namespace engine::delivery {
 			}
 			return true;
 		}
+	}
+
+	CachedAsset::CachedAsset(fs::path path, const assets::AssetEntry &asset)
+		: Path(std::move(path)), Described(asset) {
+		uint64_t offset = 0;
+		Offsets.reserve(asset.Chunks.size());
+		for (const assets::ChunkEntry &chunk : asset.Chunks) {
+			Offsets.push_back(offset);
+			offset += chunk.Bytes;
+		}
+		std::error_code failure;
+		if (fs::file_size(Path, failure) == asset.TotalBytes && !failure) {
+			File.open(Path, std::ios::binary);
+		}
+	}
+
+	const CachedAsset::HeldChunk *CachedAsset::Load(size_t index) {
+		for (HeldChunk &held : Held) {
+			if (held.Index == index) {
+				held.UsedAt = ++Reads;
+				return &held;
+			}
+		}
+
+		const assets::ChunkEntry &wanted = Described.Chunks[index];
+		std::vector<std::byte> bytes(wanted.Bytes);
+		File.clear();
+		File.seekg(static_cast<std::streamoff>(Offsets[index]));
+		File.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+		if (!File) {
+			return nullptr;
+		}
+		if (assets::Hasher::Of(bytes) != wanted.Hash) {
+			File.close();
+			std::error_code ignored;
+			fs::remove(Path, ignored);
+			core::Metrics::Count("delivery.cache.corrupt", 1.0);
+			ENGINE_WARN("delivery: cached {} did not verify and was dropped", Described.Root.ToHex());
+			return nullptr;
+		}
+
+		if (Held.size() >= HELD_CHUNKS) {
+			Held.erase(std::min_element(Held.begin(), Held.end(), [](const auto &left, const auto &right) {
+				return left.UsedAt < right.UsedAt;
+			}));
+		}
+		Held.push_back(HeldChunk{.Index = index, .UsedAt = ++Reads, .Bytes = std::move(bytes)});
+		return &Held.back();
+	}
+
+	bool CachedAsset::Read(uint64_t offset, std::span<std::byte> into) {
+		if (offset > Described.TotalBytes || into.size() > Described.TotalBytes - offset) {
+			return false;
+		}
+		if (into.empty()) {
+			return true;
+		}
+		const std::lock_guard lock(Gate);
+		if (!File.is_open()) {
+			return false;
+		}
+		auto index = static_cast<size_t>(
+			std::distance(Offsets.begin(), std::upper_bound(Offsets.begin(), Offsets.end(), offset)) - 1
+		);
+		while (!into.empty()) {
+			const HeldChunk *const chunk = Load(index);
+			if (chunk == nullptr) {
+				return false;
+			}
+			const auto from = static_cast<size_t>(offset - Offsets[index]);
+			const size_t count = std::min(into.size(), chunk->Bytes.size() - from);
+			std::copy_n(chunk->Bytes.begin() + static_cast<ptrdiff_t>(from), count, into.begin());
+			into = into.subspan(count);
+			offset += count;
+			++index;
+		}
+		return true;
+	}
+
+	CacheWriter::CacheWriter(fs::path path, const assets::AssetEntry &asset)
+		: Path(std::move(path)), Staging(StagingFor(Path)), Described(asset) {
+		std::error_code failure;
+		fs::create_directories(Path.parent_path(), failure);
+		File.open(Staging, std::ios::binary | std::ios::trunc);
+		Failed = !File;
+	}
+
+	CacheWriter::~CacheWriter() {
+		File.close();
+		if (!Staging.empty()) {
+			std::error_code ignored;
+			fs::remove(Staging, ignored);
+		}
+	}
+
+	bool CacheWriter::Append(std::span<const std::byte> bytes) {
+		while (!Failed && !bytes.empty()) {
+			if (Next == Described.Chunks.size()) {
+				Failed = true;
+				break;
+			}
+			const assets::ChunkEntry &expected = Described.Chunks[Next];
+			const size_t count = std::min(bytes.size(), static_cast<size_t>(expected.Bytes) - Chunk.size());
+			Chunk.insert(Chunk.end(), bytes.begin(), bytes.begin() + static_cast<ptrdiff_t>(count));
+			bytes = bytes.subspan(count);
+			if (Chunk.size() < expected.Bytes) {
+				break;
+			}
+			File.write(
+				reinterpret_cast<const char *>(Chunk.data()), static_cast<std::streamsize>(Chunk.size())
+			);
+			Failed = assets::Hasher::Of(Chunk) != expected.Hash || !File;
+			Chunk.clear();
+			++Next;
+		}
+		return !Failed;
 	}
 
 	ContentCache::ContentCache(fs::path directory, uint64_t capacityBytes)
@@ -176,6 +313,55 @@ namespace engine::delivery {
 		}
 		if (!holding) {
 			Held += static_cast<uint64_t>(bytes.size());
+		}
+		core::Metrics::Count("delivery.cache.stored", 1.0);
+		return true;
+	}
+
+	std::shared_ptr<CachedAsset> ContentCache::OpenAsset(const assets::AssetEntry &asset) {
+		if (!IsStreamable(asset)) {
+			return nullptr;
+		}
+		const fs::path path = PathOf(asset.Root);
+		auto opened = std::make_shared<CachedAsset>(path, asset);
+		if (!opened->IsOpen()) {
+			core::Metrics::Count("delivery.cache.miss", 1.0);
+			return nullptr;
+		}
+		std::error_code ignored;
+		fs::last_write_time(path, fs::file_time_type::clock::now(), ignored);
+		core::Metrics::Count("delivery.cache.hit", 1.0);
+		return opened;
+	}
+
+	std::unique_ptr<CacheWriter> ContentCache::Begin(const assets::AssetEntry &asset) {
+		if (!IsStreamable(asset) || (Ceiling > 0 && asset.TotalBytes > Ceiling)) {
+			return nullptr;
+		}
+		if (!Contains(asset.Root)) {
+			MakeRoom(asset.TotalBytes);
+		}
+		auto writer = std::make_unique<CacheWriter>(PathOf(asset.Root), asset);
+		return writer->Failed ? nullptr : std::move(writer);
+	}
+
+	bool ContentCache::Commit(std::unique_ptr<CacheWriter> writer) {
+		if (writer == nullptr || !writer->Complete()) {
+			return false;
+		}
+		writer->File.close();
+		if (!writer->File) {
+			return false;
+		}
+		const bool holding = Contains(writer->Described.Root);
+		std::error_code failure;
+		fs::rename(writer->Staging, writer->Path, failure);
+		if (failure) {
+			return false;
+		}
+		writer->Staging.clear();
+		if (!holding) {
+			Held += writer->Described.TotalBytes;
 		}
 		core::Metrics::Count("delivery.cache.stored", 1.0);
 		return true;

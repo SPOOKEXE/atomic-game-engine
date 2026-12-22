@@ -116,6 +116,19 @@ namespace {
 		return text;
 	}
 
+	// What a coded video looks like to a compressor, which is nothing.
+	std::string Noise(size_t bytes) {
+		std::string text(bytes, '\0');
+		uint64_t state = 0x9E3779B97F4A7C15ull;
+		for (char &value : text) {
+			state ^= state << 13;
+			state ^= state >> 7;
+			state ^= state << 17;
+			value = static_cast<char>(state >> 56);
+		}
+		return text;
+	}
+
 	std::string Text(const std::vector<std::byte> &bytes) {
 		std::string out;
 		out.reserve(bytes.size());
@@ -135,7 +148,8 @@ namespace {
 		engine::net::Endpoint Address;
 		std::vector<std::pair<std::string, std::string>> Original;
 
-		World() {
+		// @param film Bytes of an extra published video, or zero for none.
+		explicit World(size_t film = 0) {
 			static int serial = 0;
 			Root = fs::temp_directory_path() / ("atomic-e2e-" + std::to_string(++serial));
 			std::error_code failure;
@@ -149,6 +163,10 @@ namespace {
 			Write("textures/bark.png", Structured("texel", 2500));
 			Write("audio/bark.wav", Structured("sample", 2000));
 			Write("shaders/toon.frag.spv", Structured("spirv", 1800));
+			if (film != 0) {
+				Write("video/film.mpg", Noise(film));
+				Write("video/other.mpg", Noise(4096));
+			}
 
 			REQUIRE(cdn::Publish(Root / "content", Root / "store", Publisher()).has_value());
 
@@ -671,4 +689,116 @@ TEST_CASE("a source outside the allow-list is never reached", "[cdn][delivery][e
 	DeliverySettings settings = world.Over();
 	settings.AllowedHosts = {"cdn.example.com"};
 	CHECK(MakeAssetClient(settings) == nullptr);
+}
+
+TEST_CASE("a video is streamed into the cache and read back in ranges", "[cdn][delivery][e2e]") {
+	// Past the size of one group, so it crosses in several ranges.
+	constexpr size_t FILM = 40u * 1024u * 1024u;
+	World world(FILM);
+	const std::string &film = world.Published("video/film.mpg");
+	const auto *const entry = world.Catalogue->Find("video/film.mpg");
+	REQUIRE(entry != nullptr);
+
+	// Playing one video does not download the one next to it.
+	REQUIRE(world.Catalogue->BundleFor(entry->Root) != nullptr);
+	CHECK(world.Catalogue->BundleFor(entry->Root)->Assets.size() == 1);
+
+	const auto read = [&](engine::delivery::CachedAsset &stream, size_t offset, size_t count) {
+		std::vector<std::byte> bytes(count);
+		REQUIRE(stream.Read(offset, bytes));
+		CHECK(Text(bytes) == film.substr(offset, count));
+	};
+
+	const fs::path cache = world.Root / "cache";
+	{
+		DeliverySettings settings = world.Over(cache);
+		settings.StreamVideos = true;
+		std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		client->UseGrant(world.Token());
+
+		const RequestId id = client->Request("video/film.mpg");
+		REQUIRE(world.Settle(*client, id) == RequestState::Ready);
+		const std::optional<Asset> asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		CHECK(asset->Bytes.empty());
+		REQUIRE(asset->Stream != nullptr);
+		CHECK(asset->Stream->Bytes() == FILM);
+
+		read(*asset->Stream, 0, 16);
+		read(*asset->Stream, FILM - 7, 7);
+		// Across several chunks, then back.
+		read(*asset->Stream, 5u * 1024u * 1024u - 3, 2u * 1024u * 1024u);
+		read(*asset->Stream, 100, 100);
+		std::array<std::byte, 8> past{};
+		CHECK_FALSE(asset->Stream->Read(FILM - 4, past));
+		CHECK_FALSE(asset->Stream->Read(~uint64_t{0}, past));
+
+		// Several answers, none of them the whole frame.
+		CHECK(world.Listening->Counters().Bundles >= 5);
+		CHECK(client->Counters().Bundles == 1);
+		CHECK(client->Counters().VerificationFailures == 0);
+	}
+
+	// The next run costs no transfer, and a damaged entry gives no bytes and
+	// goes away.
+	{
+		const uint64_t served = world.Listening->Counters().Bundles;
+		DeliverySettings settings = world.Over(cache);
+		settings.StreamVideos = true;
+		std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		client->UseGrant(world.Token());
+		const RequestId id = client->Request("video/film.mpg");
+		REQUIRE(world.Settle(*client, id) == RequestState::Ready);
+		const std::optional<Asset> asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		REQUIRE(asset->Stream != nullptr);
+		CHECK(world.Listening->Counters().Bundles == served);
+
+		const std::string hex = entry->Root.ToHex();
+		const fs::path held = cache / hex.substr(0, 2) / hex;
+		REQUIRE(fs::file_size(held) == FILM);
+		{
+			std::fstream file(held, std::ios::binary | std::ios::in | std::ios::out);
+			file.seekp(static_cast<std::streamoff>(FILM / 2));
+			file.put(static_cast<char>(film[FILM / 2] ^ 1));
+		}
+		std::array<std::byte, 8> bytes{};
+		CHECK_FALSE(asset->Stream->Read(FILM / 2, bytes));
+		CHECK_FALSE(fs::exists(held));
+	}
+
+	// A store on this disk goes the same way, and a caller that did not ask for
+	// a stream still gets bytes.
+	for (const bool streams : {true, false}) {
+		DeliverySettings settings;
+		settings.Publisher = Publisher().Public();
+		settings.CachePath = world.Root / "local-cache";
+		settings.StreamVideos = streams;
+		settings.Sources.push_back(
+			Source{
+				.Name = "on-disk",
+				.Kind = SourceKind::Directory,
+				.Location = (world.Root / "store").string(),
+				.Enabled = true,
+			}
+		);
+		std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		const RequestId id = client->Request("video/film.mpg");
+		REQUIRE(world.Settle(*client, id) == RequestState::Ready);
+		const std::optional<Asset> asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		CHECK((asset->Stream != nullptr) == streams);
+		if (streams) {
+			read(*asset->Stream, FILM / 3, 4096);
+		} else {
+			CHECK(Text(asset->Bytes) == film);
+		}
+	}
+	// Nothing half-written is left behind.
+	for (const auto &file : fs::recursive_directory_iterator(world.Root / "local-cache")) {
+		CHECK(file.path().extension() != ".partial");
+	}
 }
