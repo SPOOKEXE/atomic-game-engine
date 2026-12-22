@@ -1,3 +1,5 @@
+#include "resources/ShaderAdmission.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 
@@ -357,6 +359,14 @@ namespace engine::render {
 			result.Failed = true;
 			result.SpirV.clear();
 			result.Error = label + ": error: shaders reach memory through bindings, not buffer references";
+			return result;
+		}
+		// The optimiser and the driver both take the words on trust, and a source
+		// can turn on extensions whose words neither should see.
+		if (const auto refused = AdmitShaderModule(result.SpirV, stage, "main")) {
+			result.Failed = true;
+			result.SpirV.clear();
+			result.Error = label + ": error: " + *refused;
 			return result;
 		}
 		if (State->Optimise) {

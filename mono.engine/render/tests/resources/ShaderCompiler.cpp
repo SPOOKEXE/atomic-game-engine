@@ -191,4 +191,21 @@ void main() { result.word = Anything(address).word; }
 	CHECK(raw.SpirV.empty());
 	CHECK(raw.Error.find("address.comp") != std::string::npos);
 	CHECK(raw.Error.find("buffer references") != std::string::npos);
+
+	// Legal GLSL for a device feature the renderer never turns on.
+	const ShaderCompilation extended = compiler.Compile(
+		R"(#version 450
+#extension GL_EXT_nonuniform_qualifier : require
+layout(set = 2, binding = 0) uniform sampler2D pictures[4];
+layout(location = 0) flat in int which;
+layout(location = 0) out vec4 colour;
+void main() { colour = texture(pictures[nonuniformEXT(which)], vec2(0.5)); }
+)",
+		ShaderStage::Fragment,
+		"extended.frag"
+	);
+	CHECK(extended.Failed);
+	CHECK(extended.SpirV.empty());
+	CHECK(extended.Error.find("extended.frag") != std::string::npos);
+	CHECK(extended.Error.find("device extension") != std::string::npos);
 }
