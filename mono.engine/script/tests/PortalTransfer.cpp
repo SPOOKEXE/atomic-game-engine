@@ -701,7 +701,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-	"portal preparation freezes animation and restores its exact rows after refusal and replay",
+	"portal preparation leaves animation playing, and a refusal and a replay carry it on",
 	"[script][portal-transfer][portal-animation]"
 ) {
 	Pair pair;
@@ -731,6 +731,10 @@ TEST_CASE(
 		REQUIRE(store.Has<scene::Animator>(animator));
 		REQUIRE(store.Has<scene::AnimationTrack>(track));
 		REQUIRE(scene::AdvanceAnimationTracks(store) != 0);
+		// Nothing was sealed, so what it played since the offer is not undone.
+		const auto advanced = *store.Get<scene::AnimationTrack>(track);
+		REQUIRE(advanced.TimePosition != playing.TimePosition);
+		playing = advanced;
 	});
 	core::ByteWriter saved;
 	REQUIRE(pair.Worlds.Save(saved));
