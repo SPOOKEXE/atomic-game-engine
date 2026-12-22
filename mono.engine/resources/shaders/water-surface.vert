@@ -43,6 +43,8 @@ const int RIVER_ALONG = 4;
 const int RIVER_ACROSS = 16;
 // Metres a river's mouth is kept over the waves of the water it opens into.
 const float MOUTH_CLEARANCE = 0.15;
+// Metres before the shore of that water at which it starts.
+const float MOUTH_REACH = 3.0;
 
 float Stretched(float unit, vec2 stretch) {
 	// Even when the exponent is nothing.
@@ -151,10 +153,10 @@ void main() {
 	outWater = vec3(fade, depth, surface);
 	gl_Position = view.ViewProjection * vec4(outWorld, 1.0);
 	if (kind == WATER_RIVER) {
-		float joined = WaterJoined(body, vec3(rest.x, surface, rest.y), fade);
-		if (joined > 0.0) {
+		if (WaterNearJoin(body, vec3(rest.x, surface, rest.y), MOUTH_REACH) > 0.0) {
 			// The mouth lies over the waves it fades into, or the two would cut
-			// through each other. Only its depth moves, toward the eye.
+			// through each other. Only its depth moves, toward the eye, and from
+			// before the shore, so it is clear of them by the time it is there.
 			vec3 toEye = view.Eye.xyz - outWorld;
 			float away = max(length(toEye), 1e-3);
 			toEye *= min(MOUTH_CLEARANCE / max(abs(toEye.y) / away, 0.05), away * 0.5) / away;

@@ -2707,7 +2707,7 @@ declare interface Instance {
 	/** MotionDatabase only. With no rig, the built-in walking's own. */
 	BuildLocomotion(rig?: Instance | null, maximumError?: number): void;
 	/** MotionDatabase only. Bakes its own Animation children. */
-	Build(rig?: Instance | null, options?: MotionBuildOptions): void;
+	BuildFromClips(rig?: Instance | null, options?: MotionBuildOptions): void;
 	GetClips(): { Name: string; Duration: number; Looped: boolean; Frames: number }[];
 	GetLocomotionRig(): { Name: string; Parent: number; Rest: CFrame }[];
 	/** Animator only. The answer is an AnimationTrack that picks its own clip. */
@@ -2717,9 +2717,9 @@ declare interface Instance {
 	MatchRigs(source?: Instance | null, target?: Instance | null): number;
 	SetBone(source: string, target?: string | null, adjust?: CFrame): void;
 	GetBones(): { Source: string; Target: string; Adjust: CFrame }[];
-	Retarget(animation: Instance, parent?: Instance): Instance;
+	RetargetClip(animation: Instance, parent?: Instance): Instance;
 	/** AnimationBuffer only. Answers the greatest error measured, in metres. */
-	Compress(rig?: Instance | null, maximumError?: number): number;
+	CompressClip(rig?: Instance | null, maximumError?: number): number;
 	/** Any part with a mesh. No weight clears it. */
 	SetMorphWeight(target: string, weight?: number): void;
 	GetMorphWeight(target: string): number;
@@ -2727,7 +2727,7 @@ declare interface Instance {
 	/** EditableMesh only. Positions and normals are changes from the vertex. */
 	SetMorphTarget(name: string, vertices?: number[], positions?: Vector3[], normals?: Vector3[]): void;
 	/** FaceController only. No cues stops talking. */
-	Say(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: number): void;
+	SayLine(cues?: { Time: number; Viseme: string; Weight?: number }[], duration?: number): void;
 	IsSpeaking(): boolean;
 	SetPose(name: string, weights?: { [target: string]: number }): void;
 	GetPose(name: string): { [target: string]: number };
@@ -5755,7 +5755,7 @@ declare interface WeatherSample {
 	DamagePotential: number;
 }
 
-/** `MotionDatabase.Build` options. `Looped` names the clips that repeat. */
+/** `MotionDatabase.BuildFromClips` options. `Looped` names the clips that repeat. */
 declare interface MotionBuildOptions {
 	Looped?: string[];
 	SampleRate?: number;

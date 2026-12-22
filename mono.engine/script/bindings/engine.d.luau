@@ -2940,7 +2940,7 @@ declare extern type Instance with
 	-- MotionDatabase only. With no rig, the built-in walking's own.
 	function BuildLocomotion(self, rig: Instance?, maximumError: number?): ()
 	-- MotionDatabase only. Bakes its own Animation children.
-	function Build(self, rig: Instance?, options: MotionBuildOptions?): ()
+	function BuildFromClips(self, rig: Instance?, options: MotionBuildOptions?): ()
 	function GetClips(self): { { Name: string, Duration: number, Looped: boolean, Frames: number } }
 	function GetLocomotionRig(self): { { Name: string, Parent: number, Rest: CFrame } }
 	-- Animator only. The answer is an AnimationTrack that picks its own clip.
@@ -2950,9 +2950,9 @@ declare extern type Instance with
 	function MatchRigs(self, source: Instance?, target: Instance?): number
 	function SetBone(self, source: string, target: string?, adjust: CFrame?): ()
 	function GetBones(self): { { Source: string, Target: string, Adjust: CFrame } }
-	function Retarget(self, animation: Instance, parent: Instance?): Instance
+	function RetargetClip(self, animation: Instance, parent: Instance?): Instance
 	-- AnimationBuffer only. Answers the greatest error measured, in metres.
-	function Compress(self, rig: Instance?, maximumError: number?): number
+	function CompressClip(self, rig: Instance?, maximumError: number?): number
 	-- Any part with a mesh. A nil weight clears it.
 	function SetMorphWeight(self, target: string, weight: number?): ()
 	function GetMorphWeight(self, target: string): number
@@ -2960,7 +2960,7 @@ declare extern type Instance with
 	-- EditableMesh only. Positions and normals are changes from the vertex.
 	function SetMorphTarget(self, name: string, vertices: { number }?, positions: { Vector3 }?, normals: { Vector3 }?): ()
 	-- FaceController only. Nil stops talking.
-	function Say(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, duration: number?): ()
+	function SayLine(self, cues: { { Time: number, Viseme: string, Weight: number? } }?, duration: number?): ()
 	function IsSpeaking(self): boolean
 	function SetPose(self, name: string, weights: { [string]: number }?): ()
 	function GetPose(self, name: string): { [string]: number }
@@ -6256,7 +6256,7 @@ export type EditableMeshBufferLayout = {
 	Attribute2: EditableMeshBufferField?,
 	Attribute3: EditableMeshBufferField?,
 }
--- `MotionDatabase:Build` options. `Looped` names the clips that repeat.
+-- `MotionDatabase:BuildFromClips` options. `Looped` names the clips that repeat.
 export type MotionBuildOptions = {
 	Looped: { string }?,
 	SampleRate: number?,

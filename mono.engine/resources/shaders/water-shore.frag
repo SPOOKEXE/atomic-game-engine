@@ -23,6 +23,9 @@ layout(set = 3, binding = 1) uniform Body {
 	WaterBodyRow body;
 };
 
+// Metres past its edge that still water wets.
+const float WET_REACH = 1.0;
+
 // Metres downstream of a cross-section.
 float Past(WaterSection section, vec2 place) {
 	return dot(place - section.Centre.xz, vec2(section.Right.y, -section.Right.x));
@@ -44,9 +47,10 @@ void main() {
 		vec2 across = world.xz - mix(a.Centre.xz, b.Centre.xz, share);
 		if (length(across) > mix(a.Centre.w, b.Centre.w, share) + 1.0) discard;
 		surface = mix(a.Centre.y, b.Centre.y, share);
-		// The lake it runs into wets its own shore.
-		joined = WaterJoined(body, vec3(world.x, surface, world.z), 0.0);
-	} else if (WaterEdge(body, WaterToLocal(body, world.xz)) < -1.0) {
+		// The lake it runs into wets its own shore, and what it wets starts on the
+		// line where this stops, so no strip between them is darkened twice.
+		joined = WaterNearJoin(body, vec3(world.x, surface, world.z), WET_REACH);
+	} else if (WaterEdge(body, WaterToLocal(body, world.xz)) < -WET_REACH) {
 		discard;
 	}
 	// The line wanders, as the last wave left it.

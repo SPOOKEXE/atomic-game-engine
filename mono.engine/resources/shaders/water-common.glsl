@@ -124,6 +124,31 @@ float WaterEdge(WaterBodyRow body, vec2 local) {
 	return WaterEdgeOf(int(body.Extent.w), body.Extent.xy, local);
 }
 
+// Metres from a place to the edge of the still water a river runs into,
+// negative outside.
+float WaterJoinEdge(WaterJoin join, vec2 place) {
+	vec2 offset = place - join.Place.xy;
+	vec2 local = vec2(dot(offset, join.Axes.xy), dot(offset, join.Axes.zw));
+	return WaterEdgeOf(int(join.Shape.x), join.Place.zw, local);
+}
+
+// 1 where the two surfaces are level, 0 where one falls to the other.
+float WaterJoinLevel(WaterJoin join, float surface) {
+	return 1.0 - smoothstep(0.1, 0.5, abs(surface - join.Shape.y));
+}
+
+// 1 on a river within `reach` metres of the still water it runs into, or inside
+// it, 0 elsewhere.
+float WaterNearJoin(WaterBodyRow body, vec3 rest, float reach) {
+	float near = 0.0;
+	for (int end = 0; end < 2; end++) {
+		WaterJoin join = body.Joins[end];
+		if (join.Shape.z < 0.5 || WaterJoinEdge(join, rest.xz) < -reach) continue;
+		near = max(near, WaterJoinLevel(join, rest.y));
+	}
+	return near;
+}
+
 // How far a river has gone over to the still water it runs into: 0 outside that
 // shore or well above its surface, 1 a little way in. `middle` is 0 at the
 // river's banks, which give way as soon as they are inside the shore.
@@ -132,12 +157,11 @@ float WaterJoined(WaterBodyRow body, vec3 rest, float middle) {
 	for (int end = 0; end < 2; end++) {
 		WaterJoin join = body.Joins[end];
 		if (join.Shape.z < 0.5) continue;
-		vec2 offset = rest.xz - join.Place.xy;
-		vec2 local = vec2(dot(offset, join.Axes.xy), dot(offset, join.Axes.zw));
-		float inside = WaterEdgeOf(int(join.Shape.x), join.Place.zw, local);
-		float level = 1.0 - smoothstep(0.1, 0.5, abs(rest.y - join.Shape.y));
+		// The drawn shore is straight between vertices, a little inside the true
+		// one, and the bed would show between them if this gave way at once.
+		float inside = WaterJoinEdge(join, rest.xz) - 0.25;
 		float bank = smoothstep(0.0, 0.6, inside) * (1.0 - smoothstep(0.0, 0.7, middle));
-		joined = max(joined, level * max(smoothstep(0.0, 4.0, inside), bank));
+		joined = max(joined, WaterJoinLevel(join, rest.y) * max(smoothstep(0.0, 4.0, inside), bank));
 	}
 	return joined;
 }
