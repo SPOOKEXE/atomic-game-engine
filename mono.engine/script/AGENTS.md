@@ -132,9 +132,20 @@ not.
 
 ## Breakpoints
 
-- `BreakpointService` writes the runtime's own `Debugger` and keeps no list.
-- It is installed only for the Studio role and is absent elsewhere, because arming a
-  breakpoint slows the whole runtime.
+- The guide is [`BREAKPOINTS.md`](../../docs/engine/BREAKPOINTS.md).
+- `BreakpointService` keeps no list. It writes the runtime's own `Debugger`, and the
+  editor's list and live runs through `BreakpointHost` when the runtime has one.
+- It is installed only for the Studio role and is absent elsewhere, because a capture
+  copies another script's values.
+- **A runtime with nothing armed pays nothing.** Only a chunk that an armed
+  breakpoint names compiles differently. `Debugger::NeedsOf` says how.
+- Every history is bounded: a ring for each breakpoint, and one byte limit for all of
+  them. Count what a limit drops. A silent gap reads as a loop that ran less often.
+- `BreakProfiler` reads no clock and no heap. The adapter passes readings in, so a
+  test can choose them. Time inside a hook goes to `ProfilerNanoseconds`, never to
+  the script.
+- Never give a script the engine's own heap numbers as zero when the build does not
+  measure them. Ask `CostMeasured`.
 - `BreakpointsRefused` decides which chunks can carry one. A breakpoint that looks
   armed and never fires reads as a broken debugger.
 

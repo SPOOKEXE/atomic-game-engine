@@ -108,9 +108,14 @@ call `Enter` from a tree node.
 - A breakpoint captures the stack and locals and carries on. It never pauses: the VM runs on the editor's frame loop,
   and a held tick does not replay.
 - Breakpoints live on the `Editor`, and are handed to a runtime before its scripts run, because a top level has run by
-  the time `StartWorldScripts` returns.
-- While anything is armed, chunks compile at level 0. Higher levels drop the instructions a breakpoint needs. Keep that
-  cost out of unarmed runs.
+  the time `StartWorldScripts` returns. A Play client's runtime gets them too, so a breakpoint in a `LocalScript` fires.
+- Edit breakpoints through `Editor::BreakpointsHost()` only. It writes the list and every live run in one call.
+- A chunk that a capture or a stop names compiles at level 0, because higher levels drop the instructions it needs. A
+  chunk that is only measured keeps its level. Every other chunk is untouched.
+- `EndedRuns` keeps what a run saw after Stop, marked as ended, until the next run of that world that records something
+  has ended. Call `KeepHistory` before you destroy a runtime.
+- Put what the breakpoint panels compute in `studio/BreakpointView.hpp` or `script/BreakHistory.hpp`, where a test
+  reaches it without a window.
 
 ## Plugins
 
