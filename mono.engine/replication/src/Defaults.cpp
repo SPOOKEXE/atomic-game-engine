@@ -309,6 +309,8 @@ namespace engine::replication {
 		if (component == "scene.ScriptedPoses" || component == "scene.LocalWeldOffsets") return true;
 		// Each machine keeps its own lists of its own colliders.
 		if (component == "scene.ShapedColliders") return true;
+		// What a machine derives for itself, every other machine derives too.
+		if (component == "scene.HostDerived") return true;
 		// **The client makes its own main camera, and the component that says
 		// *which* camera that is, is the one to keep local.** `ActiveCamera`
 		// names the live one and `client::AimReplicaViewer` mints a predicted

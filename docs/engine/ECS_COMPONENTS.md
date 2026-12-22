@@ -300,6 +300,7 @@ state until v0.19.
 | `scene.GpuParticleSource` | 16 | 8 | yes | . | . | . | . | On a `GpuParticleField`: the `WeatherCompute` whose precipitation it draws. The weather supplies where and how fast rain, snow and hail fall; the field supplies their look, a population cap and a rate scale. A `WeatherVortex` carries the field's own particles instead. |
 | `scene.Gravity` | 12 | 4 | yes | yes | . | . | yes | Per-world gravity acceleration applied to dynamic simulated bodies before physics integrates them; omitting the resource disables gravity, while `PrepareGravity` supplies Earth's default. |
 | `scene.HeadsetState` | 232 | 4 | yes | yes | . | . | yes | Resource: a headset's tracked head, hands and floor in tracking space with the previous frame's poses, tracked flags and recenter requests, read by `VRService`. |
+| `scene.HostDerived` | 0 | 1 | . | . | . | . | yes | Tag on a part every host makes for itself from a replicated recipe, such as a chunk of generated ground or a plant's trunk. An authority's physics takes it in although it is local. |
 | `scene.Humanoid` | 96 | 8 | yes | yes | . | . | . | On a `Humanoid`: the tuning the bound controller reads (walk and jump speed, step height, slope limit, ground snap, hip height, auto-rotate, platform stand), health, and the ground facts, move direction and external velocity the character step commits. |
 | `scene.IKBoneController` | 32 | 8 | yes | yes | . | . | . | The settings every IK bone controller solves with: its target and pole instances, solver, iterations, tolerance, blend weight, and whether it solves itself each presented frame. |
 | `scene.IKCustomChain` | 264 | 8 | yes | yes | . | . | . | An IK chain listed bone by bone, up to 32, in the order a script set it. |
@@ -563,4 +564,4 @@ state until v0.19.
 
 ---
 
-469 components registered by the engine, 0 without a description.
+470 components registered by the engine, 0 without a description.

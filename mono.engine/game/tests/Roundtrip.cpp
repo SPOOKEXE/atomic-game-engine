@@ -19,12 +19,14 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
@@ -375,6 +377,51 @@ TEST_CASE("instance document preflight preserves reader exceptions", "[game][rou
 	REQUIRE(engine::game::ValidateInstanceDocument(document, error));
 	Store store("preflight acceptance");
 	CHECK(engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error) != NULL_ENTITY);
+}
+
+TEST_CASE("a saved world holds the recipe of its ground and none of the chunks", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Ground");
+	const WorldId source = worlds.Create(settings);
+	const auto stream = [](Store &store) {
+		const Entity eye = store.Create();
+		store.Set(eye, engine::scene::Transform{});
+		store.SetResource(engine::scene::ActiveCamera{eye});
+		(void)engine::scene::StreamTerrain(store, 1000);
+	};
+	const auto count = [](Store &store) { return store.Query<const engine::scene::TerrainChunk>().Count(); };
+	size_t streamed = 0;
+	worlds.Enter(source, [&](Store &store) {
+		engine::scene::Terrain &recipe = engine::scene::TerrainOf(store);
+		recipe.Generator = Name("Hills");
+		recipe.ViewDistance = 100.0f;
+		recipe.Enabled = true;
+		stream(store);
+		streamed = count(store);
+	});
+	REQUIRE(streamed > 0);
+
+	std::string error;
+	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document.find("TerrainChunk") == std::string::npos);
+	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		CHECK(count(store) == 0);
+		stream(store);
+		CHECK(count(store) == streamed);
+		// Physics on an authority takes in only chunks that carry the mark.
+		size_t marked = 0;
+		store.Each<const engine::scene::TerrainChunk, const engine::scene::HostDerived>(
+			[&](Entity, const engine::scene::TerrainChunk &, const engine::scene::HostDerived &) { marked++; }
+		);
+		CHECK(marked == streamed);
+	});
 }
 
 TEST_CASE("instance document identities follow emitted items across a rebuild", "[game][roundtrip]") {

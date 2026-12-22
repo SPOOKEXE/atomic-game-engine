@@ -3271,6 +3271,10 @@ namespace engine::scene {
 		 "Tag on an instance that is `Workspace` or below it. Derived by `SyncWorldMembership` on each "
 		 "host; never authored, saved or replicated.",
 		 true},
+		{"scene.HostDerived",
+		 "Tag on a part every host makes for itself from a replicated recipe, such as a chunk of "
+		 "generated ground or a plant's trunk. An authority's physics takes it in although it is local.",
+		 true},
 		{"scene.Unpresented",
 		 "Tag on an instance that is neither in `Workspace` nor a `ViewportFrame` or inside one: never "
 		 "shown, so nothing animates or skins it. Derived by `SyncWorldMembership` on each host; never "
@@ -4285,6 +4289,7 @@ namespace engine::scene {
 		RegisterUnsaved<VirtualDeviceRegistry>("scene.VirtualDeviceRegistry");
 		// Appended for the same reason: painted surface masks.
 		RegisterSurfaceMaskComponents();
+		ecs::Components::Register<HostDerived>("scene.HostDerived");
 	}
 
 	void RegisterSceneClasses() {

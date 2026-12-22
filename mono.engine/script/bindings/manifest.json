@@ -6532,7 +6532,7 @@
 			"name": "TerrainChunk",
 			"parent": "MeshPart",
 			"constructible": false,
-			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.Collider", "scene.EditableMesh", "scene.EditableMeshFit", "scene.LocalTransparency", "scene.PhysicsProperties", "scene.Pivot", "scene.PreviousTransform", "scene.RigidBody", "scene.Surface", "scene.SurfaceAppearance", "scene.Tags", "scene.TerrainChunk", "scene.Transform", "scene.Visual"],
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.Bounds", "scene.Collider", "scene.EditableMesh", "scene.EditableMeshFit", "scene.HostDerived", "scene.LocalTransparency", "scene.PhysicsProperties", "scene.Pivot", "scene.PreviousTransform", "scene.RigidBody", "scene.Surface", "scene.SurfaceAppearance", "scene.Tags", "scene.TerrainChunk", "scene.Transform", "scene.Visual"],
 			"properties": [
 				{"name": "AffordanceEnabled", "type": "bool", "kind": "structural", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.AuthoredAffordance"], "writes": ["scene.AuthoredAffordance"]},
 				{"name": "AffordanceId", "type": "Name", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.AuthoredAffordance"], "writes": ["scene.AuthoredAffordance"]},

@@ -221,6 +221,7 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.Rendered"));
 	CHECK(LocalToTheClient("scene.Transient"));
 	CHECK(LocalToTheClient("scene.OutsideWorld"));
+	CHECK(LocalToTheClient("scene.HostDerived"));
 	CHECK(LocalToTheClient("scene.InsideWorld"));
 
 	// A client's own input and its own identity. Sending the server's copy would
