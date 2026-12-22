@@ -27,6 +27,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -453,6 +454,18 @@ TEST_CASE(
 	client::CollectWantedContent(store, wanted);
 	CHECK(Holds(wanted, "replacement.ashader"));
 	CHECK_FALSE(Holds(wanted, "material.ashader"));
+}
+
+TEST_CASE("a material graph's bake joins content demand", "[client][contentdemand]") {
+	Store store = Fresh("contentdemand.baked-graph");
+	const auto graph = store.Create();
+	const auto before = client::WantedContentRevision(store);
+	store.Set(graph, engine::scene::BakedShader{Name("Dissolve.ashader")});
+	CHECK(client::WantedContentRevision(store) != before);
+	std::vector<Name> wanted;
+	client::CollectWantedContent(store, wanted);
+	REQUIRE(wanted.size() == 1);
+	CHECK(Holds(wanted, "Dissolve.ashader"));
 }
 
 TEST_CASE("mesh submesh image references survive reconstruction of demand", "[client][contentdemand]") {

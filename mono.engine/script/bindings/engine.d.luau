@@ -4392,6 +4392,8 @@ declare extern type MaterialLayer extends Instance with
 end
 
 declare extern type MaterialGraph extends Instance with
+	read BakedShader: string
+	write BakedShader: string?
 	read CompileError: string
 	read Revision: number
 	Source: string

@@ -1926,6 +1926,7 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"BakedShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"CompileError","type":"string","writable":false,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"Revision","type":"number","writable":false,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Source","type":"string","writable":true,"valueType":"String","storage":"field"}

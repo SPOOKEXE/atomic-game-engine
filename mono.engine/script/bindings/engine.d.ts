@@ -4087,6 +4087,7 @@ declare interface MaterialLayer extends Instance {
 }
 
 declare interface MaterialGraph extends Instance {
+	BakedShader: string;
 	readonly CompileError: string;
 	readonly Revision: number;
 	Source: string;

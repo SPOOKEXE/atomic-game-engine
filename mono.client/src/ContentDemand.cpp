@@ -7,6 +7,7 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
@@ -85,6 +86,7 @@ namespace client {
 		uint64_t revision = 0xcbf29ce484222325ull;
 		ObserveRevision<engine::scene::Visual>(store, revision);
 		ObserveRevision<engine::scene::MaterialRef>(store, revision);
+		ObserveRevision<engine::scene::BakedShader>(store, revision);
 		ObserveRevision<engine::scene::Sound>(store, revision);
 		ObserveRevision<engine::scene::LocalSound>(store, revision);
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
@@ -182,6 +184,13 @@ namespace client {
 				if (materials.Repeat(names)) return;
 				for (const engine::core::Name &name : names)
 					if (name != material.Shader || name.Text().ends_with(".ashader")) Want(out, seen, name);
+			}
+		);
+
+		// What a material graph's shaders were compiled into.
+		store.Each<const engine::scene::BakedShader>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::BakedShader &baked) {
+				Want(out, seen, baked.Asset);
 			}
 		);
 

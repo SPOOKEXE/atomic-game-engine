@@ -230,6 +230,11 @@ namespace engine::scene {
 	// @return The shader's name, or an invalid one for the engine's.
 	core::Name MaterialShaderOf(const ecs::Store &store, ecs::Entity material);
 
+	// What a `Material` gives whatever wears it: only the derived fields are set.
+	//
+	// @return A default row for anything that is not a `Material`.
+	SurfaceAppearance MaterialLook(const ecs::Store &store, ecs::Entity material);
+
 	// Writes what every `Material` comes to into the `SurfaceAppearance` of the
 	// parts wearing it, then composes their layers. Writes only rows that differ.
 	//

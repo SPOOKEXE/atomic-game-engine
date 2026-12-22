@@ -1,21 +1,94 @@
 #include <engine/core/Chars.hpp>
-#include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
-#include <engine/scene/Part.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
+#include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
-#include <charconv>
+#include <cmath>
 #include <optional>
-#include <unordered_map>
-#include <vector>
+#include <unordered_set>
 
 namespace engine::scene {
 	namespace {
+		constexpr GraphOperation OPERATIONS[] = {
+			{"abs", "abs", {"x"}},
+			{"add", "+", {"a", "b"}},
+			{"call", "", {"function"}, GraphRule::Call},
+			{"clamp", "clamp", {"x", "low", "high"}},
+			{"cos", "cos", {"x"}},
+			{"cross", "cross", {"a", "b"}, GraphRule::Cross},
+			{"distance", "distance", {"a", "b"}, GraphRule::Scalar},
+			{"div", "/", {"a", "b"}},
+			{"dot", "dot", {"a", "b"}, GraphRule::Scalar},
+			{"exp", "exp", {"x"}},
+			{"floor", "floor", {"x"}},
+			{"fract", "fract", {"x"}},
+			{"length", "length", {"x"}, GraphRule::Scalar},
+			{"max", "max", {"a", "b"}},
+			{"min", "min", {"a", "b"}},
+			{"mix", "mix", {"a", "b", "t"}},
+			{"mod", "mod", {"x", "by"}},
+			{"mul", "*", {"a", "b"}},
+			{"noise", "", {"uv", "scale"}, GraphRule::Noise},
+			{"normalize", "normalize", {"x"}},
+			{"normalmap", "", {"map"}, GraphRule::NormalMap},
+			{"oneminus", "", {"x"}},
+			{"pow", "pow", {"x", "power"}},
+			{"reflect", "reflect", {"view", "normal"}, GraphRule::Cross},
+			{"sample", "", {"texture", "uv"}, GraphRule::Sample},
+			{"saturate", "", {"x"}},
+			{"sin", "sin", {"x"}},
+			{"smoothstep", "smoothstep", {"low", "high", "x"}},
+			{"sqrt", "sqrt", {"x"}},
+			{"step", "step", {"edge", "x"}},
+			{"sub", "-", {"a", "b"}},
+			{"vec2", "vec2", {"x", "y"}, GraphRule::Construct},
+			{"vec3", "vec3", {"x", "y", "z"}, GraphRule::Construct},
+			{"vec4", "vec4", {"x", "y", "z", "w"}, GraphRule::Construct},
+		};
+		static_assert(std::ranges::is_sorted(OPERATIONS, {}, &GraphOperation::Name));
+
+		constexpr GraphValue INPUTS[] = {
+			{"uv", "i.UV", 2},
+			{"meshuv", "i.MeshUV", 2},
+			{"normal", "i.Normal", 3},
+			{"position", "i.WorldPosition", 3},
+			{"view", "i.View", 3},
+			{"time", "i.Time", 1},
+			{"tint", "i.Tint", 4},
+			{"attribute0", "i.Attributes[0]", 4},
+			{"attribute1", "i.Attributes[1]", 4},
+			{"attribute2", "i.Attributes[2]", 4},
+			{"attribute3", "i.Attributes[3]", 4},
+		};
+
+		constexpr GraphValue FIELDS[] = {
+			{"Albedo", "Albedo", 3},
+			{"Normal", "Normal", 3},
+			{"Roughness", "Roughness", 1},
+			{"Metalness", "Metalness", 1},
+			{"Occlusion", "Occlusion", 1},
+			{"Specular", "Specular", 1},
+			{"Emissive", "Emissive", 3},
+			{"Alpha", "Alpha", 1},
+			{"Height", "Height", 1},
+			{"User", "User", 1},
+			{"Custom0", "Custom[0]", 4},
+			{"Custom1", "Custom[1]", 4},
+			{"Custom2", "Custom[2]", 4},
+			{"Custom3", "Custom[3]", 4},
+		};
+
+		const GraphValue *FindValue(std::span<const GraphValue> values, std::string_view name) {
+			const auto found = std::ranges::find(values, name, &GraphValue::Name);
+			return found == values.end() ? nullptr : &*found;
+		}
+
 		// float is 1, vec2 to vec4 are 2 to 4.
 		using Width = uint32_t;
 
@@ -39,452 +112,619 @@ namespace engine::scene {
 			});
 		}
 
+		std::string_view TrimGraphText(std::string_view text) {
+			while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+				text.remove_prefix(1);
+			while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+				text.remove_suffix(1);
+			return text;
+		}
+
+		// Tokens of one statement: words, numbers, brackets and `=`.
+		std::vector<std::string> Tokens(std::string_view text) {
+			const auto space = [](char c) { return std::isspace(static_cast<unsigned char>(c)) || c == ','; };
+			const auto mark = [](char c) { return c == '(' || c == ')' || c == '='; };
+			std::vector<std::string> out;
+			for (size_t at = 0; at < text.size();) {
+				if (space(text[at])) {
+					++at;
+					continue;
+				}
+				size_t end = at + 1;
+				if (!mark(text[at]))
+					while (end < text.size() && !space(text[end]) && !mark(text[end]))
+						++end;
+				out.emplace_back(text.substr(at, end - at));
+				at = end;
+			}
+			return out;
+		}
+
+		// An operation and its operands, up to a closing bracket or the end.
+		bool ParseExpression(
+			const std::vector<std::string> &tokens,
+			size_t &at,
+			size_t depth,
+			GraphExpression &out,
+			std::string &error
+		) {
+			if (depth > MAX_GRAPH_DEPTH) {
+				error = "an expression nests more than " + std::to_string(MAX_GRAPH_DEPTH) + " deep";
+				return false;
+			}
+			if (at >= tokens.size() || tokens[at] == ")") {
+				error = "an expression is missing";
+				return false;
+			}
+			if (FindGraphOperation(tokens[at]) != nullptr) out.Operation = tokens[at++];
+			while (at < tokens.size() && tokens[at] != ")") {
+				GraphOperand operand;
+				if (tokens[at] == "=") {
+					error = "'=' is left over";
+					return false;
+				}
+				if (tokens[at] == "(") {
+					++at;
+					if (!ParseExpression(tokens, at, depth + 1, operand.Nested.emplace_back(), error))
+						return false;
+					if (at >= tokens.size()) {
+						error = "a bracket is not closed";
+						return false;
+					}
+				} else {
+					operand.Text = tokens[at];
+				}
+				++at;
+				out.Operands.push_back(std::move(operand));
+			}
+			return true;
+		}
+
+		constexpr std::string_view FUNCTION_FORM = "a function is `function type Name type argument...`";
+
+		// Fills everything but Line and Raw.
+		void ParseStatement(std::string_view text, GraphStatement &out) {
+			const size_t remark = std::min(text.find('#'), text.size());
+			const size_t place = std::min(text.find("#@"), text.size());
+			const std::vector<std::string> tokens = Tokens(text.substr(0, remark));
+			if (tokens.empty()) return;
+			if (place < text.size()) out.Positions = ParseGraphPositions(text.substr(place + 2));
+			if (remark < place) out.Remark = TrimGraphText(text.substr(remark + 1, place - remark - 1));
+			const std::string &kind = tokens[0];
+			using enum GraphStatementKind;
+			const auto expression = [&](size_t at) {
+				if (!ParseExpression(tokens, at, 0, out.Value, out.Error)) return;
+				if (at != tokens.size()) out.Error = "'" + tokens[at] + "' is left over";
+			};
+			if (kind == "parameter") {
+				out.Kind = Parameter;
+				if (tokens.size() < 3 || !TypeOf(tokens[1]) || !Identifier(tokens[2]) ||
+					(tokens.size() > 3 && (tokens[3] != "=" || tokens.size() == 4))) {
+					out.Error = "a parameter is `parameter float|vec2|vec3|vec4 name = value`";
+					return;
+				}
+				out.Type = tokens[1];
+				out.Name = tokens[2];
+				for (size_t at = 4; at < tokens.size(); ++at)
+					out.Default += (at == 4 ? "" : ", ") + tokens[at];
+			} else if (kind == "texture") {
+				out.Kind = Texture;
+				if (tokens.size() != 2 || !Identifier(tokens[1])) {
+					out.Error = "a texture is `texture name`";
+					return;
+				}
+				out.Name = tokens[1];
+			} else if (kind == "keyword") {
+				out.Kind = Keyword;
+				if (tokens.size() != 2 || !Identifier(tokens[1])) {
+					out.Error = "a keyword is `keyword NAME`";
+					return;
+				}
+				out.Name = tokens[1];
+			} else if (kind == "base") {
+				out.Kind = Base;
+				if (tokens.size() != 2 || (tokens[1] != "default" && tokens[1] != "none")) {
+					out.Error = "base is `base default` or `base none`";
+					return;
+				}
+				out.Name = tokens[1];
+			} else if (kind == "function") {
+				out.Kind = Function;
+				if (tokens.size() < 3 || tokens.size() % 2 == 0 || !TypeOf(tokens[1]) ||
+					!Identifier(tokens[2])) {
+					out.Error = FUNCTION_FORM;
+					return;
+				}
+				out.Type = tokens[1];
+				out.Name = tokens[2];
+				for (size_t at = 3; at < tokens.size(); at += 2) {
+					if (!TypeOf(tokens[at]) || !Identifier(tokens[at + 1])) {
+						out.Error = FUNCTION_FORM;
+						return;
+					}
+					out.Arguments.emplace_back(tokens[at], tokens[at + 1]);
+				}
+			} else if (kind == "return") {
+				out.Kind = Return;
+				expression(1);
+			} else if (kind == "discard") {
+				out.Kind = Discard;
+				expression(1);
+			} else if (kind == "node") {
+				out.Kind = Node;
+				if (tokens.size() < 4 || !Identifier(tokens[1]) || tokens[2] != "=") {
+					out.Error = "a node is `node name = op operands...`";
+					return;
+				}
+				out.Name = tokens[1];
+				expression(3);
+			} else if (kind == "output" || kind.starts_with("output@")) {
+				out.Kind = Output;
+				if (kind.size() > 6) out.Keyword = kind.substr(7);
+				if (tokens.size() < 4 || tokens[2] != "=" || (kind.size() > 6 && !Identifier(out.Keyword))) {
+					out.Error = "an output is `output Field = ...` or `output@KEYWORD Field = ...`";
+					return;
+				}
+				out.Name = tokens[1];
+				expression(3);
+			} else {
+				out.Kind = Node;
+				out.Error = "unknown statement '" + kind + "'";
+			}
+		}
+
 		// A value an expression produced: its GLSL and its width.
 		struct Value {
 			std::string Code;
 			Width Type = 1;
 		};
 
-		// The engine's inputs to a surface, by graph name.
-		const std::unordered_map<std::string_view, Value> &Inputs() {
-			static const std::unordered_map<std::string_view, Value> inputs{
-				{"uv", {"i.UV", 2}},
-				{"meshuv", {"i.MeshUV", 2}},
-				{"normal", {"i.Normal", 3}},
-				{"position", {"i.WorldPosition", 3}},
-				{"view", {"i.View", 3}},
-				{"time", {"i.Time", 1}},
-				{"tint", {"i.Tint", 4}},
-				{"attribute0", {"i.Attributes[0]", 4}},
-				{"attribute1", {"i.Attributes[1]", 4}},
-				{"attribute2", {"i.Attributes[2]", 4}},
-				{"attribute3", {"i.Attributes[3]", 4}},
-			};
-			return inputs;
-		}
-
-		// SurfaceOutput's fields and their widths.
-		const std::unordered_map<std::string_view, Width> &Fields() {
-			static const std::unordered_map<std::string_view, Width> fields{
-				{"Albedo", 3},
-				{"Normal", 3},
-				{"Roughness", 1},
-				{"Metalness", 1},
-				{"Occlusion", 1},
-				{"Specular", 1},
-				{"Emissive", 3},
-				{"Alpha", 1},
-				{"Height", 1},
-				{"User", 1},
-				{"Custom0", 4},
-				{"Custom1", 4},
-				{"Custom2", 4},
-				{"Custom3", 4},
-			};
-			return fields;
-		}
-
-		std::string FieldCode(std::string_view field) {
-			if (field.starts_with("Custom")) return "Custom[" + std::string(field.substr(6)) + "]";
-			return std::string(field);
-		}
+		// The arguments and result of one of the document's functions.
+		struct Signature {
+			std::vector<Width> Arguments;
+			Width Result = 1;
+		};
 
 		struct Compiler {
 			std::string Name;
 			std::string Declarations;
 			std::string Includes;
+			std::string Functions;
 			std::string Body;
-			std::string Error;
+			std::vector<GraphProblem> Problems;
 			size_t Line = 0;
 			std::unordered_map<std::string, Value> Symbols;
+			// The document's symbols, put away while a function's own are in use.
+			std::unordered_map<std::string, Value> Outer;
+			// Names whose statement failed, so what reads one is not blamed.
+			std::unordered_set<std::string> Broken;
+			std::unordered_map<std::string, Signature> Signatures;
 			std::vector<std::string> Textures;
 			std::vector<std::string> Keywords;
+			std::string InFunction;
 			bool NoiseUsed = false;
-			bool BaseSet = false;
+			bool BaseNone = false;
 			bool Started = false;
 			size_t Nodes = 0;
 
-			bool Fail(std::string reason) {
-				if (Error.empty()) Error = std::to_string(Line) + ": " + std::move(reason);
-				return false;
+			// Each line reports its first mistake.
+			std::nullopt_t Fail(std::string reason) {
+				if (Problems.empty() || Problems.back().Line != Line)
+					Problems.push_back({Line, std::move(reason)});
+				return std::nullopt;
 			}
 
 			std::string LineMark() const {
 				return "#line " + std::to_string(Line) + " \"" + Name + "\"\n";
 			}
 
-			// Tokens of one statement: words, numbers, parentheses and `=`.
-			static std::vector<std::string> Tokens(std::string_view text) {
-				std::vector<std::string> out;
-				for (size_t at = 0; at < text.size();) {
-					const char c = text[at];
-					if (std::isspace(static_cast<unsigned char>(c)) || c == ',') {
-						++at;
-					} else if (c == '(' || c == ')' || c == '=') {
-						out.emplace_back(1, c);
-						++at;
-					} else {
-						size_t end = at;
-						while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end])) &&
-							   text[end] != '(' && text[end] != ')' && text[end] != '=' && text[end] != ',')
-							++end;
-						out.emplace_back(text.substr(at, end - at));
-						at = end;
-					}
-				}
-				return out;
-			}
-
 			// Widens a float to `width`; a vector must already be that width.
 			std::optional<std::string> To(const Value &value, Width width, std::string_view what) {
 				if (value.Type == width) return value.Code;
 				if (value.Type == 1) return TypeName(width) + "(" + value.Code + ")";
-				Fail(
+				return Fail(
 					std::string(what) + " is " + TypeName(value.Type) + " where " + TypeName(width) +
 					" is needed"
 				);
-				return std::nullopt;
 			}
 
 			std::optional<Value> Swizzle(Value value, std::string_view swizzle) {
 				if (swizzle.empty()) return value;
-				if (swizzle.size() > 4) {
-					Fail("a swizzle takes at most four of x, y, z and w");
-					return std::nullopt;
-				}
+				if (swizzle.size() > 4) return Fail("a swizzle takes at most four of x, y, z and w");
 				for (const char c : swizzle) {
 					const size_t index = std::string_view("xyzw").find(c);
 					const size_t colour = std::string_view("rgba").find(c);
 					const size_t at = index != std::string_view::npos ? index : colour;
-					if (at == std::string_view::npos || at >= value.Type) {
-						Fail("'" + std::string(swizzle) + "' reaches past a " + TypeName(value.Type));
-						return std::nullopt;
-					}
+					if (at == std::string_view::npos || at >= value.Type)
+						return Fail("'" + std::string(swizzle) + "' reaches past a " + TypeName(value.Type));
 				}
 				return Value{
 					"(" + value.Code + ")." + std::string(swizzle), static_cast<Width>(swizzle.size())
 				};
 			}
 
-			// One operand: a number, a name (optionally swizzled) or a bracket.
-			std::optional<Value> Operand(const std::vector<std::string> &tokens, size_t &at) {
-				if (at >= tokens.size()) {
-					Fail("an operand is missing");
-					return std::nullopt;
-				}
-				const std::string token = tokens[at++];
-				if (token == "(") {
-					auto value = Expression(tokens, at, ")");
-					if (!value) return std::nullopt;
-					if (at >= tokens.size() || tokens[at] != ")") {
-						Fail("a bracket is not closed");
-						return std::nullopt;
-					}
-					++at;
-					return value;
-				}
+			// A number, or a name with an optional swizzle.
+			std::optional<Value> Word(const std::string &word) {
 				double number = 0;
-				const auto parsed = core::FromChars(token.data(), token.data() + token.size(), number);
-				if (parsed.ec == std::errc{} && parsed.ptr == token.data() + token.size()) {
-					std::string code = token;
+				const auto parsed = core::FromChars(word.data(), word.data() + word.size(), number);
+				if (parsed.ec == std::errc{} && parsed.ptr == word.data() + word.size()) {
+					if (!std::isfinite(number)) return Fail("'" + word + "' is not a number");
+					std::string code = word;
 					if (code.find_first_of(".eE") == std::string::npos) code += ".0";
 					return Value{"(" + code + ")", 1};
 				}
-				const size_t dot = token.find('.');
-				const std::string head = token.substr(0, dot);
-				std::string swizzle = dot == std::string::npos ? std::string() : token.substr(dot + 1);
+				const size_t dot = word.find('.');
+				const std::string head = word.substr(0, dot);
+				const std::string_view rest =
+					dot == std::string::npos ? std::string_view{} : std::string_view(word).substr(dot + 1);
+				const bool reserved = head == "base" || FindValue(INPUTS, head) != nullptr;
+				if (reserved && !InFunction.empty() && !Symbols.contains(head))
+					return Fail("a function sees its arguments only; pass '" + head + "' in");
 				if (head == "base") {
-					const size_t next = swizzle.find('.');
-					const std::string field = swizzle.substr(0, next);
-					const auto found = Fields().find(field);
-					if (found == Fields().end()) {
-						Fail("the surface has no field '" + field + "'");
-						return std::nullopt;
-					}
+					const size_t next = rest.find('.');
+					const std::string field(rest.substr(0, next));
+					const GraphValue *found = FindValue(FIELDS, field);
+					if (found == nullptr) return Fail("the surface has no field '" + field + "'");
 					return Swizzle(
-						{"base." + FieldCode(field), found->second},
-						next == std::string::npos ? std::string_view{}
-												  : std::string_view(swizzle).substr(next + 1)
+						{"base." + std::string(found->Code), found->Width},
+						next == std::string_view::npos ? std::string_view{} : rest.substr(next + 1)
 					);
 				}
-				if (const auto input = Inputs().find(head); input != Inputs().end())
-					return Swizzle(input->second, swizzle);
 				if (const auto symbol = Symbols.find(head); symbol != Symbols.end())
-					return Swizzle(symbol->second, swizzle);
-				Fail("nothing called '" + head + "'");
-				return std::nullopt;
+					return Swizzle(symbol->second, rest);
+				if (const GraphValue *input = FindValue(INPUTS, head))
+					return Swizzle({std::string(input->Code), input->Width}, rest);
+				if (Broken.contains(head)) return std::nullopt;
+				if (Outer.contains(head))
+					return Fail("a function sees its arguments only; pass '" + head + "' in");
+				return Fail("nothing called '" + head + "'");
 			}
 
-			// `op operand...` until `end` (a closing bracket or the line's end).
-			std::optional<Value>
-			Expression(const std::vector<std::string> &tokens, size_t &at, std::string_view end) {
-				if (at >= tokens.size()) {
-					Fail("an expression is missing");
-					return std::nullopt;
+			std::optional<Value> Operand(const GraphOperand &operand) {
+				return operand.Nested.empty() ? Word(operand.Text) : Expression(operand.Nested.front());
+			}
+
+			// `operands` as a GLSL call. Null `widths` leaves the types to the compiler.
+			std::optional<std::string> Arguments(
+				std::span<const GraphOperand> operands,
+				const std::vector<Width> *widths,
+				const std::string &function
+			) {
+				if (widths != nullptr && widths->size() != operands.size())
+					return Fail(
+						"'" + function + "' takes " + std::to_string(widths->size()) + " arguments, not " +
+						std::to_string(operands.size())
+					);
+				std::string code = function + "(";
+				for (size_t index = 0; index < operands.size(); ++index) {
+					const auto value = Operand(operands[index]);
+					if (!value) return std::nullopt;
+					const auto text =
+						widths == nullptr ? value->Code : To(*value, (*widths)[index], "an argument");
+					if (!text) return std::nullopt;
+					code += (index ? ", " : "") + *text;
 				}
-				const std::string op = tokens[at];
-				const auto operands = [&](size_t count) -> std::optional<std::vector<Value>> {
-					std::vector<Value> out;
-					for (size_t index = 0; index < count; ++index) {
-						auto value = Operand(tokens, at);
-						if (!value) return std::nullopt;
-						out.push_back(std::move(*value));
-					}
-					return out;
+				return code + ")";
+			}
+
+			std::optional<Value> Call(const std::vector<GraphOperand> &operands) {
+				const auto word = [&](size_t index) {
+					return index < operands.size() ? operands[index].Text : std::string{};
 				};
-				const auto widest = [](const std::vector<Value> &values) {
-					Width width = 1;
-					for (const Value &value : values)
-						width = std::max(width, value.Type);
-					return width;
-				};
-				// Element-wise functions: every operand widened to the widest.
-				static const std::unordered_map<std::string_view, std::pair<std::string_view, size_t>>
-					ELEMENTWISE{
-						{"add", {"+", 2}},
-						{"sub", {"-", 2}},
-						{"mul", {"*", 2}},
-						{"div", {"/", 2}},
-						{"min", {"min", 2}},
-						{"max", {"max", 2}},
-						{"pow", {"pow", 2}},
-						{"mix", {"mix", 3}},
-						{"clamp", {"clamp", 3}},
-						{"step", {"step", 2}},
-						{"smoothstep", {"smoothstep", 3}},
-						{"abs", {"abs", 1}},
-						{"fract", {"fract", 1}},
-						{"floor", {"floor", 1}},
-						{"sin", {"sin", 1}},
-						{"cos", {"cos", 1}},
-						{"sqrt", {"sqrt", 1}},
-						{"saturate", {"saturate", 1}},
-						{"oneminus", {"oneminus", 1}},
-						{"normalize", {"normalize", 1}},
-					};
-				if (const auto found = ELEMENTWISE.find(op); found != ELEMENTWISE.end()) {
-					++at;
-					auto values = operands(found->second.second);
-					if (!values) return std::nullopt;
-					const Width width = widest(*values);
-					std::vector<std::string> codes;
-					for (const Value &value : *values) {
-						auto code = To(value, width, op + "'s operand");
-						if (!code) return std::nullopt;
-						codes.push_back(*code);
+				const auto rest = [&](size_t count) { return std::span(operands).subspan(count); };
+				// One of this document's, whose types are known.
+				if (!TypeOf(word(0))) {
+					const std::string name = word(0);
+					if (name.empty()) return Fail("call takes a function, or a type and Module.Function");
+					const auto found = Signatures.find(name);
+					if (found == Signatures.end()) {
+						if (Broken.contains(name)) return std::nullopt;
+						return Fail("no function called '" + name + "' above this line");
 					}
-					const std::string_view name = found->second.first;
-					std::string code;
-					if (name.size() == 1)
-						code = "(" + codes[0] + " " + std::string(name) + " " + codes[1] + ")";
-					else if (name == "saturate")
-						code = "clamp(" + codes[0] + ", 0.0, 1.0)";
-					else if (name == "oneminus")
-						code = "(1.0 - " + codes[0] + ")";
-					else {
-						code = std::string(name) + "(";
-						for (size_t index = 0; index < codes.size(); ++index)
-							code += (index ? ", " : "") + codes[index];
-						code += ")";
+					const auto code = Arguments(rest(1), &found->second.Arguments, name);
+					if (!code) return std::nullopt;
+					return Value{*code, found->second.Result};
+				}
+				const std::string target = word(1);
+				const size_t dot = target.rfind('.');
+				const std::string function = dot == std::string::npos ? "" : target.substr(dot + 1);
+				if (dot == 0 || !Identifier(function)) return Fail("call takes a type and Module.Function");
+				// The name goes inside an `#include "..."`.
+				const std::string module = target.substr(0, dot);
+				if (module.find_first_of("\"\\") != std::string::npos)
+					return Fail("a module's name holds no quote");
+				if (!InFunction.empty()) return Fail("a function calls this document's functions only");
+				const std::string include = "#include \"" + module + "\"\n";
+				if (Includes.find(include) == std::string::npos) Includes += include;
+				const auto code = Arguments(rest(2), nullptr, function);
+				if (!code) return std::nullopt;
+				return Value{*code, *TypeOf(word(0))};
+			}
+
+			std::optional<Value> Expression(const GraphExpression &expression) {
+				const std::vector<GraphOperand> &operands = expression.Operands;
+				const std::string &op = expression.Operation;
+				if (op.empty()) {
+					if (operands.empty()) return Fail("an operand is missing");
+					if (operands.size() > 1) {
+						// The first word is most likely an operation somebody misspelled.
+						const auto first = Operand(operands[0]);
+						if (!first) return std::nullopt;
+						return Fail(
+							"'" + (operands[1].Nested.empty() ? operands[1].Text : "(") + "' is left over"
+						);
 					}
-					return Value{code, width};
+					return Operand(operands[0]);
 				}
-				if (op == "dot" || op == "distance" || op == "length") {
-					++at;
-					auto values = operands(op == "length" ? 1 : 2);
-					if (!values) return std::nullopt;
-					if (values->size() == 2 && (*values)[0].Type != (*values)[1].Type)
-						return Fail(op + " takes two of one width"), std::nullopt;
-					std::string code = op + "(" + (*values)[0].Code;
-					if (values->size() == 2) code += ", " + (*values)[1].Code;
-					return Value{code + ")", 1};
-				}
-				if (op == "cross") {
-					++at;
-					auto values = operands(2);
-					if (!values) return std::nullopt;
-					if ((*values)[0].Type != 3 || (*values)[1].Type != 3)
-						return Fail("cross takes two vec3"), std::nullopt;
-					return Value{"cross(" + (*values)[0].Code + ", " + (*values)[1].Code + ")", 3};
-				}
-				if (const auto width = TypeOf(op); width && *width > 1) {
-					// vecN from parts whose widths add to N, or one float.
-					++at;
-					std::vector<std::string> codes;
-					Width total = 0;
-					while (at < tokens.size() && tokens[at] != end && total < *width) {
-						auto value = Operand(tokens, at);
-						if (!value) return std::nullopt;
-						total += value->Type;
-						codes.push_back(value->Code);
-					}
-					if (!(total == *width || (codes.size() == 1 && total == 1)))
-						return Fail(op + " takes parts adding up to " + std::to_string(*width)), std::nullopt;
-					std::string code = op + "(";
-					for (size_t index = 0; index < codes.size(); ++index)
-						code += (index ? ", " : "") + codes[index];
-					return Value{code + ")", *width};
-				}
-				if (op == "sample") {
-					++at;
-					if (at >= tokens.size() ||
-						std::find(Textures.begin(), Textures.end(), tokens[at]) == Textures.end())
-						return Fail("sample takes a declared texture"), std::nullopt;
-					const std::string texture = tokens[at++];
-					auto uv = Operand(tokens, at);
+				// A node may be called what a later version made an operation.
+				if (operands.empty() && Symbols.contains(op)) return Word(op);
+				const GraphOperation &operation = *FindGraphOperation(op);
+				if (operation.Rule == GraphRule::Call) return Call(operands);
+				const bool construct = operation.Rule == GraphRule::Construct;
+				const size_t count = operation.Count();
+				if (operands.empty() || (!construct && operands.size() < count))
+					return Fail("an operand is missing");
+				if (operands.size() > count)
+					return Fail(
+						"'" + (operands[count].Nested.empty() ? operands[count].Text : "(") + "' is left over"
+					);
+				if (operation.Rule == GraphRule::Sample) {
+					const std::string &texture = operands[0].Text;
+					if (std::find(Textures.begin(), Textures.end(), texture) == Textures.end())
+						return Fail("sample takes a declared texture");
+					if (!InFunction.empty()) return Fail("a function samples no texture; pass the value in");
+					const auto uv = Operand(operands[1]);
 					if (!uv) return std::nullopt;
-					if (uv->Type != 2) return Fail("sample takes vec2 coordinates"), std::nullopt;
+					if (uv->Type != 2) return Fail("sample takes vec2 coordinates");
 					return Value{
 						"(" + texture + "Bound() ? texture(" + texture + ", " + uv->Code + ") : vec4(0.0))", 4
 					};
 				}
-				if (op == "noise") {
-					++at;
-					auto values = operands(2);
-					if (!values) return std::nullopt;
-					auto uv = To((*values)[0], 2, "noise's coordinates");
-					if (!uv || (*values)[1].Type != 1)
-						return Fail("noise takes vec2 coordinates and a float scale"), std::nullopt;
-					NoiseUsed = true;
-					return Value{"EngineGraphNoise(" + *uv + " * " + (*values)[1].Code + ")", 1};
-				}
-				if (op == "normalmap") {
-					++at;
-					auto value = Operand(tokens, at);
+				std::vector<Value> values;
+				Width widest = 1, total = 0;
+				for (const GraphOperand &operand : operands) {
+					auto value = Operand(operand);
 					if (!value) return std::nullopt;
-					if (value->Type != 3) return Fail("normalmap takes a vec3 in 0 to 1"), std::nullopt;
-					return Value{"ApplyNormalMap(i.Normal, i.UV, " + value->Code + ")", 3};
+					widest = std::max(widest, value->Type);
+					total += value->Type;
+					values.push_back(std::move(*value));
 				}
-				if (op == "call") {
-					// `call type Module.Function args...`
-					++at;
-					if (at + 1 >= tokens.size())
-						return Fail("call takes a type and Module.Function"), std::nullopt;
-					const auto width = TypeOf(tokens[at++]);
-					const std::string target = tokens[at++];
-					const size_t dot = target.rfind('.');
-					if (!width || dot == std::string::npos || !Identifier(target.substr(dot + 1)))
-						return Fail("call takes a type and Module.Function"), std::nullopt;
-					const std::string module = target.substr(0, dot);
-					const std::string include = "#include \"" + module + "\"\n";
-					if (Includes.find(include) == std::string::npos) Includes += include;
-					std::string code = target.substr(dot + 1) + "(";
-					bool first = true;
-					while (at < tokens.size() && tokens[at] != end) {
-						auto value = Operand(tokens, at);
-						if (!value) return std::nullopt;
-						code += (first ? "" : ", ") + value->Code;
-						first = false;
+				const auto list = [&](Width width) -> std::optional<std::string> {
+					std::string code;
+					for (const Value &value : values) {
+						const auto text = width == 0 ? value.Code : To(value, width, op + "'s operand");
+						if (!text) return std::nullopt;
+						code += (code.empty() ? "" : ", ") + *text;
 					}
-					return Value{code + ")", *width};
+					return std::string(operation.Code) + "(" + code + ")";
+				};
+				switch (operation.Rule) {
+				case GraphRule::Widest: {
+					if (op == "saturate") return Value{"clamp(" + values[0].Code + ", 0.0, 1.0)", widest};
+					if (op == "oneminus") return Value{"(1.0 - " + values[0].Code + ")", widest};
+					if (operation.Code.size() != 1) {
+						const auto code = list(widest);
+						if (!code) return std::nullopt;
+						return Value{*code, widest};
+					}
+					const auto left = To(values[0], widest, op + "'s operand");
+					const auto right = To(values[1], widest, op + "'s operand");
+					if (!left || !right) return std::nullopt;
+					return Value{
+						"(" + *left + " " + std::string(operation.Code) + " " + *right + ")", widest
+					};
 				}
-				// A bare operand.
-				return Operand(tokens, at);
+				case GraphRule::Scalar:
+					if (values.size() == 2 && values[0].Type != values[1].Type)
+						return Fail(op + " takes two of one width");
+					return Value{*list(0), 1};
+				case GraphRule::Cross:
+					if (values[0].Type != 3 || values[1].Type != 3) return Fail(op + " takes two vec3");
+					return Value{*list(0), 3};
+				case GraphRule::Construct: {
+					const Width width = *TypeOf(op);
+					if (!(total == width || (values.size() == 1 && total == 1)))
+						return Fail(op + " takes parts adding up to " + std::to_string(width));
+					return Value{*list(0), width};
+				}
+				case GraphRule::Noise: {
+					const auto uv = To(values[0], 2, "noise's coordinates");
+					if (!uv) return std::nullopt;
+					if (values[1].Type != 1) return Fail("noise takes vec2 coordinates and a float scale");
+					NoiseUsed = true;
+					return Value{"EngineGraphNoise(" + *uv + " * " + values[1].Code + ")", 1};
+				}
+				case GraphRule::NormalMap:
+					if (values[0].Type != 3) return Fail("normalmap takes a vec3 in 0 to 1");
+					return Value{"ApplyNormalMap(i.Normal, i.UV, " + values[0].Code + ")", 3};
+				case GraphRule::Sample:
+				case GraphRule::Call:
+					break;
+				}
+				return std::nullopt;
 			}
 
 			void Start() {
 				if (Started) return;
 				Started = true;
 				Body += "void Surface(SurfaceInput i, inout SurfaceOutput o) {\n";
-				if (!BaseSet) Body += "\tDefaultSurface(i, o);\n";
+				if (!BaseNone) Body += "\tDefaultSurface(i, o);\n";
 				Body += "\tSurfaceOutput base = o;\n";
 			}
 
-			bool Statement(std::string_view text) {
-				const std::vector<std::string> tokens = Tokens(text);
-				if (tokens.empty()) return true;
-				const std::string &kind = tokens[0];
-				if (kind == "parameter" || kind == "texture" || kind == "keyword" || kind == "base") {
-					if (Started) return Fail("declarations come before the first node or output");
-					if (kind == "parameter") {
-						if (tokens.size() < 3 || !TypeOf(tokens[1]) || !Identifier(tokens[2]) ||
-							Symbols.contains(tokens[2]))
-							return Fail("a parameter is `parameter float|vec2|vec3|vec4 name = value`");
-						Declarations += "#pragma " + std::string(Trim(text)) + "\n";
-						Symbols[tokens[2]] = {tokens[2], *TypeOf(tokens[1])};
-					} else if (kind == "texture") {
-						if (tokens.size() != 2 || !Identifier(tokens[1]) || Symbols.contains(tokens[1]))
-							return Fail("a texture is `texture name`");
-						Declarations += "#pragma texture " + tokens[1] + "\n";
-						Textures.push_back(tokens[1]);
-					} else if (kind == "keyword") {
-						if (tokens.size() != 2 || !Identifier(tokens[1]))
-							return Fail("a keyword is `keyword NAME`");
-						if (Keywords.size() >= MAX_GRAPH_KEYWORDS)
-							return Fail(
-								"a graph declares at most " + std::to_string(MAX_GRAPH_KEYWORDS) + " keywords"
-							);
-						Declarations += "#pragma keyword " + tokens[1] + "\n";
-						Keywords.push_back(tokens[1]);
-					} else {
-						if (tokens.size() != 2 || (tokens[1] != "default" && tokens[1] != "none"))
-							return Fail("base is `base default` or `base none`");
-						BaseSet = tokens[1] == "none";
-					}
+			// Whether a name is free among the values an operand may name. Textures and
+			// keywords are named apart from those, so a node may be called after one.
+			bool Free(const std::string &name) {
+				if (!Symbols.contains(name) && name != "base" && FindValue(INPUTS, name) == nullptr)
 					return true;
-				}
-				Start();
-				if (kind == "node") {
-					if (tokens.size() < 4 || !Identifier(tokens[1]) || tokens[2] != "=")
-						return Fail("a node is `node name = op operands...`");
-					if (Symbols.contains(tokens[1]) || Inputs().contains(tokens[1]) || tokens[1] == "base")
-						return Fail("'" + tokens[1] + "' is already a name");
-					if (++Nodes > MAX_GRAPH_NODES) return Fail("a graph holds at most 512 nodes");
-					size_t at = 3;
-					auto value = Expression(tokens, at, "");
-					if (!value) return false;
-					if (at != tokens.size()) return Fail("'" + tokens[at] + "' is left over");
-					const std::string symbol = "graph_" + tokens[1];
-					Body += LineMark() + "\t" + TypeName(value->Type) + " " + symbol + " = " + value->Code +
-							";\n";
-					Symbols[tokens[1]] = {symbol, value->Type};
-					return true;
-				}
-				if (kind.starts_with("output")) {
-					std::string keyword;
-					if (kind.size() > 6) {
-						if (kind[6] != '@' ||
-							std::find(Keywords.begin(), Keywords.end(), kind.substr(7)) == Keywords.end())
-							return Fail("an output is `output Field = ...` or `output@KEYWORD Field = ...`");
-						keyword = kind.substr(7);
-					}
-					if (tokens.size() < 4 || tokens[2] != "=")
-						return Fail("an output is `output Field = expression`");
-					const auto field = Fields().find(tokens[1]);
-					if (field == Fields().end()) return Fail("the surface has no field '" + tokens[1] + "'");
-					size_t at = 3;
-					auto value = Expression(tokens, at, "");
-					if (!value) return false;
-					if (at != tokens.size()) return Fail("'" + tokens[at] + "' is left over");
-					auto code = To(*value, field->second, tokens[1]);
-					if (!code) return false;
-					if (!keyword.empty()) Body += "#if " + keyword + "\n";
-					Body += LineMark() + "\to." + FieldCode(tokens[1]) + " = " + *code + ";\n";
-					if (!keyword.empty()) Body += "#endif\n";
-					return true;
-				}
-				if (kind == "discard") {
-					size_t at = 1;
-					auto value = Expression(tokens, at, "");
-					if (!value) return false;
-					if (value->Type != 1) return Fail("discard takes a float: below one half is cut away");
-					Body += LineMark() + "\tif (" + value->Code + " < 0.5) discard;\n";
-					return true;
-				}
-				return Fail("unknown statement '" + kind + "'");
+				Fail("'" + name + "' is already a name");
+				return false;
 			}
 
-			static std::string_view Trim(std::string_view text) {
-				while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
-					text.remove_prefix(1);
-				while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
-					text.remove_suffix(1);
-				return text;
+			void OpenFunction(const GraphStatement &statement) {
+				if (Signatures.size() >= MAX_GRAPH_FUNCTIONS) {
+					Fail("a graph holds at most " + std::to_string(MAX_GRAPH_FUNCTIONS) + " functions");
+					return;
+				}
+				if (statement.Arguments.size() > MAX_GRAPH_ARGUMENTS) {
+					Fail("a function takes at most " + std::to_string(MAX_GRAPH_ARGUMENTS) + " arguments");
+					return;
+				}
+				if (Signatures.contains(statement.Name)) {
+					Fail("'" + statement.Name + "' is already a function");
+					return;
+				}
+				InFunction = statement.Name;
+				Outer = std::move(Symbols);
+				Symbols.clear();
+				Signature &signature = Signatures[InFunction];
+				signature.Result = *TypeOf(statement.Type);
+				Functions += LineMark() + statement.Type + " " + statement.Name + "(";
+				for (const auto &[type, name] : statement.Arguments) {
+					if (Symbols.contains(name) || name == "base") Fail("'" + name + "' is already a name");
+					const std::string code = "graph_" + name;
+					Symbols[name] = {code, *TypeOf(type)};
+					Functions += (signature.Arguments.empty() ? "" : ", ") + type + " " + code;
+					signature.Arguments.push_back(*TypeOf(type));
+				}
+				Functions += ") {\n";
+			}
+
+			void CloseFunction() {
+				Functions += "}\n";
+				Symbols = std::move(Outer);
+				Outer.clear();
+				InFunction.clear();
+			}
+
+			void Statement(const GraphStatement &statement) {
+				Line = statement.Line;
+				using enum GraphStatementKind;
+				if (statement.Kind == Blank) return;
+				const bool declares = statement.Kind == Parameter || statement.Kind == Texture ||
+									  statement.Kind == Keyword || statement.Kind == Base ||
+									  statement.Kind == Function;
+				if (!statement.Error.empty()) {
+					Fail(statement.Error);
+					// What names it later is not a second mistake.
+					if (!statement.Name.empty()) Broken.insert(statement.Name);
+					if (statement.Kind == Return && !InFunction.empty()) CloseFunction();
+					return;
+				}
+				if (declares && !InFunction.empty()) {
+					Fail("the function above has no `return`");
+					CloseFunction();
+				}
+				if (declares && Started) {
+					Fail("declarations come before the first node or output");
+					return;
+				}
+				switch (statement.Kind) {
+				case Blank:
+					return;
+				case Parameter:
+					if (!Free(statement.Name)) return;
+					Declarations += "#pragma parameter " + statement.Type + " " + statement.Name +
+									(statement.Default.empty() ? "" : " = " + statement.Default) + "\n";
+					Symbols[statement.Name] = {statement.Name, *TypeOf(statement.Type)};
+					return;
+				case Texture:
+					Declarations += "#pragma texture " + statement.Name + "\n";
+					Textures.push_back(statement.Name);
+					return;
+				case Keyword:
+					if (Keywords.size() >= MAX_GRAPH_KEYWORDS) {
+						Fail("a graph declares at most " + std::to_string(MAX_GRAPH_KEYWORDS) + " keywords");
+						return;
+					}
+					Declarations += "#pragma keyword " + statement.Name + "\n";
+					Keywords.push_back(statement.Name);
+					return;
+				case Base:
+					BaseNone = statement.Name == "none";
+					return;
+				case Function:
+					OpenFunction(statement);
+					return;
+				case Return: {
+					if (InFunction.empty()) {
+						Fail("`return` ends a function");
+						return;
+					}
+					const Width result = Signatures[InFunction].Result;
+					if (const auto value = Expression(statement.Value))
+						if (const auto code = To(*value, result, "the result"))
+							Functions += LineMark() + "\treturn " + *code + ";\n";
+					CloseFunction();
+					return;
+				}
+				case Node: {
+					if (InFunction.empty()) Start();
+					if (!Free(statement.Name)) return;
+					if (++Nodes > MAX_GRAPH_NODES) {
+						Fail("a graph holds at most " + std::to_string(MAX_GRAPH_NODES) + " nodes");
+						return;
+					}
+					const auto value = Expression(statement.Value);
+					if (!value) {
+						Broken.insert(statement.Name);
+						return;
+					}
+					const std::string symbol = "graph_" + statement.Name;
+					(InFunction.empty() ? Body : Functions) += LineMark() + "\t" + TypeName(value->Type) +
+															   " " + symbol + " = " + value->Code + ";\n";
+					Symbols[statement.Name] = {symbol, value->Type};
+					return;
+				}
+				case Output: {
+					if (!InFunction.empty()) {
+						Fail("a function writes no output; `return` its value");
+						return;
+					}
+					Start();
+					if (!statement.Keyword.empty() &&
+						std::find(Keywords.begin(), Keywords.end(), statement.Keyword) == Keywords.end()) {
+						if (!Broken.contains(statement.Keyword))
+							Fail("no keyword called '" + statement.Keyword + "'");
+						return;
+					}
+					const GraphValue *field = FindValue(FIELDS, statement.Name);
+					if (field == nullptr) {
+						Fail("the surface has no field '" + statement.Name + "'");
+						return;
+					}
+					const auto value = Expression(statement.Value);
+					const auto code = value ? To(*value, field->Width, statement.Name) : std::nullopt;
+					if (!code) return;
+					if (!statement.Keyword.empty()) Body += "#if " + statement.Keyword + "\n";
+					Body += LineMark() + "\to." + std::string(field->Code) + " = " + *code + ";\n";
+					if (!statement.Keyword.empty()) Body += "#endif\n";
+					return;
+				}
+				case Discard: {
+					if (!InFunction.empty()) {
+						Fail("a function discards nothing; `return` its value");
+						return;
+					}
+					Start();
+					const auto value = Expression(statement.Value);
+					if (!value) return;
+					if (value->Type != 1) {
+						Fail("discard takes a float: below one half is cut away");
+						return;
+					}
+					Body += LineMark() + "\tif (" + value->Code + " < 0.5) discard;\n";
+					return;
+				}
+				}
 			}
 		};
 
-		// Value noise in 0..1, smooth between lattice points.
-		constexpr std::string_view NOISE = R"(float EngineGraphHash(vec2 p) {
+		// Value noise in 0..1, smooth between lattice points. Guarded, because a
+		// graph and a graph it includes may both bring it.
+		constexpr std::string_view NOISE = R"(#ifndef ENGINE_GRAPH_NOISE
+#define ENGINE_GRAPH_NOISE
+float EngineGraphHash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 float EngineGraphNoise(vec2 p) {
@@ -493,32 +733,198 @@ float EngineGraphNoise(vec2 p) {
 	return mix(mix(EngineGraphHash(cell), EngineGraphHash(cell + vec2(1, 0)), u.x),
 			   mix(EngineGraphHash(cell + vec2(0, 1)), EngineGraphHash(cell + vec2(1, 1)), u.x), u.y);
 }
+#endif
 )";
+	}
+
+	size_t GraphOperation::Count() const {
+		return static_cast<size_t>(
+			std::ranges::find_if(Operands, [](std::string_view name) { return name.empty(); }) -
+			Operands.begin()
+		);
+	}
+
+	std::span<const GraphOperation> MaterialGraphOperations() {
+		return OPERATIONS;
+	}
+
+	const GraphOperation *FindGraphOperation(std::string_view name) {
+		const auto found = std::ranges::lower_bound(OPERATIONS, name, {}, &GraphOperation::Name);
+		return found == std::end(OPERATIONS) || found->Name != name ? nullptr : &*found;
+	}
+
+	std::span<const GraphValue> MaterialGraphInputs() {
+		return INPUTS;
+	}
+
+	std::span<const GraphValue> MaterialGraphFields() {
+		return FIELDS;
+	}
+
+	std::vector<GraphStatement> ParseMaterialGraph(std::string_view document) {
+		std::vector<GraphStatement> out;
+		for (size_t at = 0; at < document.size();) {
+			const size_t end = std::min(document.find('\n', at), document.size());
+			GraphStatement &statement = out.emplace_back();
+			statement.Line = out.size();
+			statement.Raw = std::string(document.substr(at, end - at));
+			ParseStatement(statement.Raw, statement);
+			at = end + 1;
+		}
+		return out;
+	}
+
+	std::vector<core::Vector2> ParseGraphPositions(std::string_view text) {
+		std::vector<core::Vector2> out;
+		while (!TrimGraphText(text).empty() && out.size() < MAX_GRAPH_NODES) {
+			const size_t end = std::min(text.find(';'), text.size());
+			const std::vector<std::string> pair = Tokens(text.substr(0, end));
+			float values[2] = {};
+			if (pair.size() != 2) return {};
+			for (size_t index = 0; index < 2; ++index) {
+				const std::string &word = pair[index];
+				const auto parsed = core::FromChars(word.data(), word.data() + word.size(), values[index]);
+				if (parsed.ec != std::errc{} || parsed.ptr != word.data() + word.size() ||
+					!std::isfinite(values[index]))
+					return {};
+			}
+			out.push_back({values[0], values[1]});
+			text = end < text.size() ? text.substr(end + 1) : std::string_view{};
+		}
+		return out;
+	}
+
+	std::string FormatGraphPosition(core::Vector2 position) {
+		const auto coordinate = [](float value) {
+			char text[32];
+			const auto written = std::to_chars(text, text + sizeof(text), value);
+			return std::string(text, written.ptr);
+		};
+		return coordinate(position.X) + " " + coordinate(position.Y);
+	}
+
+	std::string FormatGraphExpression(const GraphExpression &expression) {
+		std::string out = expression.Operation;
+		for (const GraphOperand &operand : expression.Operands) {
+			if (!out.empty()) out += ' ';
+			out += operand.Nested.empty() ? operand.Text
+										  : "(" + FormatGraphExpression(operand.Nested.front()) + ")";
+		}
+		return out;
+	}
+
+	std::string FormatGraphStatement(const GraphStatement &statement) {
+		std::string out;
+		using enum GraphStatementKind;
+		switch (statement.Kind) {
+		case Blank:
+			return statement.Raw;
+		case Parameter:
+			out = "parameter " + statement.Type + " " + statement.Name;
+			if (!statement.Default.empty()) out += " = " + statement.Default;
+			break;
+		case Texture:
+			out = "texture " + statement.Name;
+			break;
+		case Keyword:
+			out = "keyword " + statement.Name;
+			break;
+		case Base:
+			out = "base " + statement.Name;
+			break;
+		case Function:
+			out = "function " + statement.Type + " " + statement.Name;
+			for (const auto &[type, name] : statement.Arguments)
+				out += " " + type + " " + name;
+			break;
+		case Return:
+			out = "return " + FormatGraphExpression(statement.Value);
+			break;
+		case Node:
+			out = "node " + statement.Name + " = " + FormatGraphExpression(statement.Value);
+			break;
+		case Output:
+			out = "output" + (statement.Keyword.empty() ? "" : "@" + statement.Keyword) + " " +
+				  statement.Name + " = " + FormatGraphExpression(statement.Value);
+			break;
+		case Discard:
+			out = "discard " + FormatGraphExpression(statement.Value);
+			break;
+		}
+		if (!statement.Remark.empty()) out += "  # " + statement.Remark;
+		for (size_t index = 0; index < statement.Positions.size(); ++index)
+			out += (index == 0 ? " #@ " : "; ") + FormatGraphPosition(statement.Positions[index]);
+		return out;
 	}
 
 	CompiledGraph CompileMaterialGraph(std::string_view document, std::string_view name) {
 		Compiler compiler;
 		compiler.Name = name.empty() ? "graph" : std::string(name);
-		for (size_t at = 0; at <= document.size() && compiler.Error.empty();) {
-			size_t end = document.find('\n', at);
-			if (end == std::string_view::npos) end = document.size();
-			++compiler.Line;
-			std::string_view line = document.substr(at, end - at);
-			if (const size_t comment = line.find('#'); comment != std::string_view::npos)
-				line = line.substr(0, comment);
-			(void)compiler.Statement(line);
-			at = end + 1;
-		}
+		for (const GraphStatement &statement : ParseMaterialGraph(document))
+			compiler.Statement(statement);
+		if (!compiler.InFunction.empty()) compiler.Fail("the last function has no `return`");
 		CompiledGraph result;
-		if (!compiler.Error.empty()) {
-			result.Error = compiler.Error;
+		if (!compiler.Problems.empty()) {
+			result.Problems = std::move(compiler.Problems);
+			result.Error =
+				std::to_string(result.Problems.front().Line) + ": " + result.Problems.front().Message;
 			return result;
 		}
 		compiler.Start();
-		result.Source = compiler.Declarations + compiler.Includes;
-		if (compiler.NoiseUsed) result.Source += NOISE;
-		result.Source += compiler.Body + "}\n";
+		const std::string noise(compiler.NoiseUsed ? NOISE : std::string_view{});
+		if (!compiler.Functions.empty()) result.Functions = noise + compiler.Functions;
+		result.Source =
+			compiler.Declarations + compiler.Includes + noise + compiler.Functions + compiler.Body + "}\n";
 		return result;
 	}
 
+	ecs::Entity MaterialGraphNamed(ecs::Store &store, const core::Name &name) {
+		ecs::Entity found = ecs::NULL_ENTITY;
+		if (!name.IsValid()) return found;
+		const ecs::ClassId graphClass = MaterialGraphClass();
+		store.Each<const ShaderSource>([&](ecs::Entity entity, const ShaderSource &) {
+			if (store.IsA(entity, graphClass) && store.InstanceNameOf(entity) == name &&
+				(found == ecs::NULL_ENTITY || entity.Id < found.Id))
+				found = entity;
+		});
+		return found;
+	}
+
+	const CompiledGraphs::Entry *CompiledGraphOf(ecs::Store &store, ecs::Entity graph) {
+		const ShaderSource *held =
+			graph != ecs::NULL_ENTITY && store.Alive(graph) && store.IsA(graph, MaterialGraphClass())
+				? store.Get<ShaderSource>(graph)
+				: nullptr;
+		if (held == nullptr) return nullptr;
+		if (!store.HasResource<CompiledGraphs>()) store.SetResource(CompiledGraphs{});
+		CompiledGraphs::Entry &entry = store.ResourceMutable<CompiledGraphs>()->Entries[graph.Id];
+		if (entry.Revision == held->Revision && (!entry.Code.empty() || !entry.Error.empty())) return &entry;
+		CompiledGraph compiled = CompileMaterialGraph(held->Code, store.InstanceNameOf(graph).Text());
+		entry.Revision = held->Revision;
+		entry.Error = std::move(compiled.Error);
+		if (entry.Error.empty()) {
+			entry.Code = std::move(compiled.Source);
+			entry.Functions = std::move(compiled.Functions);
+		}
+		return &entry;
+	}
+
+	GraphPermutations GraphPermutationsOf(ecs::Store &store, ecs::Entity graph) {
+		GraphPermutations out;
+		const CompiledGraphs::Entry *compiled = CompiledGraphOf(store, graph);
+		if (compiled == nullptr) return out;
+		out.Declared = size_t{1} << DeclaredKeywords(compiled->Code).size();
+		const core::Name name = store.InstanceNameOf(graph);
+		store.Each<const MaterialRef>([&](ecs::Entity entity, const MaterialRef &) {
+			if (MaterialShaderOf(store, entity) == name) out.Materials.push_back(entity);
+		});
+		std::ranges::sort(out.Materials, {}, &ecs::Entity::Id);
+		for (const ecs::Entity material : out.Materials) {
+			const core::Name keywords = store.Get<MaterialRef>(material)->Keywords;
+			const std::string set =
+				ShaderKeywordSet(compiled->Code, keywords.IsValid() ? keywords.Text() : std::string_view{});
+			if (std::ranges::find(out.Used, set) == out.Used.end()) out.Used.push_back(set);
+		}
+		return out;
+	}
 }

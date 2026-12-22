@@ -217,6 +217,7 @@ state until v0.19.
 | `scene.AudioState` | 16 | 8 | yes | yes | . | . | yes | Resource: the world's one ear and master gain - listener mode, listener instance and volume, set through `SoundService` and consumed by the client mixer. |
 | `scene.AuthoredAffordance` | 8 | 4 | yes | . | . | . | . | Opt-in bounded gameplay semantics on a BasePart, read by data-scene affordance queries without inferring meaning from geometry; ordinary parts do not allocate the row. |
 | `scene.AwakeWorld` | 4 | 4 | yes | . | . | . | yes | Held by an entity that wants the world to keep ticking, with a required `Reason` naming why. `world::DecideLifecycle` walks these rows. |
+| `scene.BakedShader` | 4 | 4 | yes | . | . | . | . | Optional row on a `MaterialGraph`: the `.ashader` asset its used shaders were baked into. A client asks for the asset and installs its words where the text still matches, and compiles where it does not. |
 | `scene.BloomEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether bloom contributes and its intensity, brightness threshold and spread radius. |
 | `scene.BodyIdentity` | 24 | 8 | yes | . | . | . | yes | Globally unique persistent body key and lifetime generation, preserved by rename and reparent and refused when a live key collides. |
 | `scene.BodyIdentityAuthority` | 16 | 8 | yes | yes | . | . | yes | Per-world authority holding the stable namespace and next sequence used to mint persistent body identities. |
@@ -311,7 +312,7 @@ state until v0.19.
 | `scene.LODCustom` | 36 | 4 | yes | . | . | . | . | Per-level authored mesh overrides and an optional final billboard texture. Nil fields inherit the matching `scene.LODAuto` field and valid fields take precedence. |
 | `scene.LODHider` | 4 | 4 | yes | yes | . | . | . | The distance from each view's eye past which an item is not drawn. Applies to every drawable below its holder unless a nearer row overrides; zero never hides. |
 | `scene.LODSettings` | 12 | 4 | yes | . | . | . | . | Per-item LOD distance floors, inherited by drawable descendants. An all-zero row inherits the active view's default mesh LOD distances. |
-| `scene.LayeredShaders` | 112 | 8 | yes | . | . | . | yes | Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and what each part's stack was built from. Derived and never saved. |
+| `scene.LayeredShaders` | 120 | 8 | yes | . | . | . | yes | Per-world singleton holding the surfaces `ResolveMaterials` generates from layer stacks, and what each part's stack was built from. Derived and never saved. |
 | `scene.Light` | 28 | 4 | yes | yes | . | . | . | A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. The client walks these rows and fills its lighting uniforms. |
 | `scene.LightEmitter` | 24 | 4 | yes | yes | . | . | . | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows. |
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
@@ -556,4 +557,4 @@ state until v0.19.
 
 ---
 
-467 components registered by the engine, 0 without a description.
+468 components registered by the engine, 0 without a description.
