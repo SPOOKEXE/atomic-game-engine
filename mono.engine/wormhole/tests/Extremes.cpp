@@ -1,6 +1,6 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/wormhole/LensTable.hpp>
-#include <engine/wormhole/Rider.hpp>
+#include <engine/wormhole/Traverse.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -35,7 +35,9 @@ namespace {
 		std::optional<WormholeRider> rider =
 			EnterRider(shape, MouthSide::A, {0.05, 0.0, -0.2}, {0.0, 0.0, 3.0});
 		if (rider) {
-			const RiderStep step = AdvanceRider(shape, lens, *rider, 0.5, RiderSettings(shape));
+			RiderAxes axes;
+			TransportAxes(shape, rider->State, axes);
+			const RiderStep step = AdvanceOrientedRider(shape, *rider, axes, 0.5, RiderSettings(shape));
 			if (step.Left) CHECK((Finite(step.Position) && Finite(step.Velocity)));
 			WormholeShape deeper = shape;
 			deeper.Depth = shape.Depth * 3.0;

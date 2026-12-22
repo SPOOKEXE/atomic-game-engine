@@ -336,10 +336,7 @@ namespace engine::scene {
 	// Program steps are left out; they run only on a GPU.
 	bool EvaluateDeformedMesh(ecs::Store &store, ecs::Entity part, DeformedMesh &out);
 
-	ecs::ClassId TensionClass();
-	ecs::ClassId WrinkleMeshClass();
 	ecs::ClassId SkinContactClass();
-	ecs::ClassId MeshDeformerClass();
 
 	void RegisterMeshDeformerComponents();
 	void RegisterMeshDeformerClasses(ecs::ClassId instance);

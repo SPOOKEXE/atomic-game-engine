@@ -25,7 +25,7 @@ A `ClothLattice` is a grid. Garments are arbitrary meshes.
 - `MeshCloth`, parented under any part: that part's mesh as cloth, welded by position like a soft body, links along edges (Elasticity) and across triangle pairs (Rigidity), no volume, Gravity, Wind and WindDrag, self collision, tearing that drops faces.
 - `ClothPin` children: spheres in the part's frame; the vertices inside follow the part (its transform, pose and skinning) at the pin's Strength. Runtime grabs through `PinVertex` and `PlaceVertex`.
 - Drawn in place on an EditableMesh (a garment keeps its fabric material), otherwise as a split copy in the part's look, like `MeshSoftBody`.
-- `MeshCloth.Body`: a part whose posed, skinned mesh surface the cloth stays outside of by Thickness, with Friction, checked after every substep through `MeshTracker`'s posed-surface tree (`ClosestOnMeshMany`): the body under a garment.
+- `MeshCloth.Body`: a part whose posed, skinned mesh surface the cloth stays outside of by Thickness, with Friction, checked after every substep through `MeshTracker`'s posed-surface tree: the body under a garment.
 
 ## 3. Soft tissue
 
@@ -80,7 +80,7 @@ The original request, item by item, with where each one landed. "Plugin" names w
 - [x] Demos: Cloth (lattices, seams, mesh cloth, the stress bench, twisting and tearing) and SoftBodies (soft bodies, mesh soft bodies, soft tissue, spring bones, IK, splines, mesh trackers and a skeletal clip), each with a camera, loaded and stepped in `examples/tests/e2e/DeformDemos.cpp`. The plugin keeps only the character creator.
 - [x] MeshTracker: `MeshTracker`, `TrackedVertex`, `TrackedTriangle` (Position, Normal, Color, UV, Metalness, Roughness, Transparency, Valid), `MeshAlive`, `TrackNormals`, `TrackColors`.
 - [x] Raycast: `MeshPart:RaycastMesh`, `math.raycast.triangle`, `nearest`, `all`. Plugin: `body/Raycast.luau` casts through `math.raycast.nearest`.
-- [x] SurfacePoint: `TrackedTriangle` (triangle, weights, normal offset), `TrackClosest`, `ClosestOnMeshMany`. Plugin: `body/SurfacePoint.luau` finds points through the native triangle tree.
+- [x] SurfacePoint: `TrackedTriangle` (triangle, weights, normal offset), `TrackClosest`. Plugin: `body/SurfacePoint.luau` finds points through the native triangle tree.
 - [x] Triangle: `math.triangles` (`closestTo`, `barycentric`, `evaluate`, `normal`, `area`) and `math.mesh.buildTree`. The plugin keeps its Luau `Triangle` for Lune.
 - [x] Splines: the `Spline` value type (sampling, arc length, frames, closest parameter).
 - [x] IK/FK: `math.kinematics` (`twoBone`, `fabrik`, `ccd`, `forward`, `aim`, `toLocal`).

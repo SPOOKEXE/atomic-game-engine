@@ -1073,7 +1073,6 @@ namespace engine::scene::meshdeform {
 		int32_t subdivision
 	) {
 		WrinkleTopology result;
-		result.CoarseVertexCount = coarse.VertexCount;
 		result.CoarseTriangles = coarse.Triangles;
 		const uint32_t factor = 1u << std::clamp(subdivision, 0, 3);
 		const size_t triangleCount = coarse.Triangles.size() / 3;

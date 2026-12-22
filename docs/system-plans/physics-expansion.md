@@ -226,7 +226,6 @@ Physics exposes explicit owning-thread operations for:
 - set linear and angular velocity
 - set a kinematic target
 - teleport a body or assembly (`Teleport`)
-- have a changed mass felt at once (`RebuildMass`)
 
 They are in `physics/BodyMotion.hpp`, and each states whether it wakes the
 target. A body woken by one wakes its whole island when the next step begins. A

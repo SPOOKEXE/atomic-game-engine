@@ -20,7 +20,6 @@
 // @tier L7 · shared
 
 #include <engine/core/types/CFrame.hpp>
-#include <engine/ecs/ClassId.hpp>
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
@@ -47,9 +46,6 @@ namespace engine::scene {
 			Bone = replace(Bone);
 		}
 	};
-
-	// The `Motor6D` class id, registering the scene tree on first call.
-	ecs::ClassId Motor6DClass();
 
 	// Resource: what the last `BindMotorRigs` saw of the joint tables and of the
 	// things that animate, so an unchanged world is not scanned again.

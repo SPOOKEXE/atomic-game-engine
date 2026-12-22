@@ -227,11 +227,6 @@ namespace engine::scene {
 		}
 	}
 
-	ecs::ClassId Motor6DClass() {
-		EnsureClassTree();
-		return ecs::Classes::Find(core::Name("Motor6D"));
-	}
-
 	bool MovesBone(const ecs::Store &store, ecs::Entity joint) {
 		const auto *motor = store.Get<MotorJoint>(joint);
 		return motor != nullptr && motor->Bone != ecs::NULL_ENTITY;

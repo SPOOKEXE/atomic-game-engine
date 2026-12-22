@@ -232,7 +232,6 @@ namespace engine::deform::detail {
 		std::vector<uint32_t> CellStart;
 		std::vector<uint32_t> CellItems;
 		std::vector<float> CellBoxes;
-		std::vector<uint32_t> CellKeys;
 		// What one share of a search found: each gap under the query it
 		// measured to a face or edge, and its contacts in their order. Shares
 		// are fixed runs of the search's items, so their union is the same at

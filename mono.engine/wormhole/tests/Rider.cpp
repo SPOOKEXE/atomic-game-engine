@@ -1,5 +1,5 @@
 #include <engine/testing/Suite.hpp>
-#include <engine/wormhole/Rider.hpp>
+#include <engine/wormhole/Traverse.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -10,6 +10,15 @@ TEST_SUITE_ID("engine.wormhole.rider")
 TEST_DEPENDS("engine.wormhole.march")
 
 using namespace engine::wormhole;
+
+namespace {
+	// The axes a rider at `state` starts out carrying.
+	RiderAxes AxesAt(const WormholeShape &shape, const SurfaceState &state) {
+		RiderAxes axes;
+		TransportAxes(shape, state, axes);
+		return axes;
+	}
+}
 
 TEST_CASE("A live depth or squash change keeps the rider's fraction of the way through") {
 	const WormholeShape from{
@@ -39,29 +48,30 @@ TEST_CASE("A live depth or squash change keeps the rider's fraction of the way t
 TEST_CASE("A fast rider through a 1 mm throat arrives on side B with its velocity mapped") {
 	// A coin-shaped doorway with a 1 mm throat, ridden one frame at a time at
 	// 30, 60, 144 and 240 FPS. 100 m/s is 0.42 m or more a frame, so the face
-	// is crossed inside the first call; at 144 and 240 the rider leaves the
-	// lens a frame later.
+	// is captured, crossed and left inside one frame.
 	const int rate = GENERATE(30, 60, 144, 240);
 	CAPTURE(rate);
 	const WormholeShape shape{
 		.Kind = ShapeKind::Disc, .Size = {0.5, 0.0, 0.002}, .Depth = 0.001, .Softness = 0.001
 	};
-	const double lens = DefaultLensRadius(shape);
+	const double seconds = 1.0 / rate;
+	const Double3 start{-0.1, 0.05, 0.3};
 	const Double3 velocity{30.0, 0.0, -100.0};
-	std::optional<WormholeRider> rider = EnterRider(shape, MouthSide::A, {-0.1, 0.05, 0.3}, velocity);
+	const std::optional<double> captured = FirstCapture(shape, start, start + velocity * seconds);
+	REQUIRE(captured);
+	const double outside = *captured * seconds;
+	std::optional<WormholeRider> rider =
+		EnterRider(shape, MouthSide::A, start + velocity * outside, velocity);
 	REQUIRE(rider);
 	CHECK(rider->Speed == velocity.Length());
 
-	const RiderStep first = AdvanceRider(shape, lens, *rider, 1.0 / rate, RiderSettings(shape));
-	CAPTURE(first.Substeps, first.RemainingSeconds, first.CrossingSeconds);
-	REQUIRE_FALSE(first.Lost);
-	CHECK(first.CrossedCentre);
-	// The face is 0.302 m away along z at 100 m/s.
-	CHECK(std::abs(first.CrossingSeconds - 0.298 / 100.0) < 1e-4);
-	RiderStep step = first;
-	for (int frame = 0; frame < 4 && !step.Left && !step.Lost; ++frame)
-		step = AdvanceRider(shape, lens, *rider, 1.0 / rate, RiderSettings(shape));
+	RiderAxes axes = AxesAt(shape, rider->State);
+	const RiderStep step = AdvanceOrientedRider(shape, *rider, axes, seconds - outside, RiderSettings(shape));
+	CAPTURE(step.Substeps, step.RemainingSeconds, step.CrossingSeconds);
 	REQUIRE_FALSE(step.Lost);
+	CHECK(step.CrossedCentre);
+	// The face is 0.298 m away along z at 100 m/s.
+	CHECK(std::abs(outside + step.CrossingSeconds - 0.298 / 100.0) < 1e-4);
 	REQUIRE(step.Left);
 	CHECK(step.LeftSide == MouthSide::B);
 	// The coin face is flat, so the far side hands back the velocity mirrored in
@@ -87,8 +97,8 @@ TEST_CASE("A rider that walks along a 1 mm doorway goes as far as it walks") {
 		return std::hypot(to.X - from.X, to.Y - from.Y);
 	};
 	WormholeRider rider{*state, 16.0};
-	const RiderStep step =
-		AdvanceRider(shape, DefaultLensRadius(shape), rider, 1.0 / 30.0, RiderSettings(shape));
+	RiderAxes axes = AxesAt(shape, *state);
+	const RiderStep step = AdvanceOrientedRider(shape, rider, axes, 1.0 / 30.0, RiderSettings(shape));
 	CAPTURE(step.Substeps);
 	CHECK_FALSE(step.Lost);
 	CHECK_FALSE(step.Left);
@@ -100,8 +110,9 @@ TEST_CASE("A rider that walks along a 1 mm doorway goes as far as it walks") {
 	// With too few substeps to get there it gets less far and goes on from there.
 	MarchSettings few = FixedStepSettings(0.01, 5);
 	WormholeRider slow{*state, 16.0};
+	RiderAxes slowAxes = AxesAt(shape, *state);
 	for (int call = 1; call <= 3; ++call) {
-		CHECK_FALSE(AdvanceRider(shape, DefaultLensRadius(shape), slow, 1.0 / 30.0, few).Lost);
+		CHECK_FALSE(AdvanceOrientedRider(shape, slow, slowAxes, 1.0 / 30.0, few).Lost);
 		CHECK(std::abs(apart(slow) - 0.05 * call) < 1e-6);
 	}
 }

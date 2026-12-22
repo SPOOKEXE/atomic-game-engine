@@ -59,7 +59,6 @@ namespace engine::scene {
 
 	ecs::ClassId MeshTrackerClass();
 	ecs::ClassId TrackedVertexClass();
-	ecs::ClassId TrackedTriangleClass();
 
 	void RegisterMeshTrackerComponents();
 	void RegisterMeshTrackerClasses(ecs::ClassId instance);

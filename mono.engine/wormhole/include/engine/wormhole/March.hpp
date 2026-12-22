@@ -65,7 +65,7 @@ namespace engine::wormhole {
 	// times the longest march measured that leaves; past it a ray orbits the throat.
 	MarchSettings ReferenceSettings(const WormholeShape &shape);
 	// Riders: steps five times finer than RenderSettings in the throat (a rider is
-	// one point, not a pixel), capped at 4096 substeps per AdvanceRider call.
+	// one point, not a pixel), capped at 4096 substeps per AdvanceOrientedRider call.
 	MarchSettings RiderSettings(const WormholeShape &shape);
 	// Fixed steps of the given length, for reversal checks and profile bakes.
 	MarchSettings FixedStepSettings(double step, int maximumSteps);
@@ -93,15 +93,6 @@ namespace engine::wormhole {
 	PlaceOnSide(const WormholeShape &shape, MouthSide side, Double3 position, Double3 direction);
 	// Settles any 4D point onto the surface and its direction onto the tangent space.
 	std::optional<SurfaceState> Settle(const WormholeShape &shape, Double4 position, Double4 direction);
-
-	// The adaptive step length at a state.
-	double StepLength(const WormholeShape &shape, const SurfaceState &state, const MarchSettings &settings);
-	// One chord step of the given length. Empty when no surface point is found
-	// within a quarter turn of the velocity (the step is too long for the bend).
-	std::optional<SurfaceState> Step(const WormholeShape &shape, const SurfaceState &state, double length);
-
-	// Whether a state is on a flat sheet outside the lens, moving away from the mouth.
-	bool HasLeftLens(const WormholeShape &shape, double lensRadius, const SurfaceState &state);
 
 	// Marches a 3D ray. A ray whose line misses the lens sphere exits unchanged
 	// after zero steps. A ray starting outside runs straight to the lens first;

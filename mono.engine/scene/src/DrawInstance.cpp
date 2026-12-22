@@ -71,12 +71,6 @@ namespace engine::scene {
 		return hash ^ (word + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2));
 	}
 
-	uint64_t PortalVariant(uint64_t sourceVariant, uint64_t pane) {
-		if (sourceVariant == 0) return pane;
-		const uint64_t variant = MixSignature(pane, sourceVariant);
-		return variant != 0 ? variant : 1;
-	}
-
 	namespace {
 		// The four independent accumulators one signature is folded through.
 		// **Four chains rather than one, because this is latency-bound and not

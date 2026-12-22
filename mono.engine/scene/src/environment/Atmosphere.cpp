@@ -139,14 +139,6 @@ namespace engine::scene {
 		return AtmosphereProceduralShader::Earth;
 	}
 
-	Atmosphere AtmosphereOf(const ecs::Store &store) {
-		return EnvironmentOf(store).Air;
-	}
-
-	Clouds CloudsOf(const ecs::Store &store) {
-		return EnvironmentOf(store).CloudLayer;
-	}
-
 	Environment EnvironmentOf(const ecs::Store &store) {
 		Environment environment;
 		environment.CloudTime = store.Time().Elapsed;

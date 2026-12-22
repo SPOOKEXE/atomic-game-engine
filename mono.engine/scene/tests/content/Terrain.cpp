@@ -33,7 +33,7 @@ using engine::scene::TerrainOf;
 using engine::scene::TerrainSettings;
 
 TEST_CASE("a world with no recipe reads as having no terrain", "[scene][terrain]") {
-	// `SunOf`'s rule: "no resource" and "switched off" have to be the same
+	// "No resource" and "switched off" have to be the same
 	// answer, so a world authored before this reads as ground-free rather than
 	// as a null a caller forgot to check.
 	RegisterSceneClasses();

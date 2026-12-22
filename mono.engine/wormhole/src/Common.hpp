@@ -39,15 +39,18 @@ namespace engine::wormhole::detail {
 
 	// `wormhole::SquashScale` on a resolved shape.
 	double SquashScale(const ResolvedShape &shape, double w);
-	// The public functions of the same names, on a resolved shape.
+	// Distance to the mouth shape's cross-section at height w (squash applied).
 	double ThroatDistance(const ResolvedShape &shape, Double4 point);
+	// The public functions of the same names, on a resolved shape.
 	double SurfaceDistance(const ResolvedShape &shape, Double4 point);
 	Double4 SurfaceNormal(const ResolvedShape &shape, Double4 point);
+	// The adaptive step length at a state.
 	double StepLength(const ResolvedShape &shape, const SurfaceState &state, const MarchSettings &settings);
 	// `StepLength` for a rider, which may walk along an opening instead of through
 	// it: longer where the way ahead is straight. Rays keep the shader's steps.
 	double
 	RiderStepLength(const ResolvedShape &shape, const SurfaceState &state, const MarchSettings &settings);
+	// Whether a state is on a flat sheet outside the lens, moving away from the mouth.
 	bool HasLeftLens(const ResolvedShape &shape, double lensRadius, const SurfaceState &state);
 
 	// A state with the surface normal there, which one step computes for its end
@@ -57,6 +60,8 @@ namespace engine::wormhole::detail {
 		Double4 Normal;
 	};
 	PlacedState Place(const ResolvedShape &shape, const SurfaceState &state);
+	// One chord step of the given length. Empty when no surface point is found
+	// within a quarter turn of the velocity (the step is too long for the bend).
 	std::optional<PlacedState> Step(const ResolvedShape &shape, const PlacedState &from, double length);
 	// `Step`, retried at half the length up to STEP_HALVINGS times. `length` comes
 	// back as the length taken.

@@ -288,21 +288,6 @@ namespace engine::wormhole {
 
 	}
 
-	double StepLength(const WormholeShape &shape, const SurfaceState &state, const MarchSettings &settings) {
-		return detail::StepLength(detail::Resolve(shape), state, settings);
-	}
-
-	std::optional<SurfaceState> Step(const WormholeShape &shape, const SurfaceState &state, double length) {
-		const ResolvedShape resolved = detail::Resolve(shape);
-		const std::optional<PlacedState> next =
-			detail::Step(resolved, detail::Place(resolved, state), length);
-		return next ? std::optional<SurfaceState>(next->State) : std::nullopt;
-	}
-
-	bool HasLeftLens(const WormholeShape &shape, double lensRadius, const SurfaceState &state) {
-		return detail::HasLeftLens(detail::Resolve(shape), lensRadius, state);
-	}
-
 	MarchExit MarchFrom(
 		const WormholeShape &authored,
 		double authoredLens,

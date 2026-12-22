@@ -195,11 +195,6 @@ namespace engine::spatial {
 				   grid.ParallelEntryScratch.capacity() * sizeof(HashGrid::Entry);
 		}
 
-		static size_t ParallelScratchBytes(const HashGrid &grid) {
-			return grid.ParallelHistogram.size() * sizeof(uint32_t) +
-				   grid.ParallelEntryScratch.size() * sizeof(HashGrid::Entry);
-		}
-
 		// Which bucket a cell lands in, for a test that needs to force a collision.
 		static size_t BucketOf(const HashGrid &grid, int32_t cellX, int32_t cellY, int32_t cellZ) {
 			return HashCell(cellX, cellY, cellZ) & (BucketCount(grid) - 1);
