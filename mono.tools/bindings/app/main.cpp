@@ -4487,6 +4487,16 @@ declare task: {
 					   "boolean\n";
 				out << "\tfunction ClearBodies(self): boolean\n";
 			}
+			if (name == "FoliageField") {
+				out << "\t-- Plants are 32 bytes each in the field's frame: position and scale as float32, "
+					   "rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.\n";
+				out << "\tfunction AddPlants(self, species: string, plants: buffer): boolean\n";
+				out << "\t-- Removes plants near a world point and answers how many went.\n";
+				out << "\tfunction ErasePlants(self, position: Vector3, radius: number, species: string?): "
+					   "number\n";
+				out << "\tfunction GetPlants(self, species: string?): buffer\n";
+				out << "\tfunction GetPlantCount(self): number\n";
+			}
 			if (name == "WorldStreamingService") {
 				out << "\tCellActivated: CellRevisionSignal\n";
 				out << "\tCellDeactivated: CellRevisionSignal\n";
@@ -8049,6 +8059,15 @@ declare const task: {
 					   "Seed?: number }): boolean;\n";
 				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
 				out << "\tClearBodies(): boolean;\n";
+			}
+			if (name == "FoliageField") {
+				out << "\t// Plants are 32 bytes each in the field's frame: position and scale as float32, "
+					   "rotation x, y, z, w as int16, tint RGBA8, wind weight and phase as uint16.\n";
+				out << "\tAddPlants(species: string, plants: ArrayBuffer): boolean;\n";
+				out << "\t// Removes plants near a world point and answers how many went.\n";
+				out << "\tErasePlants(position: Vector3, radius: number, species?: string): number;\n";
+				out << "\tGetPlants(species?: string): ArrayBuffer;\n";
+				out << "\tGetPlantCount(): number;\n";
 			}
 			if (name == "WorldStreamingService") {
 				out << "\treadonly CellActivated: CellRevisionSignal;\n";

@@ -288,6 +288,9 @@ state until v0.19.
 | `scene.FallHeight` | 4 | 4 | yes | yes | . | . | yes | Resource: the height below which moving bodies are removed and characters die. Set through the `workspace.FallenPartsDestroyHeight` property. |
 | `scene.FallenPiece` | 16 | 8 | yes | yes | . | . | yes | On a piece a `BreakGroup` let go: its group, and the world tick that removes it. |
 | `scene.FogEffect` | 24 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether distance fog contributes, its colour and the start and end distances of its linear fade. |
+| `scene.FoliageBuilt` | 32 | 8 | yes | . | . | . | yes | On a `FoliageField` with a generator: the batches this machine built from its settings, and the signature of the settings they came from. Never saved or sent. |
+| `scene.FoliageField` | 56 | 8 | yes | . | . | . | . | On a `FoliageField`: the authored batches of plants, 32 bytes a plant with no entity each, or the generator, seed and box that every machine rebuilds them from. |
+| `scene.FoliageSpecies` | 88 | 4 | yes | . | yes | . | . | On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf surface, and how the scatter brush places it. A batch finds it by the instance's name. |
 | `scene.GodRaysEffect` | 16 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness threshold and spread radius. |
 | `scene.GpuBodyField` | 664 | 8 | yes | . | . | . | . | On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the recent bursts and pushes asked of it. The bodies exist only on the device that draws them. |
 | `scene.GpuParticleField` | 152 | 8 | yes | . | . | . | . | Authored configuration for a generic device-local particle field, including spawn samples, bounds, velocity response, visual layers and styles; live particle positions stay on the GPU. |
@@ -553,4 +556,4 @@ state until v0.19.
 
 ---
 
-464 components registered by the engine, 0 without a description.
+467 components registered by the engine, 0 without a description.

@@ -55,6 +55,7 @@
 #include "BoneControllerMethods.hpp"
 #include "CharacterMethods.hpp"
 #include "ClothMethods.hpp"
+#include "FoliageMethods.hpp"
 #include "GltfCodec.hpp"
 #include "ImageGraphReadback.hpp"
 #include "MeshDeformMethods.hpp"
@@ -3190,6 +3191,8 @@ namespace engine::script {
 			rows.insert(rows.end(), teleport.begin(), teleport.end());
 			const std::span<const InstanceMethod> bodies = BodyFieldInstanceMethods();
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
+			const std::span<const InstanceMethod> foliage = FoliageInstanceMethods();
+			rows.insert(rows.end(), foliage.begin(), foliage.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();
 			rows.insert(rows.end(), vehicles.begin(), vehicles.end());
 			const std::span<const InstanceMethod> sound = SoundServiceInstanceMethods();
