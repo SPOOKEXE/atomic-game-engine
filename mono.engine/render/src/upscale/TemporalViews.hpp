@@ -22,6 +22,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 #include <array>
 #include <cstdint>
@@ -181,6 +182,10 @@ namespace engine::render {
 		core::CFrame Camera, PreviousCamera;
 		// In drawn pixels, right and down.
 		glm::vec2 Jitter{0.0f}, PreviousJitter{0.0f};
+
+		// The wind the last frame's plants stood in, as `FoliageBreeze` has it. No
+		// clock runs below zero, so that is a frame without plants.
+		glm::vec4 Wind{0.0f}, WindClock{-1.0f};
 
 		RowMotion Motion;
 		SDL_GPUBuffer *MotionRows = nullptr;

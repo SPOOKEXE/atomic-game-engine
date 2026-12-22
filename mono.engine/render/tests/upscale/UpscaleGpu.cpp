@@ -2,13 +2,19 @@
 // measured against the same scene drawn four times as large and averaged down.
 
 #include "../StageFixture.hpp"
+#include "../foliage/FoliageShapes.hpp"
 #include "UpscaleFrame.hpp"
 
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.upscalegpu")
 TEST_DEPENDS("engine.render.upscale")
@@ -245,6 +251,101 @@ TEST_CASE("a wire the camera passes leaves no trail behind it", "[render][gpu][u
 		const float trail = DisplayError(image, truth, trailed);
 		INFO(method << ": trail " << trail);
 		CHECK(trail < 0.01f);
+	}
+}
+
+TEST_CASE("plants the wind bends carry their motion and do not smear", "[render][gpu][upscale][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.5f, 0.5f, 0.5f};
+	stage.View.Lighting.Direct = {1.0f, 1.0f, 0.9f};
+	stage.View.Lighting.Direction = {0.4f, -0.8f, -0.45f};
+	stage.Add({0, 0, -14}, glm::quat(1, 0, 0, 0), {60, 40}, {0.75f, 0.8f, 0.85f});
+	stage.Add({0, -2, -6}, UPWARDS, {40, 16}, {0.35f, 0.3f, 0.22f});
+
+	scene::RegisterSceneClasses();
+	ecs::Store store("upscale-plants");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	// The trees bring their own sway in the mesh, the grass takes its species'.
+	const auto species = [&](const char *name, FoliageShape shape, float lean, float shake, bool own) {
+		const ecs::Entity made = store.CreateInstance(scene::FoliageSpeciesClass(), name);
+		store.SetParent(made, field);
+		auto &look = *store.GetMutable<scene::FoliageSpecies>(made);
+		look.AlphaCutoff = 0.0f;
+		look.WindStrength = lean;
+		look.WindFlutter = shake;
+		look.Meshes[0] = core::Name(std::string("upscale-plants.") + name);
+		if (own)
+			for (size_t vertex = 0; vertex < shape.Mesh.Vertices.size(); ++vertex) {
+				const float up = shape.Mesh.Vertices[vertex].Position[1];
+				std::array<float, 4> &tissue = shape.Mesh.Attributes[1][vertex];
+				tissue = {lean * up * up * 0.1f, shake * up, up, tissue[3]};
+			}
+		else
+			shape.Mesh.Attributes[1].clear();
+		REQUIRE(stage.Fixture.Render.AddMesh(look.Meshes[0], shape.Mesh));
+	};
+	species("Tree", FoliageTreeShape(40), 0.5f, 0.03f, true);
+	species("Grass", FoliageGrassShape(14), 0.35f, 0.03f, false);
+	FoliageChance chance{3};
+	const auto strew = [&](const char *name, int count, float low, float high, float size) {
+		std::vector<scene::FoliageInstance> plants;
+		for (int plant = 0; plant < count; ++plant) {
+			core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+			frame.Position = {chance(-6.0f, 6.0f), -2.0f, chance(low, high)};
+			plants.push_back(
+				scene::MakeFoliageInstance(
+					frame, size * chance(0.8f, 1.2f), {1, 1, 1}, 1.0f, chance(0.0f, 1.0f)
+				)
+			);
+		}
+		REQUIRE(scene::AddFoliage(store, field, core::Name(name), plants));
+	};
+	strew("Tree", 7, -10.0f, -7.0f, 0.8f);
+	strew("Grass", 160, -9.0f, -3.0f, 1.2f);
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+	stage.View.Foliage = fields;
+	// A storm, as this picture is a fifth as wide as a window and motion shrinks with it.
+	stage.View.Wind = core::Vector3{27.0f, 0.0f, 6.0f};
+
+	double seconds = 40.0;
+	const auto draw = [&](int frames) {
+		for (int frame = 0; frame < frames; ++frame) {
+			stage.Fixture.Render.SetAnimationTime(seconds += 1.0 / 60.0);
+			stage.Draw();
+		}
+	};
+	for (const char *method : {"temporal", "fsr2"}) {
+		stage.View.Slot += 1;
+		stage.Use(Frame(method, 0.5f));
+		draw(48);
+		stage.Fixture.Render.SetAnimationTime(seconds += 1.0 / 60.0);
+		const HdrImage image = stage.Capture("image-export");
+		const HdrImage truth = Truth(stage);
+		stage.Use(Frame(method, 0.5f));
+		draw(24);
+		stage.Fixture.Render.SetAnimationTime(seconds += 1.0 / 60.0);
+		const HdrImage motion = stage.Capture("velocity-export");
+		image.Save(std::string("upscale-plants-") + method);
+		truth.Save(std::string("upscale-plants-truth-") + method);
+		// The camera stands still, so all that moves is a plant.
+		size_t moving = 0;
+		float most = 0.0f;
+		for (const glm::vec4 &pixel : motion.Pixels) {
+			const float pixels = glm::length(glm::vec2(pixel) * glm::vec2(motion.Width, motion.Height));
+			moving += pixels > 0.05f;
+			most = std::max(most, pixels);
+		}
+		const float error = DisplayError(image, truth);
+		INFO(
+			method << ": error " << error << ", moving " << moving << " of " << motion.Pixels.size()
+				   << ", most " << most
+		);
+		CHECK(moving > motion.Pixels.size() / 20);
+		CHECK(most < 8.0f);
+		// 0.049 and 0.052 when plants write no motion.
+		CHECK(error < 0.046f);
 	}
 }
 

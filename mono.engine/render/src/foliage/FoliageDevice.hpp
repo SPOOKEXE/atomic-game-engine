@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
@@ -101,6 +102,24 @@ namespace engine::render {
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
 	};
 
+	// The wind of one frame, as `Wind` and `Clock` of `foliage-plant.glsl`.
+	struct FoliageBreeze {
+		glm::vec4 Wind{0.0f};
+		glm::vec4 Clock{0.0f};
+	};
+
+	// How the plants' own motion is drawn for the `velocity` node.
+	struct FoliageMotion {
+		// What the depth was drawn with, jitter and all.
+		glm::mat4 Drawn{1.0f};
+		// This frame's camera and the last one's, neither jittered.
+		glm::mat4 Current{1.0f}, Previous{1.0f};
+		// Last frame's.
+		FoliageBreeze Before;
+		// Pixels one metre covers at a distance of one.
+		float Focal = 1.0f;
+	};
+
 	class FoliageDevice {
 	  public:
 		// Brings the view's plants to the device and culls them for every used eye,
@@ -128,6 +147,24 @@ namespace engine::render {
 			const glm::mat4 &viewProjection,
 			TargetFormats formats
 		);
+
+		// Draws how far the wind moved the camera's plants since the last frame,
+		// over the depth they were drawn into. Plants too far off to move a pixel's
+		// twentieth are left out.
+		//
+		// @return How many draw calls that took.
+		uint32_t DrawMotion(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const FoliageMotion &motion,
+			TargetFormats formats
+		);
+
+		// The wind the last prepared view's plants stand in.
+		FoliageBreeze Breeze() const {
+			return {Wind, Clock};
+		}
 
 		// Whether the wind moved a plant in the frame last recorded.
 		bool Moving(uint64_t frame) const {
@@ -187,6 +224,10 @@ namespace engine::render {
 			SDL_GPUTexture *Texture = nullptr;
 			glm::vec4 Colour{1.0f};
 			glm::vec4 Surface{0.0f};
+			// How far its nearest plant is, over that plant's scale.
+			float Nearest = 0.0f;
+			// How far it leans and shakes at scale one.
+			glm::vec2 Sway{0.0f};
 		};
 
 		struct Eye {
@@ -226,17 +267,25 @@ namespace engine::render {
 			const Held &held,
 			const FoliageFrame &frame
 		);
-		void ListDraws(RendererAccess::Impl &state, const View &view);
+		void ListDraws(RendererAccess::Impl &state, const View &view, float lens);
+		// Binds what every draw of an eye reads and draws the calls `counts` picks.
+		uint32_t DrawCalls(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const Eye &eye,
+			const std::function<bool(const DrawCall &)> &counts
+		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 		bool Cull(SDL_GPUCommandBuffer *command, const FoliageFrame &frame);
 
-		bool Tried = false;
+		bool Tried = false, MotionTried = false;
 		bool Ready = false;
 		SDL_GPUComputePipeline *CullPipeline = nullptr;
 		SDL_GPUComputePipeline *ArgumentsPipeline = nullptr;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr;
-		TargetPipeline Surface, Shadow;
+		TargetPipeline Surface, Shadow, Motion;
 
 		Buffer Arena;
 		uint32_t ArenaPlants = 0;

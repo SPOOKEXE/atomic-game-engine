@@ -31,6 +31,10 @@ struct FoliageVertex {
 	// The share that lets light through.
 	float Leaf;
 	uint Fade;
+#ifdef FOLIAGE_MOTION
+	// Where the wind had it last frame.
+	vec3 Before;
+#endif
 };
 
 // The species' own sway, for a mesh that brings none.
@@ -41,20 +45,22 @@ vec3 FoliageOwnSway(FoliageSpecies kind, vec3 root, vec3 still, float scale, flo
 
 // `sway` is how far this point leans and shakes in a wind of 10 m/s, in metres
 // at scale one, and where in its shake it starts, in turns.
-vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase) {
-	float speed = frame.Wind.w;
+//
+// `wind` and `clock` are laid out as in `Frame`.
+vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock) {
+	float speed = wind.w;
 	if (speed <= 0.0 || weight <= 0.0) return still;
 	float height = max(kind.Shape.x * scale, 0.01);
-	vec2 along = frame.Wind.xz;
-	vec2 at = root.xz + frame.Clock.yz;
+	vec2 along = wind.xz;
+	vec2 at = root.xz + clock.yz;
 	float ahead = dot(at, along), across = dot(at, vec2(-along.y, along.x));
-	float seconds = frame.Clock.x;
+	float seconds = clock.x;
 	float gust = 0.55 + 0.30 * sin(ahead * 0.055 - seconds * (0.5 + speed * 0.9) + 0.9 * sin(across * 0.031)) +
 				 0.15 * sin(ahead * 0.21 - seconds * 2.3 + across * 0.13);
 	// A tall plant sways slowly.
 	float beat = seconds * 3.4 / sqrt(max(height * 0.25, 0.3)) + phase * 6.2831853;
 	float lean = sway.x * scale * speed * weight;
-	vec3 moved = frame.Wind.xyz * (gust + 0.25 * sin(beat)) + vec3(-along.y, 0.0, along.x) * 0.18 * sin(beat * 0.73);
+	vec3 moved = wind.xyz * (gust + 0.25 * sin(beat)) + vec3(-along.y, 0.0, along.x) * 0.18 * sin(beat * 0.73);
 	vec3 bent = still + moved * lean;
 	// A stem keeps its length, so what leans also drops.
 	float side = length(moved.xz) * lean;
@@ -77,7 +83,10 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	FoliagePaint paint = LoadFoliagePaint(uint(gl_VertexIndex));
 	vec3 sway = paint.Swayed ? paint.Sway : FoliageOwnSway(kind, root, still, scale, length(position.xz));
 	FoliageVertex vertex;
-	vertex.World = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y);
+	vertex.World = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, frame.Wind, frame.Clock);
+#ifdef FOLIAGE_MOTION
+	vertex.Before = FoliageLean(kind, sway, root, still, scale, wind.x, wind.y, motion.Wind, motion.Clock);
+#endif
 	vertex.Normal = FoliageTurn(batch.Rotation, FoliageTurn(turn, normal));
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));
 	vertex.Leaf = paint.Leaf;

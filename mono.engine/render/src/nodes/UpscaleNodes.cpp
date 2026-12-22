@@ -2,8 +2,9 @@
 // frame, and a scene drawn small built back up to the view's full size.
 //
 // `velocity` writes the camera's own motion over the whole image from depth and
-// then redraws only the rows that moved, bent or deformed. `upscale` runs the
-// method its node names; see `upscale/Upscaler.hpp` for what each needs.
+// then redraws only the rows that moved, bent or deformed and the plants the wind
+// moves. `upscale` runs the method its node names; see `upscale/Upscaler.hpp` for
+// what each needs.
 //
 // What a view remembers between frames is its `TemporalView`, which
 // `ViewPreparation::OpenTemporalView` starts over after a cut.
@@ -11,6 +12,7 @@
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/core/Log.hpp>
@@ -94,7 +96,9 @@ namespace engine::render {
 			}
 		}
 		view.Motion.End(slot.JointWords);
-		const bool rows = view.Motion.Moved() > 0 && temporal.Rows != nullptr &&
+		SDL_GPUBuffer *const deformed =
+			view.DeformedReady ? view.DeformedVertices : State->EnsureEmptyStorage();
+		const bool rows = deformed != nullptr && view.Motion.Moved() > 0 && temporal.Rows != nullptr &&
 						  temporal.PackedRows != nullptr && temporal.UploadMotion(Live.Command, view);
 
 		EnterNamedPass(context.Name);
@@ -124,10 +128,11 @@ namespace engine::render {
 		SDL_EndGPURenderPass(pass);
 		Result.DrawCalls++;
 
-		if (rows) {
-			SDL_GPUBuffer *const deformed =
-				view.DeformedReady ? view.DeformedVertices : State->EnsureEmptyStorage();
-			if (deformed == nullptr) return false;
+		const bool swaying = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::Camera);
+		const FoliageBreeze breeze =
+			swaying ? State->Foliage->Breeze() : FoliageBreeze{.Clock = glm::vec4(-1.0f)};
+		const bool plants = swaying && view.Ready && view.WindClock.x >= 0.0f;
+		if (rows || plants) {
 			colour.load_op = SDL_GPU_LOADOP_LOAD;
 			colour.cycle = false;
 			SDL_GPUDepthStencilTargetInfo sceneDepth{};
@@ -140,42 +145,58 @@ namespace engine::render {
 			if (pass == nullptr) return false;
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
-			const MotionUniforms motion{
-				Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
-			};
-			SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
-			State->BindPipeline(
-				pass,
-				temporal.Rows,
-				Impl::PipelineFamily::Other,
-				PackTargetFormats(target.Format, depth.Format)
-			);
-			State->BindInstanceBuffers(pass);
-			SDL_GPUBuffer *const before[] = {view.MotionRows, deformed};
-			SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
-			const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
-			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-			State->SecondarySlotMask = moved;
-			Result.DrawCalls += State->DrawSlots(
-				Live.Command,
-				pass,
-				Prepared.SceneCount,
-				opaque,
-				nullptr,
-				nullptr,
-				nullptr,
-				nullptr,
-				nullptr,
-				0,
-				Result.Triangles,
-				nullptr,
-				Impl::SlotSelection::All,
-				Impl::VisibilityPass::Secondary,
-				Prepared.Pipeline->Name
-			);
-			State->SecondarySlotMask = {};
+			if (plants)
+				Result.DrawCalls += State->Foliage->DrawMotion(
+					*State,
+					Live.Command,
+					pass,
+					{.Drawn = Prepared.Matrices.ViewProjection,
+					 .Current = view.ViewProjection,
+					 .Previous = view.PreviousViewProjection,
+					 .Before = {view.Wind, view.WindClock},
+					 .Focal = 0.5f * height * std::abs(Prepared.Matrices.Projection[1][1])},
+					PackTargetFormats(target.Format, depth.Format)
+				);
+			if (rows) {
+				const MotionUniforms motion{
+					Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
+				};
+				SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
+				State->BindPipeline(
+					pass,
+					temporal.Rows,
+					Impl::PipelineFamily::Other,
+					PackTargetFormats(target.Format, depth.Format)
+				);
+				State->BindInstanceBuffers(pass);
+				SDL_GPUBuffer *const before[] = {view.MotionRows, deformed};
+				SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
+				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
+				SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+				State->SecondarySlotMask = moved;
+				Result.DrawCalls += State->DrawSlots(
+					Live.Command,
+					pass,
+					Prepared.SceneCount,
+					opaque,
+					nullptr,
+					nullptr,
+					nullptr,
+					nullptr,
+					nullptr,
+					0,
+					Result.Triangles,
+					nullptr,
+					Impl::SlotSelection::All,
+					Impl::VisibilityPass::Secondary,
+					Prepared.Pipeline->Name
+				);
+				State->SecondarySlotMask = {};
+			}
 			SDL_EndGPURenderPass(pass);
 		}
+		view.Wind = breeze.Wind;
+		view.WindClock = breeze.Clock;
 		view.DeformedReady = false;
 		if (view.Motion.DrewDeformed() && !temporal.KeepDeformed(Live.Command, view)) return false;
 		StageHistoryWrites(context, Live.Command);

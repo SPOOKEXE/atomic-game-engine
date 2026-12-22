@@ -33,6 +33,11 @@ namespace engine::render {
 			glm::vec4 Wind{0.0f};
 			glm::vec4 Clock{0.0f};
 		};
+		// `Motion` of `foliage-velocity.vert`.
+		struct FoliageMotionUniforms {
+			glm::mat4 Current{1.0f}, Previous{1.0f};
+			glm::vec4 Wind{0.0f}, Clock{0.0f};
+		};
 		// `Material` of `foliage-cutout.glsl`.
 		struct FoliageMaterialUniforms {
 			glm::vec4 Colour{1.0f};
@@ -45,12 +50,44 @@ namespace engine::render {
 		// The share of a level's distance its fade takes.
 		constexpr float FOLIAGE_FADE_SHARE = 0.12f;
 		constexpr float FOLIAGE_NEVER = 1e12f;
+		// The least a plant moves between two frames to have it drawn, in pixels, and
+		// how fast a lean and a shake go at most, in shares of their reach a second.
+		constexpr float FOLIAGE_LEAST_MOTION = 0.05f;
+		constexpr float FOLIAGE_LEAN_RATE = 3.0f, FOLIAGE_SHAKE_RATE = 10.0f;
 		// Groups in one row of a dispatch, under the device's limit of 65535.
 		constexpr uint32_t FOLIAGE_GROUP_ROW = 32768;
 		// Frames a field nobody shows keeps its plants.
 		constexpr uint64_t FOLIAGE_KEPT_FRAMES = 180;
 		// Batches a visible plant's word can name.
 		constexpr size_t MAXIMUM_VISIBLE_BATCHES = 1u << 20;
+
+		constexpr SDL_GPUVertexBufferDescription FOLIAGE_VERTICES[] = {
+			{0, sizeof(assets::MeshVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0},
+		};
+		constexpr SDL_GPUVertexAttribute FOLIAGE_ATTRIBUTES[] = {
+			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(assets::MeshVertex, Position)},
+			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(assets::MeshVertex, Normal)},
+			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(assets::MeshVertex, TexCoord)},
+		};
+
+		// What every pipeline that draws plants starts from.
+		SDL_GPUGraphicsPipelineCreateInfo FoliagePipeline(SDL_GPUShader *vertex, SDL_GPUShader *fragment) {
+			SDL_GPUGraphicsPipelineCreateInfo info{};
+			info.vertex_shader = vertex;
+			info.fragment_shader = fragment;
+			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+			info.vertex_input_state.vertex_buffer_descriptions = FOLIAGE_VERTICES;
+			info.vertex_input_state.num_vertex_buffers = uint32_t(std::size(FOLIAGE_VERTICES));
+			info.vertex_input_state.vertex_attributes = FOLIAGE_ATTRIBUTES;
+			info.vertex_input_state.num_vertex_attributes = uint32_t(std::size(FOLIAGE_ATTRIBUTES));
+			// A leaf is one sheet seen from both sides.
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+			info.rasterizer_state.enable_depth_clip = true;
+			info.depth_stencil_state.enable_depth_test = true;
+			info.target_info.has_depth_stencil_target = true;
+			return info;
+		}
 
 		glm::vec3 FoliageVector(const core::Vector3 &v) {
 			return {v.X, v.Y, v.Z};
@@ -123,33 +160,12 @@ namespace engine::render {
 			ENGINE_WARN("foliage: its shaders did not load, so no plant is drawn");
 			return false;
 		}
-		const SDL_GPUVertexBufferDescription buffers[] = {
-			{0, sizeof(assets::MeshVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0},
-		};
-		const SDL_GPUVertexAttribute attributes[] = {
-			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(assets::MeshVertex, Position)},
-			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(assets::MeshVertex, Normal)},
-			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(assets::MeshVertex, TexCoord)},
-		};
-		SDL_GPUGraphicsPipelineCreateInfo info{};
-		info.vertex_shader = Vertex;
-		info.fragment_shader = Fragment;
-		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		info.vertex_input_state.vertex_buffer_descriptions = buffers;
-		info.vertex_input_state.num_vertex_buffers = 1;
-		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 3;
-		// A leaf is one sheet seen from both sides.
-		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-		info.rasterizer_state.enable_depth_clip = true;
-		info.depth_stencil_state.enable_depth_test = true;
+		SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(Vertex, Fragment);
 		info.depth_stencil_state.enable_depth_write = true;
 		info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
 		info.target_info.depth_stencil_format = state.DepthFormat;
-		info.target_info.has_depth_stencil_target = true;
 		Surface = state.Graphics.Create(info);
 
 		SDL_GPUGraphicsPipelineCreateInfo shadow = info;
@@ -438,7 +454,7 @@ namespace engine::render {
 
 	// Lays the buckets out one after another and lists a draw for each material run
 	// of the ones in use.
-	void FoliageDevice::ListDraws(RendererAccess::Impl &state, const View &view) {
+	void FoliageDevice::ListDraws(RendererAccess::Impl &state, const View &view, float lens) {
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		const float focal =
 			view.Target != nullptr
@@ -486,6 +502,12 @@ namespace engine::render {
 							ladder.Look.Translucency,
 							name.IsValid() ? 1.0f : 0.0f
 						};
+						call.Nearest = std::max(
+							ladder.Nearest,
+							level == 0 ? 0.0f
+									   : ladder.Row.Starts[level - 1] * (1.0f - FOLIAGE_FADE_SHARE) / lens
+						);
+						call.Sway = glm::vec2(ladder.Row.Wind);
 						eye.Draws.push_back(call);
 						eye.TableRows.push_back(
 							{bucket,
@@ -706,7 +728,7 @@ namespace engine::render {
 		if (BatchRows.empty()) return;
 		for (const uint32_t tested : Last.Candidates)
 			Count(RenderCounter::FoliagePlantsTested, tested);
-		ListDraws(state, view);
+		ListDraws(state, view, frame.Lens);
 
 		for (const Ladder &ladder : Ladders)
 			SpeciesRows.push_back(ladder.Row);
@@ -756,17 +778,13 @@ namespace engine::render {
 			MovedFrame = state.FrameCounter;
 	}
 
-	uint32_t FoliageDevice::Draw(
+	uint32_t FoliageDevice::DrawCalls(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
-		FoliageEye which,
-		const glm::mat4 &viewProjection,
-		TargetFormats formats
+		const Eye &eye,
+		const std::function<bool(const DrawCall &)> &counts
 	) {
-		const Eye &eye = Eyes[size_t(which)];
-		if (eye.Draws.empty()) return 0;
-		state.Graphics.Bind(pass, which == FoliageEye::Camera ? Surface : Shadow, formats);
 		const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0}, indices{state.Meshes.Indices(), 0};
 		SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -778,11 +796,11 @@ namespace engine::render {
 			state.Meshes.Attributes()
 		};
 		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
-		const FoliageDrawUniforms uniforms{viewProjection, Wind, Clock};
-		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 		SDL_GPUTexture *bound = nullptr;
+		uint32_t drawn = 0;
 		for (size_t draw = 0; draw < eye.Draws.size(); ++draw) {
 			const DrawCall &call = eye.Draws[draw];
+			if (counts && !counts(call)) continue;
 			if (call.Texture != bound) {
 				bound = call.Texture;
 				const SDL_GPUTextureSamplerBinding binding{bound, state.Textures.Sampler()};
@@ -793,8 +811,82 @@ namespace engine::render {
 			SDL_DrawGPUIndexedPrimitivesIndirect(
 				pass, eye.Arguments.Handle, uint32_t(draw * sizeof(SDL_GPUIndexedIndirectDrawCommand)), 1
 			);
+			++drawn;
 		}
-		return uint32_t(eye.Draws.size());
+		return drawn;
+	}
+
+	uint32_t FoliageDevice::Draw(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		FoliageEye which,
+		const glm::mat4 &viewProjection,
+		TargetFormats formats
+	) {
+		const Eye &eye = Eyes[size_t(which)];
+		if (eye.Draws.empty()) return 0;
+		state.Graphics.Bind(pass, which == FoliageEye::Camera ? Surface : Shadow, formats);
+		const FoliageDrawUniforms uniforms{viewProjection, Wind, Clock};
+		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+		return DrawCalls(state, command, pass, eye, {});
+	}
+
+	uint32_t FoliageDevice::DrawMotion(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		const FoliageMotion &motion,
+		TargetFormats formats
+	) {
+		const Eye &eye = Eyes[size_t(FoliageEye::Camera)];
+		// The clock wraps after some hours, which is no motion.
+		const float seconds = Clock.x - motion.Before.Clock.x;
+		if (eye.Draws.empty() || seconds < 0.0f || seconds > 1.0f) return 0;
+		const float speed = std::max(Wind.w, motion.Before.Wind.w);
+		// The wind itself may have changed, which moves a plant as time does.
+		const bool changed = Wind != motion.Before.Wind;
+		const auto moves = [&](const DrawCall &call) {
+			const float reach = changed
+									? speed * (call.Sway.x + call.Sway.y)
+									: seconds * (FOLIAGE_LEAN_RATE * speed * call.Sway.x +
+												 FOLIAGE_SHAKE_RATE * std::min(speed, 2.0f) * call.Sway.y);
+			return reach * motion.Focal > FOLIAGE_LEAST_MOTION * std::max(call.Nearest, 0.01f);
+		};
+		if (std::ranges::none_of(eye.Draws, moves)) return 0;
+		if (!std::exchange(MotionTried, true)) {
+			SDL_GPUShader *const vertex =
+				state.LoadShader("foliage-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
+			SDL_GPUShader *const fragment =
+				state.LoadShader("foliage-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+			if (vertex != nullptr && fragment != nullptr) {
+				SDL_GPUColorTargetDescription colour{};
+				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+				SDL_GPUGraphicsPipelineCreateInfo info = FoliagePipeline(vertex, fragment);
+				// Pulled a little nearer, as `velocity.vert`'s rows are: another shader
+				// rounds the same vertex otherwise.
+				info.rasterizer_state.enable_depth_bias = true;
+				info.rasterizer_state.depth_bias_constant_factor = -4.0f;
+				info.rasterizer_state.depth_bias_slope_factor = -1.0f;
+				info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+				info.target_info.color_target_descriptions = &colour;
+				info.target_info.num_color_targets = 1;
+				info.target_info.depth_stencil_format = state.DepthFormat;
+				Motion = state.Graphics.Create(info, formats);
+			}
+			if (Motion == nullptr) ENGINE_WARN("foliage: no motion vectors: {}", SDL_GetError());
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
+		}
+		if (Motion == nullptr) return 0;
+		state.Graphics.Bind(pass, Motion, formats);
+		const FoliageDrawUniforms uniforms{motion.Drawn, Wind, Clock};
+		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+		const FoliageMotionUniforms before{
+			motion.Current, motion.Previous, motion.Before.Wind, motion.Before.Clock
+		};
+		SDL_PushGPUVertexUniformData(command, 1, &before, sizeof(before));
+		return DrawCalls(state, command, pass, eye, moves);
 	}
 
 	void FoliageDevice::Forget(uint64_t world, const core::Name &name) {

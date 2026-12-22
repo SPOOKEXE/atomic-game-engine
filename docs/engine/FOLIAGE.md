@@ -103,6 +103,11 @@ The wind is the weather's at the camera, or half of what drives the clouds in a
 world with no weather. It leans a plant by `WindStrength` metres at 10 m/s and
 shakes its leaves by `WindFlutter`. A plant's own wind weight scales both.
 
+A view that builds its picture up over several frames, such as one with an
+`upscale` node, draws the camera's plants once more in the `velocity` node to say
+how far the wind moved them. A level whose plants move less than a twentieth of a
+pixel between two frames is left out, so a distant wood costs nothing there.
+
 ## What is not there
 
 - Plants have no object, semantic or part identifiers in captured planes.
@@ -110,6 +115,5 @@ shakes its leaves by `WindFlutter`. A plant's own wind weight scales both.
 - A captured metalness plane shows how much light a leaf lets through, which
   travels in that channel. `surface-planes.glsl` says how the two are told apart.
 - A mesh stored packed cannot be a plant.
-- Wind writes no motion vectors.
 - Plants cast shadows from the sun, not from local lights, and past about 512
   metres from the camera they cast none.

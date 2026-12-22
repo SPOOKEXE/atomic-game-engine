@@ -14,6 +14,7 @@ layout(location = 4) in vec4 inPrevious;
 layout(set = 2, binding = 0) uniform sampler2D colourMap;
 
 #include "udim.glsl"
+#include "screen-motion.glsl"
 
 // `DrawSlots`' compact shadow block.
 layout(set = 3, binding = 0) uniform Shadow {
@@ -33,9 +34,5 @@ void main() {
 		float alpha = inInstanceAlpha * texture(colourMap, cellUv).a * shadow.Material.x;
 		if (alpha < float((inAppearance >> 8u) & 0xFFu) / 255.0) discard;
 	}
-	vec2 now = inCurrent.xy / inCurrent.w;
-	// A point that was behind the eye has no place in the last picture; half an
-	// image away reads as off its edge.
-	vec2 before = inPrevious.w > 1e-6 ? inPrevious.xy / inPrevious.w : now + 4.0;
-	outVelocity = (now - before) * vec2(0.5, -0.5);
+	outVelocity = ScreenMotion(inCurrent, inPrevious);
 }
