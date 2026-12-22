@@ -344,6 +344,14 @@ namespace engine::replication {
 			return true;
 		}
 
+		// What this machine's scripts hold down, and the devices its own scripts
+		// and bridge feed or replay. The owners are runtimes of this process, and
+		// a server's copy would press keys on every client.
+		if (component == "scene.AutomationState" || component == "scene.VirtualDeviceRegistry" ||
+			component == "scene.VirtualDevicePlayback") {
+			return true;
+		}
+
 		// Which language somebody reads in: a viewer's own choice, and what their
 		// client told the server about it. Nobody else is told either.
 		if (component == "scene.LocalizationViewer" || component == "scene.PlayerLocale") {

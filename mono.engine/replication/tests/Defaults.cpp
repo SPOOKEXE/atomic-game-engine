@@ -233,6 +233,11 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.DeviceProfile"));
 	CHECK(LocalToTheClient("scene.HeadsetState"));
 
+	// Input a script or a bridge makes belongs to the machine that runs it.
+	CHECK(LocalToTheClient("scene.AutomationState"));
+	CHECK(LocalToTheClient("scene.VirtualDeviceRegistry"));
+	CHECK(LocalToTheClient("scene.VirtualDevicePlayback"));
+
 	// A viewer's own occlusion fade. Sending it would put one client's
 	// poppercam on every other client's screen.
 	CHECK(LocalToTheClient("scene.LocalTransparency"));

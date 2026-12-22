@@ -450,6 +450,8 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// addressed to its recipients, never as the authority's whole log.
 		// `RemoteEvent` calls wait in queues that belong to one end of one link.
 		// `game` has no entity to replicate, so its attributes are each world's own.
+		// Raw device samples wait in the process whose scripts or bridge pushed them, and
+		// a virtual device's place among the input actions is that machine's player's.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -474,6 +476,7 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
 			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
+			name == "script.VirtualDeviceIngress" || name == "script.VirtualDeviceActions" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
