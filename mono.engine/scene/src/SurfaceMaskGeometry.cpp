@@ -18,6 +18,9 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <optional>
+#include <utility>
 
 namespace engine::scene {
 	namespace detail {
@@ -234,6 +237,52 @@ namespace engine::scene {
 	}
 
 	namespace {
+		// A ray turned to run along one axis, for the test of Woop, Benthin and Wald.
+		//
+		// `core::math::raycast::TriangleLine` rounds each triangle on its own, so a
+		// ray at the edge two of them share can miss both, and a brush in the
+		// middle of a floor then points at nothing. Here a corner is turned the
+		// same way for both and the shared edge gives opposite numbers, so one of
+		// them is always met.
+		struct TurnedRay {
+			detail::GridPoint Origin{};
+			size_t X = 0, Y = 1, Along = 2;
+			double ShearX = 0.0, ShearY = 0.0, Scale = 1.0;
+
+			explicit TurnedRay(const core::Ray &ray) : Origin{ray.Origin.X, ray.Origin.Y, ray.Origin.Z} {
+				const detail::GridPoint way{ray.Direction.X, ray.Direction.Y, ray.Direction.Z};
+				Along = std::abs(way[0]) > std::abs(way[1]) ? 0 : 1;
+				if (std::abs(way[2]) > std::abs(way[Along])) Along = 2;
+				X = (Along + 1) % 3;
+				Y = (Along + 2) % 3;
+				// Keeps the winding, so the outward side stays the positive one.
+				if (way[Along] < 0.0) std::swap(X, Y);
+				ShearX = way[X] / way[Along];
+				ShearY = way[Y] / way[Along];
+				Scale = 1.0 / way[Along];
+			}
+
+			// How far along the ray it goes in through a triangle's outward side.
+			std::optional<double> Enter(const core::math::Triangle &triangle) const {
+				struct Turned {
+					double X, Y, Along;
+				};
+				const auto turn = [&](const core::Vector3 &corner) {
+					const detail::GridPoint at{
+						corner.X - Origin[0], corner.Y - Origin[1], corner.Z - Origin[2]
+					};
+					return Turned{at[X] - ShearX * at[Along], at[Y] - ShearY * at[Along], Scale * at[Along]};
+				};
+				const Turned a = turn(triangle.A), b = turn(triangle.B), c = turn(triangle.C);
+				const double u = c.X * b.Y - c.Y * b.X;
+				const double v = a.X * c.Y - a.Y * c.X;
+				const double w = b.X * a.Y - b.Y * a.X;
+				const double all = u + v + w;
+				if (u < 0.0 || v < 0.0 || w < 0.0 || !(all > 0.0)) return std::nullopt;
+				return (u * a.Along + v * b.Along + w * c.Along) / all;
+			}
+		};
+
 		// The first outward triangle a ray meets on one part, nearer than `reach`.
 		std::optional<SurfaceHit>
 		MeetSurface(const detail::PlacedSurface &placed, const core::Ray &ray, float reach) {
@@ -244,20 +293,27 @@ namespace engine::scene {
 			const auto window = core::math::raycast::BoxWindow(local, core::AABB{half * -1.0f, half}, reach);
 			if (!window.Touched) return std::nullopt;
 
-			// Triangles near the stretch of the ray inside the part's box.
+			// Triangles near the stretch of the ray inside the part's box. A little
+			// more than that, because a flat side lies exactly where the ray enters.
 			const core::Vector3 from = local.PointAt(window.Entry),
 								to = local.PointAt(std::min(window.Exit, reach));
 			std::vector<uint32_t> triangles;
-			placed.TrianglesIn(core::AABB{from, from}.Union({to, to}), triangles);
+			const float slack = (half.Magnitude() + local.Origin.Magnitude()) * 1e-5f;
+			const core::Vector3 round{slack, slack, slack};
+			const core::AABB stretch = core::AABB{from, from}.Union({to, to});
+			placed.TrianglesIn({stretch.Minimum - round, stretch.Maximum + round}, triangles);
+			const TurnedRay turned(local);
 			SurfaceHit nearest;
 			nearest.Distance = reach;
 			bool met = false;
 			for (const uint32_t triangle : triangles) {
 				const core::math::Triangle corners = placed.TriangleAt(triangle);
-				const auto hit = core::math::raycast::TriangleLine(local, corners, 1e-12f, false);
-				if (!hit || hit->Distance < 0.0f || hit->Distance >= nearest.Distance) continue;
+				const std::optional<double> entered = turned.Enter(corners);
+				if (!entered || *entered < 0.0) continue;
+				const auto distance = static_cast<float>(*entered);
+				if (distance >= nearest.Distance) continue;
 				met = true;
-				nearest.Distance = hit->Distance;
+				nearest.Distance = distance;
 				nearest.Normal = placed.Frame.VectorToWorldSpace(core::math::triangles::Normal(corners));
 			}
 			if (!met) return std::nullopt;

@@ -408,15 +408,28 @@ namespace engine::scene {
 					return placed.Frame.PointToWorldSpace(space.ToLocal(at));
 				};
 				const double half = space.Cell * 0.5;
+				// The asked box across this facing, so a floor of two triangles does
+				// not walk every cell it has.
+				const core::AABB asked = detail::LocalBox(placed.Frame, bounds);
+				double lowU = EVERYWHERE, lowV = EVERYWHERE, highU = -EVERYWHERE, highV = -EVERYWHERE;
+				for (const float x : {asked.Minimum.X, asked.Maximum.X})
+					for (const float y : {asked.Minimum.Y, asked.Maximum.Y})
+						for (const float z : {asked.Minimum.Z, asked.Maximum.Z}) {
+							const detail::GridPoint at = space.ToGrid({x, y, z});
+							lowU = std::min(lowU, at[axisU]);
+							lowV = std::min(lowV, at[axisV]);
+							highU = std::max(highU, at[axisU]);
+							highV = std::max(highV, at[axisV]);
+						}
 				detail::EachCoveredCell(
 					triangle,
 					space.Cell,
-					-EVERYWHERE,
-					-EVERYWHERE,
-					EVERYWHERE,
-					EVERYWHERE,
+					lowU,
+					lowV,
+					highU,
+					highV,
 					[&](int64_t, int64_t, double u, double v) {
-						if (out.size() >= maximum) return;
+						if (out.size() >= maximum || !bounds.Contains(corner(u, v))) return;
 						const float weight = detail::ReadWeight(*worn.Layer, plane, space.Cell, u, v);
 						if (!(weight > 0.0f)) return;
 						MaskCell cell;

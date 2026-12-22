@@ -325,8 +325,8 @@ namespace engine::scene {
 		float Weight = 0.0f;
 	};
 
-	// The painted cells of an instance within `bounds`, for an overlay. A cell
-	// is given once for each triangle its middle lies on.
+	// The painted cells of an instance whose middle is within `bounds`, for an
+	// overlay. A cell is given once for each triangle its middle lies on.
 	//
 	// @param maximum Stops after this many.
 	void CollectMaskCells(

@@ -289,6 +289,52 @@ TEST_CASE("paint on a hill reads back at every place a ray can find", "[scene][s
 	CHECK(worst < 0.08f);
 }
 
+TEST_CASE("a ray through a shared edge or corner meets the surface", "[scene][surface-masks]") {
+	Store store("surface_masks.edges");
+	const Entity hill = Hill(store, 40, 40.0f, CFrame(Vector3{5.0f, 3.0f, -2.0f}), Waves);
+	const Entity floor = Block(store, {40.0f, 1.0f, 40.0f}, CFrame(Vector3{100.0f, -0.5f, 0.0f}));
+	// Eyes at odd angles, and one straight above each part.
+	for (const Vector3 &eye : {Vector3{0.0f, 30.0f, 0.0f}, {3.7f, 41.3f, -9.1f}, {-13.0f, 25.0f, 6.0f}}) {
+		CAPTURE(eye.X, eye.Y, eye.Z);
+		size_t missed = 0;
+		// The floor's two triangles share one of its diagonals.
+		for (int step = -190; step <= 190; step++)
+			for (const float across : {1.0f, -1.0f}) {
+				const float along = static_cast<float>(step) * 0.1f;
+				const Vector3 at{100.0f + along, 0.0f, along * across};
+				const Vector3 from = eye + Vector3{100.0f, 0.0f, 0.0f};
+				const auto hit = RaycastSurface(store, Ray{from, (at - from).Unit()}, 200.0f, floor);
+				if (!hit || (hit->Position - at).Magnitude() > 0.01f) missed++;
+			}
+		// Corners and the middles of edges of the hill's metre grid.
+		for (int x = -36; x <= 36; x++)
+			for (int z = -36; z <= 36; z++) {
+				const Vector3 over{
+					5.0f + static_cast<float>(x) * 0.5f, 60.0f, static_cast<float>(z) * 0.5f - 2.0f
+				};
+				const auto hit = RaycastSurface(store, Ray{over, -UP}, 200.0f, hill);
+				if (!hit) missed++;
+			}
+		CHECK(missed == 0);
+	}
+}
+
+TEST_CASE("an overlay gets the cells of the box it asked for", "[scene][surface-masks]") {
+	Store store("surface_masks.cells");
+	const Entity floor = Block(store, {80.0f, 1.0f, 80.0f}, CFrame(Vector3{10.0f, 0.0f, 0.0f}));
+	REQUIRE(FillSurface(store, floor, GRASS, 1.0f, UP).Surfaces == 1);
+	std::vector<MaskCell> cells;
+	const engine::core::AABB box{{8.0f, -5.0f, -2.0f}, {12.0f, 5.0f, 2.0f}};
+	CollectMaskCells(store, floor, GRASS, box, 1u << 20, cells);
+	// Four metres by four in cells of half a metre, each on one of the two
+	// triangles.
+	CHECK(cells.size() == 64);
+	for (const MaskCell &cell : cells)
+		CHECK(box.Contains((cell.Corners[0] + cell.Corners[2]) * 0.5f));
+	CollectMaskCells(store, floor, GRASS, {{8.0f, 2.0f, -2.0f}, {12.0f, 5.0f, 2.0f}}, 1u << 20, cells);
+	CHECK(cells.empty());
+}
+
 TEST_CASE("filling, clearing and forgetting masks", "[scene][surface-masks]") {
 	Store store("surface_masks.fill");
 	const Entity block = Block(store, {8.0f, 2.0f, 6.0f});
