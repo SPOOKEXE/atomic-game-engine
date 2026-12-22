@@ -16,9 +16,11 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
 #include <engine/physics/OwnedState.hpp>
+#include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/script/Runtime.hpp>
@@ -616,6 +618,11 @@ namespace server {
 		//
 		// @since v0.19
 		engine::net::WireMode Transport = engine::net::WireMode::Quic;
+
+		// The simulated network in front of the listening socket, one link for
+		// each client. Hosts this server starts get the same one, so a client
+		// that also simulates a network has both.
+		engine::net::NetworkSetup Network;
 
 		// The Ed25519 seed this server proves its identity with, as 64 hex
 		// characters, or empty for an ephemeral identity. A client must pin the
@@ -1304,6 +1311,8 @@ namespace server {
 		engine::control::HookLease FactoryPackageControlHook;
 		// Replication callbacks borrow the completed-record queue.
 		engine::control::HookLease ReplicationObservationControlHook;
+		// `network_inspect` and `network_conditions`, while this server listens.
+		engine::control::HookLease NetworkControlHook;
 		engine::world::WorldId PrimaryWorld;
 
 		// Placement derived once from `Options::Worlds`. The driver keeps the
@@ -1435,6 +1444,10 @@ namespace server {
 		// from binding a port it has no use for.
 		std::unique_ptr<engine::net::Transport> Socket;
 		std::unique_ptr<engine::replication::Listener> Replication;
+
+		// The last minute of every client together, kept while there is a control
+		// port to read it through.
+		engine::replication::LinkHistory LinkRecord;
 		// Judges what clients say about the bodies they own in the primary world.
 		engine::physics::OwnedStateGuard OwnedState;
 		std::unique_ptr<engine::replication::ReplicationObservations> ReplicationObservationRecords;

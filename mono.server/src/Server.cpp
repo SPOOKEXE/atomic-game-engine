@@ -46,6 +46,7 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -420,6 +421,7 @@ namespace server {
 		ContentOrigin.reset();
 		ContentGrantSecret.reset();
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -1051,6 +1053,11 @@ namespace server {
 				 std::to_string(Settings.MaximumClients),
 				 "--max-viewers",
 				 std::to_string(Settings.MaximumViewers)}
+			);
+			driver.Hosts.Arguments.insert(
+				driver.Hosts.Arguments.end(),
+				Settings.Network.Arguments.begin(),
+				Settings.Network.Arguments.end()
 			);
 		}
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
@@ -1975,7 +1982,9 @@ namespace server {
 			return true;
 		}
 
-		Socket = engine::net::MakeUdpTransport(Settings.ListenPort);
+		Socket = engine::net::Condition(
+			engine::net::MakeUdpTransport(Settings.ListenPort), Settings.Network, engine::net::LinkEnd::Server
+		);
 		if (Socket == nullptr) {
 			ENGINE_ERROR("could not bind UDP port {}", Settings.ListenPort);
 			return false;
@@ -4233,6 +4242,18 @@ namespace server {
 		Replication->ClearInputs();
 
 		Replication->Advance(nowSeconds);
+		// Only for a server somebody can ask: a sample reads every client.
+		if (Settings.ControlPort >= 0 && LinkRecord.Due(nowSeconds)) {
+			uint64_t tick = 0;
+			Worlds().Enter(PrimaryWorld, [&tick](engine::ecs::Store &store) { tick = store.Time().Tick; });
+			engine::replication::LinkSample sample =
+				engine::replication::SampleOf(*Replication, tick, nowSeconds);
+			if (const auto *conditions = engine::net::ConditionsOf(Socket.get())) {
+				sample.Arriving = conditions->Stats();
+				sample.Leaving = conditions->OutboundStats();
+			}
+			LinkRecord.Add(sample);
+		}
 		// Advance frees the next send allowance.
 		sendReplies();
 	}
@@ -4748,6 +4769,7 @@ namespace server {
 		}
 
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
