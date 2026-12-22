@@ -170,6 +170,43 @@ TEST_CASE("a water grid is fine by the eye and reaches the shore", "[render][wat
 	CHECK(std::fabs(row.Stretch.x * std::expm1(row.Stretch.y) - OCEAN_REACH_METRES) < 4.0f);
 }
 
+TEST_CASE("a river knows the still water its ends run into", "[render][water]") {
+	water::WaterField field;
+	std::vector<WaterDraw> bodies;
+	const auto add = [&](scene::WaterShape shape, WaterKind kind, Vector3 place, Vector3 size) {
+		water::CompiledWater body;
+		body.Settings.Shape = shape;
+		body.Settings.Size = size;
+		body.Position = place;
+		body.SurfaceY = place.Y;
+		body.Bounds = {place - size * 0.5f, place + size * 0.5f};
+		field.Bodies.push_back(body);
+		WaterDraw draw;
+		draw.Kind = kind;
+		draw.Row.Place = {place.X, place.Y, place.Z, size.Y};
+		draw.Row.Axes = {1, 0, 0, 1};
+		draw.Row.Extent = {size.X * 0.5f, size.Z * 0.5f, 4, static_cast<float>(kind)};
+		bodies.push_back(draw);
+	};
+	add(scene::WaterShape::Ellipse, WaterKind::Ellipse, {0, 0, 0}, {40, 4, 20});
+	// Right under the spring, but far below it.
+	add(scene::WaterShape::Rectangle, WaterKind::Rectangle, {60, -3, 0}, {20, 4, 20});
+	add(scene::WaterShape::River, WaterKind::River, {}, {1, 1, 1});
+	const std::array points{
+		water::ChannelPoint{{60, 5, 0}, {}},
+		water::ChannelPoint{{30, 1, 0}, {}},
+		water::ChannelPoint{{12, 0.1f, 0}, {}}
+	};
+	field.Bodies.back().Channel = water::BuildChannel(points, 0.0f);
+	JoinRivers(bodies, field);
+	const auto &joins = bodies.back().Row.Joins;
+	CHECK(joins[0].Shape.z == 0.0f);
+	CHECK(joins[1].Shape.z == 1.0f);
+	CHECK(joins[1].Shape.x == static_cast<float>(WaterKind::Ellipse));
+	CHECK(joins[1].Place == glm::vec4{0, 0, 20, 10});
+	CHECK(bodies.front().Row.Joins[0].Shape.z == 0.0f);
+}
+
 TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	Scene scene;
 	RenderCounterReader work(scene.Fixture.Render);

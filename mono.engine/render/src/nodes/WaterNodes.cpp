@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <numeric>
 
 namespace engine::render {
 	namespace {
@@ -84,6 +85,9 @@ namespace engine::render {
 			if (vertex != nullptr && fragment != nullptr) {
 				std::array<SDL_GPUColorTargetDescription, 2> targets{};
 				targets[0].format = lit;
+				// A river's mouth fades into the water it opens into. All else is solid.
+				targets[0].blend_state =
+					Blend(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
 				targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 				SDL_GPUGraphicsPipelineCreateInfo info{};
 				info.vertex_shader = vertex;
@@ -382,7 +386,13 @@ namespace engine::render {
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		uint64_t surfaces = 0, triangles = 0;
-		for (size_t index = 0; index < set.Bodies.size(); index++) {
+		// Rivers last, over the water their mouths fade into.
+		std::vector<size_t> order(set.Bodies.size());
+		std::iota(order.begin(), order.end(), size_t{0});
+		std::ranges::stable_partition(order, [&](size_t index) {
+			return set.Bodies[index].Kind != WaterKind::River;
+		});
+		for (const size_t index : order) {
 			const WaterDraw &draw = set.Bodies[index];
 			if (!WaterInView(draw.Bounds, view.ViewProjection, eye)) continue;
 			WaterBodyRow row = draw.Row;

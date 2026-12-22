@@ -33,7 +33,7 @@ void main() {
 	float axial = textureLod(sceneDepth, uv, 0.0).r;
 	if (axial >= view.Screen.z * 0.99) discard;
 	vec3 world = WorldAtLinearDepth(view.InverseViewProjection, view.CameraDepth, uv, axial);
-	float surface = body.Place.y;
+	float surface = body.Place.y, joined = 0.0;
 	if (int(body.Extent.w) == WATER_RIVER) {
 		WaterSection a = sections.Row[inPiece], b = sections.Row[inPiece + 1];
 		// Half open between the planes of its two cross-sections, which its
@@ -44,6 +44,8 @@ void main() {
 		vec2 across = world.xz - mix(a.Centre.xz, b.Centre.xz, share);
 		if (length(across) > mix(a.Centre.w, b.Centre.w, share) + 1.0) discard;
 		surface = mix(a.Centre.y, b.Centre.y, share);
+		// The lake it runs into wets its own shore.
+		joined = WaterJoined(body, vec3(world.x, surface, world.z), 0.0);
 	} else if (WaterEdge(body, WaterToLocal(body, world.xz)) < -1.0) {
 		discard;
 	}
@@ -52,6 +54,6 @@ void main() {
 	float wet = 1.0 - smoothstep(band * 0.55, max(band, 1e-3), world.y - surface);
 	// What lies well under is dimmed by the water over it, and would be darkened
 	// twice where two bodies meet.
-	wet *= 1.0 - smoothstep(0.1, 0.9, surface - world.y);
+	wet *= (1.0 - smoothstep(0.1, 0.9, surface - world.y)) * (1.0 - joined);
 	outColour = vec4(vec3(mix(1.0, 0.52, wet)), 1.0);
 }

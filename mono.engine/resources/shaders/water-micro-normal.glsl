@@ -47,11 +47,13 @@ vec3 WaterMicroNormal(
 		metres *= 0.62;
 	}
 	slope *= height;
-	// Rings are a hand wide, so they are gone a few metres off.
-	float rings = strength * clamp(0.03 / max(footprint, 1e-4) - 1.0, 0.0, 1.0);
+	// A ring on open water runs wider and steeper than one on a wet road, and is
+	// still gone some metres off, where the caller roughens the surface instead.
+	const float RING_SPREAD = 1.9, RING_SLOPE = 2.2;
+	float rings = strength * clamp(0.03 * RING_SPREAD / max(footprint, 1e-4) - 1.0, 0.0, 1.0);
 	if (rain > 0.0 && rings > 0.0) {
-		vec3 ripples = RainRipples(place.xz, min(rain, 1.0), seconds);
-		slope -= ripples.xy / max(ripples.z, 0.1) * min(rings, 1.0);
+		vec3 ripples = RainRipples(place.xz / RING_SPREAD, min(rain, 1.0), seconds);
+		slope -= ripples.xy / max(ripples.z, 0.1) * min(rings, 1.0) * RING_SLOPE;
 	}
 	return normalize(normal + vec3(-slope.x, 0.0, -slope.y));
 }

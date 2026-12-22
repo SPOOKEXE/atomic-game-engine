@@ -381,6 +381,31 @@ namespace engine::render {
 		return true;
 	}
 
+	void JoinRivers(std::span<WaterDraw> bodies, const water::WaterField &field) {
+		// A mouth stands this close to the water it opens into, in metres.
+		constexpr float MEETING_METRES = 0.75f;
+		for (size_t river = 0; river < bodies.size(); river++) {
+			const std::vector<water::ChannelSection> &channel = field.Bodies[river].Channel;
+			if (bodies[river].Kind != WaterKind::River || channel.empty()) continue;
+			const std::array ends{channel.front().Centre, channel.back().Centre};
+			for (size_t end = 0; end < ends.size(); end++) {
+				WaterJoin &join = bodies[river].Row.Joins[end];
+				join = {};
+				for (size_t other = 0; other < bodies.size(); other++) {
+					if (bodies[other].Kind == WaterKind::River || bodies[other].Kind == WaterKind::Cells)
+						continue;
+					const auto rest = field.Bodies[other].RestHeightAt(ends[end].X, ends[end].Z);
+					if (!rest || std::fabs(*rest - ends[end].Y) > MEETING_METRES) continue;
+					const WaterBodyRow &row = bodies[other].Row;
+					join.Place = {row.Place.x, row.Place.z, row.Extent.x, row.Extent.y};
+					join.Axes = row.Axes;
+					join.Shape = {row.Extent.w, *rest, 1.0f, 0.0f};
+					break;
+				}
+			}
+		}
+	}
+
 	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const Vector3 &eye) {
 		const glm::vec2 offset{eye.X - row.Place.x, eye.Z - row.Place.z};
 		glm::vec2 centre{
@@ -470,6 +495,7 @@ namespace engine::render {
 				Pack(body, look != nullptr ? *look : scene::WaterAppearance{}, next.Sections)
 			);
 		}
+		JoinRivers(next.Bodies, next.Field);
 		next.WakeCount = PackWakes(water::WaterStateOf(store), next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 		if (!next.Field.Bodies.empty()) {

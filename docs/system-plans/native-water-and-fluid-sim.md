@@ -20,7 +20,15 @@ is sent the outcome and draws finer detail over it that nothing depends on.
 | its strength | `WaterAppearance::Ripples`, 0 to 2 | the component header |
 
 `WaterMicroNormal` is given the world position, the wave normal, the current, the wind at 10 m, the rain, a wrapped
-clock, the metres a pixel covers and the strength. It returns a unit normal. Ripples are drawn and never felt, so replacing the
+clock, the metres a pixel covers and the strength, in this order:
+
+```glsl
+vec3 WaterMicroNormal(
+	vec3 place, vec3 normal, vec2 flow, vec2 wind, float rain, float seconds, float footprint, float strength
+)
+```
+
+It returns a unit normal. Ripples are drawn and never felt, so replacing the
 function body changes no physics and needs no other edit. The one place the weather's wind becomes wave heights is
 `WindOver` in `mono.engine/water/src/WaterField.cpp`, read by `WindSea` bodies only.
 
@@ -63,6 +71,12 @@ function body changes no physics and needs no other edit. The one place the weat
 - **Water that meets water**: a lake or river that reaches into the box holds the cells it covers at its own level, and
   is paid what they gain or lose, so a flood drains into a lake and a lake floods its shore.
 
+- **A reflection is the mean of four mirrored rays**, spread over the slopes one pixel holds. A single ray switches
+  between shore and sky from one pixel to the next, and a wave's back turns it down into the water, where it has no
+  answer: certainty falls smoothly to the sky for a ray that does not climb, a thick hit and the picture's edge.
+- **A river's surface fades into the still water its ends stand in.** Two solid surfaces at one height cut through each
+  other along every wave.
+
 Rejected: smoothed particles for the body of a lake (cost follows volume, not surface), a height field per lake (a sea
 would need one the size of the world), buoyancy from the drawn mesh (a client would decide physics).
 
@@ -96,7 +110,8 @@ Device time of the demo at 1920 x 1080 on a GeForce RTX 4090, the median of 35 s
 
 | pass | above the valley | at the shore | under the lake |
 |---|---|---|---|
-| `water-surface` | 0.13 ms | 0.22 ms | 0.46 ms |
+| `water-surface`, one mirrored ray | 0.13 ms | 0.22 ms | 0.46 ms |
+| `water-surface`, as it is now, four | not timed | 0.46 ms | as above: no rays |
 | `water-underwater` | - | - | 0.13 ms |
 | `water-simulate`, 110 x 100 cells | 0.02 ms | 0.02 ms | 0.05 ms |
 

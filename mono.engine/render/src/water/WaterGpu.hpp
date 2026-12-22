@@ -57,6 +57,13 @@ namespace engine::render {
 		glm::vec4 Wind{};
 	};
 
+	// Still water one end of a river runs into.
+	struct WaterJoin {
+		glm::vec4 Place{};
+		glm::vec4 Axes{};
+		glm::vec4 Shape{};
+	};
+
 	struct WaterBodyRow {
 		glm::vec4 Place{};
 		glm::vec4 Axes{};
@@ -72,6 +79,7 @@ namespace engine::render {
 		glm::vec4 Foam{};
 		glm::vec4 Look{};
 		glm::vec4 Rows{};
+		std::array<WaterJoin, 2> Joins{};
 	};
 
 	struct WaterWaveRow {
@@ -242,6 +250,12 @@ namespace engine::render {
 		SDL_GPUBuffer *into,
 		std::string_view label
 	);
+
+	// Finds the lake or sea each end of a river runs into, if any, and writes it to
+	// `Joins`: inside that shore the river's surface fades into the other's.
+	//
+	// @param bodies `field.Bodies` packed, in their order.
+	void JoinRivers(std::span<WaterDraw> bodies, const water::WaterField &field);
 
 	// Lays a grid over the part of a surface an eye can see: even near the eye and
 	// stretched toward the far shore. Writes `Grid` and `Stretch`.

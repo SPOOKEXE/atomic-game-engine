@@ -38,6 +38,16 @@ struct WaterView {
 	vec4 Wind;
 };
 
+// Still water one end of a river runs into, `render::WaterJoin`.
+struct WaterJoin {
+	// xy its middle over X and Z, zw half its size.
+	vec4 Place;
+	// As the body's own.
+	vec4 Axes;
+	// x its kind, y the height of its surface at rest, z 1 where there is one.
+	vec4 Shape;
+};
+
 struct WaterBodyRow {
 	// xyz the middle of the surface at rest, w metres to the bed.
 	vec4 Place;
@@ -62,6 +72,8 @@ struct WaterBodyRow {
 	vec4 Look;
 	// x sections or cells along X, y cells along Z, z metres a cell, w first row.
 	vec4 Rows;
+	// A river's first end and its last.
+	WaterJoin Joins[2];
 };
 
 struct WaterWaveRow {
@@ -98,15 +110,36 @@ vec2 WaterToLocal(WaterBodyRow body, vec2 world) {
 
 // Metres from a place in the body's axes to its edge, negative outside. The
 // twin of `EdgeOf` in WaterField.cpp.
-float WaterEdge(WaterBodyRow body, vec2 local) {
-	int kind = int(body.Extent.w);
+float WaterEdgeOf(int kind, vec2 halfSize, vec2 local) {
 	if (kind == WATER_OCEAN || kind == WATER_CELLS) return 1e9;
 	vec2 inside = abs(local);
-	if (kind == WATER_RECTANGLE) return min(body.Extent.x - inside.x, body.Extent.y - inside.y);
-	vec2 share = inside / body.Extent.xy;
+	if (kind == WATER_RECTANGLE) return min(halfSize.x - inside.x, halfSize.y - inside.y);
+	vec2 share = inside / halfSize;
 	float radius = length(share);
-	if (radius < 0.0001) return min(body.Extent.x, body.Extent.y);
-	return (1.0 - radius) / (length(share / body.Extent.xy) / radius);
+	if (radius < 0.0001) return min(halfSize.x, halfSize.y);
+	return (1.0 - radius) / (length(share / halfSize) / radius);
+}
+
+float WaterEdge(WaterBodyRow body, vec2 local) {
+	return WaterEdgeOf(int(body.Extent.w), body.Extent.xy, local);
+}
+
+// How far a river has gone over to the still water it runs into: 0 outside that
+// shore or well above its surface, 1 a little way in. `middle` is 0 at the
+// river's banks, which give way as soon as they are inside the shore.
+float WaterJoined(WaterBodyRow body, vec3 rest, float middle) {
+	float joined = 0.0;
+	for (int end = 0; end < 2; end++) {
+		WaterJoin join = body.Joins[end];
+		if (join.Shape.z < 0.5) continue;
+		vec2 offset = rest.xz - join.Place.xy;
+		vec2 local = vec2(dot(offset, join.Axes.xy), dot(offset, join.Axes.zw));
+		float inside = WaterEdgeOf(int(join.Shape.x), join.Place.zw, local);
+		float level = 1.0 - smoothstep(0.1, 0.5, abs(rest.y - join.Shape.y));
+		float bank = smoothstep(0.0, 0.6, inside) * (1.0 - smoothstep(0.0, 0.7, middle));
+		joined = max(joined, level * max(smoothstep(0.0, 4.0, inside), bank));
+	}
+	return joined;
 }
 
 #endif

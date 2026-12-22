@@ -100,6 +100,11 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
 
+A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
+What is off screen is not mirrored. Put the ends of a river inside the lake or sea it runs into, at the same height: its
+surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
+off.
+
 Three nodes of the default pipeline draw it. `water-simulate` and `water-surface` are the `engine.water` composite, which
 draws over the lit scene before fog and particles. `water-underwater` runs with the see-through things, for a camera
 below the surface. A pipeline file saved before v0.28 has none of them and draws no water until you add them. The `lit`,
