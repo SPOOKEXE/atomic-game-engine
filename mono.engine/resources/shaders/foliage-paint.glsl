@@ -1,0 +1,29 @@
+// What a mesh's own channels say about one of its vertices, for the passes that
+// draw a plant and the one that bakes its impostor. `editable-attributes.glsl`
+// comes first.
+//
+//   0  linear colour, which may pass one, and how open the vertex is to the sky
+//   1  metres of sway and of flutter at scale one in a wind of 10 m/s, where its
+//      flutter starts in turns, and its tissue: below 0.95 bark, 1 leaf, 2 petal
+struct FoliagePaint {
+	vec4 Colour;
+	// One where the vertex takes the plant's tint and lets light through.
+	float Leaf;
+	// Whether `Sway` came with the mesh: metres of lean, metres of shake, turns.
+	bool Swayed;
+	vec3 Sway;
+};
+
+FoliagePaint LoadFoliagePaint(uint vertex) {
+	uint base;
+	uint channels = FindEditableAttributes(vertex, base);
+	FoliagePaint paint = FoliagePaint(vec4(1.0), 1.0, false, vec3(0.0));
+	if ((channels & 1u) != 0u) paint.Colour = ReadEditableAttribute(base, 0u);
+	if ((channels & 2u) != 0u) {
+		vec4 tissue = ReadEditableAttribute(base, 1u);
+		paint.Leaf = tissue.w > 0.95 && tissue.w < 1.5 ? 1.0 : 0.0;
+		paint.Swayed = true;
+		paint.Sway = tissue.xyz;
+	}
+	return paint;
+}

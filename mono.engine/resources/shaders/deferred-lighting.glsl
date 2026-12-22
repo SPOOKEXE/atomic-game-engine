@@ -1,6 +1,7 @@
 // Shared shading for native colour and optional unrounded capture responses.
 #include "projection.glsl"
 #include "ambient-lighting.glsl"
+#include "surface-planes.glsl"
 // The deferred set's weather sampler follows the portal beam sampler.
 #define WEATHER_SHADOW_SAMPLER_BINDING 8
 #include "weather-shadow-lighting.glsl"
@@ -129,7 +130,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 emissive = texture(emissiveImage, geometryUv).rgb;
 	float occlusion = material.b * texture(occlusionImage, inUv).r;
 	float roughness = clamp(material.r, 0.045, 1.0);
-	float metalness = clamp(material.g, 0.0, 1.0);
+	float metalness = SurfaceMetalness(packed.a, material.g);
 	vec3 toLight = -normalize(pass.Direction.xyz);
 	vec3 world = WorldAt(inUv, depth);
 	vec3 viewDirection = normalize(pass.Eye.xyz - world);
@@ -146,7 +147,11 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	vec3 ambient = AmbientRadiance(albedo.rgb, metalness, normal, pass.Ambient.rgb,
 		pass.OutdoorAmbient.rgb, occlusion);
 	vec3 unshadowedDirect = (diffuse * lambert + specular) * pass.Direct.rgb;
-	float shadowVisibility = ShadowFactor(world, normal, toLight);
+	// Light through a leaf comes from its far side, so the shadow is asked there.
+	float through = SurfaceTransmission(packed.a, material.g, normal, viewDirection, toLight);
+	unshadowedDirect += albedo.rgb * through * pass.Direct.rgb;
+	float shadowVisibility =
+		ShadowFactor(world, through > 0.0 && dot(normal, toLight) < 0.0 ? -normal : normal, toLight);
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
 	vec3 lit = ambient + direct + LocalLight(world, normal, diffuse) + emissive;

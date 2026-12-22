@@ -1,4 +1,5 @@
 #include "../RenderFixture.hpp"
+#include "FoliageShapes.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -88,7 +89,7 @@ namespace {
 			Species = Store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
 			Store.SetParent(Species, Field);
 			auto &look = *Store.GetMutable<scene::FoliageSpecies>(Species);
-			look.WindStrength = look.WindFlutter = 0.0f;
+			look.WindStrength = look.WindFlutter = look.Translucency = 0.0f;
 			look.Roughness = 0.65f;
 			look.AlphaCutoff = 0.0f;
 		}
@@ -212,6 +213,97 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 	}
 }
 
+TEST_CASE("a plant is painted, tinted and swayed by its vertices", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	const std::array<float, 4> paint{0.3f, 0.5f, 0.2f, 1.0f};
+	const auto cube = [&](const char *name, std::array<float, 4> sway) {
+		assets::MeshData mesh = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		mesh.Attributes[0].assign(mesh.Vertices.size(), paint);
+		mesh.Attributes[1].assign(mesh.Vertices.size(), sway);
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), mesh));
+		return core::Name(name);
+	};
+	const core::Name leaf = cube("foliage-picture.leaf", {0.0f, 0.0f, 0.0f, 1.0f});
+	const core::Name bark = cube("foliage-picture.bark", {0.0f, 0.0f, 0.0f, 0.5f});
+	const core::Name loose = cube("foliage-picture.loose", {0.8f, 0.0f, 0.0f, 0.5f});
+
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -0.5f, 0.0f};
+	floor.HalfExtent = {8.0f, 0.5f, 8.0f};
+	std::vector<scene::DrawInstance> parts{floor, floor};
+	parts[1].Source = 2;
+	parts[1].Mesh = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	parts[1].Frame.Position = {0.0f, 1.5f, 0.0f};
+	parts[1].HalfExtent = {1.5f, 1.5f, 1.5f};
+
+	FoliageWorld world;
+	const core::Color3 tint{0.5f, 1.0f, 0.25f};
+	REQUIRE(
+		scene::AddFoliage(
+			world.Store,
+			world.Field,
+			core::Name("Tree"),
+			{scene::MakeFoliageInstance(parts[1].Frame, 3.0f, tint)}
+		)
+	);
+	View view = pictures.Look();
+	const auto asPart = [&](const core::Color3 &colour, const char *name) {
+		view.Foliage = {};
+		view.Instances = parts;
+		parts[1].Tint = colour;
+		return pictures.Take(view, 3, name);
+	};
+	const auto asPlant = [&](const core::Name &mesh, const char *name) {
+		world.Look().Meshes[0] = mesh;
+		view.Instances = std::span(parts).first(1);
+		view.Foliage = world.Collect();
+		return pictures.Take(view, 3, name);
+	};
+	const core::Color3 painted{paint[0], paint[1], paint[2]};
+	const auto untinted = asPart(painted, "part-untinted.bmp");
+	const auto tinted = asPart({paint[0] * tint.R, paint[1] * tint.G, paint[2] * tint.B}, "part-tinted.bmp");
+	CHECK(FoliageDiffering(untinted, tinted, 12) > 1000);
+	CHECK(FoliageDiffering(tinted, asPlant(leaf, "leaf.bmp"), 12) < 100);
+	const auto still = asPlant(bark, "bark.bmp");
+	CHECK(FoliageDiffering(untinted, still, 12) < 100);
+
+	// Seen from the side the sun does not reach, a leaf glows and bark does not.
+	const core::CFrame front = view.CameraFrame;
+	const core::Vector3 back = core::Vector3{scene::SUN_DIRECTION.X, 0.0f, scene::SUN_DIRECTION.Z}.Unit();
+	const auto sheet = [&](const char *name, bool leafy) {
+		const core::Vector3 side = core::Vector3::YAxis.Cross(back) * 0.5f, up{0.0f, 0.5f, 0.0f};
+		test::FoliageShape shape;
+		shape.Quad({-side - up, side - up, side + up, up - side}, {0.3f, 0.5f, 0.2f}, leafy);
+		shape.Finish();
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), shape.Mesh));
+		return core::Name(name);
+	};
+	const core::Name blade = sheet("foliage-picture.blade", true);
+	const core::Name board = sheet("foliage-picture.board", false);
+	view.CameraFrame = core::CFrame::LookAt(parts[1].Frame.Position + back * 9.0f, parts[1].Frame.Position);
+	const auto light = [](const std::vector<uint8_t> &pixels) {
+		uint64_t total = 0;
+		for (size_t pixel = 0; pixel < pixels.size(); pixel += 4)
+			total += pixels[pixel + 1];
+		return double(total);
+	};
+	const auto dark = asPlant(blade, "leaf-dark.bmp"), wood = asPlant(board, "bark-dark.bmp");
+	world.Look().Translucency = 1.0f;
+	const auto glowing = asPlant(blade, "leaf-glowing.bmp");
+	CHECK(FoliageDiffering(dark, glowing, 12) > 500);
+	CHECK(light(glowing) > light(dark));
+	CHECK(FoliageDiffering(wood, asPlant(board, "bark-glowing.bmp"), 2) == 0);
+	view.CameraFrame = front;
+
+	// The wind moves what the vertices say and not what the species says.
+	world.Look().WindStrength = 2.0f;
+	view.Wind = core::Vector3{12.0f, 0.0f, 0.0f};
+	CHECK(FoliageDiffering(still, asPlant(bark, "bark-wind.bmp"), 2) == 0);
+	world.Look().WindStrength = 0.0f;
+	CHECK(FoliageDiffering(still, asPlant(loose, "loose-wind.bmp"), 12) > 500);
+}
+
 TEST_CASE("a world's plants reach its view, read again only when they change", "[render][foliage]") {
 	FoliageWorld world;
 	const core::Name tree("Tree");
@@ -265,6 +357,16 @@ TEST_CASE("a world's plants reach its view, read again only when they change", "
 	const auto both = world.Collect();
 	REQUIRE(both.size() == 2);
 	CHECK(both[1].Batches.size() == 4);
+
+	// One field that changes leaves the other's copy alone.
+	const uint64_t quiet = both[1].Revision, moved = both[0].Revision;
+	const scene::FoliageBatch *const kept = both[1].Batches.data();
+	world.Store.GetMutable<scene::FoliageField>(made)->Batches.clear();
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, tree, {scene::MakeFoliageInstance({})}));
+	REQUIRE(world.Collect().size() == 2);
+	CHECK(world.Views[0].Revision != moved);
+	CHECK(world.Views[1].Revision == quiet);
+	CHECK(world.Views[1].Batches.data() == kept);
 	scene::RegisterFoliageGenerator(core::Name("foliage-picture-row"), {});
 
 	world.Store.GetMutable<scene::FoliageField>(world.Field)->Enabled = false;

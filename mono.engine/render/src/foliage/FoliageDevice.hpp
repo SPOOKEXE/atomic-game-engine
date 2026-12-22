@@ -216,6 +216,7 @@ namespace engine::render {
 		void DropField(const Held &held);
 		bool Allocate(uint32_t count, uint32_t &first);
 		void Free(uint32_t first, uint32_t count);
+		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh);
 		uint32_t LadderOf(
 			RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species, uint64_t key
 		);
@@ -244,6 +245,8 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Run> Runs;
 		std::vector<Run *> Arriving;
 		std::unordered_map<uint64_t, Held> Fields;
+		// By mesh revision.
+		std::unordered_map<uint64_t, glm::vec2> Sways;
 		bool Full = false;
 
 		// This frame's.
