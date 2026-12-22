@@ -81,6 +81,8 @@ namespace client {
 		ToggleDebugPanel,
 		// Saves a 1920x1080 PNG of the shown camera. See `client/Screenshot.hpp`.
 		TakeScreenshot,
+		// Stops the input a script makes, or allows it again.
+		ToggleScriptInput,
 
 		// Counts actions and is not itself an action.
 		Count,

@@ -40,6 +40,8 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Mirrors-1-world`, `Mirrors-4-worlds`, `StressMirrors` | Planar mirrors, views between worlds, a mirror ball. |
 | `Interface`, `UiLab`, `NodeGraph` | A game HUD, the interface test scene, node graphs drawn from a script. |
 | `Localization` | A shop in five languages, switched while it runs. |
+| `Autoplay` | A small game that a script plays with `AutomationService`: it presses Start, picks up four coins over hurdles and claims the prize, with the mouse and the keyboard only. F11 takes the input back. |
+| `VirtualHands` | Two hands from another program, 21 points each, and a lamp that a pinch lights. Run it with `--device-bridge 8740`, and feed it with `python3 scripts/devices/hand_tracker.py --synthetic 60`. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs

@@ -35,6 +35,7 @@ namespace client {
 			{client::Action::ToggleWireframe, SDLK_F10, "F10"},
 			{client::Action::ToggleDebugPanel, SDLK_F9, "F9"},
 			{client::Action::TakeScreenshot, SDLK_F2, "F2"},
+			{client::Action::ToggleScriptInput, SDLK_F11, "F11"},
 		};
 	}
 
@@ -76,6 +77,8 @@ namespace client {
 			return "toggle debug panel";
 		case client::Action::TakeScreenshot:
 			return "take screenshot";
+		case client::Action::ToggleScriptInput:
+			return "toggle script input";
 		case client::Action::Count:
 			break;
 		}

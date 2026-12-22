@@ -6,6 +6,7 @@
 #include <engine/assets/Signature.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/audio/Device.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/HookClient.hpp>
 #include <engine/control/HookRegistry.hpp>
 #include <engine/control/Server.hpp>
@@ -27,6 +28,7 @@
 #include <engine/gui/Input.hpp>
 #include <engine/gui/InputContinuity.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/input/Automation.hpp>
 #include <engine/input/Translate.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
@@ -78,6 +80,7 @@
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
+#include <client/ScriptInput.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
 #include <client/Videos.hpp>
@@ -548,6 +551,13 @@ namespace client {
 		//        `InputState` resource.
 		void WriteInput(engine::ecs::Store &store);
 
+		// Feeds what the world in front's scripts asked for through `AutomationService`
+		// into `Input`, or cancels it.
+		void DriveScriptInput();
+
+		// Where emulated events land: the window, or the headless size.
+		engine::input::AutomationSurface AutomationSurface() const;
+
 		// Sends what the player is asking their character to do.
 		//
 		// **The intent and never the result**, which is the division
@@ -763,6 +773,16 @@ namespace client {
 		// for the frame graph", and this is "is W held". `input/Translate.hpp`
 		// carries the split.
 		engine::input::Translator Input;
+
+		// The input scripts make, and what the player is told about it.
+		//@{
+		engine::input::AutomationDriver Automation;
+		engine::world::WorldId AutomatedWorld;
+		ScriptInputNotice ScriptInput;
+		std::string_view ScriptInputDrawn;
+		// Programs outside the engine that feed the played world's virtual devices.
+		engine::control::DeviceBridge Devices;
+		//@}
 		std::vector<SDL_Gamepad *> Gamepads;
 		std::vector<SDL_Joystick *> Joysticks;
 
