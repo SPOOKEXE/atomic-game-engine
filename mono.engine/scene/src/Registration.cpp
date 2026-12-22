@@ -1813,7 +1813,14 @@ namespace engine::scene {
 				mesh.Alphas.clear();
 				mesh.Indices.clear();
 
+				// Counts are checked against the bytes left before anything is
+				// sized by them: a row a server sent is not a row this wrote.
+				constexpr size_t VERTEX_BYTES = 12 * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
+				if (vertices > reader.Remaining() / VERTEX_BYTES) {
+					reader.Fail();
+					return;
+				}
 				mesh.Positions.reserve(vertices);
 				mesh.Normals.reserve(vertices);
 				mesh.UVs.reserve(vertices);
@@ -1847,9 +1854,19 @@ namespace engine::scene {
 				}
 
 				const uint32_t indices = reader.ReadUInt32();
+				if (indices > reader.Remaining() / sizeof(uint32_t)) {
+					reader.Fail();
+					return;
+				}
 				mesh.Indices.reserve(indices);
 				for (uint32_t entry = 0; entry < indices; entry++) {
 					mesh.Indices.push_back(reader.ReadUInt32());
+					// Every consumer indexes the arrays above with these.
+					if (mesh.Indices.back() >= vertices) reader.Fail();
+				}
+				if (reader.Failed()) {
+					mesh.Indices.clear();
+					return;
 				}
 				const std::string_view format = reader.ReadString();
 				EditablePacking packing;

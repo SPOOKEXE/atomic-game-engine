@@ -45,7 +45,7 @@ namespace engine::effects {
 		void ReadSequence(core::ByteReader &reader, core::NumberSequence &sequence) {
 			sequence = core::NumberSequence{};
 			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
+			for (uint32_t index = 0; index < count && !reader.Failed(); index++) {
 				const float time = reader.ReadFloat();
 				const float value = reader.ReadFloat();
 				const float envelope = reader.ReadFloat();
@@ -82,7 +82,7 @@ namespace engine::effects {
 		void ReadGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
 			sequence = core::ColorSequence{};
 			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count; index++) {
+			for (uint32_t index = 0; index < count && !reader.Failed(); index++) {
 				const float time = reader.ReadFloat();
 				const float red = reader.ReadFloat();
 				const float green = reader.ReadFloat();
