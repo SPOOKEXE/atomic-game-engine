@@ -1037,6 +1037,20 @@
       ],
       "requires": "MONO_BUILD_CLIENT"
     },
+    "vegetation": {
+      "tier": "shared",
+      "layer": 8,
+      "links": [
+        "collision",
+        "core",
+        "ecs",
+        "parallel",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
+      ]
+    },
     "weather": {
       "tier": "shared",
       "layer": 8,

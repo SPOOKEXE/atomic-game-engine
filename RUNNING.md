@@ -355,6 +355,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `character-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure character portal-query callers without graphics. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `viewport-queries-bench [trials] [warmups] [build_preset] [memory]` | Measure Studio viewport ray callers through the headless Studio ImGui benchmark; no GPU is needed. Defaults: `101`, `3`, `bench`, `0`; set `memory=1` for heap counters, which invalidate timing. |
 | `weather-fuzz [runs] [compiler]` | Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan. Defaults: `10000`, `clang++-21`. |
+| `vegetation-fuzz [runs] [compiler]` | Fuzz the vegetation species recipe reader with libFuzzer, AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
 | `video-fuzz [runs] [compiler]` | Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `imagecodec-bench [samples]` | Measure CPU image imports at 1080p and print results to stdout. Default: `5`. |
