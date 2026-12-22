@@ -26,7 +26,6 @@ or the short commit where upstream has no tag at that commit.
 | [spdlog](https://github.com/gabime/spdlog) | `v1.17.0` | MIT (bundled fmt is MIT) | logging behind `core::Log` | yes |
 | [Tracy](https://github.com/wolfpld/tracy) | `v0.14.1` | BSD-3-Clause | the engine profiler; patched copy on Linux | yes, on demand only |
 | [Catch2](https://github.com/catchorg/Catch2) | `v3.16.0` | BSL-1.0 | the test framework | no, tests only |
-| [Box2D](https://github.com/erincatto/box2d) | `v3.1.0` | MIT | pinned for future 2D physics; not configured or linked | no |
 | [shaderc](https://github.com/google/shaderc) | `v2026.4-2-ga8abeb0` | Apache-2.0 | `glslc` at build time, `libshaderc` at runtime | client, once a caller exists (below) |
 | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | `vulkan-sdk-1.4.357.0` | Apache-2.0 | SPIR-V to MSL: `mono.tools/shadercross` at build time, `Engine::msl` at runtime | client, if `nm` finds it (below) |
 | [Dear ImGui](https://github.com/ocornut/imgui) | `v1.92.9b-docking-106-g3bae66c` | MIT | Studio UI, the client debug panel (`Engine::ui`); built from a patched copy | client and Studio |
@@ -151,7 +150,7 @@ Build-configuration choices that are not source patches (options forced in
   Chromium.
 - **doxygen-awesome-css is a stylesheet.** `just docs` copies it beside the
   generated HTML; it is never compiled, linked or staged.
-- **Box2D and luau-lsp are not part of the build.** luau-lsp brings its own
+- **luau-lsp is not part of the build.** It brings its own
   Luau and declares the same targets ours does, so `just luau-lsp` builds it in
   `.cache/build/luau-lsp`; `.gitmodules` has the reasoning.
 

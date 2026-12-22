@@ -75,8 +75,6 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `shadercheck` | reads compiled SPIR-V against `SDL_CreateGPUShader`'s contract | yes, links nothing |
 | `shadercross` | SPIR-V to MSL at build time, through `Engine::msl` | no |
 | `docgen` | the documentation filter and the `docs` target | yes |
-| `docexport` | merges the HTML documentation into one file | no |
-| `docsearch` | an MCP server over stdio for full-text search of the built docs | no |
 | `mcpbridge` | the stdio end of the control protocol: a byte pump to the control socket | no |
 | `linecount` | line counts | yes |
 | `apidump` | the script API declarations as `api-dump.json`, written by `bindings` | yes |
